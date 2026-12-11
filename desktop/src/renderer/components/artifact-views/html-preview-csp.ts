@@ -54,7 +54,32 @@ export const previewFrameProps = (policy: string): Record<string, string> => ({ 
 export function withPolicyMeta(html: string, policy: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${policy.replace(/"/g, '&quot;')}"><meta http-equiv="x-dns-prefetch-control" content="off">`;
   // Optional BOM, whitespace and comments may precede the doctype and are still "before the doctype" for the parser.
-  const lead = /^(?:﻿|\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(html);
-  if (lead) return html.slice(0, lead[0].length) + meta + html.slice(lead[0].length);
+  const lead = leadingDoctypeEnd(html);
+  if (lead >= 0) return html.slice(0, lead) + meta + html.slice(lead);
   return meta + html;
+}
+
+const DOCTYPE_AT = /<!doctype[^>]*>/iy; // sticky: only matches exactly at lastIndex, so it never scans ahead
+
+/** Index just past a leading doctype (after any BOM, whitespace and comments), or -1 when the page has none.
+ *
+ *  WHY (CodeQL #59, ReDoS): this was the regex /^(?:BOM|\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i. When no doctype followed, a long run
+ *  of "--><!--" made it try every way to split the comments (exponential), freezing the preview on a hostile page. This walks the
+ *  text once, left to right, so the cost is proportional to the page length. Same result for every page that has a doctype after
+ *  its leading comments; the one deliberate difference is a page whose "doctype" only appears after a stray "-->" in plain
+ *  text, which the regex used to reach by backtracking and this (like a real HTML parser) does not. */
+export function leadingDoctypeEnd(html: string): number {
+  let pos = 0;
+  for (;;) {
+    if (pos >= html.length) return -1;
+    if (/\s/.test(html[pos])) { pos++; continue; } // \s already includes the BOM (U+FEFF)
+    if (html.startsWith('<!--', pos)) {
+      const close = html.indexOf('-->', pos + 4);
+      if (close < 0) return -1; // an unclosed comment swallows the rest of the page
+      pos = close + 3;
+      continue;
+    }
+    DOCTYPE_AT.lastIndex = pos;
+    return DOCTYPE_AT.test(html) ? DOCTYPE_AT.lastIndex : -1;
+  }
 }

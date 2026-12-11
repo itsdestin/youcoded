@@ -16,7 +16,7 @@ import { ErrorState } from '../ui/states';
 //
 // WHY the policy (2026-10-30 audit F1/F8): the file is NOT always the user's own — it may be downloaded, cloned, or written by an
 // assistant that read something hostile. So the frame runs under html-preview-csp.ts: scripts and public CDNs still work, but it
-// cannot fetch/XHR/beacon, post a form, or prefetch. Navigation of the frame itself is stopped in main (frame-navigation-guard.ts).
+// cannot fetch/XHR/beacon, post a form, or prefetch. Navigation of the frame itself is stopped in main (preview-frame-guard.ts).
 //
 // Relative local assets (sibling styles.css / game.js / images) can never load
 // from a srcDoc frame — no base URL, and file:// subresources are refused —

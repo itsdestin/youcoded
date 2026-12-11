@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // T18's own spike — generates the checked-in reference for what exceljs
 // writes for a legacy cell Note, using the CURRENT desktop `xlsx-comments.ts`
-// write path (docs/active/specs/2026-09-26-doc-comments-build-design.md
+// write path (docs/archive/specs/2026-09-26-doc-comments-build-design.md
 // §4.3a, §8 T18): "a short spike (part of T18, not a separate task) writes a
 // note with the CURRENT desktop `xlsx-comments.ts`/exceljs against a fixture
 // workbook, unzips the result, and captures the literal

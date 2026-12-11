@@ -1,6 +1,6 @@
 // desktop/src/main/dev-tools.ts
 // Pure logic + IPC handler bodies for the Settings → Development feature.
-// See docs/superpowers/specs/2026-04-21-development-settings-design.md.
+// See docs/archive/specs/2026-04-21-development-settings-design.md.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
 import * as fs from 'fs';
@@ -446,6 +446,11 @@ export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult
         if (code === 0) resolve(out);
         else reject(new Error(`claude -p exited with code ${code}: ${err.slice(0, 500)}`));
       });
+      // WHY: if claude is missing or dies before reading, writing to its stdin
+      // fails later with an EPIPE 'error' event on the stream itself. With no
+      // listener Node treats that as an uncaught exception and kills the app;
+      // routing it to reject() lands in the existing fallback below instead.
+      child.stdin.on('error', reject);
       // Write prompt to stdin; stdin.end() signals EOF so claude -p
       // starts processing once stdin closes.
       child.stdin.write(prompt);

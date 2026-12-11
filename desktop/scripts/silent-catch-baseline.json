@@ -328,6 +328,9 @@
     "writeFileMutation": 2,
     "atomicReplace": 2
   },
+  "main/download-stream.ts": {
+    "fetchToFile": 1
+  },
   "main/electron-platform.ts": {
     "sendSyncEventToWindows": 1
   },
@@ -336,7 +339,7 @@
     "pruneOthers": 1,
     "install": 2,
     "headContentLength": 1,
-    "download": 2,
+    "download": 1,
     "listDevices": 2
   },
   "main/engine/engine-log.ts": {
@@ -347,12 +350,10 @@
     "mergeIdlePendingSettings": 1,
     "notePresetInForce": 1,
     "installAndVerify": 1,
-    "autoUpdateOnLaunch": 1,
-    "refreshMtpModels": 1,
     "refreshModels": 2,
     "undoSwitch": 1,
     "installedModels": 4,
-    "deleteModel": 2
+    "deleteModel": 1
   },
   "main/engine/engine-supervisor.ts": {
     "tryPid": 1,
@@ -677,12 +678,8 @@
     "kick": 1,
     "run": 1
   },
-  "main/models/model-downloader.ts": {
-    "downloadFile": 1
-  },
   "main/models/model-manager.ts": {
     "cacheTypes": 1,
-    "freeBytesNear": 1,
     "bytesOnDiskFor": 1,
     "download": 1
   },
@@ -911,9 +908,6 @@
   "main/providers/chatgpt-request-diagnostics.ts": {
     "write": 1
   },
-  "main/providers/keychain-warmup.ts": {
-    "createKeychainWarmup": 1
-  },
   "main/providers/model-catalog.ts": {
     "ensureFresh": 1,
     "fetchBoth": 2,
@@ -940,9 +934,6 @@
     "languageModel": 1,
     "refreshOpenRouter": 1
   },
-  "main/providers/recoverable-safe-storage.ts": {
-    "warm": 1
-  },
   "main/publish.ts": {
     "createPublish": 3
   },
@@ -963,8 +954,7 @@
     "detectTailscale": 4
   },
   "main/remote-devices.ts": {
-    "load": 1,
-    "save": 1
+    "load": 1
   },
   "main/remote-download.ts": {
     "openedPathOf": 1,
@@ -1009,7 +999,7 @@
   },
   "main/session-manager.ts": {
     "<top-level>": 1,
-    "createSession": 3,
+    "createSession": 2,
     "flushCommand": 1,
     "destroySession": 1
   },
@@ -1201,7 +1191,7 @@
     "sweepOldUploads": 1
   },
   "main/voice/voice-assets.ts": {
-    "download": 2
+    "download": 1
   },
   "main/voice/voice-service.ts": {
     "unloadWorker": 1,

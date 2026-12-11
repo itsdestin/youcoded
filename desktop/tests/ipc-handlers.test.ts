@@ -87,6 +87,8 @@ describe('IPC Handlers', () => {
       createSession: vi.fn(() => ({ id: '1', name: 'test', cwd: '/tmp', status: 'active' })),
       destroySession: vi.fn(() => true),
       listSessions: vi.fn(() => []),
+      // WHY (review F8): the shared update service can announce a status change after this test ended, and the status push then reads sessions.
+      getSession: vi.fn(() => undefined),
       sendInput: vi.fn(),
       resizeSession: vi.fn(),
       on: vi.fn(),
@@ -816,7 +818,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
   let readFile: ReturnType<typeof vi.spyOn>;
   let stat: ReturnType<typeof vi.spyOn>;
   let updateStatus: ReturnType<typeof vi.spyOn>;
-  let updateChange: ReturnType<typeof vi.spyOn>;
+  let updateAnnounce: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -829,10 +831,10 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     updateStatus = vi.spyOn(getUpdateService(), 'getUpdateStatus').mockReturnValue(
       { current: '0.0.0-test', latest: '0.0.0-test', update_available: false, download_url: null } as any,
     );
-    // WHY also silenced: a finished release check pushes at once, seen or not (ipc-handlers.ts, #183 T2), so a
-    // check from boot landing late on a busy machine pushed a changed file while the window was hidden
-    // ("expected 2 to be 1" at the hidden step, verify 2026-11-01). These tests pin the gate, not that push.
-    updateChange = vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {});
+    // WHY: a status change the shared update service announces pushes at once, audience or not (a "ready to restart"
+    // must show right away). An earlier registration's check settling mid-test on a loaded machine was one push too
+    // many ("expected 1 to be 0" in the phone-audience test, 2026-12-09). No test here is about that push, so mute it.
+    updateAnnounce = vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {});
     usageJson = null;
     readFile = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (p: any) => {
       if (String(p).endsWith('.usage-cache.json') && usageJson != null) return usageJson;
@@ -842,7 +844,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     // (The release check the build kicks is answered offline by the file-wide stub at the top.)
   });
   afterEach(() => {
-    readFile.mockRestore(); stat.mockRestore(); updateStatus.mockRestore(); updateChange.mockRestore();
+    readFile.mockRestore(); stat.mockRestore(); updateStatus.mockRestore(); updateAnnounce.mockRestore();
     vi.useRealTimers();
   });
 

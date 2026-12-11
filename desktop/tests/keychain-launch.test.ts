@@ -28,7 +28,9 @@ describe('keychain helper launch isolation', () => {
     }
   });
 
-  it.each([true, false])('bootstrap loads exactly one module (helper=%s)', (helper) => {
+  // The startup file also loads Node's own `module` and the tiny compile-cache helper (no app code, no Electron) before
+  // anything else; the invariant is that it loads exactly ONE part of the app — the helper never loads the app.
+  it.each([true, false])('bootstrap loads exactly one part of the app (helper=%s)', (helper) => {
     const root = path.resolve(__dirname, '..');
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     expect(pkg.main).toBe('dist/main/bootstrap.js');
@@ -37,8 +39,8 @@ describe('keychain helper launch isolation', () => {
     const loaded: string[] = [];
     vm.runInNewContext(compiled, {
       process: { env: helper ? { YOUCODED_KEYCHAIN_HELPER: '1' } : {} },
-      require: (name: string) => loaded.push(name),
+      require: (name: string) => { loaded.push(name); return {}; },
     });
-    expect(loaded).toEqual([helper ? './providers/keychain-helper' : './main']);
+    expect(loaded.filter((n) => n !== 'module' && n !== './compile-cache-dir')).toEqual([helper ? './providers/keychain-helper' : './main']);
   });
 });

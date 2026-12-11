@@ -2,7 +2,7 @@
 // ui-primitives.test.tsx — pinning tests for components/ui.
 //
 // These lock the recipes approved 2026-07-16 (see
-// docs/active/specs/2026-07-16-ui-consistency-design-spec.md). They are
+// docs/archive/specs/2026-07-16-ui-consistency-design-spec.md). They are
 // deliberately assertions about CLASS OUTPUT and ARIA, not snapshots: the point
 // is that a specific rejected idiom can never quietly come back. Each test that
 // guards a rejected alternative says which one and why.

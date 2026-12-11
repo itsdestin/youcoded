@@ -184,8 +184,7 @@ export default function ProvidersSection({ embedded = false }: { embedded?: fals
 
   return (
     <section>
-      {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-          guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+      {/* SectionLabel: the design guide's section heading. */}
       {!embedded && (
         <SectionLabel className="mb-3">Providers</SectionLabel>
       )}

@@ -9,8 +9,10 @@ import type { MockStore } from './mock-store';
 import type { MarketplaceUser } from '../../../main/marketplace-auth-store';
 // A pure string classifier (no imports but types): the practice Backup & sync shows its real words.
 import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-classifier';
+import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
+import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
-  InstalledLocalModel, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelFolderInfo, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
@@ -117,7 +119,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -133,7 +135,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -162,7 +164,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.killShell', 'on.shellEvent',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -261,6 +263,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // Home's row actions (card #143) — real channels (office:rename / duplicate / forget-recent); faked here for the workbench.
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
+  // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
+  'commands.list',
   'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (2026-10-04) — real preload channels; faked so the integration
@@ -1233,6 +1237,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
     control: async () => ({ status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
@@ -1654,6 +1660,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
+  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  const workbenchFolders: ModelFolderInfo[] = [
+    { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
+  ];
   const LOCAL_MODELS: InstalledLocalModel[] = [
     {
       id: 'Qwen3.5-9B-Q8_0',
@@ -1806,7 +1816,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
-    delete: async () => true,
+    delete: async (_id?: string, _shownFiles?: string[]) => true,
+    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
+    addFolder: async (path: string) => {
+      if (!workbenchFolders.some((f) => f.path === path)) {
+        workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });
+      }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    removeFolder: async (path: string) => {
+      const i = workbenchFolders.findIndex((f) => f.path === path && !f.builtIn);
+      if (i >= 0) { const [gone] = workbenchFolders.splice(i, 1); if (gone.isDownloadTarget) workbenchFolders[0].isDownloadTarget = true; }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    setDownloadFolder: async (path: string | null) => {
+      for (const f of workbenchFolders) f.isDownloadTarget = path === null ? f.builtIn : f.path === path;
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
     onDownloadProgress: (cb: (p: DownloadProgress) => void) => {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
@@ -1862,7 +1889,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -2183,6 +2210,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       setTimeout(() => startReply(sessionId, text, true), getLatency() + 50);
       return { status: 'sent' };
     },
+    // /skill-name in a native chat. Only `/review` is refused, the way the real catalog refuses a bare name two plugins share
+    // (the `?skillStates=1` fixtures list both), so the "which one did you mean?" question can be raised the way a person raises it.
+    invokeSkill: async (_sessionId: string, skill: string) => skill === 'review'
+      ? { ok: false as const, reason: 'ambiguous', detail: "Several plugins provide a skill called 'review': alpha-tools:review, beta-tools:review. Use the full name to pick one." }
+      : { ok: true as const },
     // Pretend the waiting message was found; the real host decides in main.
     queueRemove: async () => true,
     queueSendNow: async () => true,
@@ -2203,6 +2235,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };
@@ -3831,6 +3871,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     .filter((s) => !studentSwitch || !DEVELOPER_BUNDLES.includes(s.pluginName))
     .filter((s) => turnedOffSwitch || !('blocked' in s))
     .map((s) => ({ ...s }));
+  // `?skillStates=1` (waiting-notice T5): a short list with one skill whose prompt is plain words (greyed in a built-in chat),
+  // one whose instructions can't be read (greyed in every chat), and two that share the name "Review" (the "which one?" question).
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('skillStates') === '1') {
+    const base = { category: 'work', source: 'plugin', type: 'plugin', visibility: 'published', installedAt: '2026-08-01T12:00:00Z' };
+    installedSkills = [
+      ...installedSkills.slice(0, 2),
+      { ...base, id: 'quick-journal', displayName: 'Quick Journal', description: 'Write a short entry about your day.', prompt: "let's journal" },
+      { ...base, id: 'broken-notes', displayName: 'Broken Notes', description: 'Turn rough notes into a tidy summary.', prompt: '/broken-notes', unreadable: true },
+      { ...base, id: 'alpha-tools:review', displayName: 'Review', description: 'Read a draft and point out what to fix.', prompt: '/alpha-tools:review', pluginName: 'alpha-tools' },
+      { ...base, id: 'beta-tools:review', displayName: 'Review', description: 'Check a pull request before it merges.', prompt: '/beta-tools:review', pluginName: 'beta-tools' },
+    ];
+  }
   const installedPackages: Record<string, any> = JSON.parse(JSON.stringify(INSTALLED_PACKAGES));
   if (!turnedOffSwitch) delete installedPackages['tab-tidy'];
   // Quick chips are a STATEFUL mock, not a canned read: the editor writes
@@ -3972,7 +4024,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All
@@ -4235,7 +4287,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : {}),
-    skills, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     // Automations (pages-finish step 4, design stage): MOCK_ONLY — see automations-mock.ts.

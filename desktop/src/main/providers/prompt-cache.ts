@@ -16,7 +16,7 @@
 // WHY the summary exception: the compaction summary request changes
 // tool_choice, which invalidates Anthropic's MESSAGES cache while keeping the
 // tools+system cache. A tail marker on that request would WRITE the whole
-// history at the 1h premium (2x) for an entry nothing ever reads — worse than
+// history at the 1h premium for an entry nothing ever reads — worse than
 // no marker. So a summary marks the system block only (direct), and asks for
 // nothing on OpenRouter, where the top-level field is all-or-nothing.
 //

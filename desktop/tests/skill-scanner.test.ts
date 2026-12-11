@@ -39,8 +39,7 @@ describe('scanSkills', () => {
   });
 
   it('discovers a plugin with a plugin.json and skills/ subdir', () => {
-    // Seed as a generic marketplace plugin (non-youcoded-prefixed name so source
-    // resolves to 'plugin', not the legacy 'youcoded-core' branch).
+    // Seed as a generic marketplace plugin (non-youcoded-prefixed name, so ids are namespaced).
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
     mkdir(path.join(root, 'skills', 'setup-wizard'));
@@ -51,6 +50,25 @@ describe('scanSkills', () => {
     // Non-youcoded plugins get namespaced ids: <plugin>:<skill>
     expect(ids).toEqual(['test-plugin:remote-setup', 'test-plugin:setup-wizard']);
     expect(skills.every((s: any) => s.source === 'plugin')).toBe(true);
+  });
+
+  it('a youcoded-* plugin NOT in the curated registry gets the bare skill id (pins the id rule)', () => {
+    // WHY: the bare-id rule keeps saved favourites like "journaling-assistant"
+    // resolving for first-party youcoded-* plugins. It must survive the
+    // youcoded-core retirement. "zz-uncurated" is deliberately absent from
+    // skill-registry.json so the curated spread (which would override source)
+    // is not in play; the root plugin.json is the manifest the scanner requires.
+    const root = path.join(tmpHome, '.claude', 'plugins', 'youcoded-foo');
+    write(path.join(root, 'plugin.json'), '{"name":"youcoded-foo"}');
+    mkdir(path.join(root, 'skills', 'zz-uncurated'));
+
+    const skills = scanSkills();
+    const skill = skills.find((s: any) => s.id === 'zz-uncurated');
+    expect(skill).toBeDefined();
+    expect(skills.map((s: any) => s.id)).not.toContain('youcoded-foo:zz-uncurated');
+    expect(skill?.pluginName).toBe('youcoded-foo');
+    // The legacy 'youcoded-core' label is retired; the "YC" badge keys on pluginName.
+    expect(skill?.source).toBe('plugin');
   });
 
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {
@@ -150,5 +168,38 @@ describe.skipIf(process.platform === 'win32')('skill scan with a named pipe save
         expect(skills.find((x) => x.id === 'piped')!.description).toBe('');
       } finally { spy.mockRestore(); }
     } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
+});
+
+// A skill whose instructions file can't be opened is listed with a mark (waiting-notice T5), so the skills list can show it
+// instead of letting it fail only when someone runs it. A commands/ folder has no SKILL.md by design and is never marked.
+describe('scanSkills — unreadable instructions', () => {
+  let tmpHome: string;
+  let origHomedir: typeof os.homedir;
+  beforeEach(() => { tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-skill-unreadable-')); origHomedir = os.homedir; (os as any).homedir = () => tmpHome; });
+  afterEach(() => { (os as any).homedir = origHomedir; try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch {} });
+  const write = (p: string, content: string) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content); };
+
+  it('marks a plugin skill with no SKILL.md and a user skill whose SKILL.md is a folder, and leaves readable ones alone', () => {
+    const plugin = path.join(tmpHome, '.claude', 'plugins', 'acme');
+    write(path.join(plugin, 'plugin.json'), '{}');
+    write(path.join(plugin, 'skills', 'good', 'SKILL.md'), '---\nname: good\ndescription: fine\n---\nbody');
+    fs.mkdirSync(path.join(plugin, 'skills', 'empty'), { recursive: true });
+    fs.mkdirSync(path.join(tmpHome, '.claude', 'skills', 'odd', 'SKILL.md'), { recursive: true });
+    write(path.join(tmpHome, '.claude', 'skills', 'fine', 'SKILL.md'), '---\nname: Fine\n---\nbody');
+    const byId = Object.fromEntries(scanSkills().map((s) => [s.id, s]));
+    expect(byId['acme:good'].unreadable).toBeUndefined();
+    expect(byId['acme:empty'].unreadable).toBe(true);
+    expect(byId['odd'].unreadable).toBe(true);
+    expect(byId['fine'].unreadable).toBeUndefined();
+  });
+
+  it('does not mark a commands/ folder (a slash command, not a broken skill)', () => {
+    const install = path.join(tmpHome, 'cache', 'acme');
+    fs.mkdirSync(path.join(install, 'commands', 'ship'), { recursive: true });
+    write(path.join(tmpHome, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'acme@mkt': [{ installPath: install }] } }));
+    const ship = scanSkills().find((s) => s.id === 'acme:ship');
+    expect(ship).toBeDefined();
+    expect(ship!.unreadable).toBeUndefined();
   });
 });

@@ -24,9 +24,9 @@ import type {
 const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 
 /**
- * Resolve a plugin id to its on-disk directory. Checks the top-level toolkit
- * clone path first (for the core `youcoded-core` id cloned by install.sh)
- * and falls back to the marketplace subtree (for plugin-installer packages).
+ * Resolve a plugin id to its on-disk directory. Checks the top-level legacy
+ * install path first (the old `youcoded-core` clone lived there; it is now
+ * removed at launch) and falls back to the marketplace subtree (for plugin-installer packages).
  */
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
@@ -290,7 +290,7 @@ export class LocalSkillProvider {
     const entry = index.find(e => e.id === id);
     if (!entry) return { status: 'failed', error: `Skill not found in marketplace: ${id}` };
 
-    // Marketplace overhaul (spec §1.4): a skill / specialist / connection that
+    // Marketplace overhaul: a skill / specialist / connection that
     // lives INSIDE a bundle is installed by installing the bundle — installing
     // one member on its own is a ROADMAP follow-up. The UI already shows a
     // member as installed once its bundle is.
@@ -384,7 +384,7 @@ export class LocalSkillProvider {
       // required hooks that need to land in settings.json before the user's
       // next Claude session starts.
       try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after install failed', { error: String(e) }); }
-      // Also reconcile MCP servers — packages like youcoded-core-messaging
+      // Also reconcile MCP servers — packages like youcoded-messaging
       // declare MCP servers that need to land in .claude.json on install.
       // reconcileMcp() is async (registry secrets decrypt via safeStorage);
       // awaited so a rejection is caught here, not left as an unhandled
@@ -1030,18 +1030,8 @@ export class LocalSkillProvider {
     return null;
   }
 
-  /**
-   * Decomposition v3 §9.10: apply an output style by writing its id to
-   * ~/.claude/youcoded-config/youcoded-core-output-styles.json. Session-start
-   * reads this file and injects the corresponding style markdown into the
-   * preamble. Onboarding calls this with "casual" after first-run install.
-   */
-  applyOutputStyle(styleId: string): void {
-    const configDir = path.join(os.homedir(), '.claude', 'youcoded-config');
-    fs.mkdirSync(configDir, { recursive: true });
-    const configFile = path.join(configDir, 'youcoded-core-output-styles.json');
-    fs.writeFileSync(configFile, JSON.stringify({ activeStyle: styleId }, null, 2));
-  }
+  // WHY applyOutputStyle was removed (2026-12 hygiene): it wrote a file only the archived
+  // youcoded-core session-start hook read, and nothing in the app ever called it.
 
   /**
    * Decomposition v3 §9.10: bulk install for onboarding "install curated

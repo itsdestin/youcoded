@@ -1,4 +1,4 @@
-// SSRF guard for the web tools (spec §3.1): private/localhost/RFC-1918 blocked
+// SSRF guard for the web tools: private/localhost/RFC-1918 blocked
 // by default, http/https only, and — because redirects are followed MANUALLY —
 // EVERY hop is re-validated (a public URL 302ing to http://192.168.1.1/ is the
 // classic bypass). Same guard family as the secret-path denial in guards.ts.

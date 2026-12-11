@@ -242,6 +242,17 @@ export class SessionManager extends EventEmitter {
     this.pipeName = name;
   }
 
+  /** WHY (launch speed, 2026-12-01): the phone's backend opens its door before its start-up chores (hook scripts,
+   *  settings, MCP servers) finish, so the app can list chats ~0.25 s sooner. A terminal must still never start before
+   *  those chores are done: Claude Code reads the settings and hook scripts when it starts, and the hook socket name
+   *  (setPipeName) is only final once the relay is up. Sessions created meanwhile exist at once but start their
+   *  program when this settles; input waits on ptyReady as it already does while controls are prepared. */
+  private launchGate: Promise<unknown> | null = null;
+  setLaunchGate(gate: Promise<unknown>): void {
+    this.launchGate = gate;
+    void gate.catch(() => {}).finally(() => { if (this.launchGate === gate) this.launchGate = null; }); // benign: the gate's owner logs its own failures; this only forgets the gate
+  }
+
   /**
    * One place that numbers every terminal chunk in the session's record, and answers where it sits (epoch and offset). Set by the core
    * (ipc-handlers) so the stream is kept WHETHER OR NOT the phone server is running; it used to be noted only by RemoteServer, so with remote
@@ -502,7 +513,8 @@ export class SessionManager extends EventEmitter {
     };
 
     const preparingControls = !isShell && !!this.controlOptions.claudeControls;
-    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
+    const gate = this.launchGate; // see setLaunchGate
+    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
     this.sessions.set(id, session);
     // WHY: session-created observers immediately construct the host's screen
     // reader. Publish the same geometry we send to the worker BEFORE that event;
@@ -571,9 +583,12 @@ export class SessionManager extends EventEmitter {
     // it the command would never be typed and the terminal would sit blank
     // forever with no hint of what the user was meant to run. Waiting is still
     // the rule; this only decides how long "waiting" lasts.
-    const commandFallbackTimer = pendingCommand === null
-      ? undefined
-      : setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    // WHY started at launch, not here (review 2026-12-01): the phone's launch gate can hold the spawn back; a clock
+    // started at creation could run out first and type the command into a worker with no terminal yet, losing it.
+    let commandFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    const startCommandFallback = () => {
+      if (pendingCommand !== null && commandFallbackTimer === undefined) commandFallbackTimer = setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    };
 
     worker.on('message', (msg: any) => {
       switch (msg.type) {
@@ -697,25 +712,30 @@ export class SessionManager extends EventEmitter {
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
+        startCommandFallback();
       } catch {
         // The existing error callback handles failed workers; never report an input receipt meanwhile.
         if (preparingControls) this.destroySession(id);
       }
     };
-    if (preparingControls) {
-      // WHY asynchronous: staging and version discovery must not block every window;
-      // createSession still claims ownership synchronously, while input is gated until spawned.
-      this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false);
-      void this.controlSupport.then(async (supported) => {
-        if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
-        const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
-        launch(attachment);
-      }).catch((error) => {
-        log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
-        this.controlOptions.claudeControls?.closeSession(id);
-        launch(null);
-      });
-    } else launch();
+    const start = () => {
+      if (preparingControls) {
+        // WHY asynchronous: staging and version discovery must not block every window;
+        // createSession still claims ownership synchronously, while input is gated until spawned.
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
+        void this.controlSupport.then(async (supported) => {
+          if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
+          const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
+          launch(attachment);
+        }).catch((error) => {
+          log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
+          this.controlOptions.claudeControls?.closeSession(id);
+          launch(null);
+        });
+      } else launch();
+    };
+    // A gate's failure is logged by whoever set it; the program starts either way, as it did when the chores were awaited.
+    if (gate) void gate.catch(() => {}).then(start); else start(); // benign: failure is logged by the gate's owner; start runs either way
 
     return info;
   }

@@ -1,4 +1,4 @@
-// GGUF downloader (spec §4.4): fetches quant file sets from HF resolve URLs
+// GGUF downloader: fetches quant file sets from HF resolve URLs
 // into the llama.cpp cache dir. Contracts:
 //   - files land FLAT under cacheDir with their BASENAME (subfolder paths in
 //     the repo are collapsed) — that is what Plan B's cache-scan/router
@@ -18,13 +18,12 @@
 //     download-manifest.ts for why a finished model still needs it.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
-import { writeManifest, readManifest, markManifestComplete, isManifestComplete, downloadDirFor } from './download-manifest';
+import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
-
-const PROGRESS_INTERVAL_MS = 250;
+import { fetchToFile, type OpenWrite } from '../download-stream';
+import { sha256Hex } from '../file-digest';
 
 interface ActiveDownload {
   key: string;                       // repo::quant — concurrency guard
@@ -36,15 +35,35 @@ interface ActiveDownload {
 export class ModelDownloader {
   private active = new Map<string, ActiveDownload>(); // by downloadId
 
-  constructor(private cacheDir: string, private fetchImpl: typeof fetch = fetch) {}
+  constructor(
+    private cacheDir: string,
+    private fetchImpl: typeof fetch = fetch,
+    // Test seam (see OpenWrite): lets a test make the write stream fail on its own.
+    private openWrite: OpenWrite = fs.createWriteStream,
+  ) {}
 
   /** Kick off a download; progress arrives via onProgress; await wait(id) for
-   *  the outcome. Throws synchronously if this repo+quant is already running. */
-  start(repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): string {
-    const key = `${repo}::${quant.quant}`;
+   *  the outcome. Rejects if this repo+quant is already running. ASYNC since card #333 (code review F3): the
+   *  folder may be on an external drive, and every file call here used to be a blocking one on the main thread
+   *  - a drive that stalls or is pulled mid-download froze every window inside it. */
+  async start(repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): Promise<string> {
+    // WHY the first file and not the quant name: two options of one repo can
+    // share a quant name (QuantOption.variant), and keying by it refused the
+    // second download as "already downloading".
+    const key = `${repo}::${quant.files[0]}`;
     for (const d of this.active.values()) {
       if (d.key === key) throw new Error('That model is already downloading.');
     }
+    // The checks below now await, so claim the key first: two starts of the same model must not both pass.
+    if (this.starting.has(key)) throw new Error('That model is already downloading.');
+    this.starting.add(key);
+    try {
+      return await this.begin(key, repo, quant, onProgress);
+    } finally { this.starting.delete(key); }
+  }
+  private readonly starting = new Set<string>();
+
+  private async begin(key: string, repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): Promise<string> {
     const firstFile = path.basename(quant.files[0]);
     // A vision model's files go in a folder of their own; everything else stays
     // flat. Resolved ONCE here and passed down, so the manifest, the .partial
@@ -65,7 +84,7 @@ export class ModelDownloader {
     //
     // Both directions are refused, because the pair can be created from either
     // end. This one: a vision download whose model is already installed flat.
-    if (dir !== this.cacheDir && fs.existsSync(path.join(this.cacheDir, firstFile))) {
+    if (dir !== this.cacheDir && await pathExists(path.join(this.cacheDir, firstFile))) {
       throw new Error(refuseCollision(firstFile, 'flat'));
     }
     // And this one: a TEXT-ONLY download of a filename that is already a vision
@@ -73,14 +92,14 @@ export class ModelDownloader {
     // publisher B ships the same filename without one (flat) — and the flat path
     // cannot even see the folder's manifest, which lives inside the folder, so
     // the different-publisher guard below never fires for it.
-    if (dir === this.cacheDir && isDirectory(path.join(this.cacheDir, firstFile.replace(/\.gguf$/i, '')))) {
+    if (dir === this.cacheDir && await isDirectory(path.join(this.cacheDir, firstFile.replace(/\.gguf$/i, '')))) {
       throw new Error(refuseCollision(firstFile, 'folder'));
     }
     // The manifest is what makes this download resumable after a crash — write
     // it BEFORE any bytes, so a crash one second from now still leaves a trail.
     // mkdir here (not only in run()) because the manifest lands in the same dir.
-    fs.mkdirSync(dir, { recursive: true });
-    const prior = readManifest(dir, firstFile);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const prior = await readManifestAsync(dir, firstFile);
     // WHY isManifestComplete: a manifest now stays behind after the download
     // finishes, and a FINISHED download is not "partly downloaded" — only an
     // unstamped manifest means there are half-fetched bytes on disk to protect.
@@ -97,7 +116,7 @@ export class ModelDownloader {
         + `Delete that download in Local Models before downloading it from ${repo}.`
       );
     }
-    writeManifest(dir, repo, quant, Date.now());
+    await writeManifestAsync(dir, repo, quant, Date.now());
 
     const downloadId = ulid();
     const abort = new AbortController();
@@ -136,7 +155,7 @@ export class ModelDownloader {
     // "part 2 of 2" line have to cover the bytes actually being fetched.
     const parts = quant.files.length + (vision ? 1 : 0);
     const base: Omit<DownloadProgress, 'state' | 'receivedBytes' | 'currentPart'> = {
-      downloadId, repo, quant: quant.quant, parts,
+      downloadId, repo, quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
       totalBytes: quant.totalSizeBytes + (vision?.size ?? 0),
     };
     let doneBytes = 0; // completed parts
@@ -146,14 +165,15 @@ export class ModelDownloader {
     // complete, in the 'available' state").
     let weightsPublished = false;
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      await fs.promises.mkdir(dir, { recursive: true });
       for (let i = 0; i < quant.files.length; i++) {
         const filePath = quant.files[i];
         const fileName = path.basename(filePath);
         const finalPath = path.join(dir, fileName);
         const partialPath = `${finalPath}.partial`;
-        if (fs.existsSync(finalPath)) { // already installed (re-download after partial delete)
-          doneBytes += fs.statSync(finalPath).size;
+        const already = await statSize(finalPath);
+        if (already !== null) { // already installed (re-download after partial delete)
+          doneBytes += already;
           continue;
         }
         const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
@@ -166,14 +186,14 @@ export class ModelDownloader {
         const expected = quant.sha256ByFile[filePath];
         if (expected) {
           emit(received, 'verifying');
-          const actual = await sha256File(partialPath);
+          const actual = await sha256Hex(partialPath);
           if (actual !== expected) {
-            fs.rmSync(partialPath, { force: true });
+            await fs.promises.rm(partialPath, { force: true });
             throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
           }
         }
         // Publish atomically — the router only ever sees whole files.
-        fs.renameSync(partialPath, finalPath);
+        await fs.promises.rename(partialPath, finalPath);
         doneBytes += received;
       }
       weightsPublished = true;
@@ -188,12 +208,13 @@ export class ModelDownloader {
       // and the model is usable now, and a projector that never arrives is not
       // an interrupted download to resume — it is the `vision: 'available'`
       // state, whose recovery is "Add vision" (design §E2/§E4).
-      markManifestComplete(dir, path.basename(quant.files[0]), Date.now());
+      await markManifestCompleteAsync(dir, path.basename(quant.files[0]), Date.now());
       if (vision) {
         const fileName = path.basename(vision.path);
         const finalPath = path.join(dir, fileName);
-        if (fs.existsSync(finalPath)) {
-          doneBytes += fs.statSync(finalPath).size;
+        const visionAlready = await statSize(finalPath);
+        if (visionAlready !== null) {
+          doneBytes += visionAlready;
         } else {
           const partialPath = `${finalPath}.partial`;
           const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
@@ -203,13 +224,13 @@ export class ModelDownloader {
           );
           if (vision.sha256) {
             emit(received, 'verifying');
-            const actual = await sha256File(partialPath);
+            const actual = await sha256Hex(partialPath);
             if (actual !== vision.sha256) {
-              fs.rmSync(partialPath, { force: true });
+              await fs.promises.rm(partialPath, { force: true });
               throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
             }
           }
-          fs.renameSync(partialPath, finalPath);
+          await fs.promises.rename(partialPath, finalPath);
           doneBytes += received;
         }
       }
@@ -237,59 +258,41 @@ export class ModelDownloader {
     }
   }
 
-  /** One file → .partial with Range resume. Returns total bytes of the file. */
+  /** One file → .partial with Range resume. Returns total bytes of the file.
+   *  WHY a thin wrapper: Range/416/restart/cancel-check/disk-full handling is shared
+   *  (download-stream.ts); what stays here is Hugging Face's sentences and the progress
+   *  callback, and `run()` owns verify, 'verifying' and the publishing rename. A cancel
+   *  still stops the stream and keeps the .partial (the signal is passed through AND
+   *  checked every read turn inside fetchToFile — K3). */
   private async downloadFile(
     url: string, partialPath: string, signal: AbortSignal,
     emit: (receivedInFile: number) => void
   ): Promise<number> {
-    let start = 0;
-    try { start = fs.statSync(partialPath).size; } catch { /* fresh */ }
-    const res = await this.fetchImpl(url, {
-      signal,
-      headers: start > 0 ? { Range: `bytes=${start}-` } : undefined,
+    const { bytes } = await fetchToFile({
+      fetchImpl: this.fetchImpl, url, dest: partialPath, signal, openWrite: this.openWrite,
+      errors: {
+        http: (status) => `Hugging Face responded with HTTP ${status}.`,
+        empty: () => 'Empty download response.',
+      },
+      onProgress: (received) => emit(received),
     });
-    if (res.status === 416) { fs.rmSync(partialPath, { force: true }); return this.downloadFile(url, partialPath, signal, emit); }
-    if (!res.ok && res.status !== 206) throw new Error(`Hugging Face responded with HTTP ${res.status}.`);
-    if (start > 0 && res.status !== 206) { fs.rmSync(partialPath, { force: true }); start = 0; } // Range ignored → restart
-    if (!res.body) throw new Error('Empty download response.');
-    const ws = fs.createWriteStream(partialPath, { flags: start > 0 ? 'a' : 'w' });
-    // A write-stream 'error' emitted OUTSIDE a pending write callback (disk
-    // full, EACCES, an async flush during end()) is otherwise unhandled — and
-    // an unhandled stream 'error' crashes the Electron main process. Capture it
-    // and surface it as a normal failed download instead. Model files are the
-    // largest downloads in the app, so disk-full mid-download is a real path.
-    // (Same guard as voice-assets.ts / engine-acquisition.ts — audit B2.)
-    let streamError: Error | null = null;
-    ws.on('error', (e: Error) => { streamError = e; });
-    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-    let received = start;
-    let lastEmit = 0;
-    try {
-      for (;;) {
-        if (streamError) throw streamError;
-        // K3: don't rely SOLELY on fetch honoring the signal — check each turn
-        // so a cancel always breaks the loop (and reject the in-flight read).
-        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())));
-        const now = Date.now();
-        if (now - lastEmit >= PROGRESS_INTERVAL_MS) { lastEmit = now; emit(received); }
-      }
-      emit(received);
-    } finally {
-      await new Promise<void>((resolve) => ws.end(() => resolve()));
-    }
-    // A flush error surfacing only at end() must fail the download, not pass silently.
-    if (streamError) throw streamError;
-    return received;
+    return bytes;
   }
 }
 
 /** Is this path a directory? False for "absent" and for "a file". */
-function isDirectory(p: string): boolean {
-  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+async function isDirectory(p: string): Promise<boolean> {
+  try { return (await fs.promises.stat(p)).isDirectory(); } catch { return false; }
+}
+
+/** Does anything exist at `p`? (async - never blocks the main thread on a slow drive) */
+async function pathExists(p: string): Promise<boolean> {
+  try { await fs.promises.stat(p); return true; } catch { return false; }
+}
+
+/** Size of the file at `p`, or null when it is absent. */
+async function statSize(p: string): Promise<number | null> {
+  try { return (await fs.promises.stat(p)).size; } catch { return null; }
 }
 
 /** The refusal for a flat/folder name collision, in both directions.
@@ -310,12 +313,3 @@ function refuseCollision(firstFile: string, existing: 'flat' | 'folder'): string
     + `If its row offers "Add vision", that adds the vision file on its own and keeps the model you have.`;
 }
 
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (c) => hash.update(c))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')));
-  });
-}

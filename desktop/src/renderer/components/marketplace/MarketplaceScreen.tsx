@@ -270,8 +270,7 @@ export default function MarketplaceScreen({
   //   - bare plugin-level placeholders ({id: "wecoded-themes-plugin"})
   //   - namespaced individual skills ({id: "wecoded-themes-plugin:theme-builder",
   //     pluginName: "wecoded-themes-plugin"})
-  // The provider's pluginsWithScannedSkills filter (skill-provider.ts +
-  // LocalSkillProvider.kt) intentionally drops the bare placeholder when
+  // The provider's pluginsWithScannedSkills filter (skill-provider.ts) intentionally drops the bare placeholder when
   // any individual skill is scanned, to avoid a duplicate card in the
   // command drawer. So for ANY plugin that ships at least one skill, the
   // marketplace card would never see a matching id and would forever show

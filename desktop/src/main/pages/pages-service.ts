@@ -5,7 +5,7 @@
 // through getPagesService(), so a phone over remote access sees the same
 // changes a desktop window does.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
+// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
 import { recoverSwap } from './sharing/page-swap';

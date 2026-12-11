@@ -635,8 +635,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-5 h-5" />
       </span>
       <div className="min-w-0">
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel>{eyebrow}</SectionLabel>
         <h3 className="text-base font-semibold text-fg leading-snug">{title}</h3>
       </div>

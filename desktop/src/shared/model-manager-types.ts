@@ -23,6 +23,10 @@ export interface CuratedModel {
 /** One downloadable quant variant of an HF repo, after filename parsing. */
 export interface QuantOption {
   quant: string;              // 'Q4_K_M', 'UD-Q4_K_XL', 'F16', …
+  /** What tells this option apart from another in the same repo with the SAME
+   *  quant name ('noMTP', 'AD', a folder). Absent on an ordinary repo. Shown
+   *  beside the quant, and part of the option's identity (quantOptionKey). */
+  variant?: string;
   description: string;        // plain language: 'Recommended balance of quality and size'
   files: string[];            // repo-relative paths, multi-part sets in order
   totalSizeBytes: number;
@@ -108,6 +112,8 @@ export interface DownloadProgress {
   downloadId: string;
   repo: string;
   quant: string;
+  /** The option's `variant`, so a progress row finds ITS option when two share a quant. */
+  variant?: string;
   state: DownloadState;
   receivedBytes: number;      // across ALL parts
   totalBytes: number;
@@ -117,7 +123,7 @@ export interface DownloadProgress {
 }
 
 /** What state a download on disk is in. A model is only usable when every
- *  declared part is published — see docs/active/specs/2026-08-26-model-download-resume-design.md.
+ *  declared part is published — see docs/archive/specs/2026-08-26-model-download-resume-design.md.
  *    complete    — every part present; the ordinary case
  *    unfinished  — short of parts (a .partial, or nothing but a manifest yet),
  *                  WITH an UNSTAMPED manifest → resumable
@@ -151,6 +157,26 @@ export interface InstalledLocalModel {
    *  an older main → treated as 'none'. */
   vision?: 'ready' | 'available' | 'none';
   visionBytes?: number | null;
+  /** Card #333. Present only for a model in a folder the user ADDED (an external drive); absent = the
+   *  app's own folder, exactly as before (an older main never sends it). `connected: false` = the
+   *  drive is not plugged in: the row is a remembered one, dimmed, with no actions. */
+  folder?: { path: string; name: string; connected: boolean };
+  /** Card #333. For an added-folder model: every file a delete removes, with sizes - what the
+   *  delete popup lists. Computed by the same scan that found the model, so list and delete agree. */
+  files?: { name: string; sizeBytes: number }[];
+}
+
+/** One model folder as the "Model folders" card draws it (card #333). The app's own folder comes
+ *  first (`builtIn`), then the added ones in the order they were added. */
+export interface ModelFolderInfo {
+  path: string;
+  name: string;               // drive/volume label, or the folder's own name; "This computer" for the app's own
+  builtIn: boolean;           // true = the app's own folder: never removable
+  connected: boolean;         // false = unplugged: its models stay listed, dimmed
+  modelCount: number;         // models listed from it (the remembered count while unplugged)
+  isDownloadTarget: boolean;
+  /** One short plain line when the last look at this folder did not see everything (a limit hit, a read failed, models skipped). */
+  note?: string;  // where "Download" puts new models
 }
 
 /** Per-model engine settings (deck Q-2, pick a) — written to the router's preset file
@@ -266,4 +292,11 @@ export interface DetectedEndpoint {
   baseUrl: string;            // the /v1 URL to store on the provider entry
   modelCount: number | null;
   alreadyAdded: boolean;      // an enabled openai-compatible provider with this baseUrl exists
+}
+
+/** One quant option's identity within a repo. WHY not the quant alone: two
+ *  options can share a quant name (see QuantOption.variant), and matching by
+ *  quant made both rows show one download's progress. */
+export function quantOptionKey(o: { quant: string; variant?: string }): string {
+  return o.variant ? `${o.quant}@${o.variant}` : o.quant;
 }

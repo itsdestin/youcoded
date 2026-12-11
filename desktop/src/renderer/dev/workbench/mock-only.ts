@@ -38,9 +38,9 @@
 // stays, so the workbench can still walk the "missing, then present" flow
 // without a machine that is actually missing the libraries.
 //
-// 2026-09-05 — local-engine upgrades (docs/active/design/2026-09-04-local-engine-upgrades):
+// 2026-09-05 — local-engine upgrades (docs/archive/design/2026-09-04-local-engine-upgrades):
 // six channels were designed in the workbench ahead of main, and all six have now landed on
-// every surface (ipc-handlers + preload + remote-shim + remote-server + SessionService.kt):
+// every surface (ipc-handlers + preload + remote-shim + remote-server):
 //   engine.prereqs, engine.runInTerminal, engine.setConfig (which replaced engine.setSpeed),
 //   models.settings, models.setSettings, models.addVision.
 // `models.dismissMemoryWarning` never got a channel of its own: it folded into
@@ -93,7 +93,7 @@
 //
 // The six Office rows (office.status, office.create, office.pick, office.source,
 // office.versions, office.restore) came off 2026-09-28 when the real channels landed
-// (build plan Task 5: main/office/office-ipc.ts, preload, remote-shim, SessionService.kt).
+// (build plan Task 5: main/office/office-ipc.ts, preload, remote-shim).
 // office.source did not survive the move: the v2 bridge opens a document with office.open
 // and relays the editor's own requests through office.invoke. status, create, pick,
 // versions and restore are all real in main now; the fake in mock-shim.ts stays so the
@@ -157,7 +157,7 @@ export const MOCK_ONLY: ReadonlyArray<{ channel: string; feature: string }> = [
   // and Android's catch-all answers unsupported by design. The fakes in mock-shim.ts stay
   // so the status strip, the too-large card and the Download button stay reviewable
   // without a host.
-  // Doc comments edit/delete (2026-09-28, docs/active/design/2026-09-24-doc-comments/
+  // Doc comments edit/delete (2026-09-28, docs/archive/design/2026-09-24-doc-comments/
   // doc-comments.edit-delete.questions.answers.json): `docComments.edit`, `.editReply`,
   // `.delete` and `.deleteReply` were designed and built here (CommentCard/
   // HighlightHoverCard's edit/delete icons, doc-comments-store.ts's editComment/

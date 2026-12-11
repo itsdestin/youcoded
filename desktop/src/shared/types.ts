@@ -116,6 +116,13 @@ export type NativeSendResult =
 export type NativeSwitchFailure =
   | 'not-live' | 'turn-in-flight' | 'nothing-to-compact' | 'summary-failed'
   | 'interrupted' | 'cannot-fit' | 'too-small' | 'error';
+/** Card #342 — the Context popup's size change (`native:set-context-size`). Same shape
+ *  as a model switch: 'needs-summary' changes nothing yet; every failure keeps the size.
+ *  'not-adjustable': the chat's model is not one whose size is chosen here. */
+export type NativeContextSizeResult =
+  | { status: 'changed'; summarized?: true }
+  | { status: 'needs-summary' }
+  | { status: 'failed'; reason: NativeSwitchFailure | 'not-adjustable'; detail?: string };
 export type NativeSwitchResult =
   // `summarized`: a summary committed first, so its marker ends the chat's card.
   | { status: 'switched'; summarized?: true }
@@ -263,7 +270,10 @@ export type TranscriptEventType =
   // <task-notification>. The launching card's tool result is only "launched",
   // so this is the ONLY signal the work is over (2026-09-24). Carries
   // `data.backgroundTask`, and `data.toolUseId` when Claude Code names the call.
-  | 'background-task';
+  | 'background-task'
+  // Claude Code only: what became of a message Claude sent to another of your sessions — parsed from the hidden
+  // "[Cross-session delivery notice]" line (shared/peer-delivery.ts). Carries `data.msgId` and `data.state`.
+  | 'peer-delivery';
 
 /** A Claude Code background task's end state, as its <task-notification> says.
  *  Claude Code writes 'completed' | 'failed' | 'killed' | 'stopped'; 'killed'
@@ -788,6 +798,11 @@ export interface SessionContext {
   modelLabel?: string | null;
   /** The model's context window in tokens, when known. */
   contextWindowTokens?: number | null;
+  /** Card #342: how this chat's size is decided, for the Context popup. `chosen`:
+   *  ChatGPT/OpenRouter, the user picks 250k/500k/1M (`mode`), and `capped` says the
+   *  model holds less than that. `local`: set in Local models. `fixed`: the model's own.
+   *  Absent on Claude Code records and on hosts from before this existed. */
+  contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from. WHY split
@@ -981,7 +996,7 @@ export interface SkillEntry {
   description: string;
   category: 'personal' | 'work' | 'development' | 'admin' | 'other';
   prompt: string;
-  source: 'youcoded-core' | 'self' | 'project' | 'plugin' | 'marketplace';
+  source: 'self' | 'project' | 'plugin' | 'marketplace';
   pluginName?: string;
 
   // New — marketplace fields
@@ -1030,7 +1045,7 @@ export interface SkillEntry {
   sourceSubdir?: string;
   // WHY: reconcileBundledPlugins (Task B3) needs the entry's marketplace to
   // pick the right cache clone / repo when refreshing and upgrading a
-  // bundled plugin — 'youcoded' vs 'youcoded-core' vs upstream Anthropic.
+  // bundled plugin — 'youcoded' (our own marketplace) vs upstream Anthropic.
   sourceMarketplace?: string;
 
   // Marketplace overhaul (2026-08-27): type / origin / scan / capabilities /
@@ -1045,6 +1060,11 @@ export interface SkillEntry {
   // in order to read the frontmatter. Absent for registry-only entries the user
   // has not installed.
   skillDir?: string;
+
+  /** True when this skill is installed but its instructions file (SKILL.md) can't be read. The list marks it and a
+   *  YouCoded-runtime chat can't start it. WHY here (waiting-notice T5): the scanner already holds the path, so it
+   *  is the one place that can say so before anyone tries to run it. */
+  unreadable?: boolean;
 
   // Plugin off-switch: on an installed plugin the server listed as unsafe (already turned off).
   // WHY an object: room for a plain-words reason; the UI shows one fixed sentence today.
@@ -1070,6 +1090,11 @@ export type CommandEntry = {
   clickable: boolean;
   disabledReason?: string;        // populated when clickable=false
   aliases?: string[];             // e.g. /clear → ['/reset', '/new']
+  /** Which kind of chat this command works in. 'claude-code': only a Claude Code chat (a YouCoded-runtime chat has no
+   *  terminal to run it in). 'both': also works in a YouCoded-runtime chat. Absent = unknown until it is run (a command
+   *  found on disk), so it is still offered everywhere. WHY (waiting-notice T5): the drawer used to offer commands that
+   *  could only answer "isn't available in YouCoded-runtime sessions yet". */
+  runsIn?: 'claude-code' | 'both';
 };
 
 export interface SkillFilters {
@@ -1313,7 +1338,7 @@ export interface AttentionApi {
 
 /**
  * What the desktop answers when the settings screen asks about the Linux/KDE
- * buddy helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+ * buddy helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
  *
  * THREE facts, not two, and the first one is the one that keeps a working buddy
  * working. `needed` says "this app cannot move its own windows here" — true only
@@ -1359,7 +1384,7 @@ export interface BuddyShowResult {
 }
 
 export interface BuddyApi {
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/).
   // These had no backend while the popup was being designed; the real one landed
   // 2026-09-04 (kwin-helper.ts + three channels on preload, remote-shim and the
   // workbench mock), so they are no longer MOCK_ONLY.
@@ -1430,7 +1455,7 @@ export interface BuddyApi {
 
 // Marketplace redesign Phase 1 — per-entry component inventory for the
 // "What's inside" peek on cards and detail overlays. Extracted at sync time
-// by scripts/extract-components.js; `null` on the entry signals extraction
+// by wecoded-marketplace/scripts/extract-components.js; `null` on the entry signals extraction
 // failure and the UI should hide the peek.
 export interface SkillComponents {
   skills: string[];

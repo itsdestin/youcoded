@@ -28,100 +28,8 @@ const MODELS: { id: ModelAlias; label: string }[] = [
   { id: 'fable', label: 'Fable' },
 ];
 
-const MODEL_INFO: Record<ModelAlias, { tagline: string; pros: string[]; cons: string[] }> = {
-  haiku: {
-    tagline: 'Fast & lightweight',
-    pros: ['Fastest responses', 'Great for quick tasks', 'Lighter on capacity'],
-    cons: ['Less capable on complex reasoning'],
-  },
-  sonnet: {
-    tagline: 'Balanced everyday model',
-    pros: ['Strong reasoning & quality', 'Fast enough for most work', 'Versatile across tasks'],
-    cons: ['Not as deep as Opus for complex analysis'],
-  },
-  'opus[1m]': {
-    tagline: 'Powerful — 1M context',
-    pros: ['Deep reasoning & analysis', '1 million token context window', 'Great for complex multi-step tasks'],
-    cons: ['Slower responses', 'Uses more plan capacity'],
-  },
-  fable: {
-    tagline: 'Most capable — hardest tasks',
-    pros: ['Best reasoning & long-horizon work', '1 million token context window', 'Strongest at agentic coding'],
-    cons: ['Slowest responses', 'Uses the most plan capacity'],
-  },
-};
-
-// Fix: use portal so tooltip renders above all overflow:auto scroll containers
-export function ModelInfoTooltip({ model }: { model: ModelAlias }) {
-  const info = MODEL_INFO[model];
-  const [visible, setVisible] = useState(false);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const ref = useRef<HTMLSpanElement>(null);
-
-  const handleEnter = () => {
-    if (ref.current) {
-      const rect = ref.current.getBoundingClientRect();
-      setPos({ x: rect.left + rect.width / 2, y: rect.top });
-    }
-    setVisible(true);
-  };
-
-  return (
-    <span
-      ref={ref}
-      className="inline-flex items-center ml-1 cursor-default"
-      onMouseEnter={handleEnter}
-      onMouseLeave={() => setVisible(false)}
-      // Stop click from bubbling so hovering the icon doesn't trigger the outer model button twice
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* ⓘ icon */}
-      <svg
-        className="w-3 h-3 opacity-40 hover:opacity-75 transition-opacity shrink-0"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={2}
-        aria-hidden
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 11v5" />
-        <circle cx="12" cy="8" r="0.5" fill="currentColor" />
-      </svg>
-
-      {/* Tooltip rendered to document.body so overflow containers don't clip it */}
-      {visible && createPortal(
-        <div
-          style={{ left: pos.x, top: pos.y - 10, transform: 'translate(-50%, -100%)' }}
-          className="fixed z-[9999] w-52 pointer-events-none"
-        >
-          <div className="bg-panel border border-edge rounded-lg shadow-lg p-3 text-left">
-            <p className="text-xs font-semibold text-fg mb-2">{info.tagline}</p>
-            <div className="space-y-1">
-              {info.pros.map((pro) => (
-                <div key={pro} className="flex items-start gap-1.5 text-2xs text-fg-2 leading-snug">
-                  <span className="text-green-400 shrink-0 font-bold mt-px">✓</span>
-                  <span>{pro}</span>
-                </div>
-              ))}
-            </div>
-            {info.cons.length > 0 && (
-              <div className="space-y-1 mt-2 pt-2 border-t border-edge-dim">
-                {info.cons.map((con) => (
-                  <div key={con} className="flex items-start gap-1.5 text-2xs text-fg-muted leading-snug">
-                    <span className="shrink-0 mt-px">·</span>
-                    <span>{con}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
-    </span>
-  );
-}
+// WHY (2026-12 hygiene): the per-model "info" tooltip (MODEL_INFO + ModelInfoTooltip) was removed;
+// nothing rendered it since the picker moved to model/ModelPicker.
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'max', 'auto'] as const;
 type EffortLevel = typeof EFFORT_LEVELS[number];
@@ -525,7 +433,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 hideSearch={!isNative}
                 onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
               />
-              {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+              {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
               {nativeSwapping && <p className="text-xs text-fg-muted mt-2">Switching…</p>}
             </div>

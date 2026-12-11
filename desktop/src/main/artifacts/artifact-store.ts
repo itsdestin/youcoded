@@ -43,7 +43,7 @@ export async function readSidecar(projectRoot: string): Promise<ReadResult> {
 // startup…), and for youcoded-dev that file is 6.4 MB / 21,311 versions. Under a
 // burst those parses pile up: the 2026-08-27 core dump held 477 parsed copies
 // (~3.0 GB) against V8's 2.8 GB ceiling. Evidence:
-// docs/active/investigations/2026-08-27-artifacts-sidecar-oom-crash.md.
+// docs/archive/investigations/2026-08-27-artifacts-sidecar-oom-crash.md.
 //
 // `readSidecarShared` bounds that to ONE parsed copy per project:
 //   - validated by the file's size + mtime (a stat, not a read) so an external

@@ -1,7 +1,8 @@
 // HarnessSession — the native runtime's multi-step agentic turn driver
-// (spec §2.3/§2.4). Phase 2 (Task 9) replaced v0's single streamText call with a
+// (spec §2.3/§2.4). Phase 2 replaced v0's single streamText call with a
 // step LOOP: each step is one streamText consumption; tool-calls are validated,
-// permission-gated, and executed serially; results feed the next step until the
+// permission-gated, and executed in the model's order (back-to-back read-only
+// lookups are started together — CONCURRENT_SAFE_TOOLS); results feed the next step until the
 // model stops (no tool calls) or a budget/interrupt ends the turn.
 //
 // The v0 outer shell survives verbatim: the re-entrancy guard, the abort-race
@@ -25,7 +26,14 @@ import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { streamText, tool, zodSchema, jsonSchema, type LanguageModel, type ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+// WHY (launch speed, 2026-12-01): the `ai` package (~80 ms on a PC, more on the phone) used to load
+// at every app start through this file. It now loads the first time a chat turn needs it and is
+// kept. A plain require() (not import()) because the call sites below include synchronous ones.
+type AiSdk = typeof import('ai');
+let aiSdk: AiSdk | undefined;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
   AcceptedHistoryCapture,
@@ -43,7 +51,7 @@ import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shape
 import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
-import { checkPathGuard, workspaceMatchFor } from './tools/guards';
+import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { syncBrowserTools } from './tools/browser';
 import { destructiveRmVerdict } from './tools/rm-target';
@@ -100,8 +108,31 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  Every other harness draws the line in the same place: Codex and Hermes fence
  *  writes and leave reads open, Pi gates neither. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
+/** Tools that may run AT THE SAME TIME when a model asks for several in one step.
+ *  WHY (2026-12-07, harness review): the doctrine has told cloud models to batch
+ *  independent reads and searches since 2026-09, but the loop still ran them one
+ *  after another, so a batched step cost the sum of its calls instead of the
+ *  slowest one. Only calls that change nothing AND never raise a card at the
+ *  baseline (permission-types.ts `rulesForMode`: "reads + web free in every mode")
+ *  are here, so running them together cannot reorder side effects and, at the
+ *  baseline, raises no card. (A person's own "ask" rule on one of these tools can
+ *  still show several cards at once; each is answered independently.) WebFetch is left out: in Ask first it asks once per website,
+ *  and two fetches of one new site would show two cards. Write/Edit/Bash and
+ *  everything else stay strictly in order. Results are still processed, capped
+ *  and recorded in the model's order (see the tool loop), so history is unchanged. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+/** At most this many lookups start together; the next call starts a fresh run when the loop
+ *  reaches it. WHY: a step of 30 Greps would otherwise launch 30 ripgrep processes at once. */
+const MAX_CONCURRENT_LOOKUPS = 8;
+/** Key-order-independent JSON, so two calls that differ only in key order count as one repeat.
+ *  (The AI SDK already hands over schema-ordered input today; this keeps that from mattering.) */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map(k => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
 /** G-1: a poll is SUPPOSED to repeat, so BashOutput is exempt from the
- *  doom-loop signature window (spec §4.2); BASH_OUTPUT_READS_PER_TURN is the
+ *  doom-loop signature window; BASH_OUTPUT_READS_PER_TURN is the
  *  guard instead. */
 const DOOM_LOOP_EXEMPT_TOOLS = new Set(['BashOutput']);
 /** D7: flat cap on BashOutput calls per turn, regardless of result — a chatty
@@ -252,7 +283,7 @@ export interface HarnessSessionOpts {
    *  card of all zeroes). Resolved by the host alongside `pricing`, because
    *  only the host knows the provider type. */
   free?: boolean;
-  // --- Plan A (Task 9) additions — all injected by NativeSessionHost: ---
+  // --- Plan A additions — all injected by NativeSessionHost: ---
   /** The tool set this session may call. Absent/[] = v0 chat behavior (the
    *  Chat-preset path: plain text, no tool plumbing invoked). */
   tools?: NativeTool[];
@@ -273,7 +304,7 @@ export interface HarnessSessionOpts {
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
-  /** System prompt assembled ONCE at init (Task 11); falls back to the
+  /** System prompt assembled ONCE at init; falls back to the
    *  harness's own systemPrompt for the Chat preset. */
   systemPrompt?: string;
   /** The labelled pieces `systemPrompt` was joined from, for the "What the
@@ -282,7 +313,7 @@ export interface HarnessSessionOpts {
    *  date or branch than the prompt the model actually received. Absent for a
    *  caller that assembled its own prompt (specialist children, tests). */
   promptParts?: Array<{ id: string; label: string; text: string }>;
-  /** Runtime services threaded into every tool's ToolContext (spec §3.2).
+  /** Runtime services threaded into every tool's ToolContext.
    *  Injected by NativeSessionHost (e.g. { search } → WebSearch). */
   toolServices?: ToolServices;
   /** Test hook: step-level retry backoff (ms). Defaults to [1000, 2000, 4000]. */
@@ -299,7 +330,7 @@ export interface HarnessSessionOpts {
    *  larger than) `stallWarningMs` because prefill on a local model legitimately
    *  runs to minutes. Defaults to prefillBudgetMs(promptTokens). */
   prefillWarningMs?: number;
-  /** Resolved capability profile (Task 5): steers the doom-loop window and
+  /** Resolved capability profile: steers the doom-loop window and
    *  whether tools are attached at all. Absent → CLOUD_DEFAULT (full posture). */
   profile?: CapabilityProfile;
   /** Installed-skill source for the Skill tool (M3 item 1). Injected so tests can
@@ -311,11 +342,11 @@ export interface HarnessSessionOpts {
    *  Absent → no path-triggered injection, which is exactly the pre-M3 behavior
    *  every existing caller and test relies on. */
   triggers?: TriggerIndex;
-  /** The MCP servers this session may use (Task 6), acquired by
+  /** The MCP servers this session may use, acquired by
    *  NativeSessionHost from the process-level McpManager at create/resume.
    *  Absent/[] → no MCP tools attached, exactly the pre-Task-6 behavior. */
   mcpServers?: ReadyServer[];
-  /** Set ONLY by NativeSessionHost.createChild (Task 6) — true for a
+  /** Set ONLY by NativeSessionHost.createChild — true for a
    *  specialist child session. Belt-and-suspenders against depth-2
    *  delegation: createChild already never puts 'Task' in a child's filtered
    *  tool set (no SpecialistDefinition.allowedTools lists it), so this is a
@@ -325,7 +356,7 @@ export interface HarnessSessionOpts {
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved (Ask first). */
   parentApprovedSites?: () => ReadonlySet<string>;
-  /** Task 10 (plan 1b): directories checkPathGuard treats as internal to THIS
+  /** Task 10: directories checkPathGuard treats as internal to THIS
    *  session — readable without an external_directory ask, the same way
    *  Bash's own spillRoot() is (tools/guards.ts). Wired by NativeSessionHost
    *  (toolWiring) to exactly one root: this project's own
@@ -340,7 +371,7 @@ export interface HarnessSessionOpts {
    *  exemption, which is the pre-Task-10 behavior every existing session (and
    *  every specialist CHILD, which never gets this wired) still gets. */
   internalReadRoots?: string[];
-  /** Task 4 (plan 1c) — this project folder's per-cwd specialist roster
+  /** Task 4 — this project folder's per-cwd specialist roster
    *  (SpecialistCatalog.roster(cwd)), wired by NativeSessionHost.toolWiring
    *  for a ROOT session only. syncTaskTool rebuilds the Task tool from THIS
    *  roster at the start of every turn — never once at construction — so a
@@ -587,7 +618,8 @@ export function describeProviderError(err: any): string {
   const errObj = parsedBody?.error ?? parsedBody;
   detail = errObj?.metadata?.raw ?? errObj?.message ?? parsedBody?.message;
   if (isUsableMessage(detail)) {
-    return status ? `${detail.trim()} (provider error ${status})` : detail.trim();
+    // The engine's own load-failure sentence is already complete: no status suffix (round 3).
+    return status && errObj?.type !== 'model_load_failed' ? `${detail.trim()} (provider error ${status})` : detail.trim();
   }
   // No structured detail (network error, etc.) — the SDK message beats nothing,
   // as long as it's not itself the poisoned '[object Object]' literal.
@@ -777,7 +809,7 @@ export class HarnessSession extends EventEmitter {
   // is a full prefill" (first step, or history rewritten by compaction, which
   // invalidates the cached prefix).
   private lastStepPromptTokens = 0;
-  /** Running pair for the SESSION-wide cost self-check (Task 30). The per-turn
+  /** Running pair for the SESSION-wide cost self-check. The per-turn
    *  check can never fire on a cheap model — a whole turn there costs a
    *  fraction of the comparison floor — but these sums cross it, so a
    *  systematic pricing error shows up where no single turn could show it.
@@ -866,7 +898,7 @@ export class HarnessSession extends EventEmitter {
    *  after the step threw and so never saw a StepResult. */
   private lastAttempt: AttemptId | undefined;
 
-  // Tool runtime state (Task 9). readRegistry + todos are per-SESSION runtime
+  // Tool runtime state. readRegistry + todos are per-SESSION runtime
   // state — NOT persisted transcript. seedHistory() clears both on resume.
   private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
@@ -919,7 +951,7 @@ export class HarnessSession extends EventEmitter {
   readonly approvedSites = new Set<string>();
   private adminCommandsAllowed = false; // memory-only consent, never serialized
   private retryDelays: number[];
-  // Resolved capability profile (Task 5). Drives the doom-loop window + tool
+  // Resolved capability profile. Drives the doom-loop window + tool
   // attachment; re-assigned by setBinding on a mid-session model swap.
   private profile: CapabilityProfile;
   /** Rule dedupe survives turns, but is reconciled after history rewrites. */
@@ -1045,7 +1077,7 @@ export class HarnessSession extends EventEmitter {
   get contextWindowTokens(): number | null { return this.opts.contextLength ?? null; }
 
   // Ids of MCP servers left off the LAST buildAiTools() pass for budget reasons
-  // (Task 6) — recomputed every call, so a UI reading this after buildAiTools
+  // — recomputed every call, so a UI reading this after buildAiTools
   // always sees the CURRENT reason, not a stale one from a prior model/binding.
   private _droppedMcpServers: string[] = [];
   /** Read-only view for the UI (a later task wires the actual surface — this
@@ -1293,7 +1325,7 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
-  /** Effective system prompt: the assembled one (Task 11) or the harness's own. */
+  /** Effective system prompt: the assembled one or the harness's own. */
   private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
 
   /** Chars/4 estimate of everything the model currently holds — system prompt,
@@ -1591,7 +1623,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Add or remove the Task tool — and, since Task 14, ModelSearch alongside
-   *  it — to match the CURRENT profile + session kind (Task 6, spec decision 4).
+   *  it — to match the CURRENT profile + session kind.
    *
    *  Two independent gates, BOTH required:
    *   - profile.canDelegate: a weak/unverified orchestrator serial-collapses
@@ -1602,7 +1634,7 @@ export class HarnessSession extends EventEmitter {
    *
    *  ModelSearch rides the IDENTICAL gate and never attaches alone: it exists
    *  to name a specific model for a Task delegation, so a session that
-   *  cannot delegate has nothing for it to do (Task 14).
+   *  cannot delegate has nothing for it to do.
    *
    *  Run per buildAiTools (not once in the constructor), same reason
    *  syncSkillTool is: setBinding() re-resolves the profile on a model swap,
@@ -1613,7 +1645,7 @@ export class HarnessSession extends EventEmitter {
   private syncTaskTool(): void {
     const wanted = this.profile.canDelegate && !this.opts.isSpecialistChild;
     if (!wanted) { this.toolByName.delete('Task'); this.toolByName.delete('ModelSearch'); return; }
-    // Task 4 (plan 1c): Task is rebuilt UNCONDITIONALLY every turn (no
+    // Task 4: Task is rebuilt UNCONDITIONALLY every turn (no
     // has()-guard, unlike ModelSearch below) — it has to be, since the
     // in-memory specialist catalog can change between turns (a file dropped
     // into a specialists folder) and this is the one place that shows up in
@@ -1705,7 +1737,7 @@ export class HarnessSession extends EventEmitter {
     this.syncTaskTool();
     syncBrowserTools(this.toolByName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
     this.syncMcpTools();
-    // Simplified presentation (spec §4.2): small local models get each tool's
+    // Simplified presentation: small local models get each tool's
     // compact shortDescription (falling back to the full description when a tool
     // defines none) so the schema stays small enough for a weak model to follow.
     // The tool SET is identical either way — we only shrink the wording.
@@ -1713,7 +1745,7 @@ export class HarnessSession extends EventEmitter {
     const out: Record<string, any> = {};
     for (const t of this.toolByName.values()) {
       // MCP tools carry the server's own JSON Schema; everything else is zod.
-      const schema = t.rawInputSchema ? jsonSchema(t.rawInputSchema as any) : zodSchema(t.inputSchema);
+      const schema = t.rawInputSchema ? ai().jsonSchema(t.rawInputSchema as any) : ai().zodSchema(t.inputSchema);
       // descriptionFor lets a tool vary its wording by capability (Read + vision).
       // Simplified presentation still wins for small local models — shortDescription
       // stays the schema-size escape hatch.
@@ -1726,7 +1758,7 @@ export class HarnessSession extends EventEmitter {
       // at short-text length; only falls through to the static text/full when a
       // tool doesn't define one (or the model has no vision).
       const shortDesc = t.shortDescriptionFor?.({ supportsVision: this.profile.supportsVision }) ?? t.shortDescription ?? full;
-      out[t.name] = tool({ description: simplified ? shortDesc : full, inputSchema: schema });
+      out[t.name] = ai().tool({ description: simplified ? shortDesc : full, inputSchema: schema });
     }
     this.activeSizingTools = out;
     return out;
@@ -1755,7 +1787,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Tool-result history part. The `output: { type:'text', value }` shape is
-   *  pinned (Task 1) — `result`/other field names throw AI_InvalidPromptError.
+   *  pinned — `result`/other field names throw AI_InvalidPromptError.
    *  `images` defaults to `[]` so every existing caller (including the interrupt
    *  back-fill, which passes only `text`) keeps emitting the byte-identical
    *  text-only shape. When images ARE present, the output becomes ai@7's
@@ -1987,13 +2019,15 @@ export class HarnessSession extends EventEmitter {
     const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
     const estimateBefore = this.rewriteBaseline();
     const contextUsedBefore = this._contextUsedTokens;
+    // WHY: claim every billed summary request so far (retries and earlier failed summaries too), not just this one.
+    const summaryUsage = this.takeSummaryUsage();
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-      ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+      ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
     }, cut, sourceRevision);
-    if (!committed) { this.failedCompactionRevision = this.capture.revision; return false; }
+    if (!committed) { this.restoreSummaryUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     // Every bail-out above returns before the first history mutation.
     // WHY servedSkills too: a skill body in the retired span is now only in
     // the summary, so the repeat guard must not call it "already loaded".
@@ -2062,6 +2096,24 @@ export class HarnessSession extends EventEmitter {
       maxTokens: this.maxOutputTokens, estimatedInput: used }) };
   }
 
+  /** WHY: summary requests are billed even when their answer is thrown away (junk, retried, or
+   *  too big to fit). Their usage waits here until a summary is actually committed, and then
+   *  rides that compact-summary event, the only place a summary's spend is reported. */
+  private unreportedSummaryUsage: StepUsage | null = null;
+  private addSummaryUsage(u: StepUsage | undefined): void {
+    if (!u) return;
+    const p = this.unreportedSummaryUsage;
+    this.unreportedSummaryUsage = p ? {
+      inputTokens: p.inputTokens + u.inputTokens, outputTokens: p.outputTokens + u.outputTokens,
+      cacheReadTokens: p.cacheReadTokens + u.cacheReadTokens, cacheCreationTokens: p.cacheCreationTokens + u.cacheCreationTokens,
+    } : { ...u };
+  }
+  private takeSummaryUsage(): StepUsage | undefined {
+    const u = this.unreportedSummaryUsage; this.unreportedSummaryUsage = null; return u ?? undefined;
+  }
+  /** A commit that fell through must not lose the bill it claimed. */
+  private restoreSummaryUsage(u: StepUsage | undefined): void { this.addSummaryUsage(u); }
+
   /** Ask for a summary; a junk answer (empty, tool-call markup, implausibly short — isJunkSummary) is
    *  asked for ONCE more with a plain-prose reminder. Returns '' when both are junk, so the caller
    *  keeps history untouched (fault 2). A thrown request counts as junk. */
@@ -2077,6 +2129,7 @@ export class HarnessSession extends EventEmitter {
       if (this.interrupted || this.abort?.signal.aborted || this.summaryInputCannotFit) break;   // retrying cannot help these
       let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
       try { generated = await this.generateSummary(model, span, aiTools, focus, attempt > 0); threw = generated.threw === true; } catch { threw = true; }
+      this.addSummaryUsage(generated.usage);   // WHY: bill is owed even if this answer is junk
       if (!isJunkSummary(generated.text, spanChars)) return generated;
     }
     return { text: '', threw };
@@ -2217,7 +2270,7 @@ export class HarnessSession extends EventEmitter {
       const prefix = [...this.history];
       const tools = this.buildAiTools();
       const messages = adaptForWire(prefix, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision });
-      const result = streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
+      const result = ai().streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
         ...(Object.keys(tools).length > 0 ? { tools } : {}), maxOutputTokens: 1, abortSignal: signal, onError: () => { /* thrown below */ } });
       for await (const part of result.fullStream as AsyncIterable<any>) if (part.type === 'error') throw part.error;
       return { prefix, modelId: binding.modelId, promptTokens: messagesTokens(messages) + Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN) };
@@ -2360,13 +2413,14 @@ export class HarnessSession extends EventEmitter {
       // images this summary just removed.
       const estimateBeforeSummary = this.rewriteBaseline();
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
+      const summaryUsage = this.takeSummaryUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
         summary, retainedFromUuid: this.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-        ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+        ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
       }, cut, sourceRevision);
-      if (!committed) return { ok: false, reason: 'summary-failed' };
+      if (!committed) { this.restoreSummaryUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
       this.shownImages.clear();
       this.servedReads.clear(); this.servedSkills.clear(); // same reason as maybeCompact
       this.history = replacement;
@@ -2503,7 +2557,7 @@ export class HarnessSession extends EventEmitter {
     // a tool call impossible (no retry ladder); Anthropic's SDK drops the tools
     // on 'none', so there this is simply the plain 1x request it always was —
     // and prompt-cache.ts gives a summary no cache marker for exactly that reason.
-    const streamArgs: Parameters<typeof streamText>[0] = {
+    const streamArgs: Parameters<AiSdk['streamText']>[0] = {
       model,
       system: this.systemText,
       messages: [...adaptForWire(bounded, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
@@ -2512,7 +2566,7 @@ export class HarnessSession extends EventEmitter {
       abortSignal: this.abort!.signal,
     };
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
-    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
+    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
 
     // Read fullStream so reasoning counts as activity and the final output is
     // accepted only when the provider reports a normal stop. Race every read
@@ -2979,7 +3033,7 @@ export class HarnessSession extends EventEmitter {
         // already pushed and already accepted, would be pushed a SECOND time as
         // a fresh assistant message (and re-accepted against a consumed attempt).
         partialAssistantText = '';
-        // WHY: steering (spec §3) applies at the child's next iteration boundary — a
+        // WHY: steering applies at the child's next iteration boundary — a
         // tool call is never cut. History-only, like injectPathTriggers: not a
         // transcript event, so it costs nothing on the frozen emit surface.
         if (this.pendingSteers.length > 0) {
@@ -3255,7 +3309,7 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Emit ALL of this step's tool-use events FIRST (one per call, in order),
-        // THEN execute serially — so the persisted event stream mirrors the
+        // THEN execute in order — so the persisted event stream mirrors the
         // STEP-GROUPED history we push below (assistant[text?, c1, c2] then
         // tool[r1, r2]). If we interleaved use→result→use→result instead,
         // rebuildHistory (pure event-adjacency, Task 10) would wrongly split a
@@ -3285,12 +3339,48 @@ export class HarnessSession extends EventEmitter {
             this.historyOrigins[assistantOriginIndex]!.push(uuid);
         }
 
-        // Execute tool calls SERIALLY; collect their results for the next step.
+        // Execute tool calls in the model's order; collect their results for the next step.
+        // A run of back-to-back CONCURRENT_SAFE_TOOLS calls is STARTED together the first
+        // time the loop reaches it, then each result is awaited and handled at its own
+        // index below exactly as a serial call was — so capping, image budgets, interrupt
+        // back-fill and the persisted event order are all unchanged.
         const resultParts: any[] = [];
         const resultOrigins: string[] = [];
         const recordResult = (uuid: string): void => { this.capture.recordEvent(uuid); resultOrigins.push(uuid); };
+        type Settled = { ok: true; value: Awaited<ReturnType<HarnessSession['runOneTool']>> } | { ok: false; error: unknown };
+        const started = new Map<number, Promise<Settled>>();
+        // WHY settle instead of reject: a later call in the run may fail while an earlier
+        // one is still being awaited; a bare rejected promise would be "unhandled".
+        const startTool = (call: ToolCall): Promise<Settled> =>
+          this.runOneTool(call, recentCalls).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+        // A started later sibling may have recorded its Read as "served" although its
+        // result is about to be discarded (Stop, or a failed permission check). The model
+        // never saw it, so forget served ranges rather than answer a repeat "unchanged".
+        // WHY clear twice: Read does not stop on abort, so a sibling still running could record
+        // its range again after the first clear. Clearing once more when they settle closes that,
+        // without making Stop wait for them (a later extra clear only costs a real re-read).
+        const forgetDiscardedReads = (from: number): void => {
+          const later = [...started.entries()].filter(([j]) => j > from).map(([, p]) => p);
+          if (later.length === 0) return;
+          this.servedReads.clear();
+          void Promise.allSettled(later).then(() => this.servedReads.clear());
+        };
         for (let i = 0; i < step.toolCalls.length; i++) {
           const call = step.toolCalls[i];
+          if (!started.has(i) && CONCURRENT_SAFE_TOOLS.has(call.toolName) && !this.interrupted && !this.abort.signal.aborted) {
+            // runOneTool's doom-loop bookkeeping runs synchronously before its first
+            // await, so starting the run in order keeps `recentCalls` in model order.
+            // WHY a repeat ends the run: identical calls are what the doom-loop check
+            // counts, and its ask is only resolved once the earlier call's ask closes.
+            // Started together, a repeat would open a second "stuck?" card at once.
+            const seen = new Set<string>();
+            for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
+              const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
+              if (seen.has(sig)) break;
+              seen.add(sig);
+              started.set(j, startTool(step.toolCalls[j]));
+            }
+          }
           if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
@@ -3325,7 +3415,14 @@ export class HarnessSession extends EventEmitter {
           }
           let payload: ToolResultPayload | 'interrupted' | EndTurnResult;
           try {
-            payload = await this.runOneTool(call, recentCalls);
+            const pre = started.get(i);
+            if (pre) {
+              const settled = await pre;
+              if (!settled.ok) throw settled.error;   // same catch as a serial throw
+              payload = settled.value;
+            } else {
+              payload = await this.runOneTool(call, recentCalls);
+            }
           } catch (err) {
             if (!(err instanceof PermissionCallbackFailure)) {
               // Answer the call, never leave it dangling (unexpectedToolThrowResult's WHY).
@@ -3345,6 +3442,7 @@ export class HarnessSession extends EventEmitter {
             resultParts.push(...remaining.parts);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
+            forgetDiscardedReads(i);
             throw err;
             }
           }
@@ -3356,6 +3454,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
+            forgetDiscardedReads(i);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
@@ -3383,7 +3482,20 @@ export class HarnessSession extends EventEmitter {
           // the same (cut) text, and the call/result pairing is untouched (same part, shorter text).
           // Room = what the next request can still hold below the compaction trigger, counting the
           // results already gathered for this step. A big window never bites in practice.
-          const delivered = this.resolveToolImages({ ...payload, text: await this.capToolText(call.toolName, payload.text, resultParts) }, imageBudget, call.toolCallId);
+          const roomText = await this.capToolText(call.toolName, payload.text, resultParts);
+          // WHY (2026-12-07 harness review): Read records a range as "served" before this
+          // cap runs. When the cap cuts a Read, the model never got the whole range, yet a
+          // repeat of the same Read answered "unchanged, you already have it" and the rest
+          // of the file stayed out of reach until the next summary. Forget the file's
+          // served ranges so a repeat really re-reads.
+          if (call.toolName === 'Read' && roomText !== payload.text) {
+            const fp = (call.input as { file_path?: unknown } | undefined)?.file_path;
+            if (typeof fp === 'string') {
+              const prefix = `${canonicalize(fp, this.opts.cwd)}|`;
+              for (const key of [...this.servedReads.keys()]) if (key.startsWith(prefix)) this.servedReads.delete(key);
+            }
+          }
+          const delivered = this.resolveToolImages({ ...payload, text: roomText }, imageBudget, call.toolCallId);
           // WHY: the tool-result event is also the visible persisted transcript,
           // so it carries exactly the (possibly room-capped) text the model got —
           // never a second, different trim here.
@@ -3414,7 +3526,7 @@ export class HarnessSession extends EventEmitter {
         // read once the whole batch of actions the assistant already chose has
         // run — never by discarding planned actions — then it replans with it.
         if (this.interrupted || this.abort.signal.aborted || !absorbReadyMessage()) stepsSinceApproval++;
-        // Budget gate (spec §2.4) — surfaces as a permission ASK, not a new
+        // Budget gate — surfaces as a permission ASK, not a new
         // event. Allow resets the counter and continues; anything else ends the
         // turn with stopReason 'max_steps'; canceled is an interrupt.
         if (maxSteps !== undefined && stepsSinceApproval >= maxSteps) {
@@ -3456,7 +3568,7 @@ export class HarnessSession extends EventEmitter {
           relativeGap: Number(costGap.toFixed(4)),
         });
       }
-      // ...and the same comparison across the whole session (Task 30). The
+      // ...and the same comparison across the whole session. The
       // per-turn line above localises a fault to ONE turn but is silent
       // forever on a cheap model, where a whole turn costs a third of the
       // floor; these sums cross the floor after a handful of turns, so a
@@ -3513,10 +3625,10 @@ export class HarnessSession extends EventEmitter {
         // turnModelId), so a swap that landed mid-stream is not credited here.
         model: turnModelId,
         stopReason,
-        // Carry the session's REAL context window (Task 4/5) on the usage payload so
+        // Carry the session's REAL context window on the usage payload so
         // the renderer's StatusBar can compute context % without a separate IPC. It's
         // a session constant, but co-locating it with per-turn usage keeps the whole
-        // native-chip payload on one existing event (Task 12). null when unknown.
+        // native-chip payload on one existing event. null when unknown.
         usage: {
           ...turnUsage,
           tokensPerSecond: Math.round(turnUsage.outputTokens / seconds),
@@ -3531,9 +3643,9 @@ export class HarnessSession extends EventEmitter {
             : this.estimateContextTokens(),
           // Priced HERE, where the model that ran this turn is known. A
           // mid-session swap re-resolves opts.pricing, so already-counted turns
-          // keep the price they actually ran at (spec §5).
+          // keep the price they actually ran at.
           //
-          // `free` WINS over any rate card (Task 22): the two facts are
+          // `free` WINS over any rate card: the two facts are
           // resolved from different sources — the provider type says free, the
           // catalog says the price — and nothing else stopped them
           // contradicting each other. A local-engine binding whose model id
@@ -3576,7 +3688,9 @@ export class HarnessSession extends EventEmitter {
         this.emitEvent('user-interrupt', abandonedTurnUsage());
       } else {
         // classifyProviderError keeps its sign-in/key codes; classifyFailure adds the rest.
-        const sorted = logTurnFailure(this.opts.sessionId, failure); const errorCode = classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined);
+        const sorted = logTurnFailure(this.opts.sessionId, failure); // WHY model-load first (card #333 round 3): classifyProviderError named the router's bare 500 by its HTTP-level
+        // code, which hid the load classifier's own code (e.g. newer-engine) and so the card's specific line.
+        const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...abandonedTurnUsage() });
       }
     } finally {
@@ -3671,6 +3785,11 @@ export class HarnessSession extends EventEmitter {
       // comment above explains why an uncapped request is its own hazard.
       maxOutputTokens: this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : requestPlan.replyCap,
       abortSignal: this.abort!.signal,
+      // WHY 0 for the local engine (card #333 round 3): the AI SDK retries a 5xx twice on its own, below this
+      // file's own ladder, and each request makes the router try to load the model again - a model the engine
+      // cannot read restarted the loading bar over and over. Retrying belongs in ONE place (withRetry, which
+      // knows the engine's verdict), so the SDK's copy is off for this provider only.
+      ...(this.profile.providerType === 'local-engine' ? { maxRetries: 0 } : {}),
       // Fix (2026-08-10 incident): streamText's DEFAULT onError is
       // `({ error }) => console.error(error)` — Node's console.error on a raw
       // Error/object prints its FULL shape (stack, statusCode, responseBody,
@@ -3709,7 +3828,7 @@ export class HarnessSession extends EventEmitter {
       ? { history: [...this.history], revision: this.capture.revision,
           identity: this.requestSizingIdentity(), fixedCost: this.requestFixedCost() }
       : undefined;
-    const result = streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
+    const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
     let outputChars = 0;
@@ -3725,9 +3844,16 @@ export class HarnessSession extends EventEmitter {
     // interrupt() always ends the turn (covers thrown-AbortError AND stream-hang).
     const iterator = (result.fullStream as AsyncIterable<any>)[Symbol.asyncIterator]();
     const abortSignal = this.abort!.signal;
+    // WHY: keep a handle on the listener so the finally below can remove it. The
+    // turn's abort signal is shared by every step, so without removal each step
+    // (and each stall retry) left one more listener behind until the turn ended.
+    let onAbort: (() => void) | undefined;
     const abortPromise = new Promise<'aborted'>((resolve) => {
       if (abortSignal.aborted) resolve('aborted');
-      else abortSignal.addEventListener('abort', () => resolve('aborted'), { once: true });
+      else {
+        onAbort = () => resolve('aborted');
+        abortSignal.addEventListener('abort', onAbort, { once: true });
+      }
     });
 
     // Inactivity watchdog, raced alongside each chunk read. Stage 1 (silence for
@@ -4084,6 +4210,8 @@ export class HarnessSession extends EventEmitter {
     } finally {
       // Always release the watchdog timers — on done/throw/return alike.
       clearTimeout(stageTimer);
+      // WHY: this step is over, so its abort listener must not outlive it (see onAbort).
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort);
       // Stop late progress callbacks from re-arming a watchdog for a step that
       // has already ended (the tee outlives the iterator on an interrupt).
       this.rearmStallWatchdog = null;
@@ -4219,7 +4347,7 @@ export class HarnessSession extends EventEmitter {
     //    `args` is parsed.data (zod-NORMALIZED), so the signature is canonical:
     //    two calls that differ only in JSON key order still count as identical.
     const sig = `${call.toolName}:${JSON.stringify(args)}`;
-    // Window length = the profile's doom-loop threshold (Task 5): small local
+    // Window length = the profile's doom-loop threshold: small local
     // models (threshold 2) trip sooner than cloud models (default 3). Trip when
     // the last `threshold` calls are all identical; an allow resets the window.
     // G-1: BashOutput never enters the window — see DOOM_LOOP_EXEMPT_TOOLS.
@@ -4379,7 +4507,7 @@ export class HarnessSession extends EventEmitter {
       if (!this.opts.askUser) return { text: `No approval handler is wired for this session; the ${call.toolName} call cannot be approved. This is a configuration error.`, isError: true };
       // `external` tells the renderer this ask was forced by the path guard, so
       // ToolCard hides "Always allow" (see the guarded emit below for why).
-      // `subject` (Task 11) is the SAME value the remember-rule emit below uses
+      // `subject` is the SAME value the remember-rule emit below uses
       // as `pattern` — threaded through so a routed CHILD ask (child-ask-
       // router.ts, which has no other way to reach it) can persist the exact
       // same rule a root session's own remember-rule listener would.
@@ -4547,7 +4675,7 @@ export class HarnessSession extends EventEmitter {
     return true;
   }
 
-  /** Queue a mid-run course correction (spec §3). Drains as a history-only
+  /** Queue a mid-run course correction. Drains as a history-only
    *  user message at the top of the NEXT turn-loop iteration — never
    *  mid-step, so an in-flight tool call is never cut. Returns whether a
    *  turn is actually in flight to receive it (`this.abort !== null` is the

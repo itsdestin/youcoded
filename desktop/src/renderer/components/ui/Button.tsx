@@ -9,7 +9,7 @@ import { Tooltip } from './Tooltip';
  * 5 radii, 4 hover idioms, a hardcoded-blue family, and ~80% with no focus ring.
  *
  * Recipes below are the ones approved 2026-07-16 — see
- * docs/active/specs/2026-07-16-ui-consistency-design-spec.md §1.1. Each was an
+ * docs/archive/specs/2026-07-16-ui-consistency-design-spec.md §1.1. Each was an
  * explicit pick among rendered alternatives; the rejected ones are noted so they
  * don't get reintroduced as "improvements".
  */

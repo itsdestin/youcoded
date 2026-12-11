@@ -38,6 +38,8 @@ beforeAll(async () => {
         await new Promise<void>((r) => opts.signal.addEventListener('abort', () => r(), { once: true }));
         return { text: 'cancelled', isError: true };
       }
+      // WHY: lets the multi-byte test send a big non-English text and get it back.
+      if (tool === 'BrowserSnapshot' && (args as any)?.echoText) return { text: String((args as any).echoText) };
       return { text: `ran ${tool}` };
     },
   });
@@ -59,8 +61,10 @@ function startRelay(sessionEnv: Record<string, string>): { child: ChildProcess; 
   let buf = '';
   const waiting = new Map<number, (m: any) => void>();
   const got = new Map<number, any>();
-  child.stdout!.on('data', (d) => {
-    buf += d.toString();
+  // WHY: the test reader must decode across chunks too, or it corrupts big replies itself.
+  child.stdout!.setEncoding('utf8');
+  child.stdout!.on('data', (d: string) => {
+    buf += d;
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
       const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
@@ -113,6 +117,18 @@ describe('Browser relay for Claude Code', () => {
     const shot = await r.next(4);
     expect(shot.result.content[1]).toEqual({ type: 'image', data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64'), mimeType: 'image/jpeg' });
     r.child.kill();
+  });
+
+  // WHY: a character split between two socket chunks used to come out as garbage on both the request and reply side.
+  it('keeps large non-English text intact in both directions', async () => {
+    const big = 'あ😀é'.repeat(20000);
+    const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    try {
+      r.send({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'BrowserSnapshot', arguments: { echoText: big } } });
+      const res = await r.next(50);
+      expect((calls.at(-1)?.args as any).echoText).toBe(big);
+      expect(res.result.content[0].text).toBe(big);
+    } finally { r.child.kill(); }
   });
 
   // WHY: coercing falsy payloads to {} bypasses the worker's shared semantic preflight.

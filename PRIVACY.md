@@ -73,7 +73,7 @@ Signing in is optional. You need it for reviews, likes, friends, games leaderboa
 
 - Your GitHub numeric ID and username, your display name and avatar picture link, and the handle you pick for YouCoded.
 - When the account was created, and one "last seen" time (see 3.4).
-- A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The next app update adds a button to sign out of every device at once.
+- A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The Sign out everywhere button in your account settings signs out every device at once.
 - While you are in the middle of signing in (about 15 minutes), a scrambled, time-limited marker of your internet address, used only to limit sign-in attempts. It is deleted when the sign-in attempt expires.
 
 **How long:** Until you delete your account. In the app: Settings → Account → Delete account. It removes your account and everything listed in 3.2 to 3.6 straight away. You can download a copy first with Settings → Account → Download my data.

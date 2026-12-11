@@ -1,6 +1,6 @@
 // First-time warnings — the data half of <FirstTimeWarning>.
 //
-// Spec: docs/active/specs/2026-09-10-first-run-guide-design.md §1 item 7, §4
+// Spec: docs/archive/specs/2026-09-10-first-run-guide-design.md §1 item 7, §4
 // (`youcoded-warned-<kind>`), §5 "Warnings". Three gates, each shown ONCE per
 // install: turning on Skip permissions, picking Full auto, and starting a
 // session on a small model. The dialog lives in FirstTimeWarning.tsx; this

@@ -28,7 +28,9 @@ export function splitChain(command: string): string[] | null {
   let i = 0;
   const n = command.length;
   const push = (): boolean => {
-    const text = current.replace(/\s+/g, ' ').trim();
+    // WHY no whitespace collapsing here: spaces inside quotes are part of a name (`'a  b'` is not `'a b'`).
+    // Unquoted runs are already collapsed as they are appended below.
+    const text = current.trim();
     if (text === '') return false; // empty command around an operator: `; ls`, `ls &&`
     parts.push(text);
     current = '';
@@ -76,6 +78,8 @@ export function splitChain(command: string): string[] | null {
     const code = c.charCodeAt(0);
     if (code < 0x20 || code === 0x7f || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
       || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff) return null;
+    // WHY: collapse unquoted whitespace here (not after the fact) so quoted text is left untouched.
+    if (/\s/.test(c)) { if (!current.endsWith(' ')) current += ' '; i++; continue; }
     current += c; i++;
   }
   if (!push()) return null;

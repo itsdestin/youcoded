@@ -13,11 +13,7 @@
  * The SERVER decides whether a hook is blocking — relay doesn't need to know.
  */
 const net = require('net');
-// WHY no shared-name fallback (security hardening 2026-10-30): these hooks are installed for EVERY
-// `claude` on the machine. When the variable is missing (a plain terminal, or YouCoded could not set up
-// a private socket) the old code connected to the fixed shared name /tmp/claude-desktop-hooks.sock, which
-// another account on the computer could have created first to read the hook messages and answer permission
-// asks. Now: no private socket name from YouCoded means do nothing, quietly, exactly like "app not running".
+// WHY no shared-name fallback: no private socket name means do nothing (full reason in relay.js).
 const PIPE_NAME = process.env.CLAUDE_DESKTOP_PIPE;
 if (!PIPE_NAME) process.exit(0);
 // Tier-2 backstop: 2h30m — deliberately 30m LONGER than the app's own 2h hold
@@ -40,12 +36,7 @@ process.stdin.on('end', () => {
     try {
       const parsed = JSON.parse(input);
       parsed._desktop_session_id = desktopSessionId;
-      // WHY (2026-09-23): CLAUDE_DESKTOP_SESSION_ID is inherited by EVERY
-      // process the session starts, so a `claude` run from inside it (Bash
-      // tool, script) reports its hooks under our id too. Claude Code puts its
-      // own process id in every hook's env as CLAUDE_PID; the app accepts only
-      // the first process it hears from for a session. Absent → not sent, and
-      // the app fails open (older Claude Code).
+      // WHY CLAUDE_PID: first process heard from wins per session (full reason in relay.js).
       if (process.env.CLAUDE_PID) parsed._claude_pid = process.env.CLAUDE_PID;
       input = JSON.stringify(parsed);
     } catch {}

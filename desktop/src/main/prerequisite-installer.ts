@@ -4,8 +4,8 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
-import crypto from 'crypto';
 import { log } from './logger';
+import { sha256Hex } from './file-digest';
 
 /**
  * ANSI CSI/OSC/SGR stripper.
@@ -209,17 +209,6 @@ async function pathExists(p: string): Promise<boolean> {
   try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
-/** SHA-256 of a file, as lowercase hex, without reading it all into memory. */
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('end', () => resolve(hash.digest('hex')))
-      .on('error', reject);
-  });
-}
-
 /** Download, verify and unpack portable Git. Windows only. */
 async function installPortableGit(): Promise<void> {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -233,7 +222,7 @@ async function installPortableGit(): Promise<void> {
   try {
     // WHY verify: we are about to RUN this file. A pinned hash means a swapped
     // or corrupted download is refused instead of executed.
-    const actual = await sha256File(tmp);
+    const actual = await sha256Hex(tmp);
     if (actual !== PORTABLE_GIT.sha256[arch]) {
       throw new Error('The Git download did not match its expected fingerprint. Check your connection and try again.');
     }
@@ -588,40 +577,78 @@ export function resolveCommand(cmd: string): string {
 }
 
 /**
- * Download a file via HTTPS, following 301/302 redirects.
+ * Download a file via HTTPS, following redirects (301/302/307/308).
  * Returns a Promise that resolves when writing is complete.
  */
-function downloadFile(url: string, dest: string): Promise<void> {
+// WHY exported: lets tests drive it with a fake connection.
+export function downloadFile(url: string, dest: string): Promise<void> {
+  // WHY: if the connection goes quiet this long, give up instead of spinning forever.
+  const STALL_MS = 60_000;
+  const MAX_REDIRECTS = 5;
   return new Promise((resolve, reject) => {
-    const request = (targetUrl: string) => {
-      https.get(targetUrl, (res) => {
-        // Follow redirects
-        if (
-          (res.statusCode === 301 || res.statusCode === 302) &&
-          res.headers.location
-        ) {
-          request(res.headers.location);
-          return;
-        }
+    let settled = false;
+    // WHY: every failure path ends here so the half-written file is removed and the
+    // promise always settles exactly once.
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      fs.unlink(dest, () => {}); // best-effort cleanup
+      reject(err);
+    };
+    const request = (targetUrl: string, hops: number) => {
+      let req: ReturnType<typeof https.get>;
+      try {
+        req = https.get(targetUrl, { timeout: STALL_MS }, (res) => {
+          const code = res.statusCode;
+          if ((code === 301 || code === 302 || code === 307 || code === 308) && res.headers.location) {
+            res.resume(); // drop the redirect body
+            if (hops >= MAX_REDIRECTS) {
+              fail(new Error(`Too many redirects downloading ${url}`));
+              return;
+            }
+            let next: string;
+            try {
+              // WHY: a relative Location would otherwise make https.get throw inside this callback.
+              next = new URL(res.headers.location, targetUrl).toString();
+            } catch (err) {
+              fail(err as Error);
+              return;
+            }
+            request(next, hops + 1);
+            return;
+          }
 
-        if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} downloading ${targetUrl}`));
-          return;
-        }
+          if (code !== 200) {
+            res.resume();
+            fail(new Error(`HTTP ${code} downloading ${targetUrl}`));
+            return;
+          }
 
-        const file = fs.createWriteStream(dest);
-        res.pipe(file);
-        file.on('finish', () => {
-          file.close(() => resolve());
+          const file = fs.createWriteStream(dest);
+          // WHY: a mid-download connection reset is emitted on the response; with no
+          // listener it crashed the main process.
+          res.on('error', (err) => { file.destroy(); fail(err); });
+          res.on('aborted', () => { file.destroy(); fail(new Error('Download connection was interrupted')); });
+          res.pipe(file);
+          file.on('finish', () => {
+            file.close(() => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            });
+          });
+          file.on('error', fail);
         });
-        file.on('error', (err) => {
-          fs.unlink(dest, () => {}); // best-effort cleanup
-          reject(err);
-        });
-      }).on('error', reject);
+      } catch (err) {
+        fail(err as Error);
+        return;
+      }
+      // WHY: idle timeout covers stalls before and during the body.
+      req.on('timeout', () => req.destroy(new Error(`Download stalled: ${targetUrl}`)));
+      req.on('error', fail);
     };
 
-    request(url);
+    request(url, 0);
   });
 }
 
@@ -782,7 +809,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
       const tmpZip = path.join(os.tmpdir(), zipName);
       await downloadFile(`https://nodejs.org/dist/${NODE_VERSION}/${zipName}`, tmpZip);
       try {
-        if ((await sha256File(tmpZip)) !== NODE_WIN_SHA256[arch]) {
+        if ((await sha256Hex(tmpZip)) !== NODE_WIN_SHA256[arch]) {
           throw new Error('The Node.js download did not match its expected fingerprint. Check your connection and try again.');
         }
         const installDir = userLocalNodeDir();
@@ -830,7 +857,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
         `https://nodejs.org/dist/${NODE_VERSION}/${tarName}`,
         tmpTar,
       );
-      if ((await sha256File(tmpTar)) !== NODE_TARBALL_SHA256[`${process.platform}-${arch}`]) {
+      if ((await sha256Hex(tmpTar)) !== NODE_TARBALL_SHA256[`${process.platform}-${arch}`]) {
         fs.unlink(tmpTar, () => {});
         return { success: false, error: 'The Node.js download did not match its expected fingerprint. Check your connection and try again.' };
       }
@@ -1057,7 +1084,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
 
       // Check the fingerprint BEFORE anything is unpacked or run.
       const expected = GH_ARCHIVE_SHA256[`${stem}.${ext}`];
-      if (!expected || (await sha256File(archivePath)) !== expected) {
+      if (!expected || (await sha256Hex(archivePath)) !== expected) {
         fs.unlink(archivePath, () => {});
         return {
           success: false,
@@ -1139,7 +1166,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
  * Bootstrap shape (verified 2026-04-28):
  * - https://claude.ai/install.ps1 → bootstrap.ps1 → downloads claude-<v>-<plat>.exe
  *   from downloads.claude.ai → runs `claude install` to wire up PATH (HKCU).
- * - https://claude.ai/install.sh → bootstrap.sh → same shape for POSIX.
+ * - https://claude.ai/install.sh → its POSIX bootstrap script → same shape for POSIX.
  * Both bootstraps are non-interactive, require no admin/sudo, and exit 0 on
  * success / 1 on failure with a descriptive message on stderr.
  */

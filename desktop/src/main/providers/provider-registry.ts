@@ -10,13 +10,9 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { bindOpenAIContinuationModel } from '../harness/openai-continuation';
 import { ChatGptRequestDiagnostics } from './chatgpt-request-diagnostics';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { openRouterCostExtractor, localTimingsExtractor, compatibleCacheExtractor } from '../harness/pricing';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { wrapLanguageModel, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
 import type { ProviderConfig, ProviderStatus, ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
@@ -312,8 +308,8 @@ export class ProviderRegistry {
     return (await this.secrets.get(p.secretRef)) ?? undefined;
   }
 
-  /** THE factory (spec §2.2). Throws plain-language errors — they surface in the UI error banner.
-   *  `opts.serialToolCalls` (spec §4.2) is honored ONLY on the local-engine branch —
+  /** THE factory. Throws plain-language errors — they surface in the UI error banner.
+   *  `opts.serialToolCalls` is honored ONLY on the local-engine branch —
    *  cloud providers handle parallel tool calls fine and ignore it.
    *  `opts.cacheKey` (the harness session id) is honored on four branches:
    *  chatgpt (the endpoint's prompt_cache_key), anthropic (cache_control
@@ -323,6 +319,13 @@ export class ProviderRegistry {
     binding: ModelBinding,
     opts?: { serialToolCalls?: boolean; onPrefillProgress?: (p: PrefillProgress) => void; cacheKey?: string; helper?: boolean },
   ): Promise<LanguageModel> {
+    // WHY (launch speed, 2026-12-01): the AI SDK and the four provider packages were loaded at every
+    // app start (~80 ms on a PC, more on the phone). This method is already async and runs when a
+    // chat (or the namer) first needs a model, so they load here on first use and are kept.
+    // The names match the old top-of-file imports so the code below is unchanged.
+    const [{ createOpenAICompatible }, { createAnthropic }, { createOpenAI }, { createGoogleGenerativeAI }, { wrapLanguageModel }] = await Promise.all([
+      import('@ai-sdk/openai-compatible'), import('@ai-sdk/anthropic'), import('@ai-sdk/openai'), import('@ai-sdk/google'), import('ai'),
+    ]);
     // WHY wrap only with a cacheKey: the registry's structural tests reach the
     // inner SDK model's `config` (metadataExtractor, transformRequestBody) on
     // the unwrapped handle, and the one caller without a key — session naming —
@@ -394,7 +397,7 @@ export class ProviderRegistry {
           // is how a local step learns whether its prefix stayed still — see
           // cache-usage.ts.
           metadataExtractor: localTimingsExtractor,
-          // Serial-only for small local models (spec §4.2): llama-server honors
+          // Serial-only for small local models: llama-server honors
           // parallel_tool_calls:false; --jinja already grammar-constrains the args.
           // NEVER a top-level json_schema — that would force JSON on every reply.
           // Only attach the hook when serialToolCalls is requested so unconstrained

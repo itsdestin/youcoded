@@ -92,4 +92,31 @@ describe('SkillCard', () => {
     expect(screen.getByRole('button', { name: 'favorite' }).textContent).toBe('filled');
     expect(favoriteStarRenders.mock.calls.length).toBeGreaterThan(1);
   });
+
+  // WHY: nothing pinned the "YC" fallback badge; it could vanish silently when
+  // the legacy 'youcoded-core' source value was retired. It shows only when the
+  // skill has no marketplace plugin badge.
+  it('shows "YC" for a youcoded-* plugin skill with no marketplace plugin badge', () => {
+    // Badge keys on pluginName (shared rule with the scanner), not on source.
+    const yc: SkillEntry = { ...skill, source: 'plugin', pluginName: 'youcoded-foo', type: 'plugin' };
+    render(<SkillCard skill={yc} onClick={vi.fn()} />);
+    expect(screen.getByText('YC')).toBeTruthy();
+  });
+
+  // WHY: a youcoded-* plugin installed through Claude Code's plugin list gets a
+  // "plugin:skill" id and always showed "Plugin"; keying on pluginName alone
+  // would have flipped it to "YC".
+  it('shows "Plugin" for a youcoded-* skill that kept its plugin:skill id', () => {
+    const cli: SkillEntry = { ...skill, id: 'youcoded-foo:bar', source: 'plugin', pluginName: 'youcoded-foo', type: 'plugin' };
+    render(<SkillCard skill={cli} onClick={vi.fn()} />);
+    expect(screen.getByText('Plugin')).toBeTruthy();
+    expect(screen.queryByText('YC')).toBeNull();
+  });
+
+  it('shows "Plugin" for another plugin skill with no marketplace plugin badge', () => {
+    const other: SkillEntry = { ...skill, source: 'plugin', pluginName: 'some-other', type: 'plugin' };
+    render(<SkillCard skill={other} onClick={vi.fn()} />);
+    expect(screen.getByText('Plugin')).toBeTruthy();
+    expect(screen.queryByText('YC')).toBeNull();
+  });
 });

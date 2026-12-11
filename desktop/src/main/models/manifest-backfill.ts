@@ -38,7 +38,7 @@
 //     `repoCheckedAt` and re-asked after RECHECK_AFTER_MS, because a 200 can
 //     still be wrong (an empty list during an incident, or an index that has
 //     not seen a new repo yet).
-import * as crypto from 'crypto';
+import { sha256Hex } from '../file-digest';
 import * as fs from 'fs';
 import * as path from 'path';
 import type {
@@ -116,20 +116,6 @@ const RECHECK_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 export function isStaleBackfillMiss(manifest: DownloadManifest, now: number): boolean {
   if (manifest.repo !== null || manifest.completedAt == null) return false;
   return now - (manifest.repoCheckedAt ?? 0) > RECHECK_AFTER_MS;
-}
-
-/** The SHA-256 of a file on disk, streamed. This is the one expensive thing the
- *  backfill does — it reads the whole first part, which for a big model is tens
- *  of gigabytes — so it is computed at most ONCE per model, only after at least
- *  one repo has passed the cheap filters, and only on a background pass. */
-function sha256OfFile(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(file);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
 }
 
 export function defaultBackfillLookups(userDataDir: string, fetchImpl?: typeof fetch): BackfillLookups {
@@ -257,7 +243,10 @@ export class ManifestBackfill {
       // to hold these bytes, so it is refused rather than assumed.
       const oid = option.sha256ByFile[option.files[0]];
       if (!oid) return false;
-      if (diskHash === null) diskHash = await sha256OfFile(path.join(c.dir, c.firstFileName));
+      // WHY lazy: hashing reads the whole first part, which for a big model is tens of
+      // gigabytes — so it runs at most ONCE per model, only after a repo has passed the
+      // cheap filters, and only on this background pass.
+      if (diskHash === null) diskHash = await sha256Hex(path.join(c.dir, c.firstFileName));
       return oid === diskHash;
     };
 
@@ -317,10 +306,13 @@ export class ManifestBackfill {
     repo: string, c: BackfillCandidate, quant: string
   ): Promise<QuantOption | null> {
     const options = await this.look.quantOptions(repo);
-    const option = options.find((o) => o.quant === quant);
+    // WHY the file name is part of the find, not a check after it: a repo can
+    // offer two options at one quant name (QuantOption.variant), and taking the
+    // first one would refuse the file that matches the second.
+    const option = options.find((o) => o.quant === quant
+      && (o.files[0].split('/').pop() ?? o.files[0]) === c.firstFileName);
     if (!option) return null;
     if (option.files.length !== c.parts) return null;
-    if ((option.files[0].split('/').pop() ?? option.files[0]) !== c.firstFileName) return null;
     if (Math.abs(option.totalSizeBytes - c.bytesPublished) > c.bytesPublished * SIZE_TOLERANCE) return null;
     return option;
   }

@@ -22,6 +22,8 @@ import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
 import { NativeStartupNotice } from './NativeStartupNotice';
+import { ChatNoticeStrip } from './ChatNoticeStrip';
+import { chatNoticeUserActed, clearChatNotice } from '../state/chat-notice-store';
 import { ConnectionStrip, type ConnectionStripProps } from './ConnectionStrip';
 import { useRemeasureOnFontOrWidth } from '../hooks/use-remeasure-on-font-or-width';
 import { useNativeStartup } from '../hooks/use-native-startup';
@@ -45,12 +47,15 @@ import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
-import { sendFailureCopy } from '../state/native-send-copy';
+import { reportSendFailure } from '../state/native-send-copy';
+import { raiseCommandNotHere } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
 import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
+import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
+import { newSendId } from '../state/send-ids';
 
 // WHY: the composer auto-focus listener must leave controls and composite widgets
 // with their own keyboard behavior focused so they can handle Enter and arrows.
@@ -98,13 +103,16 @@ interface Props {
   getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null;
   // /config (chat view) — App opens the PreferencesPopup
   onOpenPreferences?: () => void;
-  // Toast channel for dispatcher warnings ("Attachments ignored with /clear", etc.)
+  // Toast channel for dispatcher warnings ("Attachments were left out of /clear.", etc.)
   onToast?: (message: string) => void;
   // Pending-prompt send was refused. App surfaces a "Send anyway" affordance
   // wired to `retry`, which presses ESC (to neutralize any genuinely-live Ink
   // menu) then re-sends bypassing the gate. See sendMessage's gate branch.
   // `block` says what refused it, for the refusal sentence.
   onSendBlocked?: (retry: () => void, block: NonNullable<ReturnType<typeof sendBlock>>) => void;
+  /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
+   *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
+  onSendInstead?: (message: HeldMessage) => void;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -145,7 +153,7 @@ function fileNameFromPath(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, extraTool, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, extraTool, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -285,6 +293,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
   }, [releaseSpaceHold]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   // The message box's scroll fade (2026-10-15, the one-fade pass; guide: "grows to three
   // lines, then scrolls under a fade") is CSS on the text's wrapper below, not on the textarea:
   // the text you see is the mirror layer behind a see-through textarea, so the fade must cover
@@ -394,6 +403,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       }
     });
   }, [sessionId, initialInput, initialAttachments]);
+
+  // A past chat continued on the phone (state/past-chat-reader.ts): the first message waits until THIS chat's
+  // box exists and is ready (the restarted chat has started and nothing blocks a send), then goes through the
+  // box's own sendMessage, so it meets every check a typed one does. Its bubble is already on screen.
+  const firstPending = useFirstMessagePending(sessionId);
+  // The send id of the bubble already on screen for the held message: sendMessage hands it to the real send.
+  const heldSendIdRef = useRef<string | undefined>(undefined);
 
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
@@ -770,6 +786,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // the send was refused and the draft should stay in the input bar.
   const sendMessage = useCallback(
     (message: string, files: Attachment[] = [], force = false): boolean => {
+      // A past chat on the phone (Destin, 2026-12-07: "the transition from resumable to active should feel pretty
+      // much seamless"): nothing is running yet, so no gate or slash command applies. The bubble goes up now, with
+      // a send id the restarted chat's real send reuses (submit-outgoing `sendId`), and App starts the chat.
+      if (onSendInstead) {
+        const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
+        if (!outgoing) return true;
+        const sendId = newSendId();
+        // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
+        dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
+        onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
+        return true;
+      }
       // WHY read the live gate again: a status push can precede React's next render.
       if (provider === 'native' && nativeStartupBlocked(getNativeStartup(sessionId))) {
         onToast?.('This conversation is not ready to send yet. Your message is still here.');
@@ -848,7 +876,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const route = routeSlashResult(provider, dispatchResult);
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        void runNativeSlashAction(route.action, { sessionId, dispatch, onToast, compactionOperationId });
+        void runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
         return true;
       }
       if (route.via === 'pty') {
@@ -859,7 +887,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (route.via === 'none-native-no-pty') {
         // Native sessions have no PTY to forward to, and this command has no
         // harness equivalent yet. Tell the user rather than silently dropping.
-        onToast?.(`${route.command} isn't available in YouCoded-runtime sessions yet.`);
+        // WHY the strip (waiting-notice T2): it is about THIS chat, so it shows in this chat's own strip, not as a floating toast.
+        raiseCommandNotHere(sessionId, route.command);
         return true;
       }
       if (route.via === 'none') return true;
@@ -887,6 +916,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // effectiveMessage, which still holds the display tokens.
       const expandedMessage = expandDraftTokens(effectiveMessage);
       const outgoing = buildOutgoingMessage(expandedMessage, files.map((f) => f.path));
+      // The bubble a past chat's tab drew for this message, if this is that message's send (auto-send below).
+      const heldSendId = heldSendIdRef.current;
+      heldSendIdRef.current = undefined;
       if (!outgoing) return true; // nothing to send — treat as consumed
       if (disabled) return false;
 
@@ -907,9 +939,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // "couldn't confirm" — or, new in R5-4b, drawn as a bubble that says "Not sure this was sent" and is checked against the computer's record.)
           // One-core R6-2: on a phone with nothing running, the bubble goes up now, before the computer answers (the composer was already cleared by `send()`).
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant });
+          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
-          onToast?.(sendFailureCopy(out.result));
+          reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;
@@ -930,11 +962,27 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // WHY expandedMessage, never effectiveMessage (2026-10-22): the queue sends originalText as typed into Claude Code's box.
       // A draft chip's invisible key characters were dropped by that box, the exact read-back failed and the message sat
       // there "Unconfirmed". The restore path turns the expanded markers back into chips (tokenizeComposeRefs).
-      sendToClaudeCode({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, drawNow: canDrawSendNow(getSessionState?.(sessionId)) });
+      sendToClaudeCode({ sessionId, provider, originalText: expandedMessage, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, drawNow: canDrawSendNow(getSessionState?.(sessionId)), sendId: heldSendId });
       return true;
     },
-    [sessionId, disabled, dispatch, view, provider, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand],
+    [sessionId, disabled, dispatch, view, provider, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand],
   );
+
+  useEffect(() => {
+    if (!firstPending || disabled || sendBlocked) return;
+    const held = takeFirstMessage(sessionId);
+    if (!held) return;
+    // WHY sent directly, not put in the box first (2026-12-07): its bubble is already on screen, and the box is
+    // the person's own (any draft in it stays untouched). A refused send takes its bubble down and puts the words
+    // in the box, as any refused send keeps its draft.
+    heldSendIdRef.current = held.sendId;
+    const ok = sendMessage(held.words, held.paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p } as Attachment)), false);
+    heldSendIdRef.current = undefined;
+    if (!ok) {
+      dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
+      setText((t) => (t.trim() ? `${t}\n\n${held.words}` : held.words));
+    }
+  }, [firstPending, disabled, sendBlocked, sessionId, setText, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {
@@ -972,6 +1020,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
+    // WHY here and not in handleSubmit: Enter, global keys, the comments path and "Send anyway"
+    // all call send() directly, so only this spot sees every send (independent review A1).
+    // A send puts this chat's strip notice away; a refused send raises a fresh one.
+    if (sessionId) clearChatNotice(sessionId);
     // A refused send (pending prompt gate, disabled session) keeps the draft
     // in the input bar so the user's text isn't lost. `force` is the "Send
     // anyway" override, which re-enters here past the gate (see sendMessage).
@@ -1001,9 +1053,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // (which can't depend on send without thrashing the listener) stays current
   useEffect(() => { sendRef.current = send; }, [send]);
 
+  // Leaving a chat counts as your next action there: its "can't do that now" notice is gone when you
+  // come back (Destin, K-3: "auto-dismiss ... on next command"). Held-back notices stay (independent review A2).
+  useEffect(() => () => { if (sessionId) chatNoticeUserActed(sessionId); }, [sessionId]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (sendBlocked) return;
+    // A send puts this chat's strip notice away (Destin, K-1: "leaves once the question is answered or you send").
+    // The terminal-touch branch below never reaches send(), so it clears here too.
+    if (sessionId) clearChatNotice(sessionId);
     if (minimal && sessionId) {
       const val = inputRef.current?.value ?? text;
       // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
@@ -1141,6 +1200,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />
+      {/* This chat's own notice (held-back send, can't do that here, a command that failed): chat-notice-store.ts. */}
+      <ChatNoticeStrip sessionId={sessionId} chatVisible={view !== 'terminal'} />
       {!minimal && <LocalModelDownloadStrip sessionId={sessionId} />}
       {/* Feedback B: the app's thin status band, above the box, while listening. */}
       {voiceListening && voiceStyle.feedback === 'strip' && (
@@ -1149,7 +1210,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         </div>
       )}
       <div className="px-2 sm:px-3 pb-1 sm:pb-1.5">
-        <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
           <BrailleBurst
             onTrigger={handleAttachClick}
             disabled={disabled}
@@ -1235,6 +1296,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             }}
             onChange={(e) => {
               const val = e.target.value;
+              // Typing is "your next action" (Destin, K-3): a can't-do-that notice leaves; a held-back one stays.
+              if (sessionId) chatNoticeUserActed(sessionId);
               if (minimal && sessionId && consumeCtrlLetter(sessionId, text, val)) return;   // a held Ctrl: sent as Ctrl+letter
               // Typing while the mic is open ends dictation, and EVERYTHING in the
               // box stays — including the grey, still-being-reconsidered words.

@@ -4,7 +4,7 @@
 // that explains the three permission modes, names what a native session will
 // never stop asking about, lists every "Always allow" it remembered, and lets
 // the user take each one back.
-// Plan: docs/active/plans/2026-08-11-native-permissions-management-ui-plan.md
+// Plan: docs/archive/plans/2026-08-11-native-permissions-management-ui-plan.md
 //
 // The screen was designed in the workbench as one of three candidates and then
 // promoted into this file. These tests pin the behaviour that had to survive the

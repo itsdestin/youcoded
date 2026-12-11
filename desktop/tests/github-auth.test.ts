@@ -279,6 +279,19 @@ function makeFakeChild(exitCode: number | null) {
 }
 
 describe('completeLogin', () => {
+  test('an async stdin error event rejects instead of going unhandled', async () => {
+    const stdinListeners: Record<string, (e: Error) => void> = {};
+    const child: SpawnedProcess = {
+      stdin: {
+        write: () => true,
+        end: () => { setTimeout(() => stdinListeners['error']?.(new Error('EPIPE')), 0); },
+        on: (ev: string, cb: (e: Error) => void) => { stdinListeners[ev] = cb; },
+      },
+      on: () => {},
+    };
+    await expect(completeLogin('gho_x', () => child)).rejects.toThrow('Failed to send credential to gh');
+  });
+
   test('writes token+newline, closes stdin, resolves on exit 0', async () => {
     const fake = makeFakeChild(0);
     const spawnFn: SpawnFn = () => fake.child;

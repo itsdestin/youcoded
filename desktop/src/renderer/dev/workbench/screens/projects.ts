@@ -5,6 +5,10 @@ const pr = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pr
 
 export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files', 'view'), sameAs: { name: 'projects', why: 'Projects opens on its Files tab' } },
+  // Phone places (2026-12-10): projects on a phone, as a page of the ☰ menu.
+  { ...pr('projects#phone-place', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // The tab bar raised on a phone screen: the page pushed up under the head by the bar's rise (PhoneTabBar).
+  { ...pr('projects#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar first; the screen stays' },
   pr('projects/files/filter', 'popover'),
   // The hero's description being written (close-session-4: the box keeps the card's margins).
   { ...pr('projects/files#description-edit', 'view'), open: [{ do: 'click', target: { role: 'button', labelStarts: '“The desktop and Android app' } }] },

@@ -1,5 +1,5 @@
 // docComments:changed — the PUSH half of the document-comments surface (T3, design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5, §1.6).
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5, §1.6).
 //
 // WHY (2026-10-01 one-core R3-8): the twelve request channels (list, add, reply, resolve, ...) are channel-table
 // entries now (main/ipc/doc-comments.ts), served to the computer's windows and to a phone by one body each. What

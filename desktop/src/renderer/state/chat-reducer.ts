@@ -28,6 +28,8 @@ import { answerStep, reannounced, reconcileAnswers } from './permission-answer';
 import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
+import { applyPeerDelivery } from './peer-delivery-fact';
+import { applyWorkflowProgress } from './workflow-progress-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -950,6 +952,10 @@ function spinnerWithNoTurn(session: SessionChatState): Partial<SessionChatState>
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   const browserAsk = applyBrowserAsk(state, action); // browser-ask-fact.ts (card #205)
   if (browserAsk) return browserAsk;
+  const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
+  if (delivery) return delivery;
+  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  if (workflow) return workflow;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;
@@ -1036,7 +1042,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const prev = next.get(action.sessionId);
       // Also kept: this screen's own sends the transcript has not echoed yet (pending bubbles). The echo, when the fill's recent past or a
       // later live event carries it, confirms the oldest matching pending (TRANSCRIPT_USER_MESSAGE) instead of appending a second copy.
-      const pending = prev ? prev.timeline.filter((e) => e.kind === 'user' && e.pending) : [];
+      // WHY the failure card too (waiting-notice T4): it is not in the page the fill brings, so a refresh would silently remove a
+      // "Couldn't compact" the person has not acted on yet.
+      const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
       next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending } : {}) });
       return next;
     }
@@ -1060,6 +1068,14 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
 
     case 'SESSION_REMOVE': {
       next.delete(action.sessionId);
+      return next;
+    }
+
+    case 'SESSION_STATE_MOVE': {
+      const moving = next.get(action.from);
+      if (!moving) return state;
+      next.delete(action.from);
+      next.set(action.to, moving);
       return next;
     }
 
@@ -3305,6 +3321,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         assistantTurns: new Map([...viewOnly.assistantTurns, ...session.assistantTurns]),
         seenUuids: new Set([...session.seenUuids, ...viewOnly.seenUuids]),
         ccBackgroundOutcomes: { ...viewOnly.ccBackgroundOutcomes, ...session.ccBackgroundOutcomes },
+        // A page's delivery notices (deck cc-workflows-messaging A-8); a live one wins for the same message.
+        ...(viewOnly.peerDeliveries ? { peerDeliveries: { ...viewOnly.peerDeliveries, ...session.peerDeliveries } } : {}),
         // Older page first, so the list reads oldest launch first; a live entry wins for the same id.
         backgroundCommands: { ...viewOnly.backgroundCommands, ...session.backgroundCommands },
         // Fold in what this page counted. session-totals' contract was "rebuilt
@@ -3448,6 +3466,27 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         seenUuids: alreadyCounted ? session.seenUuids : markSeen(session, action.uuid),
         contextUsedOverride: override,
       });
+      return next;
+    }
+
+    // "Couldn't compact / clear" card (waiting-notice T4): on screen only, one per command, above any pending bubble.
+    case 'CONTROL_FAILURE_CARD': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const id = `control-failure-${action.op}`;
+      next.set(action.sessionId, {
+        ...session,
+        timeline: appendAbovePending(session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id),
+          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}) }),
+      });
+      return next;
+    }
+
+    case 'CONTROL_FAILURE_CLEARED': {
+      const session = next.get(action.sessionId);
+      const id = `control-failure-${action.op}`;
+      if (!session || !session.timeline.some((e) => e.kind === 'control-failure' && e.id === id)) return state;
+      next.set(action.sessionId, { ...session, timeline: session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id) });
       return next;
     }
 

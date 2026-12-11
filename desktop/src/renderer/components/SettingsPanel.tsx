@@ -18,6 +18,8 @@ import { useTheme } from '../state/theme-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
+import { PhonePlaceFoot } from './header/phone-place-nav';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
 import { HelpPopup } from './HelpPopup';
@@ -270,6 +272,8 @@ function ShortcutsPopup({ open, onClose }: { open: boolean; onClose: () => void 
 
 function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSession, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
+  // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
+  const phone = usePhoneLayout();
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -278,6 +282,16 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   const [animating, setAnimating] = useState(false);
   const [hasOpened, setHasOpened] = useState(open);
   const outerScrollRef = useScrollFade<HTMLDivElement>();
+  // The phone's tab bar is drawn only while Settings is open or sliding out (hidden means idle, performance rule 2:
+  // the panel stays mounted closed). Set during render on open, so it is there in the first open frame; dropped once
+  // the 300ms slide out is over.
+  const [footOn, setFootOn] = useState(open);
+  if (open && !footOn) setFootOn(true);
+  useEffect(() => {
+    if (open) return;
+    const t = setTimeout(() => setFootOn(false), 350);
+    return () => clearTimeout(t);
+  }, [open]);
   useEffect(() => {
     if (open) setHasOpened(true);
     setAnimating(true);
@@ -320,8 +334,13 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         // min(380px, 88vw), so on a phone they rendered WIDER than the drawer
         // that launched them and straddled it, visually detached from the row
         // that was tapped. Full-width makes the drawer the widest surface again.
-        className={`fixed top-0 left-0 h-full w-80 max-sm:w-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
-          open ? 'translate-x-0' : '-translate-x-full'
+        // WHY phone-page-shell and the right-hand side on a phone (Destin, 2026-12-09: Settings "feels like it just
+        // links into the desktop settings slide"): there it is a page pushed from the menu, so it comes in from the
+        // right as the menu leaves to the left, on the same curve and speed (globals.css → "Phone pages"), and Back
+        // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
+        data-tab-scope
+        className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
+          phone ? `w-full phone-page-shell ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
         style={{ WebkitAppRegion: 'no-drag', willChange: 'transform' } as React.CSSProperties}
         onTransitionEnd={(e) => {
@@ -350,16 +369,25 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               because every other closer in the app went through that component in
               tranche 2 (change 76). It also gains a focus ring and an accessible
               name — the old one announced as just "✕". */}
-          <div className="settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3">
-            <h2 className="text-base font-medium text-fg">Settings</h2>
+          {/* Phone layout (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
+              resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height. */}
+          <div className={phone ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
+            {/* Phone (Destin, 2026-12-10: "i want the settings page to use the same X styling as the other tabs instead of a
+                back arrow"): the title at left and the shared ✕ at right, as Projects, Pages and Games have (PhonePlaceTop).
+                The ✕ goes back to the chat, as theirs do; the phone's back-swipe still returns to the menu. The header itself
+                stays (Change 50 above). */}
+            <h2 className={phone ? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'}>Settings</h2>
             <CloseButton
               onClick={onClose}
-              label="Close settings"
+              label={phone ? 'Back to chat' : 'Close settings'}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             />
           </div>
           <ScreenMark name="settings" />
 
+          {/* data-tab-push: the page the phone's tab bar pushes up under the head as it rises (PhoneTabBar). A wrapper, so
+              its fade does not replace the list's own scroll fade. */}
+          <div data-tab-push className="flex-1 min-h-0 flex flex-col">
           <div ref={outerScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none settings-drawer-scroll flex-1">
             {isAndroid() ? (
               <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} />
@@ -384,6 +412,10 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               />
             )}
           </div>
+          </div>
+          {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
+              still be visible at the bottom of settings, as it is for the other pages"). */}
+          {phone && footOn && <PhonePlaceFoot current="settings" />}
         </div>
       </div>
     </>
@@ -814,7 +846,7 @@ function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTh
 // pattern). Toggling fires window.claude.buddy.show/hide; App.tsx also reads
 // the flag on mount to auto-show if previously enabled. Follows the same
 // row-opens-popup pattern as Sound/Appearance/Remote access instead of being
-// a bare checkbox — see docs/active/specs/2026-07-15-settings-panel-card-redesign-design.md.
+// a bare checkbox — see docs/archive/specs/2026-07-15-settings-panel-card-redesign-design.md.
 function BuddyIcon() {
   // Simplified outline mascot silhouette (rounded head + dot eyes + arm/leg
   // stubs) — deliberately NOT the full WelcomeAppIcon/AppIcon/ThemeMascot
@@ -872,7 +904,7 @@ export function BuddyButton() {
   // on Windows or macOS desktop builds.
   const platform = useCurrentPlatform();
 
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
   // THREE facts, not two:
   //   needed    — this app cannot move its own windows here (native Wayland only)
   //   supported — a helper could work on this desktop at all (KDE 6 on Wayland)
@@ -958,7 +990,7 @@ export function BuddyButton() {
   // thing the app could do on Wayland; the helper now pins the buddy itself, and
   // without the helper the buddy cannot be switched on at all — so the control
   // had nothing left to control. Its backend (`buddy.setKeepAbove`, the
-  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) went with the
+  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) were deleted with the
   // never-reachable one-window buddy overlay on 2026-09-16. The helper script
   // sets keepAbove on the buddy window itself.
 
@@ -1568,12 +1600,14 @@ function RemoteButton(props: RemoteButtonProps) {
   const [hostOnly, setHostOnly] = useState(false);
   useEffect(() => {
     let live = true;
+    let unsub: (() => void) | undefined;
     void import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
       if (!live) return;
       setHostOnly(isRemoteMode());
-      onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
+      // WHY: keep the unsubscribe and call it on unmount, or the listener stays in the module-level list forever.
+      unsub = onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
     });
-    return () => { live = false; };
+    return () => { live = false; unsub?.(); };
   }, []);
   let {
   config, tailscale, clients, loading,
@@ -2205,8 +2239,7 @@ export function RemoteAccessMockPanel({ view, onAction }: { view: RemoteAccessVi
   return <RemoteButton mockView={view} mockAction={onAction} config={null} tailscale={null} clients={[]} loading={false} hasActiveSession={false} newPassword="" passwordStatus="idle" copied={false} showSetupQR={false} showAddDevice={false} onSetNewPassword={noop} onSetPassword={noop} onToggleEnabled={noop} enableError="" onSetKeepAwake={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} setupStatus="idle" setupError="" setupCheck={null} onUnpairDevice={noop} status={null} onCopyLink={noop} onSetShowSetupQR={noop} onSetShowAddDevice={noop} onReportIssue={noop} />;
 }
 
-// Mirrors PackageTier.kt — descriptions list the actual packages each tier
-// installs, matching the native first-run TierPickerScreen labels.
+// Descriptions list the actual packages each tier installs.
 const TIER_OPTIONS = [
   { id: 'CORE', name: 'Core', desc: 'Everything needed for basic Claude Code functionality' },
   { id: 'DEVELOPER', name: 'Developer essentials', desc: 'fd, fzf, jq, bat, tmux, nano, micro' },
@@ -2318,13 +2351,18 @@ export function ConnectToDesktopButton() {
 
   // Track connection mode
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
+    return () => { live = false; unsub?.(); };
   }, []);
 
   // Load paired devices on mount
@@ -2683,13 +2721,18 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
   // Sync remote connection state
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
+    return () => { live = false; unsub?.(); };
   }, []);
 
   const handleSetTier = useCallback(async (newTier: string) => {
@@ -2848,6 +2891,10 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [passwordStatus, setPasswordStatus] = useState<'idle' | 'saving' | 'saved' | 'too-short'>('idle');
+  // WHY a held timer (found by verify under load, waiting-notice T5): the 2 s "Saved" reset below was never cancelled, so a panel closed
+  // inside those 2 s still ran it afterwards (and in a test, after the page was gone: "window is not defined").
+  const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
   const [loading, setLoading] = useState(true);
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [showSetupQR, setShowSetupQR] = useState(false);
@@ -2941,7 +2988,8 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
       setConfig(prev => prev ? { ...prev, hasPassword: true, weakPassword: false } : prev);
       setNewPassword('');
       setPasswordStatus('saved');
-      setTimeout(() => setPasswordStatus('idle'), 2000);
+      clearTimeout(passwordResetTimer.current);
+      passwordResetTimer.current = setTimeout(() => setPasswordStatus('idle'), 2000);
     } catch (e) {
       console.warn('[remote] setting the password failed:', e);
       setPasswordStatus('idle');

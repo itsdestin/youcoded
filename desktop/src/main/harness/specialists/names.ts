@@ -1,4 +1,4 @@
-// Specialist naming (Task 8) — a small easter egg: instead of a bare role
+// Specialist naming — a small easter egg: instead of a bare role
 // label, each specialist child gets an alliterative fun title ("Rowan the
 // Relentless Researcher"), so several children of the same role showing up
 // in one conversation read as distinct characters, not interchangeable

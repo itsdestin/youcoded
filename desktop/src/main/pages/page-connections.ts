@@ -1,6 +1,6 @@
 // What a page says it wants to reach, and what the app recorded about it.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-20-youcoded-pages-phase2-technical-design.md
+// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md
 //
 // TWO RULES DECIDE EVERYTHING HERE, both from Destin's Phase 2 questions decks:
 //

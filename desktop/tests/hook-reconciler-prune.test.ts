@@ -264,3 +264,20 @@ describe('reconcileHooks: legacy youcoded-core clone', () => {
     expect(written.hooks.SessionStart[0].hooks).toHaveLength(1);
   });
 });
+
+describe('malformed hand-edited hook entries', () => {
+  // WHY: an entry like {matcher:'Bash'} with no hooks array used to throw and
+  // abort the whole launch settings chore cycle every time.
+  it('prune, reconcile and remove all tolerate an entry with no hooks array', async () => {
+    const { reconcileHooksInto, removePluginHooksInto } = await import('../src/main/hook-reconciler');
+    const make = (): any => ({ hooks: { PreToolUse: [{ matcher: 'Bash' }] } });
+    const a = make();
+    expect(() => pruneDeadPluginHooks(a, ['/nonexistent-root'])).not.toThrow();
+    expect(a.hooks.PreToolUse).toEqual([{ matcher: 'Bash' }]);
+    const b = make();
+    expect(() => reconcileHooksInto(b)).not.toThrow();
+    const c = make();
+    expect(() => removePluginHooksInto(c, '/nonexistent-root', null)).not.toThrow();
+    expect(c.hooks.PreToolUse).toEqual([{ matcher: 'Bash' }]);
+  });
+});

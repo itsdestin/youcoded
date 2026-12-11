@@ -1,12 +1,13 @@
 import { browserToolOf } from '../../shared/browser-types';
 import { ToolCallState } from '../../shared/types';
 import { toolOutcome } from './tool-outcome';
+import { isSessionMessage } from '../components/management-labels';
 
 // Plain-language headline for a collapsed tool group (2+ tool calls sharing
 // one bubble). Replaces the raw "N tools (Bash, Write) — all complete" line
 // with a sentence naming what actually happened, per Destin's 2026-09-06
 // tool-group-readability questions deck (Q1-Q5, all picked their recommended
-// option — see docs/active/design/2026-09-06-tool-group-readability/).
+// option — see docs/archive/design/2026-09-06-tool-group-readability/).
 
 interface KindPhrasing {
   /** Everything in this bucket has finished (success or failure) — past tense. */
@@ -99,6 +100,14 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
   'helper-message': {
     done: (n) => (n === 1 ? 'sent a note to a sub-agent' : `sent ${n} notes to sub-agents`),
     active: (n) => (n === 1 ? 'sending a note to a sub-agent' : `sending ${n} notes to sub-agents`),
+  },
+  'session-message': {
+    done: (n) => (n === 1 ? 'messaged another session' : `sent ${n} messages to other sessions`),
+    active: (n) => (n === 1 ? 'messaging another session' : `messaging other sessions`),
+  },
+  ListAgents: {
+    done: () => 'looked up your other sessions',
+    active: () => 'looking up your other sessions',
   },
   'background-check': {
     done: (n) => (n === 1 ? 'checked on a background task' : `checked on background tasks ${n} times`),
@@ -195,6 +204,8 @@ function kindKey(toolName: string): string {
  *  own result says whether a `task_id` prompt was a note ("Steer delivered to …") or a
  *  resume (tools/task.ts). */
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
+  // A message to another of Claude's sessions is not a note to a sub-agent (management-labels.ts).
+  if (isSessionMessage(t)) return 'session-message';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
   if (input.list === true && !input.task_id) return 'specialist-check';

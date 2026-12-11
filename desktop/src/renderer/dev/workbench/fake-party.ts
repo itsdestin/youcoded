@@ -104,7 +104,7 @@ export class FakeConnectFourServer {
 
   /** What a client sees the instant it "connects" — the real ConnectFourRoom
    *  tells a new arrival about every player already in the room
-   *  (connect-four-room.ts onConnect). Jake is always already there. */
+   *  (ConnectFourRoom's onConnect in the marketplace worker). Jake is always already there. */
   join(): FakeMessage {
     return { type: 'player-joined', username: JAKE_USERNAME };
   }

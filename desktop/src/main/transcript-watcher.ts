@@ -1,3 +1,4 @@
+import { parsePeerDeliveryNotice } from '../shared/peer-delivery';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -5,6 +6,7 @@ import { EventEmitter } from 'events';
 import { TranscriptEvent, StampableEvent } from '../shared/types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
+import { WorkflowWatcher, workflowRunDirOf } from './workflow-watcher';
 import { ccProjectSlug } from './slug-encoding';
 import { parseQueueWire } from '../shared/claude-queue-wire';
 import { claudeAliasForModelId, isPlaceholderModelId } from '../shared/model-ids';
@@ -156,7 +158,13 @@ export function parseTranscriptLine(
     // Skip system-injected content (skills, CLAUDE.md, system reminders).
     // These have isMeta: true and should never appear in the chat timeline.
     if (parsed.isMeta) {
-      return [];
+      // The one hidden line that changes something on screen: Claude Code's notice of what became of a message
+      // Claude sent to another session (deck cc-workflows-messaging A-8). It stays out of the chat; only the
+      // sender's card changes, matched by msg_id (shared/peer-delivery.ts).
+      const metaText = typeof content === 'string' ? content : extractTextFromBlocks(content);
+      const notice = parsePeerDeliveryNotice(metaText);
+      if (notice) events.push({ type: 'peer-delivery', sessionId, uuid, timestamp, data: notice });
+      return events;
     }
 
     // Tool results are wrapped in user messages and also carry a promptId,
@@ -304,7 +312,18 @@ export function parseTranscriptLine(
     events.push({ type: 'user-interrupt', sessionId, uuid, timestamp, data: { kind: 'plain' } });
     return events;
   }
-  if (Array.isArray(content)) {
+  // WHY (Destin, 2026-12-09: a chat running background helpers filled with "No response requested."
+  // bubbles that Claude Code's own terminal never shows): the same words also arrive on lines tagged
+  // with the REAL model — 29 of the 32 in that chat, 59 more across this computer — after a helper's
+  // report, when there was nothing to tell the user. Claude Code's terminal hides this text whoever
+  // wrote it, so the chat does too. Unlike the `<synthetic>` case above, nothing was cut off: no
+  // "Interrupted." is added, and the turn-complete below still ends the turn and counts its tokens
+  // (with no text, the reducer draws no row for it). Exact, whole-reply match only: one extra word,
+  // a tool call or an error reply keeps the bubble.
+  const isHiddenCcLabel = !apiError && assistantPlainText(content) === CC_RESUME_PLACEHOLDER_TEXT;
+  if (isHiddenCcLabel) {
+    // Skip the text; fall through to the usage tally and turn-complete.
+  } else if (Array.isArray(content)) {
     for (const block of content) {
       switch (block.type) {
         case 'text': {
@@ -576,8 +595,7 @@ function tagText(body: string, tag: string): string | undefined {
   return v || undefined;
 }
 
-/** "/name args" from a slash-command line, or null when the line is not one. Mirrored in
- *  TranscriptWatcher.kt. */
+/** "/name args" from a slash-command line, or null when the line is not one. */
 function slashCommandText(raw: string): string | null {
   const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(raw)?.[1]?.replace(ANSI_RE, '').trim();
   if (!name) return null;
@@ -712,6 +730,8 @@ interface WatchedSession {
   needsPoll: boolean;
   subagentIndex: SubagentIndex;
   subagentWatcher: SubagentWatcher;
+  /** Follows this conversation's running workflows (deck cc-workflows-messaging A-4); idle with none running. */
+  workflowWatcher: WorkflowWatcher;
 }
 
 /**
@@ -745,7 +765,7 @@ export class TranscriptWatcher extends EventEmitter {
       this.stopWatching(desktopSessionId);
     }
 
-    // Prefer CC's own transcript_path from the hook payload (spec §5.0): no
+    // Prefer CC's own transcript_path from the hook payload: no
     // character class to get wrong, no cap branch, no drift when CC changes its
     // encoding. The slug mirror below is the FALLBACK only (hook payload absent),
     // and the subagents dir always rides the transcript's parent.
@@ -769,6 +789,12 @@ export class TranscriptWatcher extends EventEmitter {
     let startOffset = 0;
     try { startOffset = fs.statSync(jsonlPath).size; } catch { startOffset = 0; }
 
+    // Emitted as its own event, not a transcript event: progress is a live fact (session-live.ts workflow), never history.
+    const workflowWatcher = new WorkflowWatcher({
+      subagentsDir,
+      emit: (toolUseId, progress) => this.emit('workflow-progress', desktopSessionId, toolUseId, progress),
+    });
+
     const session: WatchedSession = {
       desktopSessionId, claudeSessionId, cwd, jsonlPath,
       offset: startOffset,
@@ -783,6 +809,7 @@ export class TranscriptWatcher extends EventEmitter {
       needsPoll: true,
       subagentIndex,
       subagentWatcher,
+      workflowWatcher,
     };
     this.sessions.set(desktopSessionId, session);
 
@@ -971,6 +998,7 @@ export class TranscriptWatcher extends EventEmitter {
     }
     session.needsPoll = false;
     session.subagentWatcher.stop();
+    session.workflowWatcher.stop();
   }
 
   /**
@@ -1179,6 +1207,13 @@ export class TranscriptWatcher extends EventEmitter {
         }
         if (event.type === 'background-task' && event.data.toolUseId) {
           void session.subagentWatcher.settleByParent(event.data.toolUseId);
+          session.workflowWatcher.end(event.data.toolUseId);
+        }
+        // A Workflow launch receipt names its run folder: follow it while it runs. The watcher refuses any folder
+        // outside this conversation's own workflows.
+        if (event.type === 'tool-result' && event.data.toolUseId && event.data.backgroundTaskId && !event.data.parentAgentToolUseId) {
+          const runDir = workflowRunDirOf(event.data.toolResult ?? '');
+          if (runDir) session.workflowWatcher.track(event.data.toolUseId, runDir);
         }
       }
     }

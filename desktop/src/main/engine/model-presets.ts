@@ -114,7 +114,7 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
   // --- Sends this model's work to another computer ---------------------------
   // `--rpc host:port` offloads the model's WEIGHTS AND ITS COMPUTATION to an
   // llama.cpp RPC server over TCP — measured reaching the child at b10665, and
-  // not stripped. llama.cpp's own tools/rpc/README.md: the backend "is fragile
+  // not stripped. llama.cpp's own RPC-server README says the backend "is fragile
   // and insecure. Never run the RPC server on an open network or in a sensitive
   // environment!" A line pasted from a forum thread would send every prompt and
   // the model itself to an unauthenticated machine, with nothing in YouCoded
@@ -359,6 +359,23 @@ export function modelSectionEntries(settings: Partial<ModelSettings> | null | un
   return out;
 }
 
+/** A model that lives OUTSIDE `--models-dir` (card #333: an added folder / external drive). The router
+ *  never discovers it, so it is served by a preset section of its own: `[id]` + `model = <path>` (+ `mmproj`
+ *  for a vision model). Probed on b10665 and b12977: test-engine/probe-external-models.mjs. */
+export interface ExternalPresetModel {
+  id: string;
+  path: string;
+  mmproj?: string | null;
+}
+
+/** Can this path be written as a preset VALUE and read back unchanged? llama.cpp cuts a value at the
+ *  first `#` or `;` without any error (the wrong path, silently), and a line break splits the line - the
+ *  whole file then fails to parse and EVERY model is lost at the next spawn. A relative path would be
+ *  resolved against the router's working directory, which is not a thing we control. */
+export function isWritablePresetPath(p: unknown): p is string {
+  return typeof p === 'string' && p.length > 0 && path.isAbsolute(p) && !/[#;\r\n\0]/.test(p) && p === p.trim();
+}
+
 export interface PresetFileInput {
   /** The engine-wide context length — `[*] ctx-size`. Moves OFF the command line
    *  (design §C2): the router's own CLI args are merged over every preset, so a
@@ -391,6 +408,10 @@ export interface PresetFileInput {
   /** The "Speculative decoding" switch (`engine.speed.speculative`). Off → no MTP
    *  either: it is the same feature, just a better guesser. */
   speculative?: boolean;
+  /** Models in added folders (card #333), already deduped and connected-only: the caller read them from
+   *  memory, never from a drive, so writing this file never waits on one. Written AFTER the internal
+   *  sections; an id the internal list already wrote is skipped (a repeated header would RESET it). */
+  externalModels?: readonly ExternalPresetModel[];
 }
 
 /** MTP drafting: the model guesses its next few tokens with heads trained into
@@ -490,6 +511,22 @@ export function renderPresetFile(input: PresetFileInput): string {
     if (body.length === 0) continue;
     lines.push(`[${id}]`);
     for (const line of body) lines.push(line);
+    lines.push('');
+  }
+
+  // Models in added folders. Same rules as above (writable name, no repeated header), plus a writable
+  // path: a section with a bad path would be fatal for the whole file, so it is simply not written.
+  for (const ext of input.externalModels ?? []) {
+    if (written.has(ext.id) || !isWritableSectionName(ext.id) || !isWritablePresetPath(ext.path)) continue;
+    written.add(ext.id);
+    lines.push(`[${ext.id}]`, `model = ${ext.path}`);
+    if (isWritablePresetPath(ext.mmproj)) lines.push(`mmproj = ${ext.mmproj}`);
+    // The model's own settings (context length, GPU layers, MTP...) ride in the same section.
+    const held = input.preserve?.get(ext.id);
+    const extra = held !== undefined
+      ? held.filter((l) => !/^(model|mmproj)\s*=/.test(l))
+      : withMtp(modelSectionEntries(lookupSettings(input.settings, ext.id)), input, ext.id).map((e) => `${e.key} = ${e.value}`);
+    for (const line of extra) lines.push(line);
     lines.push('');
   }
 

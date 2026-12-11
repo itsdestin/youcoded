@@ -1203,9 +1203,10 @@ describe('per-model settings', () => {
 
       await mgr.loadModel('alpha');
       await vi.waitFor(() => {
-        // The engine's own sentence, exactly — never a paraphrase and never a
-        // guessed cause.
-        expect(storedFor('alpha')?.lastLoadError).toBe('failed to load model: unable to allocate buffer');
+        // The engine's own sentence, exactly and in full - never a paraphrase and never a guessed cause.
+        // Round 3 (card #333): a failure the engine's words identify now leads with one plain sentence that
+        // states only what those words establish; the words themselves follow, verbatim, in brackets.
+        expect(storedFor('alpha')?.lastLoadError).toBe("There isn't enough memory to load this model. (failed to load model: unable to allocate buffer)");
       });
       // Only the model that failed.
       expect(storedFor('beta')).toBeUndefined();
@@ -1217,6 +1218,20 @@ describe('per-model settings', () => {
       failing = false;
       await mgr.loadModel('alpha');
       await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); });
+    });
+
+    // WHY: explaining a failure can wait ~250 ms for the engine's own words. A successful reload that
+    // lands in that gap must win; the late failure note used to overwrite it, leaving a red "failed to
+    // load" on a model that loads fine (and made "source 1" above flaky on slow Windows/macOS runners).
+    it('a load that succeeds while an earlier failure is still being explained keeps the error cleared', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch());
+      const explaining = mgr.explainLoadFailure('alpha', 500, '{"error":{"message":"failed to load model: unable to allocate buffer"}}');
+      await (mgr as any).noteLoadError('alpha', null);   // the reload's clear arrives first
+      await explaining;
+      await (mgr as any).loadNoteChain.get('alpha');
+      expect(storedFor('alpha')?.lastLoadError).toBeUndefined();
     });
 
     it('source 2 — the startup rejection, for a model that never got a router row to fail on', async () => {
@@ -1439,9 +1454,9 @@ describe('engine:set-config', () => {
 
       // The VALUE is saved immediately — waiting to apply it is not waiting to
       // save it, or a crash in between would lose the user's answer.
-      expect(engineSection().speed).toEqual({ speculative: false, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: false });
       expect(mgr.status().configApplyPending).toBe(true);
-      expect(mgr.status().speed).toEqual({ speculative: false, compressCache: true });
+      expect(mgr.status().speed).toEqual({ speculative: false, compressCache: false });
 
       // Long enough for ~20 poll intervals to have passed.
       await settled();
@@ -1473,7 +1488,7 @@ describe('engine:set-config', () => {
       await startStreamingReply(mgr, fetchImpl);   // deliberately never finished
       const firstChild = children[0];
 
-      await mgr.setConfig({ speed: { compressCache: false } });
+      await mgr.setConfig({ speed: { compressCache: true } });
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       expect(firstChild.kill).toHaveBeenCalled();
     });
@@ -1487,7 +1502,7 @@ describe('engine:set-config', () => {
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
 
       expect(mockSpawn).not.toHaveBeenCalled();
-      expect(engineSection().speed).toEqual({ speculative: false, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: false });
     });
   });
 
@@ -1620,14 +1635,14 @@ describe('engine:set-config', () => {
       // reload the user waits through.
       expect(mockSpawn).toHaveBeenCalledTimes(2);
       expect(children[0].kill).toHaveBeenCalledTimes(1);
-      expect(engineSection().speed).toEqual({ speculative: true, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: true });
     });
 
     it('a context length and a switch in ONE patch cost one restart and NO reload', async () => {
       const { reply } = await bootWithStream();
       urls.length = 0;
 
-      await mgr!.setConfig({ contextSize: 8_192, speed: { compressCache: false } });
+      await mgr!.setConfig({ contextSize: 8_192, speed: { compressCache: true } });
       await reply.finish();
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       await settled();      // same reason as the probe above
@@ -1638,7 +1653,7 @@ describe('engine:set-config', () => {
       // is about to be torn down to re-read it would be work for nothing.
       expect(urls.filter((u) => u.includes('reload=1'))).toEqual([]);
       expect(mockSpawn).toHaveBeenCalledTimes(2);
-      expect(engineSection()).toMatchObject({ contextSize: 8_192, speed: { compressCache: false, speculative: true } });
+      expect(engineSection()).toMatchObject({ contextSize: 8_192, speed: { compressCache: true } });
     });
 
     it('changes made while the wait is still running join it, so the bound is not paid twice', async () => {

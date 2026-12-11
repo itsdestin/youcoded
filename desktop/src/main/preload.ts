@@ -76,7 +76,6 @@ const IPC = {
   PLATFORM_GET: 'platform:get',
   SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   SKILLS_INSTALL_MANY: 'skills:install-many',
-  SKILLS_APPLY_OUTPUT_STYLE: 'skills:apply-output-style',
   TERMINAL_READY: 'session:terminal-ready',
   TERMINAL_ACK: 'session:terminal-ack',
   TERMINAL_REPAINT: 'session:terminal-repaint',
@@ -138,6 +137,8 @@ const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',
   SESSION_NAMING_TITLE: 'session-naming:title',
   SESSION_NAMING_RENAME: 'session-naming:rename',
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop',
+  SESSION_PEER_TITLES: 'session:peer-titles',
   SESSION_GET_META: 'session:get-meta',
   SESSION_REOPEN_LIST: 'session:reopen-list',
   SESSION_FORGET_REOPEN: 'session:forget-reopen',
@@ -327,6 +328,7 @@ const IPC = {
   NATIVE_INVOKE_SKILL: 'native:invoke-skill',
   NATIVE_SET_BINDING: 'native:set-binding',
   NATIVE_SWITCH_MODEL: 'native:switch-model',
+  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   NATIVE_GET_PERMISSION_MODE: 'native:get-permission-mode',
   NATIVE_PERMISSION_MODE: 'native:permission-mode',
@@ -454,6 +456,10 @@ const IPC = {
   MODELS_SETTINGS: 'models:settings',
   MODELS_SET_SETTINGS: 'models:set-settings',
   MODELS_ADD_VISION: 'models:add-vision',
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   ENGINE_MODELS: 'engine:models',
   ENGINE_MODELS_CHANGED: 'engine:models-changed',
@@ -1133,6 +1139,8 @@ contextBridge.exposeInMainWorld('claude', {
     // End a PHONE's watch of one conversation (one-core R5-3). A window has no such thing (its audience is ownership), so the
     // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
+    peerTitles: () => ipcRenderer.invoke(IPC.SESSION_PEER_TITLES) as Promise<Record<string, string>>,
+    stopWorkflow: (sessionId: string, name?: string) => ipcRenderer.invoke(IPC.SESSION_WORKFLOW_STOP, { sessionId, name }),
     // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
     // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {
@@ -1310,7 +1318,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on('tags:changed', handler);
       return () => ipcRenderer.removeListener('tags:changed', handler);
     },
-    // Specialists 1c (Task 8) — one hire's ledger record changed (status,
+    // Specialists 1c — one hire's ledger record changed (status,
     // model, a new note). Fired by nativeHost's 'specialists-event' listener
     // in ipc-handlers.ts, itself fed by DelegationLedger's own mutate()
     // chokepoint — never a direct emit per host method. Unsubscribe fn, same
@@ -1361,7 +1369,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Remote-access state sync — Electron-only surface (not in remote-shim.ts).
-  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs (Task 8).
+  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs.
   // (The chat-snapshot export that used to live here — a phone's copy of this window's chat state — is gone: a phone fills from the
   // computer's record, one-core R5-2.)
   fireRemoteAttentionChanged: (payload: { sessionId: string; state: string }) =>
@@ -1391,8 +1399,6 @@ contextBridge.exposeInMainWorld('claude', {
     // Decomposition v3 §9.10: onboarding helpers
     installMany: (ids: string[]): Promise<Array<{ id: string; status: string; error?: string }>> =>
       ipcRenderer.invoke(IPC.SKILLS_INSTALL_MANY, { ids }),
-    applyOutputStyle: (styleId: string): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.SKILLS_APPLY_OUTPUT_STYLE, { styleId }),
     // Phase 3b: update an already-installed plugin
     update: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_UPDATE, { id }),
   },
@@ -1499,7 +1505,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SOCIAL_UNBLOCK, { userId }),
     listBlocks: (): Promise<ApiResult<unknown>> =>
       ipcRenderer.invoke(IPC.SOCIAL_LIST_BLOCKS),
-    // Presence socket (Task 6). connect/disconnect/send return { ok: true };
+    // Presence socket. connect/disconnect/send return { ok: true };
     // all real data arrives asynchronously via onPresenceEvent. message is
     // passed positionally (matches the ipcMain.handle signature).
     presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => // hidden = incognito (presence-socket.ts)
@@ -1520,7 +1526,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Marketplace write endpoints — all return ApiResult so the renderer can
-  // surface install-gate (403) vs. generic errors (Task 7+).
+  // surface install-gate (403) vs. generic errors.
   marketplaceApi: {
     install: (pluginId: string): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_INSTALL, { pluginId }),
@@ -1758,11 +1764,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Remove = stop syncing + off every device's lists; files and GitHub untouched (backlog row 10).
     removeProject: (name: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_REMOVE_PROJECT, { name }),
-    // Synced project description (Task 3) — payload-object shape, same convention
+    // Synced project description — payload-object shape, same convention
     // as renameProject above.
     setProjectDescription: (name: string, description: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION, { name, description }),
-    // Conversation-lease takeover (Plan 2b Task 9). The Resume Browser calls
+    // Conversation-lease takeover. The Resume Browser calls
     // leaseQuery before resuming a store-backed row; if held elsewhere it offers
     // leaseTakeover (ask-hand-off), falling back to leaseForce on timeout.
     leaseQuery: (claudeSessionId: string) =>
@@ -1771,7 +1777,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_TAKEOVER, { claudeSessionId }),
     leaseForce: (claudeSessionId: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_FORCE, { claudeSessionId }),
-    // Device registry (Plan 2b spec §10a): the "Your devices" list marks the
+    // Device registry: the "Your devices" list marks the
     // current machine with self:true; renameDevice sets a friendly label.
     listDevices: () => ipcRenderer.invoke(IPC.SYNC_SPACES_LIST_DEVICES),
     renameDevice: (id: string, name: string) =>
@@ -2191,6 +2197,7 @@ contextBridge.exposeInMainWorld('claude', {
     setBinding: (sessionId: string, binding: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_BINDING, { sessionId, binding }),
     // U11: the picker's fit-checked switch; `summarize` answers the popup.
     switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SWITCH_MODEL, { sessionId, binding, summarize }),
+    setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_SIZE, { sessionId, mode, summarize }),
     setPermissionMode: (sessionId: string, mode: string) => ipcRenderer.invoke(IPC.NATIVE_SET_PERMISSION_MODE, { sessionId, mode }),
     // Read the session's current permission mode — seeds the chip on create/resume.
     getPermissionMode: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_GET_PERMISSION_MODE, { sessionId }),
@@ -2299,7 +2306,7 @@ contextBridge.exposeInMainWorld('claude', {
   network: {
     check: (): Promise<{ online: boolean }> => ipcRenderer.invoke(IPC.NETWORK_CHECK),
   },
-  // WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades. list = the
+  // WebSearch providers: keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
   // test = never-throws connectivity check. Positional args match ipc-handlers.
   search: {
@@ -2319,7 +2326,7 @@ contextBridge.exposeInMainWorld('claude', {
   fs: {
     readHead: (filePath: string, maxBytes?: number) => ipcRenderer.invoke('fs:read-head', { filePath, maxBytes }),
   },
-  // Games arcade scores (spec §6.1). Positional args like every other namespace
+  // Games arcade scores. Positional args like every other namespace
   // here. Scores cross as raw NUMBERS — how a game WORDS its score ("31 pipes")
   // comes from game-registry.ts in the renderer, so adding a game never touches
   // this file, main, or the Worker.
@@ -2337,7 +2344,7 @@ contextBridge.exposeInMainWorld('claude', {
     remove: (slug: string, rule: unknown) => ipcRenderer.invoke('permissions:remove', { slug, rule }),
     removeProject: (slug: string) => ipcRenderer.invoke('permissions:remove-project', { slug }),
   },
-  // Specialists 1c (Task 8) — roster + tier reads/writes + card actions.
+  // Specialists 1c — roster + tier reads/writes + card actions.
   // Positional args, matching every other request-response namespace above
   // (permissions, search, providers) — the remote-shim equivalent below takes
   // an object payload instead, same split as those.
@@ -2396,7 +2403,7 @@ contextBridge.exposeInMainWorld('claude', {
     quants: (repo: string) => ipcRenderer.invoke(IPC.MODELS_QUANTS, { repo }),
     download: (repo: string, quant: unknown) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant }),
     downloadCancel: (downloadId: string) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD_CANCEL, { downloadId }),
-    delete: (id: string) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id }),
+    delete: (id: string, shownFiles?: string[]) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id, shownFiles }),
     installed: () => ipcRenderer.invoke(IPC.MODELS_INSTALLED),
     // Resume an interrupted download from the manifest beside its .partial
     // (2026-08-26) — no Hugging Face round trip, so it works when the network
@@ -2415,6 +2422,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Give a downloaded model its eye: fetch the vision file and move the model
     // into a folder of its own. Progress rides the ordinary download stream.
     addVision: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_ADD_VISION, { modelId }),
+    // Card #333: model folders outside the app's own.
+    folders: (probe?: boolean) => ipcRenderer.invoke(IPC.MODELS_FOLDERS, { probe }),
+    addFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_ADD_FOLDER, { path }),
+    removeFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_REMOVE_FOLDER, { path }),
+    setDownloadFolder: (path: string | null) => ipcRenderer.invoke(IPC.MODELS_SET_DOWNLOAD_FOLDER, { path }),
     detectEndpoints: () => ipcRenderer.invoke(IPC.ENDPOINTS_DETECT),
     setBackend: (backend: string) => ipcRenderer.invoke(IPC.ENGINE_SET_BACKEND, { backend }),
     // Create-time / swap memory guard + [Reload Model] (2026-07-14).

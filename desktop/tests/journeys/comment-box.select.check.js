@@ -17,34 +17,27 @@
     await wait(50);
   }
   if (!v) return { ok: false, why: 'the file never finished opening' };
-  // WHY the document must be QUIET before selecting, not a fixed 800 ms (journey failure "the menu never opened on the
-  // selection", seen under a loaded machine): the file's saved comments are loaded and their highlights drawn some time
-  // after it opens, and every redraw replaces the text nodes and (rightly) clears the selection and closes the menu. How
-  // long that takes depends on how busy the machine is, so a fixed wait only works on an idle one. Wait until nothing in the
-  // viewer has changed for QUIET_MS (capped, so a document that never settles still fails, with the reason).
-  const QUIET_MS = 600;
-  const waitQuiet = (cap) => new Promise((resolve) => {
-    let timer = null;
-    const done = () => { obs.disconnect(); clearTimeout(timer); clearTimeout(capTimer); resolve(); };
-    const arm = () => { clearTimeout(timer); timer = setTimeout(done, QUIET_MS); };
-    const obs = new MutationObserver(arm);
-    obs.observe(v, { childList: true, subtree: true, characterData: true, attributes: true });
-    const capTimer = setTimeout(done, cap);
-    arm();
-  });
-  await waitQuiet(15000);
+  // Let the file's saved comments load and their highlights be drawn first: redrawing them changes the selection,
+  // which (rightly) closes the menu.
+  await wait(800);
   const trial = (window.__cbTrial = (window.__cbTrial ?? -1) + 1);
-  // One attempt: pick the line again from the DOM as it is NOW (a redraw may have replaced the old node), select it
-  // whole, release the mouse. Returns whether the reading view's menu opened.
-  const attempt = async () => {
+  // WHY the selection is retried (final review, 2026-12-07): under a machine load near 90 the journey failed here once
+  // with "the menu never opened", on this branch's full run and never when run alone (quiet, 3 of 3 on the branch and on
+  // master). A late redraw of the file (its saved comments' highlights, the font finishing) can replace the selection
+  // after it was made, and the one-shot selection then had nothing to open the menu from. Selecting again is exactly
+  // what a person does; the menu check still fails the journey if it never opens within the whole budget.
+  const pick = () => {
     const tw = document.createTreeWalker(v, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => (n.data.trim().length > 20 && !n.parentElement.closest('mark') ? 1 : 3),
     });
     const nodes = [];
     for (let n; (n = tw.nextNode());) nodes.push(n);
     // Lines further down on each run, so the second comment is not on top of the first.
-    const node = nodes[Math.min(nodes.length - 1, 2 + trial * 4)];
-    if (!node) return 'none';
+    return nodes[Math.min(nodes.length - 1, 2 + trial * 4)];
+  };
+  const selectAndRelease = async () => {
+    const node = pick();
+    if (!node) return false;
     node.parentElement.scrollIntoView({ block: 'center' });
     await wait(250);
     const r = document.createRange();
@@ -54,28 +47,27 @@
     window.__cbText = node.data;
     node.parentElement.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     node.parentElement.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-    // Up to 3 s (was 1 s) for the menu, because opening it waits on the app's own next frame.
-    const hasItem = () => [...document.querySelectorAll('[role=menu] [role=menuitem]')].some((m) => /add comment/i.test(m.textContent || ''));
-    for (let j = 0; j < 120 && !hasItem(); j++) await wait(25);
-    if (!hasItem()) return 'closed';
-    // WHY (comment-box-word failed once in a full verify run with "Add comment is not on screen", then passed on reruns): the
-    // menu was open when this check returned, but the journey's NEXT step (find the menu item) runs a moment later, and on a
-    // loaded machine a late redraw of the file (Word files redraw their whole text) can clear the selection and close the
-    // menu in that gap. Prove the menu SURVIVES a short quiet spell, with its "Add comment" item, before reporting success;
-    // otherwise treat it as closed so the loop selects again. No timeout was raised.
-    let calm = true;
-    const watch = new MutationObserver(() => { calm = false; });
-    watch.observe(v, { childList: true, subtree: true, characterData: true });
-    await wait(500);
-    watch.disconnect();
-    return calm && hasItem() ? 'ok' : 'closed';
+    return true;
   };
-  // If the menu did not open, a redraw most likely cleared the selection: let the document settle again and select again.
-  for (let k = 0; k < 4; k++) {
-    const res = await attempt();
-    if (res === 'none') return { ok: false, why: 'no line of text long enough to select' };
-    if (res === 'ok') return { ok: true };
-    await waitQuiet(10000);
+  // WHY up to 3 s per try: on a heavily loaded machine the menu took up to ~1 s just to draw (2026-11-27). The selection and
+  // release are sent in the same instant on purpose: the browser's "selection changed" notice for it then lands
+  // after the menu is up, which used to close it (ReadingHighlights.tsx, onSelChange).
+  for (let attempt = 0; attempt < 4 && !document.querySelector('[role=menu]'); attempt++) {
+    if (!(await selectAndRelease())) return { ok: false, why: 'no line of text long enough to select' };
+    for (let j = 0; j < 120 && !document.querySelector('[role=menu]'); j++) await wait(25);
   }
-  return { ok: false, why: 'the menu never opened on the selection' };
+  if (!document.querySelector('[role=menu]')) return { ok: false, why: 'the menu never opened on the selection' };
+  // WHY scroll the chat here (2026-11-27): the chat beside the file scrolls by itself — a streaming reply, or its
+  // text re-wrapping when the app's font finishes loading — and that used to close this menu (it had no anchor, so ANY
+  // scroll on the page closed it). On a busy machine the font swap landed after the menu opened and the next step
+  // found no "Add comment". Doing it on purpose makes that case run every time instead of by luck.
+  // The scroll must really happen, or this step proves nothing: up if there is room above, else down.
+  const chat = document.querySelector('.chat-scroll');
+  if (!chat) return { ok: false, why: 'no chat beside the file to scroll (this journey needs the chat/files screen)' };
+  const before = chat.scrollTop;
+  chat.scrollTop = before >= 40 ? before - 40 : before + 40;
+  if (Math.abs(chat.scrollTop - before) < 1) return { ok: false, why: `the chat beside the file could not be scrolled (scrollTop ${before}, height ${chat.scrollHeight}/${chat.clientHeight})` };
+  await wait(150);
+  if (!document.querySelector('[role=menu]')) return { ok: false, why: 'the chat beside the file scrolled and the menu closed' };
+  return { ok: true };
 })()

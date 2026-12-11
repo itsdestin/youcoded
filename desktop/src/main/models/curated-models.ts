@@ -1,4 +1,4 @@
-// The shipped curated model list (spec §4.1). A same-shaped copy lives at the
+// The shipped curated model list. A same-shaped copy lives at the
 // youcoded repo root as curated-models.json and is fetched at runtime
 // (announcements pattern) so recommendations can update WITHOUT an app
 // release; this in-app copy is the offline/fetch-failure fallback. unsloth-first

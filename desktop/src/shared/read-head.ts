@@ -2,8 +2,7 @@
 // arbitrary file, so a tile can preview it (the composer's attachment cards:
 // rendered markdown, a mono block for text/code). Shared constants + result
 // shape live here so main (ipc-handlers / remote-server), the renderer hook,
-// the workbench mock and the tests agree; SessionService.kt mirrors the
-// numbers by hand (Android has no import path into this file).
+// the workbench mock and the tests agree (Android runs the same main handler).
 //
 // SECURITY: this IPC RETURNS file contents and, on remote-access setups, is
 // reachable over the WebSocket from a remote browser. It is deliberately tiny:

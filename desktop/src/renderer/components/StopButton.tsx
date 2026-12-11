@@ -5,7 +5,7 @@ import { stopTurn } from '../state/phone-actions';
 import { usePendingKeys } from '../state/pending-action';
 
 /** How the button moves while the turn is working. Three candidates are under
- *  review (docs/active/design/2026-09-10-stop-button-alive/); the workbench's
+ *  review (docs/archive/design/2026-09-10-stop-button-alive/); the workbench's
  *  compare view mounts one pane per value, the same way VoiceStyleContext lets
  *  the mic's motions sit side by side. The context default is what the app shows. */
 export type StopMotion = 'halo' | 'orbit' | 'glow';

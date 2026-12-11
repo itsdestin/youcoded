@@ -9,7 +9,7 @@ import java.net.URLDecoder
  *
  * WHY this exists: the page is the bundled UI (https://appassets.androidplatform.net), and when it is paired to
  * a desktop the Download button opens
- * http://<paired computer>/download/<43-char token>/<name>. WebViewHost used to
+ * http://<paired computer>/download/<43-char token>/<name>. the app's WebView used to
  * send every non-local URL to ACTION_VIEW, so that link opened in Chrome as a
  * page instead of saving into the phone's Downloads (contract R9, R20: always
  * saved, never displayed).
@@ -81,11 +81,11 @@ object WebViewUrlPolicy {
      * under a name of their choosing. The token protects files on the paired
      * computer; only the host check protects the phone.
      *
-     * A file:// address loads in place only inside the bundled page's own asset
-     * folder. WHY (T8 re-review, finding 1): a tapped file:///…/Download/x.html
-     * used to load AS the app's page, sharing its storage — which holds the
-     * pairing credential — and its file access. Any other file:// address is
-     * refused, not handed out: no other app can open a file:// URL from here.
+     * Every file: address is refused (BLOCK). WHY (T8 re-review, finding 1): a tapped
+     * file:///…/Download/x.html used to load AS the app's page, sharing its storage —
+     * which holds the pairing credential — and its file access. The page is no longer
+     * a file:// page, so nothing legitimate is one, and no other app can open a
+     * file:// URL from here.
      */
     fun decide(url: String, isPairedHost: (host: String, port: Int) -> Boolean, devServersInApp: Boolean = false): UrlDecision {
         val uri = parse(url)
@@ -237,7 +237,7 @@ object WebViewUrlPolicy {
 /**
  * Both WebView entry points feed this one router, so a download can never go
  * dark on either path: shouldOverrideUrlLoading (the route a cross-origin
- * `<a download>` click from the file:// page takes) and setDownloadListener
+ * `<a download>` click from the app's https page takes) and setDownloadListener
  * (the route a same-origin click, or a response that turns out to be an
  * attachment, takes). The Actions are the framework calls and isPairedHost is
  * the paired-device lookup, both injected so the routing is testable.

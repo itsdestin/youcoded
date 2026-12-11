@@ -114,9 +114,14 @@ function pruneDeadFavorites(config: UserSkillConfig): boolean {
 
 export class SkillConfigStore {
   private config: UserSkillConfig | null = null;
+  // WHY: set when the file could not be READ (locked, no permission). The file is
+  // probably fine, so while this is set save() must not overwrite it with defaults.
+  private readFailed = false;
 
   load(): UserSkillConfig {
-    if (this.config) return this.config;
+    // WHY: after a failed read we retry on the next call instead of trusting the stand-in defaults.
+    if (this.config && !this.readFailed) return this.config;
+    this.readFailed = false;
     try {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
       let parsed = JSON.parse(raw);
@@ -141,11 +146,22 @@ export class SkillConfigStore {
 
       return this.config;
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      // WHY: a read/IO error (file busy, locked by antivirus, permission) says nothing
+      // about the file's contents. Resetting here would overwrite the user's real
+      // favorites/chips/private prompts. Use defaults in memory only and leave the file alone.
+      if (typeof code === 'string' && code !== 'ENOENT') {
+        console.error('[SkillConfigStore] Could not read config, leaving file untouched:', err);
+        this.readFailed = true;
+        this.config = createDefaultConfig([]);
+        return this.config;
+      }
       // If file exists but is corrupt, back it up before resetting
       if (fs.existsSync(CONFIG_PATH)) {
         console.error('[SkillConfigStore] Corrupt config, backing up:', err);
         try {
-          fs.copyFileSync(CONFIG_PATH, CONFIG_PATH + '.bak');
+          // WHY: a unique name per incident, so a second incident cannot overwrite the first backup.
+          fs.copyFileSync(CONFIG_PATH, `${CONFIG_PATH}.${Date.now()}.bak`);
         } catch { /* best-effort backup */ }
       }
       return this.migrate([]);
@@ -160,6 +176,7 @@ export class SkillConfigStore {
   }
 
   private save(): void {
+    if (this.readFailed) return; // WHY: never overwrite a file we could not read
     const dir = path.dirname(CONFIG_PATH);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     // Atomic write: write to a temp file, then rename over the target.

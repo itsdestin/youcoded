@@ -26,8 +26,19 @@ export interface FillDeps {
 
 export type OpenOk = Extract<OpenReply, { ok: true }>;
 
+// WHY (Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless"): a
+// past chat continued from the phone already shows its history. A reset with no page to replace it (Claude
+// Code has not written its transcript yet, and the loader asks again) would empty the screen for that wait.
+// For such a chat the reset waits until the page it is replaced by is in hand, so both land in one render.
+const holdUntilPage = new Set<string>();
+export function holdHistoryUntilPage(sessionId: string): void { holdUntilPage.add(sessionId); }
+
 export function applyOpenReply(deps: FillDeps, sessionId: string, reply: OpenOk, opts: { acceptPage: boolean }): void {
-  if (reply.resume === 'page') {
+  const held = holdUntilPage.has(sessionId);
+  if (reply.resume === 'page' && held && !(opts.acceptPage && reply.page)) {
+    deps.dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
+  } else if (reply.resume === 'page') {
+    holdUntilPage.delete(sessionId);
     deps.dispatch({ type: 'SESSION_FILL_RESET', sessionId });
     deps.play(reply.before);
     deps.flush();

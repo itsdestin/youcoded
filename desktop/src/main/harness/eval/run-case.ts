@@ -76,7 +76,7 @@ export interface CaseRun {
    *  because the run being cut short is the fact a caller most needs to see.
    *  Callers that care whether the wrap-up actually delivered must check
    *  `review` (or `error`) separately, as the CLI does
-   *  (test-engine/review-harness.mjs). Only when wrapUpReason is undefined do
+   *  (test-engine/harness-eval.mjs). Only when wrapUpReason is undefined do
    *  the remaining cases apply: 'error' — the provider or session threw; see
    *  `error`. 'complete' — the (single) testing turn finished on its own with
    *  a non-empty review. 'no-review' — the testing turn finished with empty
@@ -311,8 +311,8 @@ export interface RunCaseOpts {
   modelFactory: ModelFactory;
   modelId: string;
   label: string;
-  /** The task prompt. WHY optional: every existing caller (test-engine/
-   *  review-harness.mjs, the 69 pinning tests) predates the evaluator and
+  /** The task prompt. WHY optional: every existing caller (the 69 pinning
+   *  tests; formerly also the deleted review-harness.mjs) predates the evaluator and
    *  must keep running the battery unchanged. Defaults to BATTERY_PROMPT. */
   prompt?: string;
   /** Sent as the forced-final-answer turn when the run is cut short. WHY

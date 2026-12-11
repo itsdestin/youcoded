@@ -1,5 +1,5 @@
 // YouCoded Pages — the store behind `window.claude.pages` (Phase 1).
-// Design: youcoded-dev/docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
+// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
 //
 // A page is a folder: page.html (the document), page.json (name, description,
 // icon) and an optional data.json ({ savedAt, data }) the app writes for the
@@ -63,7 +63,7 @@ export interface PagesStoreDeps {
    *  (design §3: approvals must not share a 60-a-minute write path). */
   refreshState?: (pageId: string) => PageRefreshState | undefined;
   /** Whether the built-in Office page is listed: the add-on is installed (officeAvailable).
-   *  WHY here (Task 6): the Office page opens and pins like any page, and PageHost closes a
+   *  WHY here: the Office page opens and pins like any page, and PageHost closes a
    *  page the list does not carry — so without this row the Office page could not be opened
    *  outside the workbench. Remote clients get the row too; their renderer hides it, because
    *  they cannot run Office (office-availability.ts). Absent: never listed. */
@@ -411,7 +411,7 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
-    await mutateFileUnderLock(canonical, (onDisk) => {
+    const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
       for (const c of copies) {
         const text = c.text;
@@ -421,6 +421,9 @@ export class PagesStore {
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;
     });
+    // WHY: false means the lock timed out and nothing was written, so a copy with
+    // the newer save has not been folded in yet. Keep the copies and retry next read.
+    if (!folded) return;
     for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 

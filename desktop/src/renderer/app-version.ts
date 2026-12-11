@@ -14,13 +14,9 @@
 // They agree in a built app and can differ in a dev instance, which is the correct
 // place for that difference to show up.
 declare const __APP_VERSION__: string;
-declare const __BUILD_CHANNEL__: string;
 
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
-
-export const BUILD_CHANNEL: string =
-  typeof __BUILD_CHANNEL__ !== 'undefined' ? __BUILD_CHANNEL__ : '';
 
 /** "YouCoded 1.2.4 · linux" — the one line a ticket shows for "what are you running". */
 export function versionLine(platform?: string): string {

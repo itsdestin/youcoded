@@ -106,7 +106,7 @@ export interface BuddyWindowManagerDeps {
   getPersistedPosition(key: 'mascot'): Point | null;
   setPersistedPosition(key: 'mascot', pos: Point): void;
   /** Persisted dock edge (buddy-positions.json `dock` key) so a docked/peeking
-   *  buddy is still docked after a restart (spec §6.1). */
+   *  buddy is still docked after a restart. */
   getPersistedDock(): DockEdge | null;
   setPersistedDock(edge: DockEdge | null): void;
   /** Persisted chat size (buddy-positions.json `chatSize`), so the size button's choice survives a restart
@@ -173,9 +173,9 @@ export class BuddyWindowManager {
   private barCssVisible = false;
   // "Hide until restart": set by the bar's hide button (buddy:dismiss), cleared
   // by any show(). localStorage['youcoded-buddy-enabled'] is untouched — the
-  // preference stays on; only this run's windows go away. (spec §7)
+  // preference stays on; only this run's windows go away.
   private dismissed = false;
-  // Dock/peek state machine (spec §6) — pure reducer in buddy-dock.ts; this
+  // Dock/peek state machine — pure reducer in buddy-dock.ts; this
   // class owns the timers, the windows, and the persistence.
   private dockState: DockState = FREE_DOCK;
   private glideTimer: NodeJS.Timeout | null = null;
@@ -431,7 +431,7 @@ export class BuddyWindowManager {
   }
 
   /** Called by main.ts from the attention aggregation broadcast — attention
-   *  pops a peeking buddy out and holds him there until it clears (spec §6.2). */
+   *  pops a peeking buddy out and holds him there until it clears. */
   setAttentionNeeded(needed: boolean): void {
     if (needed === this.attentionNeeded) return;
     this.attentionNeeded = needed;
@@ -544,7 +544,7 @@ export class BuddyWindowManager {
   }
 
   /**
-   * The one sanctioned window-bounds animation (spec §6.1): a short eased
+   * The one sanctioned window-bounds animation: a short eased
    * settle at the end of a drag. Moves the mascot to `mascotTarget` and both
    * satellites to the anchors that target implies, on a SINGLE timer so they
    * arrive together and read as one object. Canceled by any new drag.

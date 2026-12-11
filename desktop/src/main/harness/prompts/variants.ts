@@ -1,4 +1,4 @@
-// Prompt STEERING OVERLAYS by capability profile (spec §4.3). Appended AFTER the
+// Prompt STEERING OVERLAYS by capability profile. Appended AFTER the
 // preset body + tool guidance; they steer HOW a model tier calls tools, orthogonal
 // to the preset's personality. Only local-small carries content in v1 (decision
 // 10) — cloud frontier models need no extra steering; the four-way type is kept as

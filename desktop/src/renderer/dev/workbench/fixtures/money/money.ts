@@ -2,7 +2,7 @@
 // Made-up numbers shaped like Destin's real mix of accounts — connected ones
 // (what Plaid will likely reach) and typed-in ones (what it likely won't) — so
 // the review can judge the layout against something realistic. Nothing here
-// is real data. Decisions: docs/active/design/2026-10-05-finance-dashboard/.
+// is real data. Decisions: docs/archive/design/2026-10-05-finance-dashboard/.
 import type { PageDocument } from '../../../../../shared/pages-types';
 
 // @ts-ignore TS1343 — Vite rewrites import.meta.glob statically at build time.

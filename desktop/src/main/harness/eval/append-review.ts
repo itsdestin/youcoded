@@ -54,7 +54,7 @@ export function appendReview(
     // same model beyond "when": a git SHA would be ideal, but appendReview is
     // pure and cannot shell out to git itself. It's too verbose for the
     // heading anyway (which needs to stay skimmable via `grep '^## Review:'`),
-    // so it lives on the metadata line instead. The CLI (review-harness.mjs)
+    // so it lives on the metadata line instead. The CLI (test-engine/harness-eval.mjs)
     // resolves it via `git rev-parse`/`git status` and passes it in as data.
     `**Model:** \`${run.modelId}\` · **Battery:** \`src/main/harness/eval/battery.ts\` · **Build:** \`${run.buildSha}\` · run in a disposable fixture workspace.`,
     '',

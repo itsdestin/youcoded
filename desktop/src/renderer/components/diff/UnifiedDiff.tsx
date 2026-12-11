@@ -213,8 +213,7 @@ export function UnifiedDiff({
       {overflow && (
         <button
           onClick={() => setOpen(o => !o)}
-          // WHY: drop the spaced-caps eyebrow (labels batch, guide: no spaced
-          // capitals). Not exempt as a "file viewer" — this is a generic
+          // WHY: sentence case, no spaced capitals (design guide). Not exempt as a "file viewer" — this is a generic
           // expand toggle shared across git review and the session-context
           // popup, not the dedicated file-content viewer.
           className="mt-1 text-xs text-fg-muted hover:text-fg-2"

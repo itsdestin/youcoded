@@ -1042,6 +1042,10 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     ['models:settings', 'MODELS_SETTINGS'],
     ['models:set-settings', 'MODELS_SET_SETTINGS'],
     ['models:add-vision', 'MODELS_ADD_VISION'],
+    ['models:folders', 'MODELS_FOLDERS'],
+    ['models:add-folder', 'MODELS_ADD_FOLDER'],
+    ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
+    ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER'],
     ['endpoints:detect', 'ENDPOINTS_DETECT'],
   ];
   const pushChannels = ['models:download-progress'];
@@ -1106,9 +1110,12 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // table entry (never refused: no desktopOnly, no remoteAllowed:false) unless it is listed here on purpose.
   it('a phone is served every request-response channel by the table', async () => {
     const { findChannel } = await import('../src/main/ipc/channel-table');
+    // Card #333: choosing a folder needs the computer's own chooser, so a phone is refused on purpose (it still
+    // reads the list through models:folders). Listed here so a NEW refusal has to be decided, not slip in.
+    const refusedOnPurpose = new Set(['models:add-folder', 'models:remove-folder', 'models:set-download-folder']);
     const notServed = channels.map(([ch]) => ch).filter((ch) => {
       const def = findChannel(ch);
-      return !def || def.desktopOnly || def.remoteAllowed === false;
+      return !def || def.desktopOnly || (def.remoteAllowed === false && !refusedOnPurpose.has(ch));
     });
     expect(notServed).toEqual([]);
     // WHY 120 s: the first import of the whole channel table is slow on a loaded machine (timed out at 30 s under load).
@@ -1239,7 +1246,7 @@ describe('office:* channel parity', () => {
 });
 
 // docComments:* IPC parity — T3/T4 of the doc-comments build (design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
 describe('docComments:* IPC parity', () => {
   const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
   const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
@@ -1563,7 +1570,7 @@ describe('arcade:* channel parity', () => {
 });
 
 // Regression net for the three Linux/KDE buddy helper channels
-// (docs/active/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
+// (docs/archive/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
 // every block above — this file does NOT pick a new channel up for free.
 //
 // THREE surfaces, not five, and that is deliberate. The blocks above assert

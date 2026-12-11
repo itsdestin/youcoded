@@ -129,8 +129,7 @@ export default function Leaderboard({ game, rows, staleNote, unpublishedBest, on
   );
 }
 
-// G-7 WHY SectionLabel, not the old spaced-caps eyebrow (labels batch, guide:
-// no spaced capitals — decisions H-3/L-1…L-4). The arcade lobby/leaderboard
+// G-7 SectionLabel: the design guide's section heading. The arcade lobby/leaderboard
 // menus are NOT exempt from the guide (only the game boards themselves are).
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return <SectionLabel>{children}</SectionLabel>;

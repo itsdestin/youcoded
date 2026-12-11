@@ -1,4 +1,4 @@
-// The system dialog behind "Save a copy…" (Task 6 fix round 1). Kept out of office-ipc.ts so
+// The system dialog behind "Save a copy…". Kept out of office-ipc.ts so
 // that file stays free of electron and its tests keep driving handlers with fakes.
 import { BrowserWindow, app, dialog, type WebContents } from 'electron';
 import { existsSync, promises as fsp } from 'node:fs';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { OfficeFile } from '../../shared/office-types';
 import { pickFile } from './office-home';
 
-/** The dialog's answer, made safe (fix round 2). The system dialog confirms overwriting the name
+/** The dialog's answer, made safe. The system dialog confirms overwriting the name
  *  the person typed; a name WE extend with the extension was never shown to them, so replacing
  *  an existing file of that name would be silent — refuse it and ask for another name. */
 export function resolveCopyTarget(chosen: string, ext: string, exists: (p: string) => boolean): string | { refused: string } {
@@ -43,7 +43,7 @@ export async function pickOfficeFile(sender: unknown): Promise<OfficeFile | null
 
 type FileFilter = { name: string; extensions: string[] };
 
-/** The editor's filters, made safe (finish plan Task 1). They come from the editor frame, so only
+/** The editor's filters, made safe. They come from the editor frame, so only
  *  well-formed entries reach the system dialog: a short name, plain extensions or '*'. */
 export function cleanFilters(raw: unknown): FileFilter[] {
   if (!Array.isArray(raw)) return [];

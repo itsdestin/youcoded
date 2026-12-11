@@ -1,7 +1,7 @@
 // Which artifact records are provably dead, so they can be ARCHIVED (never deleted) out of the sidecar.
 //
 // Pure: no file access, no clock (callers pass `nowMs`) — the survey that asks the disk lives in
-// main/artifacts/sidecar-cleanup.ts. Design and numbers: docs/active/plans/2026-10-22-artifact-sidecar-cleanup.md.
+// main/artifacts/sidecar-cleanup.ts. Design and numbers: docs/archive/plans/2026-10-22-artifact-sidecar-cleanup.md.
 //
 // A record is archived only when ALL hold: its file is missing for a reason we can name (ENOENT/ENOTDIR with
 // an existing, readable, same-device ancestor — anything else is "unknown, keep"); it has had no activity for

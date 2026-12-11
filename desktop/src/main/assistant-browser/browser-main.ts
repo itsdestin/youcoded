@@ -1,6 +1,6 @@
 // The Browser's main-process lifecycle (2026-10-13), lifted out of main.ts:
 // pushes to windows, the Claude Code relay, closing a conversation's tabs when
-// it ends, and shutdown. Spec docs/active/specs/2026-10-13-assistant-browser-design.md.
+// it ends, and shutdown. Spec docs/archive/specs/2026-10-13-assistant-browser-design.md.
 import { app } from 'electron';
 import { log } from '../logger';
 import { wireBrowserPushes } from '../ipc/browser';

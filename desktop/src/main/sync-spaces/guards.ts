@@ -67,8 +67,8 @@ export const DEFAULT_IGNORED_DIR_NAMES: ReadonlySet<string> = new Set(
  *  simple '*' globs match against the basename. Why: backups must scrub the
  *  same secrets/junk the sync layer scrubs — a narrower filter here would leak
  *  keys into backups that sync deliberately never transports. */
-export function isIgnoredPath(relPath: string): boolean {
-  return matchesAny(relPath, DEFAULT_IGNORES);
+export function isIgnoredPath(relPath: string, isDirectory = true): boolean {
+  return matchesAny(relPath, DEFAULT_IGNORES, isDirectory);
 }
 
 // "name (from Laptop, 2026-07-03).ext" → "name.ext" (see conflictCopyName).
@@ -81,7 +81,7 @@ export function isNeverSyncPath(relPath: string): boolean {
   return matchesAny(relPath, NEVER_SYNC) || matchesAny(relPath.replace(CONFLICT_SUFFIX, ''), NEVER_SYNC);
 }
 
-function matchesAny(relPath: string, patterns: string[]): boolean {
+function matchesAny(relPath: string, patterns: string[], isDirectory = true): boolean {
   const segments = relPath.split(/[\\/]/).filter(Boolean);
   const base = segments[segments.length - 1] ?? '';
   for (const pattern of patterns) {
@@ -91,7 +91,9 @@ function matchesAny(relPath: string, patterns: string[]): boolean {
       if (dir.includes('*')) {
         const re = new RegExp(`^${dir.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
         if (segments.some(seg => re.test(seg))) return true;
-      } else if (segments.slice(0, -1).includes(dir) || base === dir) return true;
+      } else if (segments.slice(0, -1).includes(dir) || (isDirectory && base === dir)) return true;
+      // WHY isDirectory: a trailing-slash pattern matches folders only, so a plain FILE named 'build' or 'target'
+      // must not be treated as ignored (sync and the Drive backup carry it; the iCloud backup used to drop it).
     } else if (pattern.includes('*')) {
       const re = new RegExp(`^${pattern.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
       if (re.test(base)) return true;

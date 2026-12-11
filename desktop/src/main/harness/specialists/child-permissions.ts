@@ -1,4 +1,4 @@
-// Permission composition for a specialist child (plan 1a, spec §5). A child's
+// Permission composition for a specialist child. A child's
 // decide() is the PARENT's decide() with two caps stacked on top of it — the
 // definition's tool allowlist and its charter — plus the launch envelope.
 //
@@ -47,12 +47,12 @@ export interface ChildPermissionInputs {
    *  in-charter tool the parent would ASK about passes through as 'ask' (step 7
    *  below), which childAskRouter then routes to the parent's card too — it is
    *  no longer an effective refusal as it was under plan 1a's deny-everything
-   *  child-ask-policy.ts, just a real ask with a real (if delayed) answer. */
+   *  child-ask-policy.ts (since replaced), just a real ask with a real (if delayed) answer. */
   envelopeGranted: boolean;
 }
 
 /**
- * Compose the child's decide(). Order is strictest-first (spec §5):
+ * Compose the child's decide(). Order is strictest-first:
  *   1. tool not in the definition's allowlist → deny, naming what IS available
  *   2. write tool under a read-only charter  → deny, naming the charter
  *   3. parent says deny                      → pass that deny through unchanged
@@ -103,7 +103,7 @@ export function buildChildDecide(i: ChildPermissionInputs): ChildPermissionInput
     if (parent.action === 'deny') return parent;
     // 4. Parent allow → allow.
     if (parent.action === 'allow') return parent;
-    // The destructive deny-list ALWAYS cuts through the envelope (spec §5): approving
+    // The destructive deny-list ALWAYS cuts through the envelope: approving
     // a specialist's LAUNCH is consent for its charter of work, not for `rm -rf` /
     // `git push` / `sudo`. Plan 1a had no user to ask, so this hard-denied with a
     // typed message; plan 1b Task 8 gives specialists a real path to the parent's

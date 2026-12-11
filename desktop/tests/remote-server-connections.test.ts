@@ -67,7 +67,15 @@ describe('RemoteServer — pairing', () => {
       return { ...actual, remoteDeviceStorePath: () => join(dir, '.remote-devices.json') };
     });
   });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); vi.resetModules(); vi.doUnmock('../src/main/remote-paths'); });
+  // WHY flush first: the device store saves in the background (temp file + rename), so a sign-in near the end of a
+  // test can still be writing when the folder is removed — ENOTEMPTY on CI (2026-12-11). Wait for every server's
+  // queued save, then remove with retries as the hygiene rule asks.
+  const servers: unknown[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await (s as { flushPairedDevices(): Promise<void> }).flushPairedDevices().catch(() => {}); // benign: a failed final save is not what these tests check
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+    vi.resetModules(); vi.doUnmock('../src/main/remote-paths');
+  });
 
   /** A socket that records what the server sent and how it closed. */
   class FakeSocket extends EventEmitter {
@@ -89,6 +97,7 @@ describe('RemoteServer — pairing', () => {
     };
     const sessions = Object.assign(new EventEmitter(), { getAllSessions: () => [] });
     const server = new RemoteServer(sessions as never, new EventEmitter() as never, config as never);
+    servers.push(server);
     return { server, config };
   }
 
@@ -101,6 +110,14 @@ describe('RemoteServer — pairing', () => {
     await new Promise(r => setImmediate(r));
     return ws;
   }
+
+  // A malformed frame from a not-yet-signed-in peer makes the socket emit 'error'; unhandled, that crashes the app.
+  it('a socket error before sign-in does not throw', async () => {
+    const { server } = await makeServer();
+    const ws = new FakeSocket();
+    (server as any).handleConnection(ws, { socket: { remoteAddress: '127.0.0.1' } });
+    expect(() => ws.emit('error', new Error('Max payload size exceeded'))).not.toThrow();
+  });
 
   // Security audit RA-1: repeated wrong passwords lock that address out of PASSWORD sign-in only.
   describe('password lockout', () => {
@@ -614,7 +631,7 @@ describe('RemoteServer — readiness', () => {
 });
 
 // Remote access, 2026-09-11 phone pass — the host half of the reliability fixes
-// (docs/active/reviews/2026-09-11-remote-batch-2-3-phone-pass.md, investigation items 5–7):
+// (docs/archive/reviews/2026-09-11-remote-batch-2-3-phone-pass.md, investigation items 5–7):
 //  - the dev log said `client:ready ignored in phase live`: a phone's page took more than 5 s to
 //    start listening, the host's 5 s fallback ran the catch-up into a page that could not hear
 //    it, and the phone showed "may be out of date";

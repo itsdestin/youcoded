@@ -63,4 +63,12 @@ describe('theme rig cross-origin fetch contract', () => {
     expect(response.status).toBe(403);
     expect(mocks.readFile).not.toHaveBeenCalled();
   });
+
+  // WHY: a malformed percent-escape used to throw out of the handler instead of returning a 404.
+  it.each(['img%zz.png', '%', '%E0%A4%A'])('answers 404 with CORS for malformed escape %s', async (name) => {
+    const response = await handler({ url: `theme-asset://meadow-mist/${name}` });
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(mocks.readFile).not.toHaveBeenCalled();
+  });
 });

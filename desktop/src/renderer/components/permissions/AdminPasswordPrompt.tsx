@@ -5,7 +5,7 @@ import { Button, Callout, InputGroup } from '../ui';
 import { EyeIcon, EyeOffIcon } from '../Icons';
 
 /**
- * The admin password card (design 2026-09-25, docs/active/design/2026-09-25-admin-password/).
+ * The admin password card (design 2026-09-25, docs/archive/design/2026-09-25-admin-password/).
  * Shown on a RUNNING Bash card whose sudo is waiting for the computer password —
  * after the approval card for a visible `sudo`, or mid-command when a script
  * asks for admin partway through.
