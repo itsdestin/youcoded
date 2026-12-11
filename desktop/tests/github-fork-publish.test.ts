@@ -173,3 +173,22 @@ describe('extractPRNumber', () => {
     expect(extractPRNumber('nonsense')).toBe(0);
   });
 });
+
+// Review 1 finding 15: nothing pinned which base branch each caller passes. The two repos differ
+// (wecoded-marketplace's default is `master`, wecoded-themes' is `main`), and a wrong one fails only at publish time.
+describe('forkPublish callers pass the right base branch (review 1 #15)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/main/${f}`, import.meta.url)), 'utf8');
+  const call = (text: string) => text.slice(text.indexOf('forkPublish({'), text.indexOf('forkPublish({') + 400);
+  it('the skill publisher (wecoded-marketplace) passes master', () => {
+    expect(call(src('skill-provider.ts'))).toMatch(/baseBranch:\s*'master'/);
+  });
+  it('the page registry (wecoded-marketplace) passes master', () => {
+    expect(src('pages/sharing/carrier-registry.ts')).toMatch(/REGISTRY_BASE_BRANCH\s*=\s*'master'/);
+    expect(src('pages/sharing/carrier-registry.ts')).toMatch(/baseBranch:\s*REGISTRY_BASE_BRANCH/);
+  });
+  it('the theme publisher (wecoded-themes) relies on the default main, so it passes no other branch', () => {
+    expect(call(src('theme-marketplace-provider.ts'))).not.toMatch(/baseBranch/);
+  });
+});
