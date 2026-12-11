@@ -4,6 +4,7 @@ import { ROSTER_REMOVE_RESERVE, encodeEntry, entryToValue, makeAddEntry, makeGen
 import { decode, encode } from './cbor';
 import { generateIdentity, identityFromSecrets, setIdFor } from './identity';
 import { MeshCryptoError } from './errors';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../../tests/helpers/cpu-budget';
 
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const codeOf = (f: () => unknown): string => {
@@ -307,7 +308,9 @@ describe('weak agreement keys are refused when parsed, with the module typed err
   });
 });
 
-describe('a 3,000-entry roster verifies and every entry parses back', () => {
+describe('a 3,000-entry roster verifies and every entry parses back', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  // WHY (load failure): pure CPU, so it is charged in CPU time; the wall clock only catches a hang
+  budgetCpuPerTest();
   it('verifies, with exact ancestry facts', () => {
     // WHY thirteen devices (review finding 4, third review): one device may sign at most MAX_ENTRIES_PER_DEVICE (256) entries and admit at most 4 devices,
     // so a long log has many signers, introduced as a small tree.

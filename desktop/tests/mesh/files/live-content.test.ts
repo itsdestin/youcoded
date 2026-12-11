@@ -101,8 +101,10 @@ describe('a receiver that keeps refusing a transfer', () => {
     w.write('A', 'seed.txt', 'seed'); await settle(w);
     const data = randomBytes(3_000_000);
     fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);
-    let pieces = 0; let at = -1;
-    for (let i = 0; i < 160; i++) { pieces += damage(w); await w.step(); if (refusals().length && at < 0) at = i; }
+    // WHY stepped until the report, then a fixed few more (was a fixed 160 rounds of real git and disk, which a busy machine could not finish in time): the give-up is reached by counting restarts, not by waiting
+    let pieces = 0; let n = 0;
+    while (refusals().length === 0 && n++ < 160) { pieces += damage(w); await w.step(); }
+    for (let i = 0; i < 12; i++) { pieces += damage(w); await w.step(); }       // and it stays quiet afterwards
     expect(refusals()).toHaveLength(1);                                       // loud, once
     expect(pieces).toBeLessThan(5 * Math.ceil(3_000_000 / 240 / 1024) + 20);   // a bounded number of starts over (not wire speed)
     expect(w.read('B', 'big.bin')).toBeNull();

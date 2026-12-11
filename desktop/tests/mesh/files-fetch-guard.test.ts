@@ -228,10 +228,10 @@ describe('a copy in any state never changes the holder\'s own project', () => {
     const s = await settle(B.svc.fetchProject(chat), 'the start'); expect(s.ok).toBe(true);
     // WHY wait for the note of the pieces already received: that is what a restart continues from (a copy stopped before it exists is cleaned up, which the earlier test covers)
     const hasNote = (): boolean => fs.readdirSync(homeB).some((e) => e.includes('.yc-copying-') && fs.existsSync(path.join(homeB, e, '.youcoded', 'fetch-partial.json'))) || fs.existsSync(path.join(dest, 'a.txt'));
-    await vi.waitFor(() => { expect(hasNote()).toBe(true); }, { timeout: 10_000, interval: 5 });
+    await vi.waitFor(() => { expect(hasNote()).toBe(true); }, { timeout: 100_000, interval: 5 });
     const B2 = await reboot(A, homeB);
     // WHY real time: the continuing copy waits for the other device with the app's own (real) timers
-    await vi.waitFor(async () => { await W.quiet(); expect(fs.existsSync(path.join(dest, 'a.txt')) && B2.svc.projectShared(dest)).toBe(true); }, { timeout: 60_000, interval: 500 });
+    await vi.waitFor(async () => { await W.quiet(); expect(fs.existsSync(path.join(dest, 'a.txt')) && B2.svc.projectShared(dest)).toBe(true); }, { timeout: 100_000, interval: 500 });
     await check('stopped and resumed'); expect(treeOf(dest)).toEqual(base);
     await W.stop('A'); await W.quiet(); expect(treeOf(path.join(homeA, pn))).toEqual(base);
   });

@@ -1,6 +1,7 @@
 // A rig for "copy this chat's project to this device": a holder device with a REAL project (real git, real carrier) and a client device, joined by an
 // in-memory live lane that encodes and decodes every body like the wire does, and can drop frames by rule.
 import fs from 'fs';
+import { vi } from 'vitest';
 import path from 'path';
 import { decode, encode, type CborValue } from '../../../src/main/mesh/crypto/cbor';
 import { FetchClient, FetchHolder, type FetchFrame, type HeldProject } from '../../../src/main/mesh/files/fetch';
@@ -69,4 +70,5 @@ export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<Fe
   r.fetcher = r.newFetcher();
   return r;
 }
-export async function until(f: () => boolean, ms = 8000): Promise<void> { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await new Promise((res) => setTimeout(res, 10)); } }
+/** Wait on real state. WHY no budget of its own (E-load fix): the work waited on is real git and real files, so how long it takes depends on the machine's load; a hand-picked 8 s or 20 s here lost to a busy machine. The test's own timeout is the only limit, and the failure still names what was waited for. `ms` is kept for callers and is only a floor. */
+export async function until(f: () => boolean, ms = 8000): Promise<void> { await vi.waitFor(() => { if (!f()) throw new Error('timed out waiting'); }, { timeout: Math.max(ms, 100_000), interval: 10 }); }
