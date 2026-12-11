@@ -18,13 +18,12 @@
 //     download-manifest.ts for why a finished model still needs it.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
 import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
-
-const PROGRESS_INTERVAL_MS = 250;
+import { fetchToFile, type OpenWrite } from '../download-stream';
+import { sha256Hex } from '../file-digest';
 
 interface ActiveDownload {
   key: string;                       // repo::quant — concurrency guard
@@ -36,7 +35,12 @@ interface ActiveDownload {
 export class ModelDownloader {
   private active = new Map<string, ActiveDownload>(); // by downloadId
 
-  constructor(private cacheDir: string, private fetchImpl: typeof fetch = fetch) {}
+  constructor(
+    private cacheDir: string,
+    private fetchImpl: typeof fetch = fetch,
+    // Test seam (see OpenWrite): lets a test make the write stream fail on its own.
+    private openWrite: OpenWrite = fs.createWriteStream,
+  ) {}
 
   /** Kick off a download; progress arrives via onProgress; await wait(id) for
    *  the outcome. Rejects if this repo+quant is already running. ASYNC since card #333 (code review F3): the
@@ -182,7 +186,7 @@ export class ModelDownloader {
         const expected = quant.sha256ByFile[filePath];
         if (expected) {
           emit(received, 'verifying');
-          const actual = await sha256File(partialPath);
+          const actual = await sha256Hex(partialPath);
           if (actual !== expected) {
             await fs.promises.rm(partialPath, { force: true });
             throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
@@ -220,7 +224,7 @@ export class ModelDownloader {
           );
           if (vision.sha256) {
             emit(received, 'verifying');
-            const actual = await sha256File(partialPath);
+            const actual = await sha256Hex(partialPath);
             if (actual !== vision.sha256) {
               await fs.promises.rm(partialPath, { force: true });
               throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
@@ -254,53 +258,25 @@ export class ModelDownloader {
     }
   }
 
-  /** One file → .partial with Range resume. Returns total bytes of the file. */
+  /** One file → .partial with Range resume. Returns total bytes of the file.
+   *  WHY a thin wrapper: Range/416/restart/cancel-check/disk-full handling is shared
+   *  (download-stream.ts); what stays here is Hugging Face's sentences and the progress
+   *  callback, and `run()` owns verify, 'verifying' and the publishing rename. A cancel
+   *  still stops the stream and keeps the .partial (the signal is passed through AND
+   *  checked every read turn inside fetchToFile — K3). */
   private async downloadFile(
     url: string, partialPath: string, signal: AbortSignal,
     emit: (receivedInFile: number) => void
   ): Promise<number> {
-    let start = 0;
-    start = (await statSize(partialPath)) ?? 0; // absent = a fresh file
-    const res = await this.fetchImpl(url, {
-      signal,
-      headers: start > 0 ? { Range: `bytes=${start}-` } : undefined,
+    const { bytes } = await fetchToFile({
+      fetchImpl: this.fetchImpl, url, dest: partialPath, signal, openWrite: this.openWrite,
+      errors: {
+        http: (status) => `Hugging Face responded with HTTP ${status}.`,
+        empty: () => 'Empty download response.',
+      },
+      onProgress: (received) => emit(received),
     });
-    if (res.status === 416) { await fs.promises.rm(partialPath, { force: true }); return this.downloadFile(url, partialPath, signal, emit); }
-    if (!res.ok && res.status !== 206) throw new Error(`Hugging Face responded with HTTP ${res.status}.`);
-    if (start > 0 && res.status !== 206) { await fs.promises.rm(partialPath, { force: true }); start = 0; } // Range ignored → restart
-    if (!res.body) throw new Error('Empty download response.');
-    const ws = fs.createWriteStream(partialPath, { flags: start > 0 ? 'a' : 'w' });
-    // A write-stream 'error' emitted OUTSIDE a pending write callback (disk
-    // full, EACCES, an async flush during end()) is otherwise unhandled — and
-    // an unhandled stream 'error' crashes the Electron main process. Capture it
-    // and surface it as a normal failed download instead. Model files are the
-    // largest downloads in the app, so disk-full mid-download is a real path.
-    // (Same guard as voice-assets.ts / engine-acquisition.ts — audit B2.)
-    let streamError: Error | null = null;
-    ws.on('error', (e: Error) => { streamError = e; });
-    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-    let received = start;
-    let lastEmit = 0;
-    try {
-      for (;;) {
-        if (streamError) throw streamError;
-        // K3: don't rely SOLELY on fetch honoring the signal — check each turn
-        // so a cancel always breaks the loop (and reject the in-flight read).
-        if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())));
-        const now = Date.now();
-        if (now - lastEmit >= PROGRESS_INTERVAL_MS) { lastEmit = now; emit(received); }
-      }
-      emit(received);
-    } finally {
-      await new Promise<void>((resolve) => ws.end(() => resolve()));
-    }
-    // A flush error surfacing only at end() must fail the download, not pass silently.
-    if (streamError) throw streamError;
-    return received;
+    return bytes;
   }
 }
 
@@ -337,12 +313,3 @@ function refuseCollision(firstFile: string, existing: 'flat' | 'folder'): string
     + `If its row offers "Add vision", that adds the vision file on its own and keeps the model you have.`;
 }
 
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (c) => hash.update(c))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')));
-  });
-}
