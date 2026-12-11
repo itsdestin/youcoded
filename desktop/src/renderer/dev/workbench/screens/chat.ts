@@ -136,7 +136,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
   // Card #342 design review (temporary, removed once a design is picked): each candidate body in the real popup.
-  ...['rows', 'room', 'actions', 'line', 'meter', 'title', 'rows-tight', 'room-tight', 'actions-tight', 'ring', 'bar', 'pair', 'ring-inside', 'ring-line', 'ring-row', 'r6-boxed', 'r6-bare', 'r7-percent', 'r7-count'].map((d) => ({ ...chat(`chat/context#design-${d}`, 'dialog'), params: { contextDesign: d }, viewport: { width: 1280, height: 1000 }, newIn: 'after' as const })),
+  ...['rows', 'room', 'actions', 'line', 'meter', 'title', 'rows-tight', 'room-tight', 'actions-tight', 'ring', 'bar', 'pair', 'ring-inside', 'ring-line', 'ring-row', 'r6-boxed', 'r6-bare', 'r7-percent', 'r7-count', 'r7-shrink', 'r7-capped', 'r7-claude', 'r7-local', 'r7-info'].map((d) => ({ ...chat(`chat/context#design-${d}`, 'dialog'), params: { contextDesign: d }, viewport: { width: 1280, height: 1000 }, newIn: 'after' as const })),
   // A real, unexpired announcement — statusData otherwise always sends `null`.
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
   chat('chat/quick-chips', 'dialog'),

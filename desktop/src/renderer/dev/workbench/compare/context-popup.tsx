@@ -21,6 +21,8 @@ import {
   SettingRow,
 } from '../../../components/ui';
 import type { Candidate } from './types';
+import SettingsExplainer from '../../../components/SettingsExplainer';
+import { CONTEXT_INFO_INTRO, CONTEXT_INFO_SECTIONS, CONTEXT_INFO_SIZE } from '../../../components/ContextPopup';
 
 type Size = '250k' | '500k' | '1m';
 const SIZE_TABS = [
@@ -40,9 +42,9 @@ const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n
 /** Shared fake state: the chat's size, the pending smaller size awaiting an answer,
  *  and the status-bar display choice. Identical in all three candidates, so the
  *  comparison is only about arrangement. */
-function useFakeChat(initialDisplay = 'percent') {
-  const [size, setSize] = useState<Size>('500k');
-  const [pending, setPending] = useState<Size | null>(null);
+function useFakeChat(initialDisplay = 'percent', initialPending: Size | null = null, initialSize: Size = '500k') {
+  const [size, setSize] = useState<Size>(initialSize);
+  const [pending, setPending] = useState<Size | null>(initialPending);
   const [display, setDisplay] = useState(initialDisplay);
   const [note, setNote] = useState<string | null>(null);
   const choose = (id: string) => {
@@ -55,7 +57,7 @@ function useFakeChat(initialDisplay = 'percent') {
   const window = SIZE_TOKENS[size];
   const leftPct = Math.round(100 - (USED / window) * 100);
   return {
-    size, pending, display, setDisplay, choose, leftPct, window, note,
+    size, pending, display, setDisplay, choose, leftPct, window, note, used: USED,
     confirm: () => { if (pending) { setSize(pending); setNote(`Summarizing to fit ${k(SIZE_TOKENS[pending])}…`); setPending(null); } },
     cancel: () => setPending(null),
   };
@@ -654,8 +656,8 @@ function UnitRing({ chat }: { chat: Chat }) {
       {chat.display === 'percent' ? (
         <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-fg tabular-nums" aria-label={`${chat.leftPct}% left`}>{chat.leftPct}%</span>
       ) : (
-        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums" aria-label={`${k(USED)} of ${k(chat.window)} used`}>
-          <span className="text-2xs font-semibold text-fg">{k(USED)}</span>
+        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums" aria-label={`${k(chat.used)} of ${k(chat.window)} used`}>
+          <span className="text-2xs font-semibold text-fg">{k(chat.used)}</span>
           <span className="w-5 border-t border-edge my-0.5" aria-hidden />
           <span className="text-2xs text-fg-muted">{k(chat.window)}</span>
         </span>
@@ -664,8 +666,36 @@ function UnitRing({ chat }: { chat: Chat }) {
   );
 }
 
-function Round7({ display }: { display: string }) {
-  const chat = useFakeChat(display);
+type Kind = 'cloud' | 'claude' | 'local';
+
+/** The approved design (deck round 10) and its other states, for the walkthrough:
+ *  a Claude Code chat, a local-model chat, a model that can't reach the chosen size,
+ *  and the ask that appears when a smaller size is picked. */
+function Round7({ display, kind = 'cloud', cap, pending, size }: { display: string; kind?: Kind; cap?: number; pending?: Size; size?: Size }) {
+  const base = useFakeChat(display, pending ?? null, size ?? '500k');
+  // WHY derived: a capped, Claude Code or local chat runs at a window other than the
+  // chosen tier, and the ring must show what the chat really holds.
+  const window = kind === 'claude' ? 1_000_000 : kind === 'local' ? 128_000 : cap && cap < base.window ? cap : base.window;
+  const used = kind === 'local' ? 41_000 : USED;
+  const chat: Chat = { ...base, window, used, leftPct: Math.round(100 - (used / window) * 100) };
+  const sizeControl = kind === 'claude' ? (
+    <div className="flex-1 min-w-0">
+      <div className="text-sm text-fg tabular-nums">{k(window)}</div>
+      <div className="text-2xs text-fg-muted">Set by Claude Code</div>
+    </div>
+  ) : kind === 'local' ? (
+    <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+      <div className="min-w-0">
+        <div className="text-sm text-fg tabular-nums">{k(window)}</div>
+        <div className="text-2xs text-fg-muted">Set in Local models</div>
+      </div>
+      <Button variant="secondary" size="sm">Change</Button>
+    </div>
+  ) : (
+    <div className="flex-1 min-w-0">
+      <SegmentedTabs variant="nested" className={SMALL_TABS} aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+    </div>
+  );
   return (
     <div className="space-y-4">
       <section className="space-y-2">
@@ -673,10 +703,11 @@ function Round7({ display }: { display: string }) {
         <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
           <div className="flex items-center gap-3">
             <UnitRing chat={chat} />
-            <div className="flex-1 min-w-0">
-              <SegmentedTabs variant="nested" className={SMALL_TABS} aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
-            </div>
+            {sizeControl}
           </div>
+          {kind === 'cloud' && cap && cap < base.window && (
+            <p className="text-2xs text-fg-2">This model holds up to {k(cap)}, so this chat uses {k(cap)}.</p>
+          )}
           {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
           <ShrinkAsk chat={chat} />
           <SmallActionPair />
@@ -690,9 +721,19 @@ function Round7({ display }: { display: string }) {
   );
 }
 
+/** The (i) page with its new Size section first; today's sections follow unchanged. */
+function InfoDesign() {
+  return <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={[CONTEXT_INFO_SIZE, ...CONTEXT_INFO_SECTIONS]} />;
+}
+
 export const CONTEXT_POPUP_R7: Candidate[] = [
   { id: 'r7-percent', label: 'Percentage chosen', note: 'Ring shows 38%.', render: () => <Round7 display="percent" /> },
   { id: 'r7-count', label: 'Count chosen', note: 'Ring shows 310k over 500k.', render: () => <Round7 display="tokens" /> },
+  { id: 'r7-shrink', label: 'Asked before shrinking', note: '250k picked while the chat holds 310k.', render: () => <Round7 display="percent" pending="250k" /> },
+  { id: 'r7-capped', label: 'Model holds less', note: '1M chosen; the model holds 400k.', render: () => <Round7 display="percent" size="1m" cap={400_000} /> },
+  { id: 'r7-claude', label: 'Claude Code chat', note: 'Size set by Claude Code.', render: () => <Round7 display="percent" kind="claude" /> },
+  { id: 'r7-local', label: 'Local model chat', note: 'Size set in Local models.', render: () => <Round7 display="percent" kind="local" /> },
+  { id: 'r7-info', label: 'The (i) page', note: 'A Size section first.', render: () => <InfoDesign /> },
 ];
 
 /** The same bodies, by id, for the real popup's workbench-only design switch

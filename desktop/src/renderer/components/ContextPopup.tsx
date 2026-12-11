@@ -24,7 +24,7 @@ function hintFor(pct: number): string {
 
 // Explainer content — plain language for non-developer users.
 // Uses curly apostrophes and em-dashes intentionally; do not replace with straight quotes or hyphens.
-const INFO_SECTIONS: ExplainerSection[] = [
+export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
   {
     heading: 'Why it matters',
     paragraphs: [
@@ -51,7 +51,16 @@ const INFO_SECTIONS: ExplainerSection[] = [
   },
 ];
 
-const INFO_INTRO =
+// Card #342: the new first section. Wording is a draft; Destin edits it on the real
+// screen after the build.
+export const CONTEXT_INFO_SIZE: ExplainerSection = {
+  heading: 'Size',
+  paragraphs: [
+    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context; Claude Code and local-model chats use the size set there.',
+  ],
+};
+
+export const CONTEXT_INFO_INTRO =
   "Context is your assistant’s short-term memory for this conversation. The percentage shows how much room it has left before it starts forgetting the earliest messages.";
 
 export interface ContextPopupProps {
@@ -116,10 +125,10 @@ export default function ContextPopup({
         // K12: the explainer no longer paints a header — Dialog does, and the
         // back chevron is Dialog's `onBack`, which tranche 2 added for exactly
         // this and which nothing had used until now.
-        title={showInfo ? 'About Context' : 'Context'}
+        title={showInfo || workbenchContextDesign() === 'r7-info' ? 'About Context' : 'Context'}
         subtitle={!showInfo && workbenchContextDesign() ? CONTEXT_DESIGN_SUBTITLE[workbenchContextDesign()!] : undefined}
-        onBack={showInfo ? () => setShowInfo(false) : undefined}
-        headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
+        onBack={showInfo || workbenchContextDesign() === 'r7-info' ? () => setShowInfo(false) : undefined}
+        headerActions={showInfo || workbenchContextDesign() === 'r7-info' ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
         // The explainer takes the shell's scroll body (and its edge fades); the
         // main view still owns its own surface.
         // Design review (temporary): the candidate bodies are taller than today's, so they scroll too.
@@ -127,7 +136,7 @@ export default function ContextPopup({
         screen="chat/context"
       >
         {showInfo ? (
-          <SettingsExplainer intro={INFO_INTRO} sections={INFO_SECTIONS} />
+          <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={CONTEXT_INFO_SECTIONS} />
         ) : workbenchContextDesign() ? (
           <ContextDesignBody id={workbenchContextDesign()!} />
         ) : (
