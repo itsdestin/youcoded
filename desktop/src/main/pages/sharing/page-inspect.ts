@@ -11,7 +11,7 @@
 //    needs no account), and only gist content hosts are ever fetched, with redirects refused.
 //  - The package's declared content id is recomputed from the bytes; a listing's is also compared to the catalog's.
 import crypto from 'node:crypto';
-import { parsePackage, PackageError, type ValidatedPackage } from './package-format';
+import { parsePackage, PackageError, ID_RE, type ValidatedPackage } from './package-format';
 import { parseConnections } from '../page-connections';
 import type { PageConnection } from '../../../shared/pages-types';
 import { readGistPackage, GistError, type GistDeps } from './carrier-gist';
@@ -116,13 +116,28 @@ export function validateSource(raw: unknown): InspectSource {
   return raw as InspectSource;
 }
 
+/** A listing's package.page is gzip of up to 20 MB of content: the 9 MB default cap would make a legitimate large page
+ *  impossible to install (review 1, finding 10b). 40 MB leaves room without being unbounded. */
+export const LISTING_MAX_BYTES = 40 * 1024 * 1024;
+
+/**
+ * The raw URL of a listing's package, built only from parts that match their expected shape.
+ * WHY (review 1, finding 10a): the host check passes for ANY path on raw.githubusercontent.com, and URL() normalises
+ * "../", so a crafted row id or commit could point into another repository. The catalog hash check would catch
+ * wrong bytes only if the catalog row itself were honest.
+ */
+export function listingPackageUrl(row: { id: string; sourceCommit: string }): string {
+  if (!/^[0-9a-f]{40}$/.test(String(row.sourceCommit)) || !ID_RE.test(String(row.id))) throw new InspectError('LISTING_UNKNOWN', 'This page is not in the marketplace.');
+  return `https://raw.githubusercontent.com/itsdestin/wecoded-marketplace/${row.sourceCommit}/pages/${row.id}/package.page`;
+}
+
 /** A marketplace row for a page, as the catalog's pages source will list it. */
 export interface ListingRow { id: string; contentId: string; sourceCommit: string; owner: string; fileHashes: Record<string, string> }
 
 export interface InspectDeps {
   gist: GistDeps;
   /** Plain raw GET for listings (raw.githubusercontent.com only; see makeRawFetcher). Bytes, not text: a package is binary. */
-  fetchRaw: (url: string) => Promise<{ status: number; bytes: Buffer }>;
+  fetchRaw: (url: string, opts?: { maxBytes?: number }) => Promise<{ status: number; bytes: Buffer }>;
   fileTokens: CapabilityStore<Buffer>;
   inspections: CapabilityStore<StagedInspection>;
   lookupListing: (id: string) => Promise<ListingRow | null>;
@@ -191,8 +206,13 @@ export async function inspect(deps: InspectDeps, rawSource: unknown, owner: stri
     const row = await deps.lookupListing(source.listingId);
     if (!row) throw new InspectError('LISTING_UNKNOWN', 'This page is not in the marketplace.');
     let r: { status: number; bytes: Buffer };
-    try { r = await deps.fetchRaw(`https://raw.githubusercontent.com/itsdestin/wecoded-marketplace/${row.sourceCommit}/pages/${row.id}/package.page`); }
-    catch { throw new InspectError('LINK_OFFLINE', 'The marketplace could not be reached.'); }
+    const url = listingPackageUrl(row);
+    try { r = await deps.fetchRaw(url, { maxBytes: LISTING_MAX_BYTES }); }
+    catch (e) {
+      // The fetcher stops reading at the cap and says so: that is "too big", not "could not be reached".
+      if (/too large/i.test(String((e as Error)?.message))) throw new InspectError('TOO_BIG', 'This is larger than a page can be.');
+      throw new InspectError('LINK_OFFLINE', 'The marketplace could not be reached.');
+    }
     if (r.status === 404) throw new InspectError('LINK_GONE', 'This page is no longer shared.');
     if (r.status !== 200) throw new InspectError('LINK_OFFLINE', 'The marketplace could not be reached.');
     bytes = r.bytes;

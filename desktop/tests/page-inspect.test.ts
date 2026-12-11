@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { buildPackage } from '../src/main/pages/sharing/package-format';
 import { publishGist } from '../src/main/pages/sharing/carrier-gist';
 import {
-  inspect, parseGistLink, validateSource, makeRawFetcher, CapabilityStore, InspectError, type InspectDeps, type StagedInspection, type ListingRow,
+  inspect, listingPackageUrl, LISTING_MAX_BYTES, parseGistLink, validateSource, makeRawFetcher, CapabilityStore, InspectError, type InspectDeps, type StagedInspection, type ListingRow,
 } from '../src/main/pages/sharing/page-inspect';
 
 const built = buildPackage({
@@ -216,5 +216,43 @@ describe('inspect: a gist whose manifest content id disagrees with its package (
     const err: InspectError = await inspect(d, { link: `https://gist.github.com/sam/${GIST}` }, 'd').catch((e) => e);
     expect(err.code).toBe('NOT_A_PAGE');
     expect(gets).toBe(2);
+  });
+});
+
+describe('inspect: listing URL parts and size (review 1 #10)', () => {
+  const row = (over: Partial<ListingRow> = {}): ListingRow => ({ id: 'money-3f9a2c', contentId: built.contentId, sourceCommit: 'c'.repeat(40), owner: 'sam', fileHashes: { 'package.page': crypto.createHash('sha256').update(built.bytes).digest('hex') }, ...over });
+  it('refuses a row whose id or commit is not the expected shape, and never makes a request for it', async () => {
+    for (const bad of [
+      { id: '../../../other/repo/x/pages/y' }, { id: 'money-3f9a2c/../../x' }, { id: 'Money-3f9a2c' }, { id: 'money' },
+      { sourceCommit: 'master' }, { sourceCommit: 'c'.repeat(39) }, { sourceCommit: '../../x/' + 'c'.repeat(30) }, { sourceCommit: 'C'.repeat(40) },
+    ]) {
+      const urls: string[] = [];
+      const d = makeDeps({ lookupListing: async () => row(bad), fetchRaw: async (u) => { urls.push(u); return { status: 200, bytes: built.bytes }; } });
+      expect(await code(inspect(d, { listingId: 'money-3f9a2c' }, 'd')), JSON.stringify(bad)).toBe('LISTING_UNKNOWN');
+      expect(urls).toEqual([]);
+    }
+    expect(() => listingPackageUrl({ id: 'money-3f9a2c', sourceCommit: 'c'.repeat(40) })).not.toThrow();
+  });
+  it('asks the fetcher for the larger listing cap', async () => {
+    let seen: number | undefined;
+    const d = makeDeps({ lookupListing: async () => row(), fetchRaw: async (_u, o) => { seen = o?.maxBytes; return { status: 200, bytes: built.bytes }; } });
+    await inspect(d, { listingId: 'money-3f9a2c' }, 'd');
+    expect(seen).toBe(LISTING_MAX_BYTES);
+  });
+  it('a 20 MB listing goes through the real fetcher, and a body over the cap says TOO_BIG (not "could not be reached")', async () => {
+    const big = Buffer.alloc(20 * 1024 * 1024, 7);
+    const ok = makeRawFetcher((async () => new Response(big)) as any, ['raw.githubusercontent.com']);
+    expect((await ok('https://raw.githubusercontent.com/x', { maxBytes: LISTING_MAX_BYTES })).bytes.length).toBe(big.length);
+    // the default 9 MB cap is what used to refuse it
+    await expect(ok('https://raw.githubusercontent.com/x')).rejects.toThrow(/too large/);
+    const tooBig = makeRawFetcher((async () => new Response(Buffer.alloc(LISTING_MAX_BYTES + 10, 1))) as any, ['raw.githubusercontent.com']);
+    const d = makeDeps({ lookupListing: async () => row(), fetchRaw: (u, o) => tooBig(u, o) });
+    expect(await code(inspect(d, { listingId: 'money-3f9a2c' }, 'd'))).toBe('TOO_BIG');
+  });
+  it('the fetcher refuses a declared length over the cap before reading the body', async () => {
+    let read = false;
+    const f = makeRawFetcher((async () => { const r = new Response('x'); Object.defineProperty(r.headers, 'get', { value: () => '999999999' }); const orig = r.body!.getReader.bind(r.body); (r.body as any).getReader = () => { read = true; return orig(); }; return r; }) as any, ['h.com'], 1000);
+    await expect(f('https://h.com/x')).rejects.toThrow(/too large/);
+    expect(read).toBe(false);
   });
 });

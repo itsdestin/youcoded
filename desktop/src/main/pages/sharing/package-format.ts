@@ -21,7 +21,7 @@ export const LIMITS = {
 export const PROGRAM_EXTENSIONS = ['.mjs', '.js', '.cjs', '.py', '.sh'] as const;
 const SUPPORTED_FORMAT_VERSION = 1;
 const RESERVED_WORDS = ['youcoded', 'wecoded', 'official'];
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,56}-[a-z0-9]{6}$/;
+export const ID_RE = /^[a-z0-9][a-z0-9-]{0,56}-[a-z0-9]{6}$/;
 
 export type PackageErrorCode =
   | 'BAD_FORMAT' | 'NEEDS_NEWER_APP' | 'BAD_ID' | 'TOO_MANY_FILES' | 'BAD_PATH' | 'CASE_TWIN' | 'BAD_FILE'

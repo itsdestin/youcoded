@@ -8,10 +8,15 @@
 // link, if any, is removed only after "live" (see `mayRemovePrivateLink`), so a rejected PR strands nobody.
 import { forkPublish, type ForkPublishArgs, type ForkPublishResult } from '../../github-fork-publish';
 import { GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../../github-client';
-import { deriveMeta, parsePackage } from './package-format';
+import { deriveMeta, parsePackage, ID_RE } from './package-format';
 
 export const REGISTRY_REPO = 'itsdestin/wecoded-marketplace';
 const REGISTRY_BASE_BRANCH = 'master';
+/** WHY these two (review 1, finding 8): any GitHub user can comment on a public PR. Only a comment written by the
+ *  marketplace's own workflow (it comments as this bot) AND starting with the checker's marker is shown as the
+ *  marketplace's reason. The marketplace's check-pr.mjs puts the same marker first in every comment it writes. */
+export const CHECKER_LOGIN = 'github-actions[bot]';
+export const CHECKER_MARKER = '<!-- youcoded-page-check -->';
 const POLL_TIMEOUT_MS = 2 * 60_000;
 const POLL_INTERVAL_MS = 5_000;
 
@@ -31,8 +36,12 @@ export interface RegistryDeps {
 }
 
 /** The two files of a listing. meta.json is derived here AND re-derived by CI, which refuses any difference. */
-export function listingFiles(input: { id: string; bytes: Uint8Array; owner: string }) {
+export function listingFiles(input: { id: string; bytes: Uint8Array; owner: string; contentId?: string }) {
   const result = parsePackage(input.bytes);
+  // WHY (review 1, finding 10a): `id` becomes a repository path. It must be the package's own id (which passed the id
+  // pattern), and the content id the caller thinks it is sending must be the bytes' own.
+  if (!ID_RE.test(input.id) || input.id !== result.pkg.id) throw new RegistryError('PUBLISH_FAILED', 'This page does not match what was prepared.');
+  if (input.contentId !== undefined && input.contentId !== result.contentId) throw new RegistryError('PUBLISH_FAILED', 'This page does not match what was prepared.');
   const meta = deriveMeta(result, input.owner);
   return {
     meta,
@@ -55,8 +64,11 @@ export async function checkPr(deps: RegistryDeps, prNumber: number): Promise<PrS
   if (pr.json?.merged === true) return { state: 'merged' };
   if (pr.json?.state === 'closed') {
     const c = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/issues/${prNumber}/comments`).catch(() => null); // benign: without CI's comment the rejection still shows the plain default sentence
-    const last = Array.isArray(c?.json) && c!.json.length ? c!.json[c!.json.length - 1] : null;
-    return { state: 'rejected', reason: typeof last?.body === 'string' && last.body.trim() ? last.body.trim().slice(0, 500) : 'The marketplace did not accept it.' };
+    const mine = Array.isArray(c?.json)
+      ? (c!.json as any[]).filter((x) => x && x.user?.login === CHECKER_LOGIN && typeof x.body === 'string' && x.body.startsWith(CHECKER_MARKER))
+      : [];
+    const reason = mine.length ? mine[mine.length - 1].body.slice(CHECKER_MARKER.length).trim().slice(0, 500) : '';
+    return { state: 'rejected', reason: reason || 'The marketplace did not accept it.' };
   }
   // A PR CI left open for a person ("needs-human") is still open; the comment it left is worth showing.
   return { state: 'open' };
@@ -78,6 +90,7 @@ export async function waitForMerge(deps: RegistryDeps, prNumber: number, opts: {
 
 /** Is the listing live, with exactly the content just built? Reads the repo's own meta.json. */
 export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string): Promise<boolean> {
+  if (!ID_RE.test(id)) return false;
   try {
     const r = await deps.fetchRaw(`https://raw.githubusercontent.com/${REGISTRY_REPO}/${REGISTRY_BASE_BRANCH}/pages/${id}/meta.json`);
     if (r.status !== 200) return false;
@@ -99,7 +112,7 @@ export async function publishPublic(deps: RegistryDeps, input: { id: string; nam
     if ((e as { syncErrorCode?: string } | null)?.syncErrorCode === GITHUB_AUTH_ERROR_CODE) throw new RegistryError('NO_GITHUB', 'GitHub is not connected, or its sign-in expired.');
     throw new RegistryError('PUBLISH_FAILED', 'GitHub could not be reached.');
   }
-  const { files } = listingFiles({ id: input.id, bytes: input.bytes, owner });
+  const { files } = listingFiles({ id: input.id, bytes: input.bytes, owner, contentId: input.contentId });
   const run = deps.fork ?? ((a: ForkPublishArgs) => forkPublish(a));
   let pr: ForkPublishResult;
   try {

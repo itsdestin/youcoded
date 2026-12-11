@@ -26,7 +26,7 @@ import type { ScanContext } from './content-scan';
 import { readRecord, writeRecord, pageTrust, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
-import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
+import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, listingPackageUrl, LISTING_MAX_BYTES, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
 import { addPage, slugify, AddError, type AddTarget } from './page-install';
 import { UpdateChecker, isCopyChanged, type UpdateSubject } from './page-updates';
 import { applyUpdate, readBase, type ApplyDeps } from './page-update-apply';
@@ -281,7 +281,7 @@ export class PageSharingService {
     try {
       const r = await inspectPackage({
         gist: this.gistDeps(),
-        fetchRaw: async (url) => { const x = await raw(url); return { status: x.status, bytes: x.bytes }; },
+        fetchRaw: async (url, o) => { const x = await raw(url, o); return { status: x.status, bytes: x.bytes }; },
         fileTokens: this.fileTokens, inspections: this.inspections,
         lookupListing: async (id) => (await this.deps.lookupListing?.(id)) ?? null,
         findByPackageId: (id) => this.findByPackageId(id),
@@ -346,7 +346,8 @@ export class PageSharingService {
         const row = await this.deps.lookupListing?.(source.kind === 'catalog' ? source.id : '');
         if (!row) throw new Error('listing unavailable');
         const raw = makeRawFetcher(this.deps.fetchFn, ['raw.githubusercontent.com']);
-        const r = await raw(`https://raw.githubusercontent.com/itsdestin/wecoded-marketplace/${row.sourceCommit}/pages/${row.id}/package.page`);
+        // Same checked URL and the larger cap inspect uses (review 1, finding 10): an update must not read what Add refuses.
+        const r = await raw(listingPackageUrl(row), { maxBytes: LISTING_MAX_BYTES });
         if (r.status === 404) throw Object.assign(new Error('gone'), { code: 'LINK_GONE' });
         if (r.status !== 200 || crypto.createHash('sha256').update(r.bytes).digest('hex') !== row.fileHashes['package.page']) throw new Error('listing did not verify');
         return { bytes: r.bytes };

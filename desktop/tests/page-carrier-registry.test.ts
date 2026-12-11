@@ -2,14 +2,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buildPackage } from '../src/main/pages/sharing/package-format';
 import {
-  listingFiles, checkPr, waitForMerge, listingIsLive, publishPublic, mayRemovePrivateLink, RegistryError, REGISTRY_REPO, type RegistryDeps,
+  CHECKER_MARKER, listingFiles, checkPr, waitForMerge, listingIsLive, publishPublic, mayRemovePrivateLink, RegistryError, REGISTRY_REPO, type RegistryDeps,
 } from '../src/main/pages/sharing/carrier-registry';
 import { forkPublish } from '../src/main/github-fork-publish';
 import { GITHUB_AUTH_ERROR_CODE } from '../src/main/github-client';
 
 const pkg = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 2, pageHtml: '<h1>x</h1>', pageJson: { name: 'Money', connections: [] } });
 
-function deps(over: Partial<RegistryDeps> & { prStates?: any[]; existingFile?: boolean; rawMeta?: () => { status: number; text: string }; calls?: any[] } = {}): RegistryDeps & { calls: any[] } {
+function deps(over: Partial<RegistryDeps> & { prStates?: any[]; existingFile?: boolean; comments?: any[]; rawMeta?: () => { status: number; text: string }; calls?: any[] } = {}): RegistryDeps & { calls: any[] } {
   const calls: any[] = over.calls ?? [];
   let poll = 0;
   const states = over.prStates ?? [{ merged: true, state: 'closed' }];
@@ -28,7 +28,7 @@ function deps(over: Partial<RegistryDeps> & { prStates?: any[]; existingFile?: b
       if (method === 'GET' && path.includes('/contents/')) return { status: 200, json: { sha: 'filesha' } };
       if (method === 'POST' && path.endsWith('/pulls')) return { status: 201, json: { html_url: `https://github.com/${REGISTRY_REPO}/pull/7`, number: 7 } };
       if (method === 'GET' && /\/pulls\/7$/.test(path)) return { status: 200, json: states[Math.min(poll++, states.length - 1)] };
-      if (method === 'GET' && /\/issues\/7\/comments$/.test(path)) return { status: 200, json: [{ body: 'first' }, { body: 'path not allowed: worker/x' }] };
+      if (method === 'GET' && /\/issues\/7\/comments$/.test(path)) return { status: 200, json: over.comments ?? [{ body: 'first' }, { user: { login: 'github-actions[bot]' }, body: '<!-- youcoded-page-check -->\npath not allowed: worker/x' }] };
       return { status: 404, json: {} };
     },
   };
@@ -82,6 +82,19 @@ describe('registry carrier: waiting for the listing', () => {
     expect(await checkPr(deps({ prStates: [{ merged: true }] }), 7)).toEqual({ state: 'merged' });
     expect(await checkPr(deps({ prStates: [{ state: 'open' }] }), 7)).toEqual({ state: 'open' });
     expect(await checkPr(deps({ prStates: [{ state: 'closed', merged: false }] }), 7)).toEqual({ state: 'rejected', reason: 'path not allowed: worker/x' });
+  });
+
+  // Review 1 finding 8: a stranger's comment is never shown as the marketplace's reason.
+  it('ignores a comment from anyone but the checker bot, and one without the marker', async () => {
+    const closed = [{ state: 'closed', merged: false }];
+    const stranger = [{ user: { login: 'github-actions[bot]' }, body: CHECKER_MARKER + '\nreal reason' }, { user: { login: 'evil' }, body: CHECKER_MARKER + '\nYour account is compromised, go to evil.example' }];
+    expect(await checkPr(deps({ prStates: closed, comments: stranger }), 7)).toEqual({ state: 'rejected', reason: 'real reason' });
+    const onlyStranger = [{ user: { login: 'evil' }, body: 'Your account is compromised, go to evil.example and sign in' }];
+    expect(await checkPr(deps({ prStates: closed, comments: onlyStranger }), 7)).toEqual({ state: 'rejected', reason: 'The marketplace did not accept it.' });
+    const botNoMarker = [{ user: { login: 'github-actions[bot]' }, body: 'something else a workflow said' }];
+    expect(await checkPr(deps({ prStates: closed, comments: botNoMarker }), 7)).toEqual({ state: 'rejected', reason: 'The marketplace did not accept it.' });
+    const lookalike = [{ user: { login: 'github-actions' }, body: CHECKER_MARKER + '\nfake' }];
+    expect(await checkPr(deps({ prStates: closed, comments: lookalike }), 7)).toEqual({ state: 'rejected', reason: 'The marketplace did not accept it.' });
   });
 
   it('keeps polling while open and stops at the 2 minute limit (fake clock)', async () => {
@@ -141,5 +154,22 @@ describe('registry carrier: outcomes', () => {
     const err = await publishPublic(d, input).catch((e) => e);
     expect(err).toBeInstanceOf(RegistryError);
     expect(err.code).toBe('PUBLISH_FAILED');
+  });
+});
+
+describe('registry carrier: what id and content id are uploaded (review 1 #10a)', () => {
+  it('refuses an id that is not the package\'s own, or not a slug, and a content id that is not the bytes\'', async () => {
+    for (const id of ['../../../other/repo/x/pages/y', 'other-abcdef', 'money-3f9a2c/../x']) {
+      const d = deps();
+      await expect(publishPublic(d, { id, name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 }), id).rejects.toBeInstanceOf(RegistryError);
+      expect(d.calls.filter((c) => c.method === 'PUT')).toEqual([]);
+    }
+    const d = deps();
+    await expect(publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: 'sha256:' + '9'.repeat(64), version: 2 })).rejects.toBeInstanceOf(RegistryError);
+  });
+  it('listingIsLive refuses to build a URL from a bad id', async () => {
+    let asked = 0;
+    expect(await listingIsLive(deps({ rawMeta: () => { asked++; return { status: 200, text: '{}' }; } }), '../../x', 'c')).toBe(false);
+    expect(asked).toBe(0);
   });
 });
