@@ -72,7 +72,7 @@ describe('RemoteServer — pairing', () => {
   // queued save, then remove with retries as the hygiene rule asks.
   const servers: unknown[] = [];
   afterEach(async () => {
-    for (const s of servers.splice(0)) await (s as { devices: { flush(): Promise<void> } }).devices.flush().catch(() => {}); // benign: a failed final save is not what these tests check
+    for (const s of servers.splice(0)) await (s as { flushPairedDevices(): Promise<void> }).flushPairedDevices().catch(() => {}); // benign: a failed final save is not what these tests check
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
     vi.resetModules(); vi.doUnmock('../src/main/remote-paths');
   });
