@@ -226,7 +226,7 @@ function pageEase(p: number): number {
 
 /** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
  *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
-interface PushPart { el: HTMLElement; bottom: number; /** A piece of a "stay" block: cut off at the bar's top, no mask. */ clip: boolean; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean }
+interface PushPart { el: HTMLElement; bottom: number; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean; /** A "stay" block's full height (0 for other parts). */ full: number }
 function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
@@ -236,12 +236,13 @@ function pushParts(from: HTMLElement | null): PushPart[] {
     // two wrong fixes: "the search bar is back to just going fully transparent"): the box is see-through glass and
     // gets its look from the chat list behind it. The fade above the bar took that list away the moment the bar
     // moved, so the box had nothing behind it. There the list is left whole right down to the bar's top edge.
-    // WHY a "stay" block is taken apart into its own pieces (Destin, build 33 photo: the raised bar was see-through,
-    // the search box and "+ New session" showing between its tiles): the bar has no backing of its own; what it
-    // covers has to be hidden. The block as a whole cannot be masked (that is what switched the search box's
-    // glass off), so each piece in it is clipped by itself, at the bar's top edge.
-    .flatMap((el) => (el.dataset.tabPush === 'stay' ? Array.from(el.children) as HTMLElement[] : [el]).map((piece) => (
-      { el: piece, bottom: piece.getBoundingClientRect().bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]'), clip: piece !== el })));
+    // `full`: the block's own height before the bar moved (a "stay" block is shortened while the bar covers it).
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      const full = el.dataset.tabPush === 'stay' ? (Number(el.dataset.fullH) || el.offsetHeight) : 0;
+      // A "stay" block may already be shortened (a second move while the bar is up): its resting bottom is its top plus its full height.
+      return { el, bottom: full ? r.top + full : r.bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]'), full };
+    });
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
@@ -268,10 +269,20 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    for (const { el: part, bottom, sharp, clip } of p.parts) {
-      if (clip) {
-        const hidden = bottom - (p.barTop - L);
-        part.style.clipPath = L && hidden > 0 ? `inset(0 0 ${hidden}px 0)` : '';
+    for (const { el: part, bottom, sharp, full } of p.parts) {
+      if (part.dataset.tabPush === 'stay') {
+        // WHY the block is made SHORTER from the bottom, not masked or clipped (seen on Destin's iPhone over the
+        // cable, 2026-12-11, after he said of yet another fix "the search box is still going full invisible when i
+        // pull the drawer up"): on an iPhone a mask or a clip-path on a glass surface, OR on anything around it,
+        // switches its blur off (tried there: the block, the pill, and the glass layer itself). A plain
+        // overflow edge does not. The bottom margin gives back the height taken, so nothing else moves.
+        const hidden = Math.max(0, Math.min(full, bottom - (p.barTop - L)));
+        if (L && hidden > 0) {
+          part.dataset.fullH = String(full);
+          part.style.overflow = 'hidden'; part.style.height = `${full - hidden}px`; part.style.marginBottom = `${hidden}px`;
+        } else if (part.dataset.fullH) {
+          part.style.overflow = ''; part.style.height = `${full}px`; part.style.marginBottom = ''; delete part.dataset.fullH;
+        }
         continue;
       }
       // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
