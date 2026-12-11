@@ -55,23 +55,36 @@ describe('withPolicyMeta', () => {
 });
 
 describe('withPolicyMeta on hostile input (CodeQL #59)', () => {
-  // The old regex, kept here only to prove the linear scan agrees with it where it was well-behaved.
-  const OLD = /^(?:﻿|\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
-  const oldEnd = (h: string) => { const m = OLD.exec(h); return m ? m[0].length : -1; };
-
+  // What the old regex answered for each page (computed once from it, 2026-12-10). The regex itself is not kept
+  // here: it is the backtracking pattern CodeQL #59 flagged, and a copy in a test is flagged too.
   it('agrees with the old regex on representative pages', () => {
-    const pages = [
-      '<!DOCTYPE html><html></html>', '<!doctype html>', '﻿<!doctype html>x', '  \n\t<!doctype html>', '<!-- a --><!doctype html>',
-      '<!-- a -->\n<!-- b -->  <!DocType html PUBLIC "x">rest', '<!-- a --> <p>x</p><!doctype html>', '<p>x</p>', '', '   ', '<!doctype',
-      '<!-- unclosed <!doctype html>', '<!-->x--><!doctype html>', '<!--><!doctype html>', '<!---><!doctype html>', 'x<!doctype html>',
-      '<!doctype html>\n<!doctype html>', '<!-- --><!-- --><!-- --><!doctype html><body>', ' <!doctype html>',
+    const cases: Array<[string, number]> = [
+      ["<!DOCTYPE html><html></html>", 15],
+      ["<!doctype html>", 15],
+      ["﻿<!doctype html>x", 16],
+      ["  \n\t<!doctype html>", 19],
+      ["<!-- a --><!doctype html>", 25],
+      ["<!-- a -->\n<!-- b -->  <!DocType html PUBLIC \"x\">rest", 49],
+      ["<!-- a --> <p>x</p><!doctype html>", -1],
+      ["<p>x</p>", -1],
+      ["", -1],
+      ["   ", -1],
+      ["<!doctype", -1],
+      ["<!-- unclosed <!doctype html>", -1],
+      ["<!-->x--><!doctype html>", 24],
+      ["<!--><!doctype html>", -1],
+      ["<!---><!doctype html>", -1],
+      ["x<!doctype html>", -1],
+      ["<!doctype html>\n<!doctype html>", 15],
+      ["<!-- --><!-- --><!-- --><!doctype html><body>", 39],
+      [" <!doctype html>", 16],
     ];
-    for (const p of pages) expect(leadingDoctypeEnd(p), JSON.stringify(p)).toBe(oldEnd(p));
+    for (const [p, oldEnd] of cases) expect(leadingDoctypeEnd(p), JSON.stringify(p)).toBe(oldEnd);
   });
 
   it('the one deliberate difference: stray "-->" text no longer lets a later doctype count as leading', () => {
     const page = '<!--a-->-->\n<!doctype html>';
-    expect(oldEnd(page)).toBe(page.length); // old regex reached it by backtracking
+    // The old regex answered page.length here: it reached the doctype by backtracking past the stray "-->".
     expect(leadingDoctypeEnd(page)).toBe(-1); // a real parser sees "-->" as text, so the doctype is not leading
   });
 
