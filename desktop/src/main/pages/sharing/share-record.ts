@@ -34,6 +34,11 @@ export interface ShareState {
   listing?: { id: string; url: string; sourceCommit?: string };
 }
 
+/** WHY (two-install proof, 2026-12-11): a page saved as a file has a hidden id and numbered versions but is NOT shared
+ *  (no link, no listing), so it cannot live in `share` (any `share` makes the page read as shared). This is only the
+ *  page's identity memory: the version each content fingerprint was given. Nothing draws it. */
+export interface PackagedState { version: number; lastContentId: string; history: Record<string, number> }
+
 export interface ShareRecord {
   v: 1;
   packageId: string;
@@ -59,6 +64,8 @@ export interface ShareRecord {
    *  an answer with no fingerprint, or one that no longer matches the file, counts as "withheld". */
   notesHash?: string;
   share?: ShareState;
+  /** Identity memory of a page that was packaged (saved as a file) before, or without, being shared. See PackagedState. */
+  packaged?: PackagedState;
 }
 
 const recordPath = (pageDir: string) => path.join(pageDir, SHARE_DIR, RECORD_FILE);
@@ -97,7 +104,31 @@ function parseRecord(text: string): ShareRecord | null {
       sh.history = clean;
     }
   }
+  // WHY cleaned like `share`: the record syncs and can hold anything; a bad block is dropped, never trusted.
+  if (r.packaged !== undefined) {
+    const pk = r.packaged as Record<string, unknown> | null;
+    if (!pk || typeof pk !== 'object' || !Number.isInteger(pk.version) || (pk.version as number) < 1 || typeof pk.lastContentId !== 'string') delete r.packaged;
+    else {
+      const clean: Record<string, number> = {};
+      if (pk.history && typeof pk.history === 'object') for (const [k, v] of Object.entries(pk.history)) if (Number.isInteger(v) && (v as number) >= 1) clean[k] = v as number;
+      pk.history = clean;
+    }
+  }
   return r as unknown as ShareRecord;
+}
+
+/** Everything known about the numbers this page's packages were given, whichever way they left (file, link, listing). */
+export function versionSeed(record: ShareRecord | null): { version: number; lastContentId: string; history: Record<string, number> } | undefined {
+  const a = record?.share; const b = record?.packaged;
+  if (!a && !b) return undefined;
+  const history: Record<string, number> = {};
+  for (const src of [b, a]) {
+    if (!src) continue;
+    for (const [k, v] of Object.entries(src.history ?? {})) history[k] = Math.max(history[k] ?? 0, v);
+    history[src.lastContentId] = Math.max(history[src.lastContentId] ?? 0, src.version);
+  }
+  const top = a ?? b!;
+  return { version: Math.max(a?.version ?? 0, b?.version ?? 0), lastContentId: top.lastContentId, history };
 }
 
 /** What the program rules need to know about a page's code. */
@@ -188,7 +219,7 @@ export async function writeFilesThenRecord(pageDir: string, writeFiles: () => Pr
 
 /** The version number for what is being shared now. Same content -> same number; new content -> the next number
  *  after every number ever used; content shared before -> its old number. */
-export function nextShareVersion(share: ShareState | undefined, contentId: string): { version: number; history: Record<string, number> } {
+export function nextShareVersion(share: { version: number; lastContentId: string; history?: Record<string, number> } | undefined, contentId: string): { version: number; history: Record<string, number> } {
   const history: Record<string, number> = { ...(share?.history ?? {}) };
   // A record written before `history` existed knows only its last id.
   if (share && history[share.lastContentId] === undefined) history[share.lastContentId] = share.version;
@@ -258,6 +289,9 @@ export async function resolveRecord(pageDir: string, filesContentId: string, der
     ...(pick?.notes ? { notes: pick.notes } : {}), ...(pick?.notesHash ? { notesHash: pick.notesHash } : {}), ...(pick?.displayVersion !== undefined ? { displayVersion: pick.displayVersion } : {}),
     ...(pick?.installedAt ? { installedAt: pick.installedAt } : {}),
   };
+  // WHY the identity memory survives too: dropping it would give the page a new numbering after a sync mix-up.
+  const packaged = all.find((r) => r.packaged)?.packaged;
+  if (packaged) fresh.packaged = packaged;
   if (sharing.length) {
     const history: Record<string, number> = {};
     for (const sh of sharing) for (const [k, v] of Object.entries(sh.history ?? {})) history[k] = Math.max(history[k] ?? 0, v);

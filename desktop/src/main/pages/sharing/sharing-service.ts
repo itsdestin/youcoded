@@ -24,7 +24,7 @@ import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
 import type { ScanContext } from './content-scan';
 import { askedItemViews } from './asked-items';
-import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
+import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, versionSeed, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
 import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, listingPackageUrl, LISTING_MAX_BYTES, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
@@ -199,6 +199,8 @@ export class PageSharingService {
     const programs: Record<string, Buffer> = {};
     for (const p of prep.programFiles) programs[p] = await read(p);
     const name = typeof prep.pageJson.name === 'string' && prep.pageJson.name.trim() ? prep.pageJson.name : 'Page';
+    // WHY the id is kept (two-install proof): a page has ONE hidden id for its life, whichever way it leaves. It is minted the
+    // first time and remembered by `remember` once a package has actually left, so file, link and listing all agree.
     const packageId = record?.packageId ?? `${slugify(name)}-${crypto.randomBytes(3).toString('hex')}`;
     const starterData = includeEntries ? prep.entriesData : undefined;
     const input = {
@@ -208,9 +210,22 @@ export class PageSharingService {
     };
     // Built once to learn the content id, then again with the number that content gets (the number is not in the id).
     const first = buildPackage({ ...input, version: 1 });
-    const { version, history } = nextShareVersion(record?.share, first.contentId);
+    const { version, history } = nextShareVersion(versionSeed(record), first.contentId);
     const built = version === 1 ? first : buildPackage({ ...input, version });
     return { ok: true as const, session, record, packageId, name, version, history, built };
+  }
+
+  /** Remember the page's hidden id and version numbers WITHOUT marking it shared (no `share` block: the Sharing row still
+   *  reads "Not shared"). WHY: saving a file used to mint a new random id every time and never advance the version, so the
+   *  receiver could never tell "another version of a page I have" from a stranger. */
+  private async remember(b: { session: PrepSession; record: ShareRecord | null; packageId: string; version: number; history: Record<string, number>; built: { contentId: string } }): Promise<void> {
+    const { session, record, packageId, version, history, built } = b;
+    const packaged = { version: Math.max(version, ...Object.values(history)), lastContentId: built.contentId, history };
+    const same = record?.packageId === packageId && record.packaged?.lastContentId === packaged.lastContentId && record.packaged.history[built.contentId] === version;
+    if (same) return; // nothing new to remember: no write
+    const base: ShareRecord = record ?? { v: 1, packageId, origin: 'local', source: null, contentId: await diskContentId(session.pageDir) };
+    // Best effort: a record that cannot be written must not stop the person from getting their file.
+    await writeRecord(session.pageDir, { ...base, packaged }).catch(() => {}); // benign: the file is still produced; the next save tries again
   }
 
   async publish(c: Caller, input: { prepId: string; who: PublishWho; includeEntries: boolean }): Promise<PublishAnswer> {
@@ -258,6 +273,7 @@ export class PageSharingService {
     // WHY includeEntries false: saving a file for a phone never carries the person's entries (the switch is the popup's).
     const b = await this.buildFor(c, prepId, false);
     if (!b.ok) return b.error;
+    await this.remember(b);
     return { ok: true, base64: b.built.bytes.toString('base64'), fileName: `${b.packageId.replace(/-[a-z0-9]{6}$/, '')}-v${b.version}.page`, version: b.version };
   }
 
@@ -273,6 +289,7 @@ export class PageSharingService {
     const tmp = `${target}.tmp.${process.pid}`;
     try { await fs.writeFile(tmp, b.built.bytes); await fs.rename(tmp, target); }
     catch { await fs.rm(tmp, { force: true }).catch(() => {}); return fail('WRITE_FAILED', 'The file could not be saved there.'); } // benign: the failure is the answer; cleanup of our own temp file
+    await this.remember(b); // only once a file really left: a cancelled Save window burns no number
     return { ok: true, fileName: path.basename(target), version: b.version };
   }
 

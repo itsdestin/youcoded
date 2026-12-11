@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PageSharingService, type SharingDeps, type Caller } from '../src/main/pages/sharing/sharing-service';
 import { PageVersions } from '../src/main/pages/page-versions';
-import { readRecord, writeRecord } from '../src/main/pages/sharing/share-record';
+import { readRecord, writeRecord, pageTrust, notesMayReachAssistant, resolveRecord } from '../src/main/pages/sharing/share-record';
 import { parsePackage } from '../src/main/pages/sharing/package-format';
 
 const SECRET_TOKEN = 'ghp_TOPSECRETTOKEN0123456789abcdef';
@@ -453,5 +453,97 @@ describe('updates through the service', () => {
     const [x, y]: any[] = await Promise.all([svc.updateApply(phone, { pageId: added.pageId, choice: 'update' }), svc.updateApply(win1, { pageId: added.pageId, choice: 'update' })]);
     expect([x.ok, y.ok].sort()).toEqual([false, true]);
     expect([x, y].find((r) => !r.ok)).toMatchObject({ code: 'SYNCING' });
+  });
+});
+
+// Two-install proof defects (2026-12-11): saving as a file used to mint a new random page id every time.
+describe('saving as a file keeps one identity for the page', () => {
+  const saveBytes = async (c: Caller = phone) => { const b: any = await svc.packageBytes(c, (await prepare(c)).prepId); if (!b.ok) throw new Error(b.message); return { ...b, pkg: parsePackage(Buffer.from(b.base64, 'base64')) }; };
+  it('two saves of unchanged content give the same id and the same version', async () => {
+    await makePage('budget');
+    const a = await saveBytes(); const b = await saveBytes();
+    expect(b.pkg.pkg.id).toBe(a.pkg.pkg.id);
+    expect([a.version, b.version]).toEqual([1, 1]);
+    expect(b.fileName).toBe(a.fileName);
+  });
+  it('a save after a change keeps the id and takes the next version; going back gets the old number', async () => {
+    const dir = await makePage('budget');
+    const a = await saveBytes();
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>');
+    const b = await saveBytes();
+    expect(b.pkg.pkg.id).toBe(a.pkg.pkg.id); expect(b.version).toBe(2);
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget</h1>');
+    expect((await saveBytes()).version).toBe(1);
+  });
+  it('the computer\'s Save window path remembers it too', async () => {
+    await makePage('budget'); dialogs.savePath = path.join(root, 'a.page');
+    await svc.saveFile(win1, (await prepare()).prepId);
+    const first = parsePackage(await fs.readFile(dialogs.savePath)).pkg.id;
+    dialogs.savePath = path.join(root, 'b.page');
+    await svc.saveFile(win1, (await prepare()).prepId);
+    expect(parsePackage(await fs.readFile(dialogs.savePath)).pkg.id).toBe(first);
+  });
+  it('a page only ever saved as a file still reads "not shared", is still the person\'s own, and is not foreign', async () => {
+    const dir = await makePage('budget'); await saveBytes();
+    expect(await svc.state('personal:budget')).toEqual({ ok: true, mode: 'none', unpublished: false, installs: null });
+    expect(await pageTrust(dir)).toEqual({ foreign: false, setHash: false });
+    expect(await notesMayReachAssistant(dir, Buffer.from('x'))).toBe(true);
+    expect(await readRecord(dir)).toMatchObject({ origin: 'local', source: null });
+  });
+  it('a later private share keeps the same id and the version history', async () => {
+    const dir = await makePage('budget'); const a = await saveBytes();
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>'); await saveBytes();
+    const p: any = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    expect(p).toMatchObject({ ok: true, version: 2 });
+    expect((await readRecord(dir))?.packageId).toBe(a.pkg.pkg.id);
+  });
+  it('the record survives the record resolver when it only holds an id and history', async () => {
+    const dir = await makePage('budget'); await saveBytes();
+    const rec = await readRecord(dir);
+    const r = await resolveRecord(dir, rec!.contentId, { packageId: 'other' });
+    expect(r.record?.packageId).toBe(rec!.packageId); expect(r.record?.packaged).toEqual(rec!.packaged);
+  });
+  it('a second install adding the file then a changed file, and the same file again, is told it already has the page', async () => {
+    const dir = await makePage('budget');
+    const f1 = await saveBytes();
+    const root2 = mkdtempSync(path.join(tmpdir(), 'sharing-svc2-'));
+    try {
+      const pages2 = path.join(root2, 'Personal', 'Pages'); await fs.mkdir(pages2, { recursive: true });
+      const ids2 = new Map<string, string>();
+      const svc2 = new PageSharingService({
+        pages: { pageDir: async (id) => ids2.get(id) ?? null, listIds: async () => [...ids2.keys()], versions: new PageVersions({ root: () => path.join(root2, 'ud'), pageDir: async (id) => ids2.get(id) ?? null }) },
+        userDataDir: () => path.join(root2, 'ud'), personalPagesDir: () => pages2, projectPagesDir: async () => null,
+        github: () => null, fetchFn, appVersion: '1.3.0', sharer: () => ({ homeDir: '/home/x', osUser: 'x', githubLogin: 'x' }),
+        dialogs: { showOpen: async () => null, showSave: async () => null },
+        automationModel: () => ({ name: 'S', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
+        broadcastUpdates: () => {}, fork: async () => { throw new Error('no'); }, registrySleep: async () => {}, now: () => 0,
+      } as any);
+      const insp = async (b64: string) => { const r: any = await svc2.inspect(phone, { bytes: Buffer.from(b64, 'base64') } as any); if (!r.ok) throw new Error(r.message); return r; };
+      const first = await insp(f1.base64);
+      expect(first.existing).toBeUndefined();
+      const added: any = await svc2.add(phone, { inspectId: first.inspectId, mode: 'add' });
+      expect(added.ok).toBe(true); ids2.set(added.pageId, path.join(pages2, added.slug));
+      expect((await insp(f1.base64)).existing).toMatchObject({ relation: 'same-content' });
+      await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>');
+      const f2 = await saveBytes();
+      expect((await insp(f2.base64)).existing).toMatchObject({ relation: 'newer' });
+    } finally { rmSync(root2, { recursive: true, force: true, maxRetries: 5 }); }
+  });
+});
+
+// Share, step 3 "Save as a file" needs no GitHub sign-in and no link.
+describe('save as a file with no GitHub at all', () => {
+  it('prepare, package bytes and the Save window all work with no client, no token, and no link on the page', async () => {
+    const noGit = make({ github: () => null });
+    try {
+      const dir = await makePage('budget');
+      const r: any = await noGit.prepare(win1, 'personal:budget'); expect(r.ok).toBe(true);
+      expect(await noGit.packageBytes(phone, (await noGit.prepare(phone, 'personal:budget') as any).prepId)).toMatchObject({ ok: true, version: 1 });
+      dialogs.savePath = path.join(root, 'nogit.page');
+      expect(await noGit.saveFile(win1, r.prepId)).toMatchObject({ ok: true, fileName: 'nogit.page' });
+      expect(parsePackage(await fs.readFile(dialogs.savePath)).pkg.name).toBe('Budget');
+      expect((await readRecord(dir))?.share).toBeUndefined(); // no link was needed, none was made
+      expect(gists.size).toBe(0);
+    } finally { noGit.stop(); }
   });
 });
