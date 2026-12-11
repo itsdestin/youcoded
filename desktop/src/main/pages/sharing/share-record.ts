@@ -132,6 +132,19 @@ export async function pageTrust(pageDir: string): Promise<PageTrust> {
   return { foreign, setHash: foreign || r.foreign === false || !!r.basedOn };
 }
 
+/**
+ * True for a page whose package id is someone else's, so publishing it would be impersonation (Share button hidden, publish
+ * answers NOT_YOURS).
+ * WHY here, built on `pageTrust` (review 3, finding 1): "from someone else" must be ONE decision. This can only be true for a page
+ * `pageTrust` also calls foreign; the one difference is a "Create your own" copy, which is foreign (its code is still the
+ * stranger's) yet publishable (its id is the person's own).
+ */
+export async function pageNotYours(pageDir: string, record: ShareRecord | null): Promise<boolean> {
+  if (!(await pageTrust(pageDir)).foreign) return false;
+  if (record) return record.origin !== 'local' && !record.basedOn;
+  return true;
+}
+
 /** The fingerprint an answer about page.md is tied to. */
 export const notesFingerprint = (bytes: Uint8Array): string => `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`;
 

@@ -125,3 +125,28 @@ describe('HtmlView', () => {
     view.unmount();
   });
 });
+
+// Review 3, finding 4: the agreed fallback ("someone else's page never opens where there is no wall") had no test.
+describe('PageHost on a host with NO wall', () => {
+  const NOTICE = "This page can't be opened safely on this device right now.";
+  beforeEach(() => install(false));
+  for (const withProgram of [false, true]) {
+    it(`a stranger's page ${withProgram ? 'with' : 'without'} a program line does not open and shows the standard notice`, async () => {
+      snapshot.current.pages = [{ ...page, html: undefined, foreign: true, connections: withProgram ? [{ id: 'p1', kind: 'program', file: 'run.js', reason: 'x', approved: true }] : [] }];
+      const view = render(<Host />);
+      await waitFor(() => expect(document.body.textContent).toContain(NOTICE));
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+      view.unmount();
+    });
+  }
+  it('the person\'s own page opens the old way, in the in-page frame', async () => {
+    snapshot.current.pages = [{ ...page, html: undefined }];
+    const view = render(<Host />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    expect(frame.hasAttribute('srcdoc')).toBe(true);
+    expect(document.body.textContent).not.toContain(NOTICE);
+    view.unmount();
+  });
+});

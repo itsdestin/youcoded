@@ -147,12 +147,14 @@ export class PagesStore {
         // approved either. Read once per program line per listing, and the file itself only when it moved.
         const isApproved = new Map<string, boolean>();
         // WHY once per page, not per program line (review 1, finding 13): the record is a file read.
-        const trust = manifest.connections.some((m) => m.kind === 'program') ? await pageTrust(dir) : null;
+        // WHY for EVERY page, not only those with a program line (review 3, finding 1): a stranger chooses whether to include a
+        // program line, and the wall fallback ("someone else's page never opens without the wall") reads `foreign` from this list.
+        const trust = await pageTrust(dir);
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
           if (ok && m.kind === 'program') {
             // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
-            const hash = await programApprovalHash(dir, m.file, { setHash: trust?.setHash ?? false, programFiles: manifest.programFiles }, { cached: true });
+            const hash = await programApprovalHash(dir, m.file, { setHash: trust.setHash, programFiles: manifest.programFiles }, { cached: true });
             ok = hash !== null && approvals[m.id]?.programHash === hash;
           }
           isApproved.set(m.id, ok);
@@ -191,7 +193,7 @@ export class PagesStore {
           htmlStamp: Math.round(htmlStat.mtimeMs),
           ...(connections.length ? { connections } : {}),
           // WHY: the first-open card asks for a tick only for a page from elsewhere (main enforces it too: ACK_REQUIRED).
-          ...(trust?.foreign ? { foreign: true as const } : {}),
+          ...(trust.foreign ? { foreign: true as const } : {}),
           // Sites the person told this page not to ask about (pages-finish step 1).
           ...(openSites.length ? { openSites } : {}),
           // The band only appears once the page can actually reach something:

@@ -23,7 +23,7 @@ import type {
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
 import type { ScanContext } from './content-scan';
-import { readRecord, writeRecord, pageTrust, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
+import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
 import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, listingPackageUrl, LISTING_MAX_BYTES, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
@@ -74,14 +74,6 @@ interface PrepSession { pageId: string; pageDir: string; result: PrepareResult |
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // above the 20 MB a package may hold, below the phone socket's 50 MB
 const fail = (code: string, message: string, problems?: string[]): PageShareFailure => ({ ok: false, code, message, ...(problems ? { problems } : {}) });
 const GENERIC = 'Something went wrong. Try again.';
-
-/** True for a page that came from someone else: its package id is theirs, so publishing it would be impersonation. One rule for
- *  publish (NOT_YOURS) and for the share-state read that decides whether a Share button is offered. An unreadable record counts
- *  as someone else's when the folder says so (review 1, finding 13). */
-async function notYours(pageDir: string, record: ShareRecord | null): Promise<boolean> {
-  if (record) return record.origin !== 'local' && !record.basedOn;
-  return (await pageTrust(pageDir)).foreign;
-}
 
 export class PageSharingService {
   private preps = new CapabilityStore<PrepSession>(60 * 60_000);
