@@ -44,7 +44,6 @@ describe('switching one device at a time', () => {
       const d = R.devs[n];
       expect(d.driver.state().phase).toBe('mesh');
       expect(R.running(n)).toEqual({ oldPull: false, mesh: true });
-      expect(d.lane).toBe(true);
       // a chat reaches GitHub from someone else after this device switched: the devices not yet updated still pull it, this one and the ones switched before it never do
       const id = `late-${n}`; R.gh.main.set(id, { proj: 'proj', lines: [Buffer.from('{"type":"user"}\n')] }); late.push({ id, after: n });
       for (const m of NAMES.slice(switched)) { expect(R.running(m)).toEqual({ oldPull: true, mesh: false }); expect(R.oldSyncPass(m).ok).toBe(true); }
@@ -70,6 +69,35 @@ describe('switching one device at a time', () => {
     expect(gone.mesh!.versions[0].hash).toBe(gone.mirror[0].hash);
     for (const c of inv.chats) if (c.files.length || c.mirror.length) expect(c.mesh?.versions.length, c.chatId).toBe(1);   // each chat exactly once on the device that held it
   }, 60_000);
+});
+
+describe('a device that had GitHub sync on', () => {
+  it('a chat that exists only on GitHub is pulled by the last sync and then imported; a device not yet updated keeps its two-way sync on main, loses nothing, and its chats are imported when it updates', async () => {
+    R = rehearsal(['Desktop', 'Laptop']);
+    seedScenario(R, ['Desktop', 'Laptop']);
+    for (let i = 0; i < 2; i++) for (const n of ['Desktop', 'Laptop']) expect(R.oldSyncPass(n).ok).toBe(true);
+    // a chat only GitHub has (written from a third computer that has since gone away)
+    const onlyOnGithub = [Buffer.from('{"type":"user","message":"only on github"}\n')];
+    R.gh.main.set('github-only', { proj: 'proj', lines: onlyOnGithub });
+    expect(fs.existsSync(path.join(R.devs.Desktop.home, '.claude', 'projects', 'proj', 'github-only.jsonl'))).toBe(false);
+    await R.switchDevice('Desktop');
+    expect(R.devs.Desktop.driver.state().phase).toBe('mesh');
+    const inv = (await R.inventories(['Desktop']))[0];
+    const c = inv.chats.find((x) => x.chatId === 'claude-code:github-only')!;
+    expect(c.mesh?.versions, 'the chat only GitHub had is in the Mesh').toHaveLength(1);
+    // the not-yet-updated Laptop still syncs two-way on main: it pulls, pushes, and the switched Desktop's backup never touches main
+    const mainBefore = [...R.gh.main.keys()].sort().join();
+    const laterChat = [Buffer.from('{"type":"user","message":"laptop writes more"}\n')];
+    R.putChat('Laptop', 'laptop-new', laterChat);
+    expect(R.oldSyncPass('Laptop').ok).toBe(true);
+    expect(R.laneBranchPush('Desktop').ok).toBe(true);
+    expect([...R.gh.main.keys()].sort().join()).toBe(`${mainBefore},laptop-new`.split(',').sort().join());   // only the Laptop added to main
+    expect(R.gh.backups.size).toBe(1);
+    // the Laptop updates later: its own import brings every chat it holds, the one from GitHub and its own
+    await R.switchDevice('Laptop');
+    const inv2 = (await R.inventories(['Laptop']))[0];
+    for (const id of ['claude-code:github-only', 'claude-code:laptop-new']) expect(inv2.chats.find((x) => x.chatId === id)?.mesh?.versions, id).toHaveLength(1);
+  }, 120_000);
 });
 
 describe('after all four are updated and paired', () => {
@@ -165,7 +193,6 @@ describe('rollback, rehearsed', () => {
       await R.rollbackDevice(n);
       expect(R.devs[n].driver.state().phase).toBe('rolled-back');
       expect(R.running(n)).toEqual({ oldPull: true, mesh: false });                  // exactly the old behaviour
-      expect(R.devs[n].lane).toBe(false);
     }
     // today's sync copy on every device now holds every chat, at least as long as before, and the chat that grew on the Mesh
     const after = await R.inventories(names);

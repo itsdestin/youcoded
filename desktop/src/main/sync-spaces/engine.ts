@@ -5,7 +5,7 @@
 import chokidar, { FSWatcher } from 'chokidar';
 import type { Stats } from 'fs';
 import path from 'path';
-import type { SpaceSyncEvent, SyncSpace, SyncTransport } from './types';
+import type { PushOnlyOptions, PullResult, SpaceSyncEvent, SyncSpace, SyncTransport } from './types';
 import { DEFAULT_IGNORED_DIR_NAMES } from './guards';
 import { REPO_CORRUPT_ERROR_CODE, REPO_REPAIR_FAILED_ERROR_CODE } from '../sync-error-classifier';
 import { formatBytes, formatMbWhole } from '../../shared/format-bytes';
@@ -25,6 +25,9 @@ interface EngineOpts {
   // plain-language error. service.ts uses it to refuse a PUBLIC GitHub repo
   // (security hardening 2026-10-30); it caches, so it is cheap to call every cycle.
   verifyBeforeSync?: (space: SyncSpace) => Promise<void>;
+  // The GitHub BACKUP mode (after the switch to the Mesh): every cycle only pushes to its own branch. WHY here and not in the transport alone: the engine is what calls `pull`, and in this
+  // mode it must never be called (a pull merges, and old and new sync must never run side by side). The visibility check moves into the push (`verifyBeforePush`), where it runs on every push.
+  pushOnly?: PushOnlyOptions;
 }
 
 // Warn once per launch when a space's hidden sync history exceeds this. Remote
@@ -138,6 +141,7 @@ export class SpaceSyncEngine {
   // One "too big to watch" notice per space per LAUNCH, like warnedLargeSpaces.
   private warnedUnwatched = new Set<string>();
   private onEvent: (e: SpaceSyncEvent) => void;
+  private pushOnly?: PushOnlyOptions;
 
   constructor(private transport: SyncTransport, opts: EngineOpts) {
     this.debounceMs = opts.debounceMs ?? 15_000;
@@ -147,6 +151,7 @@ export class SpaceSyncEngine {
     this.ensureProvisioned = opts.ensureProvisioned;
     this.verifyBeforeSync = opts.verifyBeforeSync;
     this.onEvent = opts.onEvent;
+    this.pushOnly = opts.pushOnly;
     if (this.pollMs > 0) {
       this.pollTimer = setInterval(() => {
         for (const st of this.states.values()) void this.syncSpace(st.space);
@@ -344,10 +349,11 @@ export class SpaceSyncEngine {
           await this.ensureProvisioned(space);
         }
         // WHY before the pull: a public repo must receive nothing, and fetching from it is pointless.
-        if (this.verifyBeforeSync) await this.verifyBeforeSync(space);
-        const pull = await this.transport.pull(space);
+        if (this.verifyBeforeSync && !this.pushOnly) await this.verifyBeforeSync(space);
+        // WHY no pull in push-only mode: the old two-way sync is over for good; a pull would merge GitHub's `main` into this device and bring old and new side by side.
+        const pull: PullResult = this.pushOnly ? { updated: false, conflictCopies: [] } : await this.transport.pull(space);
         if (pull.conflictCopies.length) this.onEvent({ type: 'conflict', spaceId: space.id, copies: pull.conflictCopies });
-        const push = await this.transport.push(space, `sync from ${space.id}`);
+        const push = await this.transport.push(space, `sync from ${space.id}`, this.pushOnly ? { pushOnly: this.pushOnly } : undefined);
         // A rejected push recovers by pulling + retrying (a peer pushed first).
         // Fold that recovery pull's outcome into THIS cycle's events — without
         // it, the peer's changes land on disk with updated:false and nothing
@@ -367,7 +373,7 @@ export class SpaceSyncEngine {
         // "last synced" from it, or a device offline for days reads "Synced
         // just now" every 120 s poll. A transport that does not report contact
         // is read as contact (the pre-2026-09-16 behaviour).
-        const contacted = (pull.contacted ?? true) || (push.contacted ?? true);
+        const contacted = this.pushOnly ? (push.contacted ?? true) : (pull.contacted ?? true) || (push.contacted ?? true);
         this.onEvent({ type: 'synced', spaceId: space.id, pushed: push.pushed, updated: pull.updated || !!push.updated, contacted });
         // Post-sync maintenance. Wrapped so a repack/probe failure can
         // NEVER break a sync — the sync already succeeded above.

@@ -2,10 +2,9 @@
 //
 // WHAT THE LANE IS: after a device switches it never pulls from GitHub again; it only PUSHES a branch nobody else writes (`mesh-backup/<id>`), so nothing can clash. Everything below is the
 // part that can be decided and tested without a screen and without touching git: the rules for when a push may happen, what the branch is called, what the backup status says, and the
-// one-time restore. The git calls themselves (`git-transport.ts`: an upload-only mode, excluding `Conversations/` etc. from the two-way sync) are NOT here: see "left for the owner of
-// sync-spaces" in the report.
+// one-time restore. The git calls are in `git-transport.ts` (push-only mode) and `sync-spaces/service.ts`.
 //
-//   * `mayPush` is the gate: a push needs the saved phase to allow the lane (machine.ts flags) AND the repository to be positively known private. Unknown counts as not private (a public
+//   * `mayPush` is the gate: a push needs the repository to be positively known private (the engine's push-only mode is what runs the backup). Unknown counts as not private (a public
 //     repository must never receive a chat; a check that could not run is a refusal, never a pass).
 //   * `laneStatus`: "last successful upload", amber after 48 hours (design 7.3). A failed push never changes the time.
 //   * `backupBranch`: the branch carries a random id made once for this device, never a device id or a name (threat model H-1 to H-5). NOTE the design text says "the per-set random id" and also
@@ -14,29 +13,21 @@
 //     holds by the same prefix rule as the import (longer copy stands, different copies kept as versions) and only ever ADD. Fetching the branches is git work and is the caller's.
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { randomBytes } from 'node:crypto';
 import { runImport, type ImportOptions, type ImportReport } from './import';
-import type { Flags } from './machine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the gate
 export type Visibility = 'private' | 'public' | 'unknown';
-type PushVerdict = { allow: true } | { allow: false; why: 'lane-not-running' | 'repository-public' | 'repository-visibility-unknown' };
+type PushVerdict = { allow: true } | { allow: false; why: 'repository-public' | 'repository-visibility-unknown' };
 
-/** May the lane push right now? Both conditions, every time (the design checks visibility on EVERY push). */
-export function mayPush(flags: Flags, visibility: Visibility): PushVerdict {
-  if (!flags.backupLane) return { allow: false, why: 'lane-not-running' };       // e.g. old sync still two-way, or rolled back: the old system pushes for itself
+/** May the backup push right now? WHY no phase flag any more: the backup runs exactly when old sync is stopped for the Mesh (the engine's push-only mode), so the only question left is the repository: positively private, checked on EVERY push. */
+export function mayPush(visibility: Visibility): PushVerdict {
   if (visibility === 'public') return { allow: false, why: 'repository-public' };
   if (visibility !== 'private') return { allow: false, why: 'repository-visibility-unknown' };
   return { allow: true };
 }
 
-const BRANCH_ID = /^[0-9a-f]{32}$/;
-/** A new random id for this device's backup branch (made once and kept; 128 bits, so it says nothing about the device). */
-export const newBackupId = (): string => randomBytes(16).toString('hex');
-export function backupBranch(id: string): string {
-  if (!BRANCH_ID.test(id)) throw new Error('the backup branch id must be 32 lowercase hex characters');
-  return `mesh-backup/${id}`;
-}
+// WHY re-exported: the branch name and id live in a leaf module (sync-spaces/backup-lane.ts) so the git transport can use them without loading the Mesh.
+export { backupBranch, newBackupId } from '../../sync-spaces/backup-lane';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- status
 export const AMBER_AFTER_MS = 48 * 3_600_000;

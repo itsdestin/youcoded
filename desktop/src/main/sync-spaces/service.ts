@@ -22,6 +22,8 @@ import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
+import { backupBranch, backupId, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -217,6 +219,8 @@ function broadcast(e: SpaceSyncEvent): void {
   try {
     if (stamped.type === 'synced' && stamped.at && stamped.contacted !== false) manager?.recordSyncSuccess(stamped.spaceId, stamped.at);
   } catch { /* a failed marker write must never block event delivery */ }
+  // The GitHub backup's own record (push-only mode): the last upload that landed, and every refusal by code. A failure is also written to the log, once per change, so it is never quiet.
+  try { if (backupMode) noteBackupEvent(stamped); } catch { /* the record is best-effort; the event itself is still delivered below */ }
   try { windowBroadcast?.(stamped); } catch { /* window closing */ }
   // Fan out to remote clients too (see comment on remoteBroadcast above).
   try { remoteBroadcast?.(stamped); } catch { /* remote server not up / closing */ }
@@ -258,20 +262,36 @@ function broadcast(e: SpaceSyncEvent): void {
  *  is async — the daily backup timer awaits it fresh each cycle. */
 // ---- switch-over (mesh/switchover/old-effects.ts): the old sync can be told to stand down and to come back. false = today's behaviour exactly.
 let oldPullOff = false;
+/** The GitHub BACKUP: the old engine kept running in push-only mode (it uploads to `mesh-backup/<id>`, never pulls or merges, never writes `main`). Only meaningful while `oldPullOff`. */
+let backupMode = false;
+const lastBackupFailure = new Map<string, string>();
+function noteBackupEvent(e: SpaceSyncEvent): void {
+  if (e.type === 'synced' && e.pushed) { recordBackupOk(e.spaceId, e.at); lastBackupFailure.delete(e.spaceId); }
+  else if (e.type === 'error') {
+    const code = e.errorCode ?? 'error';
+    recordBackupFailure({ spaceId: e.spaceId, code, message: e.message });
+    // WHY once per change: the engine repeats a failing cycle every two minutes; the log should say it once, with the real reason
+    if (lastBackupFailure.get(e.spaceId) !== `${code}|${e.message}`) { lastBackupFailure.set(e.spaceId, `${code}|${e.message}`); reportFailure({ what: 'upload the GitHub backup', cause: new Error(e.message), where: 'sync-spaces.backup', scope: e.spaceId }); }
+  }
+}
 let started: Promise<void> = Promise.resolve();
 /** True when GitHub sync has been turned on on this device (the saved setting; the engine need not be running). */
 /** Test seam: is the old pull switched off right now. */
 export const isOldSyncPullOff = (): boolean => oldPullOff;
 export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
-export async function setOldSyncPullOff(off: boolean): Promise<void> {
+export async function setOldSyncPullOff(off: boolean, backupPush = false): Promise<void> {
   oldPullOff = off;
+  backupMode = off && backupPush;
   setOldChatSyncOff(off);
+  setBackupRunning(false); stopBackupSweep();
   if (off) {
     teardownHub();
     const e = engine; engine = null;
     await e?.stop();
     await manager?.flush().catch(() => { /* benign: the next flush or quit writes it again */ });
+    // WHY a fresh engine in push-only mode instead of leaving it stopped: after the switch GitHub is still the one-way backup (DECISIONS section 8); the engine is the same one, minus pull, hub, lease and discovery.
+    if (backupMode) { await started; if (backupMode && manager?.isEnabled() && !engine && roots) await startEngine(logFn, true); }
   } else {
     await started;
     if (manager?.isEnabled() && !engine && roots) await startEngine(logFn);
@@ -309,7 +329,7 @@ async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[
   roots.ensure();
   void refreshRemoved();
   manager = new SpaceManager();
-  if (manager.isEnabled() && !oldPullOff) await startEngine(logFn);
+  if (manager.isEnabled() && (!oldPullOff || backupMode)) await startEngine(logFn, backupMode);
   backup = new DailyBackup();
   // runIfDue never throws by contract, but resolving the targets (async config
   // read) can — guard so the hourly timer can never become an unhandled reject.
@@ -405,13 +425,30 @@ async function runDiscovery(): Promise<void> {
   }
 }
 
-async function startEngine(log: (m: string) => void): Promise<void> {
+let backupSweepTimer: ReturnType<typeof setInterval> | null = null;
+let backupSweepEngine: SpaceSyncEngine | null = null;
+let backupSweepProvision: ((space: SyncSpace) => Promise<void>) | null = null;
+function stopBackupSweep(): void { if (backupSweepTimer) clearInterval(backupSweepTimer); backupSweepTimer = null; backupSweepEngine = null; backupSweepProvision = null; }
+/** Backup mode: add any active space (a project made since the last look) to the push-only engine and upload it. Also called by the timer. */
+export async function syncBackupSpacesNow(): Promise<void> {
+  const e = backupSweepEngine; const provision = backupSweepProvision;
+  if (!e || !provision || engine !== e) return;
+  const live = new Set(e.liveSpaceIds());
+  for (const space of await activeSpaces()) {
+    if (live.has(space.id) || engine !== e) continue;
+    try { await e.addSpace(space); await provision(space); void e.syncSpace(space); }
+    catch (err: any) { broadcast({ type: 'error', spaceId: space.id, message: String(err?.message ?? err), errorCode: typeof err?.syncErrorCode === 'string' ? err.syncErrorCode : undefined }); }
+  }
+}
+
+async function startEngine(log: (m: string) => void, pushOnly = false): Promise<void> {
   const transport = makeTransport();
   // Provision-on-demand hook for the engine: every sync cycle for a remote-less
   // space retries repo provisioning through here (poll, debounce, "Sync now"),
   // so a failed enable — gh missing, not signed in — self-heals once the user
   // fixes the cause, instead of staying remote-less until an app restart.
   const ensureProvisioned = async (space: SyncSpace) => {
+    // WHY the same in backup mode: old sync gave every project its own private repository, so a project made after the switch needs one too or it would quietly be missing from the backup.
     const url = await manager!.ensureRemote(space);
     await transport.setRemote(space, url);
   };
@@ -420,16 +457,21 @@ async function startEngine(log: (m: string) => void): Promise<void> {
   // and we must stop OUR instance ourselves — otherwise its chokidar watchers
   // leak with nothing left holding a reference to close them.
   // Refuse to sync into a repo that is (or became) public. Cached ~30 min per repo.
+  // WHY a recheck time of 0 in backup mode: the repository must be confirmed private on EVERY push, not trusted for half an hour
   const checkVisibility = makeRepoVisibilityChecker((method, apiPath) => {
     const c = getGithubClient();
     if (!c) throw new Error('no github client');
     return c.api(method, apiPath);
-  });
+  }, Date.now, pushOnly ? 0 : undefined);
   const verifyBeforeSync = async (space: SyncSpace) => {
     const url = manager!.remoteFor(space.id);
     if (url) await checkVisibility(url);
   };
-  const e = new SpaceSyncEngine(transport, { onEvent: broadcast, ensureProvisioned, verifyBeforeSync });
+  const branch = pushOnly ? backupBranch(await backupId()) : '';
+  const e = new SpaceSyncEngine(transport, {
+    onEvent: broadcast, ensureProvisioned, verifyBeforeSync,
+    ...(pushOnly ? { pushOnly: { branch, verifyBeforePush: verifyBeforeSync } } : {}),
+  });
   engine = e;
   // WHY read the list first, then re-check: the registry read is async now, so a disable could land
   // during it; the old synchronous code could not be superseded at this point.
@@ -462,6 +504,15 @@ async function startEngine(log: (m: string) => void): Promise<void> {
   // was already stopped by whichever transition superseded us.) Everything
   // below the check is synchronous, so it can't be re-raced.
   if (engine !== e) return;
+  // Backup mode stops here: no cross-device project discovery, no hub socket, no lease wiring (all of that is the two-way sync, which is over).
+  if (pushOnly) {
+    setBackupRunning(true);
+    // WHY a sweep: discovery is off here, so a project created after the switch would never be added to the engine and would quietly miss the backup. Same spaces old sync backed up (Personal + every active project), added as they appear.
+    backupSweepEngine = e; backupSweepProvision = ensureProvisioned;
+    if (backupSweepTimer) clearInterval(backupSweepTimer);
+    backupSweepTimer = setInterval(() => { void syncBackupSpacesNow(); }, 120_000); (backupSweepTimer as any).unref?.();
+    return;
+  }
 
   // Cross-device discovery: await a fresh Personal pull so the registry is
   // current, register this device's own projects, then reconcile.
@@ -545,6 +596,7 @@ function teardownHub(): void {
 
 export async function stopSyncSpaces(): Promise<void> {
   if (backupTimer) clearInterval(backupTimer);
+  stopBackupSweep();
   teardownHub();
   try {
     await engine?.stop();
@@ -762,7 +814,7 @@ export async function syncSpacesEnable(enabled: boolean) {
 }
 
 export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
-  if (oldPullOff) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
+  if (oldPullOff && !backupMode) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
   // spaceId narrows to one space (the Project View hero's "Sync now" button);
   // no arg keeps the SyncPanel's existing sync-everything behavior.
   // Resolves when the requested syncs have FINISHED (engine.syncSpace never

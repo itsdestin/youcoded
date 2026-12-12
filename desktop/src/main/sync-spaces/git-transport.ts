@@ -21,7 +21,8 @@ import { inspectSyncRepo, untrustedRepoError } from './repo-trust';
 
 // Serialises info/exclude updates per file (see unstageOversize).
 const excludeQueues = new Map<string, Promise<void>>();
-import type { PullResult, PushResult, RepairOutcome, SpaceVersion, SyncSpace, SyncTransport } from './types';
+import { BACKUP_PUSH_REJECTED_CODE, isBackupBranch } from './backup-lane';
+import type { PushOnlyOptions, PullResult, PushResult, RepairOutcome, SpaceVersion, SyncSpace, SyncTransport } from './types';
 
 const execFileAsync = promisify(execFile);
 
@@ -536,7 +537,10 @@ export class GitTransport implements SyncTransport {
   }
 
   /** Stage everything, unstage+exclude oversize files, commit, push. */
-  async push(space: SyncSpace, message: string): Promise<PushResult> {
+  async push(space: SyncSpace, message: string, opts?: { pushOnly?: PushOnlyOptions }): Promise<PushResult> {
+    const po = opts?.pushOnly;
+    // WHY checked here too: the refspec below is built from this name, so only a well-formed backup branch may ever reach it (never `main`, never a branch of someone else).
+    if (po && !isBackupBranch(po.branch)) throw new Error(`Backup push refused for ${space.id}: not a backup branch name`);
     this.reapStaleLocks(space); // heal an orphaned lock from a crashed prior write
     const add = await this.stageAll(space);
     this.assertLocalOk(space, 'add', add, isLockContended);
@@ -583,16 +587,20 @@ export class GitTransport implements SyncTransport {
       commit = head.stdout.trim();
     }
     if (!(await this.hasRemote(space))) return { pushed: false, contacted: false, commit, oversize };
-    const ahead = await this.git(space, ['rev-list', '--count', 'origin/main..main']);
+    // WHY the tip differs in backup mode: the commits already sent are those on the backup branch (or, before its first push, on `main` as of the last two-way sync); folding or counting against
+    // `origin/main` would re-send, or worse rewrite, what the branch already holds and make GitHub reject the next push.
+    const tip = po ? await this.backupTip(space, po.branch) : 'origin/main';
+    const ahead = await this.git(space, ['rev-list', '--count', `${tip}..main`]);
     // origin/main may not exist yet (first push) — rev-list fails benignly;
     // push anyway. Corruption must not ride that fallthrough.
     this.throwIfCorrupt(space, 'rev-list', ahead);
     if (ahead.code === 0 && ahead.stdout.trim() === '0' && !commit) return { pushed: false, contacted: false, oversize };
     // Last line of defence for the size cap — see dropOversizeFromOutgoing.
-    const drop = await this.dropOversizeFromOutgoing(space);
+    const drop = await this.dropOversizeFromOutgoing(space, tip);
     for (const f of drop.held) if (!oversize.includes(f)) oversize.push(f);
     if (drop.commit) commit = drop.commit;
     if (!drop.send) return { pushed: false, contacted: false, commit: drop.commit, oversize };
+    if (po) return this.pushBackup(space, po, commit, oversize);
     const p = await this.git(space, ['push', '-u', 'origin', 'main']);
     if (p.code !== 0) {
       // Non-fast-forward: another device pushed first. Merge, then push again.
@@ -603,7 +611,7 @@ export class GitTransport implements SyncTransport {
       // forked-transcript hazard on conversations (2026-07-15 review finding).
       const recovery = await this.pull(space);
       // The recovery pull made its own snapshot commit, so re-check before resending.
-      const again = await this.dropOversizeFromOutgoing(space);
+      const again = await this.dropOversizeFromOutgoing(space, 'origin/main');
       for (const f of again.held) if (!oversize.includes(f)) oversize.push(f);
       if (again.commit) commit = again.commit;
       if (!again.send) return { pushed: false, contacted: recovery.contacted === true, commit, oversize, updated: recovery.updated, conflictCopies: recovery.conflictCopies };
@@ -731,10 +739,10 @@ export class GitTransport implements SyncTransport {
    *  published tip is always the new parent, so peers never see a rewrite),
    *  the files on disk are never touched, and the folded commits stay in the
    *  reflog. */
-  private async dropOversizeFromOutgoing(space: SyncSpace): Promise<{ held: string[]; send: boolean; commit?: string }> {
+  private async dropOversizeFromOutgoing(space: SyncSpace, tipRef = 'origin/main'): Promise<{ held: string[]; send: boolean; commit?: string }> {
     const hasMain = await this.git(space, ['rev-parse', '--verify', '--quiet', 'refs/heads/main']);
     if (hasMain.code !== 0 || !hasMain.stdout.trim()) return { held: [], send: true }; // nothing committed yet
-    const tip = await this.git(space, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main']);
+    const tip = await this.git(space, ['rev-parse', '--verify', '--quiet', `refs/remotes/${tipRef}`]);
     const hasTip = tip.code === 0 && !!tip.stdout.trim();
     // --filter=blob:limit=N omits blobs of N bytes or more; --filter-print-omitted
     // lists those with a leading "~". Only objects not already on GitHub are
@@ -742,7 +750,7 @@ export class GitTransport implements SyncTransport {
     // carry no name anyway.)
     const scan = await this.git(space, ['rev-list', '--objects',
       `--filter=blob:limit=${this.maxFileBytes + 1}`, '--filter-print-omitted',
-      hasTip ? 'origin/main..main' : 'main']);
+      hasTip ? `${tipRef}..main` : 'main']);
     this.assertLocalOk(space, 'rev-list', scan);
     if (!scan.stdout.split('\n').some(l => l.startsWith('~'))) return { held: [], send: true };
 
@@ -753,7 +761,7 @@ export class GitTransport implements SyncTransport {
     this.assertLocalOk(space, 'ls-tree', tree);
     let changed: Set<string> | null = null;
     if (hasTip) {
-      const d = await this.git(space, ['diff', '--name-only', '-z', 'origin/main', 'main']);
+      const d = await this.git(space, ['diff', '--name-only', '-z', tipRef, 'main']);
       this.assertLocalOk(space, 'diff', d);
       changed = new Set(d.stdout.split('\0').filter(Boolean));
     }
@@ -771,13 +779,13 @@ export class GitTransport implements SyncTransport {
       // pull() merges before every push, so the published tip is always
       // contained. If it somehow isn't, folding would silently undo a peer's
       // changes — refuse loudly instead.
-      const contained = await this.git(space, ['merge-base', '--is-ancestor', 'origin/main', 'main']);
+      const contained = await this.git(space, ['merge-base', '--is-ancestor', tipRef, 'main']);
       if (contained.code !== 0) {
         throw new Error(`Sync push failed for ${space.id}: a file over the ${Math.round(this.maxFileBytes / (1024 * 1024))} MB limit is waiting to upload, and this device has not merged the latest changes from your other devices yet.`);
       }
       // Soft reset: HEAD moves to the published tip, index and files stay.
-      if (!ok('reset', await this.git(space, ['reset', '-q', '--soft', 'origin/main']))) return { held, send: false };
-      if (held.length && !ok('reset', await this.git(space, ['reset', '-q', 'origin/main', '--', ...held]))) return { held, send: false };
+      if (!ok('reset', await this.git(space, ['reset', '-q', '--soft', tipRef]))) return { held, send: false };
+      if (held.length && !ok('reset', await this.git(space, ['reset', '-q', tipRef, '--', ...held]))) return { held, send: false };
     } else {
       // Never published: make main unborn again (index and files stay) and
       // leave the over-cap files out of the first commit entirely.
@@ -798,6 +806,28 @@ export class GitTransport implements SyncTransport {
     const head = await this.git(space, ['rev-parse', 'HEAD']);
     this.assertLocalOk(space, 'rev-parse', head);
     return { held, send: true, commit: head.stdout.trim() };
+  }
+
+  /** The ref the backup push counts from: this device's own backup branch as GitHub last confirmed it, else `origin/main` (everything on it reached GitHub through the last two-way sync). */
+  private async backupTip(space: SyncSpace, branch: string): Promise<string> {
+    const r = await this.git(space, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]);
+    return r.code === 0 && r.stdout.trim() ? `origin/${branch}` : 'origin/main';
+  }
+
+  /** The upload-only push of the GitHub backup: `main:refs/heads/<branch>`, never forced, never followed by a pull. A refusal is LOUD (coded), never merged around. */
+  private async pushBackup(space: SyncSpace, po: PushOnlyOptions, commit: string | undefined, oversize: string[]): Promise<PushResult> {
+    // WHY here, right before the bytes leave: a repository that is public (or that nobody could confirm private) receives nothing, on every push (the check at GitHub's side is cached by the caller).
+    await po.verifyBeforePush?.(space);
+    const p = await this.git(space, ['push', 'origin', `main:refs/heads/${po.branch}`]);
+    if (p.code === 0) return { pushed: true, contacted: true, commit, oversize };
+    const auth = classifyGitAuthFailure(p.stderr, p.tokenUsed);
+    if (auth) throwAuthFailure(auth);
+    this.throwIfCorrupt(space, 'push', p);
+    if (NOTHING_TO_PUSH_YET.test(p.stderr)) return { pushed: false, contacted: false, commit, oversize };
+    if (isNetworkFailureStderr(p.stderr)) return { pushed: false, contacted: false, commit, oversize };   // offline is silent by design here too; the backup status shows the age of the last upload
+    const err: Error & { syncErrorCode?: string } = new Error(`Backup push failed for ${space.id}: ${stderrTail(p.stderr)}`);
+    if (NON_FAST_FORWARD.test(p.stderr)) err.syncErrorCode = BACKUP_PUSH_REJECTED_CODE;
+    throw err;
   }
 
   /** Commit local pending, fetch, merge. Convergent conflict rule:

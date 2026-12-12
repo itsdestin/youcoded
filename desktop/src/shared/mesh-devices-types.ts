@@ -114,8 +114,10 @@ export interface MeshState {
   on: boolean;
   /** The switch is on but the engine could not start (`on` is true, nothing else is filled in). */
   startFailed?: boolean;
-  /** The switch is on but the move from GitHub sync to the Mesh is not happening, by name (`phase-unreadable`: neither runs; `github-sync-on`: this device keeps GitHub sync for now; `last-sync-failed`: the final GitHub sync did not finish, so it stays on GitHub sync). A code for the screens, not a sentence. */
-  switchBlocked?: 'phase-unreadable' | 'github-sync-on' | 'last-sync-failed';
+  /** The switch is on but the move from GitHub sync to the Mesh is not happening, by name (`phase-unreadable`: neither runs; `last-sync-failed`: the final GitHub sync did not finish, so it stays on GitHub sync). A code for the screens, not a sentence. */
+  switchBlocked?: 'phase-unreadable' | 'last-sync-failed';
+  /** The one-way GitHub backup after the switch (absent while the device has no GitHub backup running). `lastOkMs` = the last upload that reached GitHub (null = none yet); `failures` = spaces whose last upload failed, each by a code (`github-auth`, `repository-public`, `backup-push-rejected`, `error`), never a sentence. A code for the screens. */
+  backup?: { lastOkMs: number | null; failures: Array<{ spaceId: string; code: string }> };
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */
@@ -231,6 +233,8 @@ export interface MeshSyncAttention { reason: string; path?: string; device?: str
 export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[]; chatIds: string[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
+/** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
+type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
@@ -290,6 +294,7 @@ export interface MeshChannelTypes {
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
+  'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -335,6 +340,8 @@ export interface MeshBridge {
   /** Projects whose sync needs a person, read on demand; and the push that says "ask again" (no payload). Optional like the rest of the project calls. */
   syncProblems?(): Promise<MeshSyncProblemsResult>;
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
+  /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
+  restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;

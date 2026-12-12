@@ -31,6 +31,13 @@ export interface PushResult {
   conflictCopies?: string[];// conflict copies the recovery pull wrote
 }
 
+/** Push-only (the GitHub BACKUP after the switch to the Mesh): upload to `branch` (`mesh-backup/<id>`), never pull, never merge, never touch `main`. */
+export interface PushOnlyOptions {
+  branch: string;
+  /** Asked right before bytes would leave the device, on EVERY push. Throws to refuse (a public or unconfirmed repository). */
+  verifyBeforePush?: (space: SyncSpace) => Promise<void>;
+}
+
 export interface PullResult {
   updated: boolean;         // true when remote changes were applied
   conflictCopies: string[]; // rel paths of conflict copies written this pull
@@ -66,7 +73,7 @@ export interface SyncTransport {
   init(space: SyncSpace): Promise<void>;
   hasRemote(space: SyncSpace): Promise<boolean>;
   setRemote(space: SyncSpace, url: string): Promise<void>;
-  push(space: SyncSpace, message: string): Promise<PushResult>;
+  push(space: SyncSpace, message: string, opts?: { pushOnly?: PushOnlyOptions }): Promise<PushResult>;
   pull(space: SyncSpace): Promise<PullResult>;
   history(space: SyncSpace, limit?: number): Promise<SpaceVersion[]>;
   // Maintenance hooks (spec §7 "known limit"). OPTIONAL so a future non-git

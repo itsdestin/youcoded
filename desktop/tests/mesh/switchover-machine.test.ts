@@ -15,8 +15,6 @@ describe('the machine itself', () => {
   it('no phase lets both syncs run; old and rolled-back are the same behaviour', () => {
     for (const p of PHASES) { const f = flagsFor(p); expect(f.oldTwoWay && f.mesh, p).toBe(false); }
     expect(flagsFor('rolled-back')).toEqual(flagsFor('old'));
-    // the one-way upload may only run while the Mesh runs (it replaces old sync's push, never joins it)
-    for (const p of PHASES) if (flagsFor(p).backupLane) expect(flagsFor(p).mesh).toBe(true);
   });
 
   it('in every list of actions, everything that turns a side OFF comes before anything that turns the other ON', () => {
@@ -65,7 +63,7 @@ describe('the machine itself', () => {
 class Killed extends Error {}
 /** The real world the effects change: which syncs are running right now. The invariant is checked after EVERY change, not only at the end of a step. */
 class World {
-  oldPull = true; mesh = false; lane = false; ops = 0; killAt = -1; killAfter = false;
+  oldPull = true; mesh = false; ops = 0; killAt = -1; killAfter = false;
   imported = 0; exported = 0;
   both(): boolean { return this.oldPull && this.mesh; }
   /** Count a disk-changing step; throw at the chosen one (before it happens, or just after, like a kill between the write and its acknowledgement). */
@@ -92,8 +90,6 @@ function effectsFor(w: World, script: () => Outcome): SwitchEffects {
         case 'enable-old-pull': w.oldPull = true; break;
         case 'stop-mesh': w.mesh = false; break;
         case 'start-mesh': w.mesh = true; break;
-        case 'start-backup-lane': w.lane = true; break;
-        case 'stop-backup-lane': w.lane = false; break;
         case 'run-last-sync': out = script(); break;
         case 'run-import': out = script(); if (out.ok) w.imported++; break;
         case 'export-store-to-old': out = script(); if (out.ok) w.exported++; break;
@@ -244,7 +240,7 @@ describe('the saved phase on disk', () => {
     const w2 = new World(); w2.oldPull = false;
     const d2 = new SwitchDriver(storage, effectsFor(w2, okAll));
     await d2.load();
-    expect(d2.flags()).toEqual({ oldTwoWay: false, mesh: false, backupLane: false });
+    expect(d2.flags()).toEqual({ oldTwoWay: false, mesh: false });
     await expect(d2.dispatch({ type: 'update-arrived' })).rejects.toThrow(/unreadable/);
     expect(w2.mesh).toBe(false);
   });

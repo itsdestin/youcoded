@@ -4,7 +4,6 @@
 //   1. `decideSwitchover` runs BEFORE the old sync starts (one awaited line in each start-up). With the Mesh switch OFF it reads one optional file and answers "old sync, as today": no folder, no
 //      file written, no flag set. With the switch ON it loads the phase and:
 //        - an unreadable phase: NEITHER side runs, and the person-facing state says so (`switchBlocked: 'phase-unreadable'`);
-//        - a device that has GitHub sync turned on, while the policy below says "refuse": it stays on old sync, the Mesh does not start, and the state says why (`'github-sync-on'`);
 //        - otherwise the switch begins (`update-arrived` is saved; the Mesh is never started directly) and the saved phase decides which side may run.
 //      When old sync may not run, its pull is switched off right here (before it could start), through the same port the effects use.
 //   2. `runSwitchover` runs from the Mesh start (boot-hook.ts): it runs the actions of the saved phase in order (last sync, old sync off, Mesh on, import) and hands back the running Mesh, or null.
@@ -20,27 +19,24 @@ import { setSwitchBlocked } from '../active';
 import type { Action, Phase } from './machine';
 import type { MeshHandle } from '../boot-hook';
 
-/** POLICY, PENDING THE OWNER'S DECISION: what happens on a device that has GitHub sync turned on. false = the switch is REFUSED (the device stays on old sync, the Mesh does not start, the reason is
- *  reported as `github-sync-on`). true = it switches (old sync stops; GitHub backup lane is a later stage). A device that never set up GitHub sync switches either way. Flip this one constant. */
-const SWITCH_WHEN_GITHUB_SYNC_ON = false;
 /** How often an import that is waiting is run again. */
 const IMPORT_RETRY_MS = 10 * 60_000;
 
-export type SwitchBlock = 'phase-unreadable' | 'github-sync-on' | 'last-sync-failed';
+export type SwitchBlock = 'phase-unreadable' | 'last-sync-failed';
 export interface SwitchDecision { gate: boolean; phase: Phase | null; oldTwoWay: boolean; mesh: boolean; block: SwitchBlock | null }
 
 export interface SwitchBootInput {
   userData: string; packaged?: boolean; env?: NodeJS.ProcessEnv;
-  /** tests: the old sync's port (default: the app's real sync-spaces) and the policy above */
-  port?: OldSyncPort; switchWithGithubOn?: boolean;
+  /** tests: the old sync's port (default: the app's real sync-spaces) */
+  port?: OldSyncPort; /** tests: the longest wait between tries of a failed last sync or a waiting import */ retryMs?: number;
 }
 interface Hooks { startMesh?: () => Promise<void>; stopMesh?: () => Promise<void>; runImport?: () => Promise<Outcome> }
-interface Ctx { decision: SwitchDecision; driver: SwitchDriver | null; hooks: Hooks; /** the phase is `old` and may begin the switch: `update-arrived` is saved when the Mesh start runs (never before: a device that cannot start the Mesh writes nothing) */ begin?: boolean; /** asked again right before the first step is saved (GitHub sync may have been turned on since the decision) */ refuse?: () => boolean; retryMs?: number }
+interface Ctx { decision: SwitchDecision; driver: SwitchDriver | null; hooks: Hooks; /** the phase is `old` and may begin the switch: `update-arrived` is saved when the Mesh start runs (never before: a device that cannot start the Mesh writes nothing) */ begin?: boolean; retryMs?: number; /** the timer that tries a failed last sync again */ switchTimer?: ReturnType<typeof setTimeout> | null }
 const decided = new Map<string, Promise<Ctx>>();
 
 async function realPort(): Promise<OldSyncPort> {
   const s = await import('../../sync-spaces/service');
-  return { githubSyncOn: () => s.githubSyncConfigured(), lastSync: () => s.syncSpacesLastSync(), setPullOff: (off) => s.setOldSyncPullOff(off) };
+  return { githubSyncOn: () => s.githubSyncConfigured(), lastSync: () => s.syncSpacesLastSync(), setPullOff: (off, backupPush) => s.setOldSyncPullOff(off, backupPush) };
 }
 
 async function decide(i: SwitchBootInput): Promise<Ctx> {
@@ -50,15 +46,15 @@ async function decide(i: SwitchBootInput): Promise<Ctx> {
   const port = i.port ?? await realPort();
   const old = oldSyncEffects(port);
   const effects: SwitchEffects = {
-    async run(action: Action): Promise<Outcome | void> {
+    async run(action: Action, state): Promise<Outcome | void> {
       switch (action) {
         case 'run-last-sync': return old.runLastSync();
-        case 'disable-old-pull': return old.disableOldPull();
+        // WHY the phase decides: importing and mesh are the phases where the GitHub backup (push-only) runs; old-stopped has nothing running at all
+        case 'disable-old-pull': return old.disableOldPull(state.phase === 'importing' || state.phase === 'mesh');
         case 'enable-old-pull': return old.enableOldPull();
         case 'start-mesh': return hooks.startMesh?.();
         case 'stop-mesh': return hooks.stopMesh?.();
         case 'run-import': return hooks.runImport ? hooks.runImport() : { ok: false, reason: 'the Mesh has not started' };
-        case 'start-backup-lane': case 'stop-backup-lane': return;                        // stage A: there is no GitHub backup lane yet
         case 'export-store-to-old': return { ok: false, reason: 'writing the chats back to the old folders is not connected yet' };
       }
     },
@@ -68,17 +64,16 @@ async function decide(i: SwitchBootInput): Promise<Ctx> {
   // WHY three reads (review): a read that fails once (a busy disk, a moment of EIO) must not strand a session with neither sync running; only a read that fails three times blocks
   for (const wait of [60, 250]) { if (!driver.unreadable()) break; await new Promise<void>((r) => { const t = setTimeout(r, wait); t.unref?.(); }); await driver.load(); }
   if (driver.unreadable()) { setSwitchBlocked('phase-unreadable'); await port.setPullOff(true); return { decision: { gate: true, phase: null, oldTwoWay: false, mesh: false, block: 'phase-unreadable' }, driver, hooks }; }
-  let block: SwitchBlock | null = null; let begin = false;
-  if (driver.state().phase === 'old') {
-    if (old.githubSyncOn() && !(i.switchWithGithubOn ?? SWITCH_WHEN_GITHUB_SYNC_ON)) block = 'github-sync-on';
-    else begin = true;                                           // "gate turned on": the phase moves (saved by `runSwitchover`); the Mesh is only ever started by the phase
-  }
+  let block: SwitchBlock | null = null;
+  // WHY every device begins, GitHub sync on or not (DECISIONS section 8: GitHub chat sync stops for everyone at the update): the phase moves (saved by `runSwitchover`); the Mesh is only ever started by the phase.
+  // A device with GitHub sync on gets its one last two-way sync first, so chats that exist only on GitHub are pulled to this device before the import reads them.
+  const begin = driver.state().phase === 'old';
   const flags = driver.flags();
   // WHY now: old sync starts right after this returns; when the phase does not let it run, its pull is off before it could start
-  if (!flags.oldTwoWay) await port.setPullOff(true);
+  if (!flags.oldTwoWay) await port.setPullOff(true, flags.mesh);   // WHY flags.mesh: where the Mesh runs, the GitHub backup (push-only) runs too
   if (!block && driver.state().lastSyncFailure) block = 'last-sync-failed';
   setSwitchBlocked(block);
-  return { decision: { gate: true, phase: driver.state().phase, oldTwoWay: flags.oldTwoWay, mesh: flags.mesh, block }, driver, hooks, begin, refuse: () => old.githubSyncOn() && !(i.switchWithGithubOn ?? SWITCH_WHEN_GITHUB_SYNC_ON) };
+  return { decision: { gate: true, phase: driver.state().phase, oldTwoWay: flags.oldTwoWay, mesh: flags.mesh, block }, driver, hooks, begin, retryMs: i.retryMs };
 }
 
 /** Called once by each start-up BEFORE the old sync starts. Safe to call again (the same answer). */
@@ -106,7 +101,7 @@ export async function runSwitchover(i: SwitchBootInput, start: (dry?: boolean) =
     return meshSwitchEffects(m.svc, { chatRoots: m.chatRoots, oldSyncConversationsDir: m.oldSyncConversationsDir, folder: path.join(i.userData, 'mesh', 'switchover') }).runImport();
   };
   try {
-    if (ctx.begin) { ctx.begin = false; if (ctx.refuse?.()) { setSwitchBlocked('github-sync-on'); return null; } 
+    if (ctx.begin) { ctx.begin = false;
       // WHY a trial start first (review): no phase that turns old sync off is saved until the new sync has really started once. If it cannot start, nothing is saved, old sync keeps running and the state says startFailed.
       // WHY a DRY start (review S4): old sync is still running here, and the two must never run side by side, not even briefly. The trial opens the key store and reads the device list and nothing else: no chat feed, no relay connection, no project files, no placement.
       const trial = await start(true);
@@ -118,26 +113,56 @@ export async function runSwitchover(i: SwitchBootInput, start: (dry?: boolean) =
   }
   catch (cause) { reportFailure({ what: 'run the switch-over steps (the saved phase is kept; the next start continues)', cause, where: 'mesh.switchover.boot' }); }
   const phaseNow = driver.state().phase; setSwitchBlocked(driver.state().lastSyncFailure ? 'last-sync-failed' : ctx.decision.block);
+  if (phaseNow === 'old' && driver.state().lastSyncFailure && !ctx.switchTimer) retrySwitchLater(i, ctx, driver, start);
   if (!driver.flags().mesh || !started || (phaseNow !== 'importing' && phaseNow !== 'mesh')) { const s = started as MeshHandle | null; if (s && !driver.flags().mesh) await s.stop(); return null; }
   const h = started as MeshHandle;
   // WHY retried by itself while importing (live run 10): an import that is waiting on a chat was only looked at again at the next start. Every ten minutes it runs again, until the phase is `mesh` or the Mesh stops.
   if (phaseNow !== 'importing') return h;
-  let stopped = false; let timer: ReturnType<typeof setTimeout> | null = null;
-  // WHY a growing wait (review M1): a chat that failed once is tried again after a minute, then 2, 4 ... up to the ten-minute ceiling; a chat the import must bring over is never let go, so it must not wait ten minutes for its first retry
+  return importLoop(ctx, driver, h);
+}
+
+/** WHY a growing wait (review M1): a chat that failed once is tried again after a minute, then 2, 4 ... up to the ceiling; a chat the import must bring over is never let go, so it must not wait ten minutes for its first retry. */
+function backoff(ctx: Ctx): () => number {
   const ceiling = ctx.retryMs ?? IMPORT_RETRY_MS; let wait = Math.min(60_000, ceiling);
+  return () => { const w = wait; wait = Math.min(wait * 2, ceiling); return w; };
+}
+
+function importLoop(ctx: Ctx, driver: SwitchDriver, h: MeshHandle | null): MeshHandle {
+  let stopped = false; let timer: ReturnType<typeof setTimeout> | null = null;
+  const next = backoff(ctx);
   const again = (): void => {
     timer = setTimeout(() => { void (async () => {
       try { await driver.resume(); } catch (cause) { reportFailure({ what: 'run the switch-over steps again (the saved phase is kept)', cause, where: 'mesh.switchover.boot' }); }
       // WHY one quiet line per run (live run 11: twenty minutes passed and nothing showed the retry was running): the phase and the stuck text after this run, never chat text
       const st = driver.state(); log('INFO', 'Mesh', 'switchover-import-retry', { phase: st.phase, stuck: typeof st.stuck === 'string' ? st.stuck.slice(0, 120) : '' });
       if (!stopped && driver.state().phase === 'importing') again();
-    })(); }, wait);
-    wait = Math.min(wait * 2, ceiling);
+    })(); }, next());
     timer.unref?.();
   };
   again();
-  return { stop: async () => { stopped = true; if (timer) clearTimeout(timer); await h.stop(); } };
+  return { stop: async () => { stopped = true; if (timer) clearTimeout(timer); await h?.stop(); } };
+}
+
+/** WHY (DECISIONS section 8 plus "nobody is stuck silently"): a last sync that failed leaves the device on old sync with `lastSyncFailure` saved and `mesh:state` saying `last-sync-failed`. Besides the next launch, it is tried again by itself with a growing wait, so a device that is simply offline for a while switches as soon as it can, and one that never can stays visibly flagged. */
+function retrySwitchLater(i: SwitchBootInput, ctx: Ctx, driver: SwitchDriver, start: (dry?: boolean) => Promise<MeshHandle | null>): void {
+  const next = backoff(ctx);
+  const again = (): void => {
+    const t = setTimeout(() => { void (async () => {
+      ctx.switchTimer = null;
+      try {
+        const trial = await start(true);
+        if (trial) { await trial.stop(); await driver.begin({ type: 'update-arrived' }); await driver.resume(); }
+      } catch (cause) { reportFailure({ what: 'run the switch-over steps again (the saved phase is kept)', cause, where: 'mesh.switchover.boot' }); }
+      const st = driver.state();
+      log('INFO', 'Mesh', 'switchover-last-sync-retry', { phase: st.phase, failure: typeof st.lastSyncFailure === 'string' ? st.lastSyncFailure.slice(0, 120) : '' });
+      setSwitchBlocked(st.lastSyncFailure ? 'last-sync-failed' : null);
+      if (st.phase === 'old') again();
+      else if (st.phase === 'importing') importLoop(ctx, driver, null);   // the Mesh was started by the phase itself; quit stops it through boot-hook's own handle
+    })(); }, next());
+    t.unref?.(); ctx.switchTimer = t;
+  };
+  void i; again();
 }
 
 /** Tests only: forget the answer given for a profile folder, so a second start-up of the same folder is read fresh (a restart). */
-export function forgetSwitchoverDecisions(): void { decided.clear(); }
+export function forgetSwitchoverDecisions(): void { for (const p of decided.values()) void p.then((c) => { if (c.switchTimer) clearTimeout(c.switchTimer); }); decided.clear(); }
