@@ -105,6 +105,11 @@ async function repairSidecar(projectRoot: string): Promise<void> {
  *  also matches versions an EARLIER desktop session of the same conversation
  *  wrote — a resume runs under a new desktop id. */
 export async function listSessionFiles(sessionId: string, projectRoot: string, conversationId?: string) {
+  // WHY the "past:" is taken off (seen on Destin's iPhone, 2026-12-11, build 46: Session files stayed empty on a chat
+  // that was not open, though colors.txt was recorded under its conversation): a chat shown but not yet continued
+  // has no session, and the screen names its tab "past:<conversation id>" (renderer/state/past-chat-reader.ts). The
+  // panel and the chat view ask with that tab name, which matched nothing.
+  if (sessionId.startsWith('past:')) sessionId = sessionId.slice('past:'.length);
   await repairSidecar(projectRoot);
   const sidecar = await readSidecarShared(projectRoot);
   if (!sidecar || 'corrupted' in sidecar) return { ok: true, artifacts: [] };
