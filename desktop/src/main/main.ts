@@ -2043,6 +2043,7 @@ async function runShutdown(): Promise<void> {
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());
+  const meshStopped = shutdownStep('Mesh', () => import('./mesh/boot-hook').then((m) => m.stopMeshForQuit(3_000)));   // bounded: a quit must not land mid-save
   // Stop the cross-device sync-spaces engine (clears its backup timer + watchers).
   // .catch, not try/catch: it's an async fn, so a failure arrives as a rejected
   // promise — the old `void` call left that rejection unhandled at quit.
@@ -2068,7 +2069,7 @@ async function runShutdown(): Promise<void> {
   // Six seconds covers Office's five-second drain and the engine's stop deadline;
   // a wedged helper must not keep quit pending forever.
   await Promise.race([
-    Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped]),
+    Promise.allSettled([updatePrepared, engineStopped, chatgptDisposed, syncStopped, officeQuit, browserStopped, socialStopped, sessionsStopped, hooksStopped, remoteStopped, meshStopped]),
     new Promise<void>((r) => setTimeout(r, 6_000)),
   ]);
 }

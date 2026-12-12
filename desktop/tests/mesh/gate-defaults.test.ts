@@ -5,7 +5,7 @@ import net from 'net';
 import path from 'path';
 import os from 'os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
+import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { activeMeshUi, meshOffState, setMeshStartFailed } from '../../src/main/mesh/active';
 import { MeshService } from '../../src/main/mesh/service';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
@@ -84,5 +84,12 @@ describe('one gate turns the product on', () => {
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
     expect(seen).toHaveLength(1); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(1);
     expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toEqual({ on: true, startFailed: true });
+  });
+  it('the quit sequence stops a running Mesh within its bound, and stopping again does nothing', async () => {
+    watchStarts(); const stop = vi.spyOn(MeshService.prototype, 'stop');
+    const d = tmp('profile-'); switchOn(d);
+    expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).not.toBeNull();
+    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(1);
+    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(1);
   });
 });

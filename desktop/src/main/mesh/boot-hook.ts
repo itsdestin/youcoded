@@ -35,6 +35,14 @@ export interface MeshHandle { stop(): Promise<void> }
 const KEEPER_ENV = 'YOUCODED_MESH_KEEPER';
 const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
 
+/** The running Mesh of this process (null when off or stopped). WHY here: the desktop's quit sequence has no handle (main.ts keeps none), so it asks this module to stop it. */
+let running: MeshHandle | null = null;
+/** Stop the Mesh at quit, never waiting longer than `ms` (a wedged save must not keep the app from closing). A quit therefore does not land in the middle of a save or a repack by default. */
+export async function stopMeshForQuit(ms: number): Promise<void> {
+  const h = running; if (!h) return;
+  await Promise.race([h.stop(), new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); })]);
+}
+
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
@@ -147,7 +155,9 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     if (sw.testMode && sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
-    return { stop: teardown };
+    const handle: MeshHandle = { stop: async () => { if (running === handle) running = null; await teardown(); } };
+    running = handle;
+    return handle;
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');
