@@ -185,7 +185,9 @@ async function bundle(target, unicodeTables = {}) {
     inject: [path.join(SRC, 'main/headless/ios-prelude.ts'), ...(target.inject ?? [])],
     // The shell's .json test list (self-test build only) and nothing else needs a loader beyond the defaults.
     loader: { '.json': 'json' },
-    define: { __YC_UNICODE_TABLES__: JSON.stringify(unicodeTables) },
+    // __YC_DEV_TOOLS__: our own copy only (YOUCODED_IOS_TOOLS=1, see ios/YouCoded/DevCable.swift). False in the
+    // public copy, which lets the bundler drop the cable test-task runner from it altogether.
+    define: { __YC_UNICODE_TABLES__: JSON.stringify(unicodeTables), __YC_DEV_TOOLS__: process.env.YOUCODED_IOS_TOOLS === '1' ? 'true' : 'false' },
     banner: { js: `const __ycRoot = require('path').resolve(__dirname, ${JSON.stringify(up)});\nconst __ycPath = (rel) => require('path').join(__ycRoot, rel);` },
     legalComments: 'none',
     logLevel: 'warning',

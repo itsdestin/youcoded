@@ -1,3 +1,3 @@
 # Changing this file on session/89-iphone-app asks GitHub for a cable copy of the iPhone app (see
 # .github/workflows/ios-cable.yml). TEST TOOLING.
-request: 1 (2026-12-11, first cable copy)
+request: 2 (2026-12-11, the test tools split into our copy only)

@@ -56,15 +56,20 @@ cp "$HERE/runtime/python/python-worker.mjs" "$HERE/runtime/python/python-page.js
 for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "$BUILD/Resources/web/pyodide/"; done 2>/dev/null || true
 
 # The hidden engine probe (YouCoded/LabRunner.swift): two small files, run only when asked for over USB.
+# Our copy only (YOUCODED_IOS_TOOLS=1, see YouCoded/DevCable.swift); the public copy carries no test pages.
 rm -rf "$BUILD/Resources/web/lab"
 mkdir -p "$BUILD/Resources/web/lab"
-cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Resources/web/lab/"
+if [ "${YOUCODED_IOS_TOOLS:-0}" = 1 ]; then
+  cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Resources/web/lab/"
+fi
 
 # The lab's Linux box (stage 4: runtime/lab/box.html): the "unkernel" engine from npm, and its small Alpine Linux image,
 # which is not in the npm package and is downloaded by checksum like Node (runtime/pins.env).
 # WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
 # NOTE the kernel is GPL-2.0 (Linux): fine for a test build on Destin's phone, a decision to make before any release.
-cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-term.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+if [ "${YOUCODED_IOS_TOOLS:-0}" = 1 ]; then  # the lab's own test pages: our copy only
+  cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-term.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+fi
 # "The box" the app itself uses for Claude Code (runtime/box/page; BoxHost.swift opens host.html from this same folder).
 cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$HERE/runtime/box/page/shared-probe.js" "$BUILD/Resources/web/lab/"
 # The test terminal (box-term.html) draws with the same terminal component the app's page already ships.
@@ -104,7 +109,10 @@ BUILD_NUMBER="${YOUCODED_IOS_BUILD_NUMBER:-1}"
 if command -v xcodegen >/dev/null 2>&1; then
   say "generating YouCoded.xcodeproj ($VERSION build $BUILD_NUMBER)"
   # The version is stamped into a copy of the spec so project.yml itself never changes during a build.
-  sed -e "s/MARKETING_VERSION: \"0.0.0\"/MARKETING_VERSION: \"$VERSION\"/" \
+  COPY=PUBLIC_COPY; [ "${YOUCODED_IOS_TOOLS:-0}" = 1 ] && COPY=DEV_TOOLS
+  say "this is $([ $COPY = DEV_TOOLS ] && echo 'OUR copy, with the cable test tools' || echo 'the PUBLIC copy, without test tools')"
+  sed -e "s/(inherited) PUBLIC_COPY/(inherited) $COPY/" \
+      -e "s/MARKETING_VERSION: \"0.0.0\"/MARKETING_VERSION: \"$VERSION\"/" \
       -e "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" \
       "$HERE/project.yml" > "$HERE/project.stamped.yml"
   (cd "$HERE" && xcodegen generate --spec project.stamped.yml --project .)

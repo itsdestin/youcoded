@@ -1,7 +1,12 @@
 import UIKit
 import WebKit
 
-/// TEST TOOLING, to be removed before public release (with Logs/box-run.json and the lab).
+// OUR COPY ONLY (compile flag DEV_TOOLS, set by build-resources.sh when YOUCODED_IOS_TOOLS=1). Destin, 2026-12-11:
+// "we should still retain those tools for our own use ... most future development/updates/etc will be built
+// autonomously this way". The copy outside testers and the App Store get is built without the flag, so none of
+// this code is in it: these tools let a plugged-in computer drive the app, which is right for our test phone only.
+#if DEV_TOOLS
+/// TEST TOOLING, in our own copy of the app only (see the note above `#if DEV_TOOLS`).
 ///
 /// WHY (Destin, 2026-12-11: "feels like we're wasting a lot of time here brother between iterations"): every look at
 /// a change on the real phone cost a 15-minute TestFlight build, an update by hand, and Destin describing the screen
@@ -84,3 +89,9 @@ final class DevCable {
         } else { shoot() }
     }
 }
+#else
+/// The public copy: no cable tools. The page is always the one the app was built with.
+enum DevCable {
+    static func pageRoot(bundled: URL) -> URL { bundled }
+}
+#endif

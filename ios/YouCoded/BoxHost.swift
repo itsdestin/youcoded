@@ -10,10 +10,15 @@ import WebKit
 final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// "1", or the number 2 to 8 written in Documents/Logs/box-cpus.txt (test tooling, see `open`).
     static func askedProcessors() -> String {
+        // Our copy only (see DevCable.swift): the public copy always uses one processor.
+        #if !DEV_TOOLS
+        return "1"
+        #else
         let file = AppPaths.home.appendingPathComponent("Logs/box-cpus.txt")
         guard let text = try? String(contentsOf: file, encoding: .utf8),
               let n = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)), (2...8).contains(n) else { return "1" }
         return String(n)
+        #endif
     }
 
     static let shared = BoxHost()

@@ -299,7 +299,7 @@ async function selfTest(): Promise<void> {
  *   { "script": "<shell script>", "cwd"?: "<folder>", "minutes"?: 30 }
  * is run in the box as soon as it is seen; everything it prints goes to `Logs/box-run.out` as it happens (readable
  * over the cable while it runs), and `Logs/box-run.done` gets the exit code at the end. One at a time.
- * TEST TOOLING: to be removed with the lab screen before any public release.
+ * TEST TOOLING, in our own copy only: `__YC_DEV_TOOLS__` is false in the public copy (ios/runtime/build-backend.mjs).
  */
 let taskRunning = false;
 async function runTask(): Promise<void> {
@@ -331,7 +331,8 @@ async function runTask(): Promise<void> {
     log('ERROR', 'box', 'test task failed', { error: String((e as Error)?.message ?? e) });
   } finally { taskRunning = false; powerSaveBlocker.stop(awake); }
 }
-if (process.env.YOUCODED_BOX === '1' && hasHost()) setInterval(() => { void runTask(); }, 5000).unref?.();
+declare const __YC_DEV_TOOLS__: boolean | undefined;
+if (typeof __YC_DEV_TOOLS__ !== 'undefined' && __YC_DEV_TOOLS__ && process.env.YOUCODED_BOX === '1' && hasHost()) setInterval(() => { void runTask(); }, 5000).unref?.();
 
 // A moment after start-up, so the app's own launch is not slowed by it.
 setTimeout(() => { if (process.env.YOUCODED_BOX === '1' && hasHost()) void selfTest().catch((e) => log('ERROR', 'box', 'self-test failed', { error: String(e) })); }, 4000);

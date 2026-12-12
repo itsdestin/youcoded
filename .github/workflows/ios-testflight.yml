@@ -37,6 +37,9 @@ jobs:
     environment: macos-signing
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # OUR copy, with the cable test tools (ios/YouCoded/DevCable.swift). A build for outside testers or the
+      # App Store must NOT set this.
+      YOUCODED_IOS_TOOLS: '1'
       # Apple requires every upload of one version to carry a higher build number than the last.
       YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}

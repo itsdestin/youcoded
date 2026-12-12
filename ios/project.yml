@@ -11,6 +11,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # DEV_TOOLS (our own copy, with the cable test tools) or PUBLIC_COPY: stamped by build-resources.sh from
+    # YOUCODED_IOS_TOOLS. See YouCoded/DevCable.swift.
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PUBLIC_COPY"
     # Both are stamped by build-resources.sh (desktop/package.json's version; the CI run number).
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "1"

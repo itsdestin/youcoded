@@ -38,6 +38,9 @@ jobs:
     environment: macos-signing
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # OUR copy, with the cable test tools (ios/YouCoded/DevCable.swift). A build for outside testers or the
+      # App Store must NOT set this.
+      YOUCODED_IOS_TOOLS: '1'
       # WHY 100000 is added: iOS may refuse to install a build numbered below the one already on the phone, and
       # TestFlight builds use this repository's other run counter. TestFlight itself installs any build over any.
       YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
