@@ -49,7 +49,7 @@ import { activeMeshUi } from './mesh/active';
 import { talkOnlyNote } from './mesh/talk-only-words';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
-import { makeMoveHost } from './mesh-move-host';
+import { makeMoveHost, signInForTakeover } from './mesh-move-host';
 import { claudeModels, nativeModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
@@ -2602,7 +2602,8 @@ export function registerIpcHandlers(
     createSession: (opts) => createSession(null, opts),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,
-    claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
+    // WHY a fresh read, never the 60 s memory (see signInForTakeover): the answer decides whether a chat may be taken over
+    claudeSignIn: async () => { claudeAccount.invalidate(); return signInForTakeover(await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))); },
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
     startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),

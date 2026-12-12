@@ -298,7 +298,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
 }
 
 /** The stop-and-ask for a chat that would come to a device with no working Claude sign-in (DECISIONS §4): offers signing in instead of a takeover that would stall. */
-function SignInHere({ onClose }: { onClose: () => void }) {
+export function SignInHere({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onClose={onClose} size="panel" title={M.here} screen="chat/mesh-move-confirm">
       <OneJobCard actions={<>

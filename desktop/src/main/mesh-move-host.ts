@@ -28,6 +28,15 @@ export interface MoveHostDeps {
   claudeSignIn(): Promise<string>;
 }
 
+/**
+ * The sign-in state a takeover is judged on. WHY not the plain state (two-computer test: a device with no working sign-in took a chat over and stalled at Claude's theme chooser): the account check keeps a definite answer
+ * for 60 s, so a sign-in that was removed or ended a moment ago still read "signed in"; and a login whose end time has passed reads "signed-in" with `expired`, which cannot run a chat either.
+ * `unknown` (the check itself failed) stays unknown: nothing is claimed about a device the check could not read (claude-account-types.ts).
+ */
+export function signInForTakeover(s: { state: string; expired?: boolean }): string {
+  return s.state === 'signed-in' && s.expired === true ? 'signed-out' : s.state;
+}
+
 export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
   return {

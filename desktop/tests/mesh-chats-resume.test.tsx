@@ -292,6 +292,19 @@ describe('Resume for a chat whose device is off', () => {
     expect(onResume.mock.calls[0][0]).toBe('moved');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
+  it('a device with no Claude sign-in is stopped with the sign-in offer, and the chat is not taken over', async () => {
+    const { onResume, mesh } = mount([row('a', 'off one', { deviceOnline: false })], {
+      state: vi.fn().mockResolvedValue({ devices: [{ id: 'me', isThis: true }] }),
+      moveFacts: vi.fn().mockResolvedValue({ ok: true, facts: { targetRefuses: 'signed-out' } }),
+    });
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(mesh.continueHere).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
   it('a refusal stays in the popup, says only what is known, and resumes nothing', async () => {
     const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'chat-arriving' } }) });
     await open('off one');
