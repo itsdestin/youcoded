@@ -176,7 +176,7 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
   We deliberately do NOT set a top-level `json_schema`/`response_format` (that
   would force JSON on every reply and break plain-text answers). The hook is
   stored on the model's `config` (reachable at runtime as `(model as any).config`,
-  pinned by `desktop/tests/provider-registry.test.ts`) — if the openai-compatible
+  pinned by `desktop/tests/ai-providers.test.ts`) — if the openai-compatible
   config API drops/renames `transformRequestBody`, the constraint silently stops
   applying; re-verify on any `@ai-sdk/openai-compatible` bump. Round-trip proven
   by `desktop/test-engine/probe-tools.mjs` (dev-run, engine-bump gated).

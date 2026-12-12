@@ -3,7 +3,7 @@
 // could before), that a phone is refused the rest without the handler running, the one-handler-for-both-doors
 // shape, what only one door does (the phone-only upload, the pages key rule), and that a change reaches the
 // same screens it always did. The folder gates, size ceilings and symlink cases are pinned end to end by
-// remote-files.test.ts and remote-download.test.ts, which drive both doors against real files.
+// remote-files.test.ts and remote-file-download.test.ts, which drive both doors against real files.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';

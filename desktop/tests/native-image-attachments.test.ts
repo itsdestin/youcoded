@@ -293,7 +293,7 @@ describe('HarnessSession.send — attachments become image parts', () => {
   // [{type:'text'}] before the provider sees it, so "no image" cannot be asserted
   // as a raw string HERE — it is asserted as the absence of a file part, which is
   // the fact that actually matters. The plain-string shape inside our own history
-  // is separately pinned by harness-history-rebuild.test.ts's deep-equal.
+  // is separately pinned by reopened-chat-history.test.ts's deep-equal.
   const noFileParts = (user: any) =>
     expect((user.content as any[]).filter((c) => c.type === 'file')).toHaveLength(0);
 

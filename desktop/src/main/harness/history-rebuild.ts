@@ -6,7 +6,7 @@
 //
 // Grouping MUST mirror the driver's live pushes EXACTLY (harness-session.ts:
 // send()/assistantMessage()/toolResultPart()) — the deep-equal test in
-// tests/harness-history-rebuild.test.ts is the ARBITER of every grouping choice:
+// tests/reopened-chat-history.test.ts is the ARBITER of every grouping choice:
 //   - consecutive assistant-text events (coalesced into ONE text part) + the
 //     tool-use events that follow them form ONE assistant message
 //     ({role:'assistant', content:[text?, ...calls]}),

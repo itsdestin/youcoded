@@ -82,7 +82,7 @@ vi.mock('electron', () => {
 // storage. createRuntime otherwise starts an unawaited init on EVERY registration,
 // allowing real providers.json writes in the shared HOME to outlive the test
 // (Linux CI reported an unhandled temp-rename ENOENT from this fixture). Keep that
-// unrelated startup I/O out of the fixture; provider-registry.test.ts tests the real
+// unrelated startup I/O out of the fixture; ai-providers.test.ts tests the real
 // initializer, including write failures, without changing production error handling.
 vi.mock('../src/main/providers/provider-registry', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/providers/provider-registry')>();

@@ -4,7 +4,7 @@ import { openRouterCostExtractor } from '../src/main/harness/pricing';
 
 // ROADMAP L161. The evaluator builds its own OpenRouter handle (never through
 // provider-registry.ts — live-app-safety), so the app's pin that OpenRouter
-// reads its own cost off the wire (provider-registry.test.ts) did not cover
+// reads its own cost off the wire (ai-providers.test.ts) did not cover
 // it. Without the extractor every cell's `metrics.providerCostUsd` is absent
 // and the report falls back to saying nothing about what a round really cost.
 describe('makeOpenRouterFactory', () => {

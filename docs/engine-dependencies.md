@@ -684,7 +684,7 @@ first part and cache-scan sums the parts' sizes into one entry.
   completion survives one (599 SSE chunks, clean exit); a model whose file was
   deleted is dropped from the list.
   Guards: engine-process.test.ts → the "router rescan" describe (esp. "the
-  background model poll NEVER sends reload=1"); provider-registry.test.ts →
+  background model poll NEVER sends reload=1"); ai-providers.test.ts →
   "an unservable model fails with the REAL cause, not the router 400".
 
 ## Verification

@@ -618,7 +618,7 @@ function chooseWindow(
  *    'usage_limit_reached', message, plan_type, resets_at } }`) → `limit` with
  *    the exact sentence the plan-limit card keys on. Any other 429 (a burst
  *    rate limit) → `other`, so the SDK keeps its own backoff and OpenAI's own
- *    message survives (pinned in provider-registry.test.ts).
+ *    message survives (pinned in ai-providers.test.ts).
  *  - 401 → `expired` (the caller refreshes once first; this is the second).
  *  - 403 → `blocked` with OpenAI's text verbatim — `error.message`, else the
  *    body's `detail`/`message`, else the raw text — never a sentence we made

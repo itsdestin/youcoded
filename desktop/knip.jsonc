@@ -50,7 +50,7 @@
   // the `binaries` category stays at its default (error), so a NEW unlisted
   // binary still fails CI.
   "ignoreBinaries": [
-    // Creates a named pipe for tests/remote-download.test.ts, which proves a pipe
+    // Creates a named pipe for tests/remote-file-download.test.ts, which proves a pipe
     // swapped in for a downloaded file cannot freeze a file thread on the host.
     // A POSIX utility (coreutils), not an npm package: Node has no mkfifo API.
     "mkfifo",

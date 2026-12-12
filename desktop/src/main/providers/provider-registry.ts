@@ -168,7 +168,7 @@ export class ProviderRegistry {
    * secretRef/enabled). A renderer may hand back a ProviderStatus row from
    * list(); spreading it would persist the derived fields (builtIn/hasKey/
    * ready) into providers.json — the exact bug the ProviderStatus doc warns
-   * about. Pinned by tests/provider-registry.test.ts.
+   * about. Pinned by tests/ai-providers.test.ts.
    */
   async upsert(input: Omit<ProviderConfig, 'id'> & { id?: string }): Promise<string> {
     const id = input.id ?? ulid();
@@ -407,7 +407,7 @@ export class ProviderRegistry {
           // would silently overwrite each other. Still attached only when
           // something actually needs it: with none of them set (no slot = a fake engine) the request body
           // must stay byte-identical to the SDK's default (pinned by
-          // provider-registry.test.ts).
+          // ai-providers.test.ts).
           ...(opts?.serialToolCalls || opts?.onPrefillProgress || slot !== undefined
             ? {
               transformRequestBody: (b: Record<string, any>) => ({

@@ -161,7 +161,7 @@ describe('toReport — the projection', () => {
 
 // ---------------------------------------------------------------------------
 // Request-body contract. The hook must appear ONLY when something needs it —
-// provider-registry.test.ts pins that an unconstrained local model keeps the
+// ai-providers.test.ts pins that an unconstrained local model keeps the
 // SDK's default body byte-for-byte, and adding progress must not break that.
 // ---------------------------------------------------------------------------
 describe('return_progress request flag', () => {
