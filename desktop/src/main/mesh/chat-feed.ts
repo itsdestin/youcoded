@@ -79,6 +79,15 @@ export interface ChatFeedOptions {
 
 const DEBOUNCE_MS = 40;
 const RETRY_MS = 1_000;
+/** WHY these numbers (measured, tests/mesh/feed-main-thread.test.ts): at 8 MiB a batch held the one thread for about 95 ms (600 MB, 40 chats); work grows with the batch, so about 512 KiB keeps one slice near 6 ms, under a frame. */
+const BATCH_BYTES = 512 * 1024;
+/** After a batch of the history (not a live chat) the loop rests about as long as the batch took (at most this long), so the app keeps about half the thread while the history is copied. */
+const BACKFILL_PAUSE_MAX_MS = 20;
+/** The history copy needs this much free space per byte of history still to copy (the store keeps a second copy, plus its own bookkeeping). */
+const FREE_SPACE_FACTOR = 1.5;
+const SPACE_RECHECK_MS = 10 * 60_000;
+/** A failing round (a full disk, an unreadable store) waits twice as long each time, up to this. */
+const RETRY_MAX_MS = 5 * 60_000;
 const NOTE_VERSION = 1;
 const hash16 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 40);
 
@@ -90,6 +99,10 @@ interface Chat {
   fault: string | null; missing: boolean;
   /** `onChatIngested` has been called for this chat in this run. */
   announced?: boolean;
+  /** Size when last looked at (bytes still to copy for the free-space check). */
+  size?: number;
+  /** Lines were copied in an earlier slice of a long copy that gave way to live chats; the finished-reply summary is still owed. */
+  owes?: boolean;
 }
 
 export interface FeedStatus { chats: number; copied: number; faults: Array<{ chat: string; why: string }>; scans: number }
@@ -111,6 +124,10 @@ export class ChatFeed {
   #stopped = false;
   #scans = 0;
   #retrying = false;
+  #errStreak = 0;
+  /** When the free-space check last said no (the history copy waits SPACE_RECHECK_MS before asking again). */
+  #noSpaceAt = -Infinity;
+  #noSpaceReported = false;
 
   constructor(o: ChatFeedOptions) {
     this.#o = o;
@@ -225,8 +242,9 @@ export class ChatFeed {
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
     if (boundTo !== null && boundTo !== file) return;
     let c = this.#chats.get(chatId);
+    if (c) c.size = st.size;
     if (!c) {
-      c = { chatId, runtime: root.runtime, path: file, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false };
+      c = { size: st.size,  chatId, runtime: root.runtime, path: file, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false };
       this.#chats.set(chatId, c); this.#byPath.set(file, chatId);
     } else if (c.path !== file) {
       // WHY loud: one chat id found in two folders (it has happened). Only the first file is copied; the second is named, never merged.
@@ -286,22 +304,43 @@ export class ChatFeed {
     for (;;) {
       if (this.#stopped) return;
       // chats a watcher named come first; the backlog of chats found by a scan (the whole history on first start) goes one at a time behind them
-      const id = this.#dirty.values().next().value ?? this.#backlog.shift();
+      const live = this.#dirty.values().next().value;
+      // WHY (review): the history is copied only when there is room for a second copy of what is left to copy; otherwise it is not started at all (named once), and asked again later
+      if (live === undefined && this.#backlog.length > 0 && !(await this.roomForHistory())) break;
+      const id = live ?? this.#backlog.shift();
       if (id === undefined) break;
       this.#dirty.delete(id);
       const c = this.#chats.get(id);
       if (!c) continue;
-      try { await this.ingest(c); }
+      try { await this.ingest(c, live === undefined); }
       catch (cause) { c.fault = `error: ${cause instanceof Error ? cause.message : 'unknown'}`; reportFailure({ what: 'copy a chat into the mesh store (tried again shortly)', cause, where: 'mesh.chat-feed' }); }
       // WHY deferred and not looped on: a chat the replicator cannot take yet (waiting for the other devices' heads) must not hold up the others, nor be spun on
       if (c.fault && (c.fault.startsWith('waiting:') || c.fault.startsWith('error:'))) deferred.push(id);
       await new Promise<void>((r) => setImmediate(r));   // yield to the rest of the app between chats
     }
     for (const id of deferred) this.#dirty.add(id);
+    // WHY the wait doubles while rounds keep failing (review): a full disk or an unwritable store used to be tried again every second for ever; now 1 s, 2 s, 4 s ... up to five minutes, and one good round starts over
+    const failing = deferred.some((id) => this.#chats.get(id)?.fault?.startsWith('error:'));
+    this.#errStreak = failing ? Math.min(this.#errStreak + 1, 20) : 0;
     if (deferred.length > 0 && !this.#retrying && !this.#stopped) {
       this.#retrying = true;
-      this.#clock.setTimeout(() => { this.#retrying = false; void this.runNow(); }, RETRY_MS);
+      this.#clock.setTimeout(() => { this.#retrying = false; void this.runNow(); }, Math.min(RETRY_MS * 2 ** this.#errStreak, RETRY_MAX_MS));
     }
+  }
+
+  /** True when the history still waiting can be copied: free space of at least FREE_SPACE_FACTOR times what is left to copy. When not, says so once by name and asks again after SPACE_RECHECK_MS. */
+  private async roomForHistory(): Promise<boolean> {
+    const t = this.#clock.now();
+    if (t - this.#noSpaceAt < SPACE_RECHECK_MS) return false;
+    let need = 0; for (const id of this.#backlog) { const c = this.#chats.get(id); if (c) need += Math.max(0, (c.size ?? 0) - c.state.offset); }
+    let free: number;
+    try { const st = await fsp.statfs(this.#o.dir).catch(() => fsp.statfs(path.dirname(this.#o.dir))); free = st.bavail * st.bsize; }
+    catch { return true; /* benign: the free space cannot be read (no such call on this system); the copy goes on and a full disk still shows as a write error, which backs off */ }
+    if (free >= need * FREE_SPACE_FACTOR) { this.#noSpaceAt = -Infinity; this.#noSpaceReported = false; return true; }
+    this.#noSpaceAt = t;
+    if (!this.#noSpaceReported) { this.#noSpaceReported = true; reportFailure({ what: 'copy the chat history into the mesh store (there is not enough free disk space for a second copy; it was not started and is checked again later)', where: 'mesh.chat-feed' }); }
+    this.#clock.setTimeout(() => { if (!this.#stopped) void this.runNow(); }, SPACE_RECHECK_MS);
+    return false;
   }
 
   // ---------------------------------------------------------------- one chat
@@ -351,17 +390,18 @@ export class ChatFeed {
     return true;
   }
 
-  private async ingest(c: Chat): Promise<void> {
+  private async ingest(c: Chat, backfill = false): Promise<void> {
     // WHY nothing is read for a frozen chat: "Continue in a new chat" left it exactly as it was; its old file may still grow, and that growth belongs to the new chat
     if (this.#o.isFrozen?.(c.chatId)) { c.fault = 'frozen: this chat was continued in a new chat'; return; }
     if (!c.attached) await this.attach(c);
-    const opts = { runtime: c.runtime, seeds: this.seedsFor(c.chatId) };
+    const opts = { runtime: c.runtime, seeds: this.seedsFor(c.chatId), maxBatchBytes: BATCH_BYTES };
+    let sliceStart = performance.now();
     // the file's look BEFORE the read: if it grows during the read the next look differs and it is read again
     let sig: string | null = null;
     try { const st = await fsp.lstat(c.path); sig = `${st.size}:${st.mtimeMs}:${st.ino}`; }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') { c.missing = true; return; } throw e; }
     c.fault = null;
-    let appended = false;
+    let appended = c.owes === true; c.owes = false;
     for (let guard = 0; guard < 100_000; guard++) {
       const wire = c.version as Buffer;
       let local: Buffer;
@@ -410,6 +450,13 @@ export class ChatFeed {
       if (lines.length > 0 || r.state.offset !== c.state.offset) await this.saveNote(c, r.state);
       c.state = r.state;
       if (!r.more) break;
+      // WHY one slice at a time (review; measured): the thread is given back after about SLICE_MS of work. A live chat only yields; the history also rests about as long as it worked, and gives way
+      // entirely (coming back later) when a live chat needs copying, so a chat that is being written stays smooth while the old ones are copied in the background.
+      if (backfill) {
+        if (this.#dirty.size > 0 && !this.#stopped) { c.owes = appended; this.#backlog.unshift(c.chatId); return; }
+        await new Promise<void>((r) => { const t = setTimeout(r, Math.min(BACKFILL_PAUSE_MAX_MS, Math.ceil(performance.now() - sliceStart))); t.unref?.(); });
+      } else await new Promise<void>((r) => setImmediate(r));
+      sliceStart = performance.now();
     }
     c.seen = sig;
     if (appended && !c.fault && this.#o.onAppended) await this.#o.onAppended(c.chatId).catch((cause) => reportFailure({ what: 'write the chat\'s summary after a finished reply (tried again after the next lines)', cause, where: 'mesh.chat-feed' }));

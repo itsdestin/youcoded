@@ -93,6 +93,16 @@ function userText(o: any): string {
  * define the allow-list for parsed lines; this is the conservative reading.)
  */
 export function analyseLine(runtime: RuntimeKind, line: Uint8Array): LineInfo {
+  // WHY remembered per buffer (review): the chat feed reads a line once and the store looks at the very same bytes again when it appends them; parsing every line twice on the main thread doubled the cost of the first copy
+  // of a whole chat history. The answer is a plain read-only record; a different runtime is a different question and is not served from the memory.
+  const seen = ANALYSED.get(line);
+  if (seen && seen.runtime === runtime) return seen.info;
+  const info = analyseLineFresh(runtime, line);
+  ANALYSED.set(line, { runtime, info });
+  return info;
+}
+const ANALYSED = new WeakMap<Uint8Array, { runtime: RuntimeKind; info: LineInfo }>();
+function analyseLineFresh(runtime: RuntimeKind, line: Uint8Array): LineInfo {
   if (line.length > MAX_PARSE_BYTES) return { ...EMPTY, kind: 'oversize', conversation: true };
   let o: any;
   try { o = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')); }
