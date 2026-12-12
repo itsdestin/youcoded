@@ -25,6 +25,19 @@ describe('the Remote access entry in Settings', () => {
     await new Promise((r) => setTimeout(r, 30)); // settle: the answer has had time to come back and must still have changed nothing
     expect(screen.getByText('Remote access entry')).toBeTruthy();
   });
+  it('draws nothing while the answer is still on its way, then shows when it says off (no flash)', async () => {
+    let answer!: (v: { on: boolean }) => void;
+    (window as unknown as { claude: unknown }).claude = { mesh: { state: () => new Promise((r) => { answer = r as typeof answer; }) } };
+    entry();
+    expect(screen.queryByText('Remote access entry')).toBeNull();
+    answer({ on: false });
+    await waitFor(() => expect(screen.getByText('Remote access entry')).toBeTruthy());
+  });
+  it('shows at once with no bridge, before any wait', () => {
+    delete (window as unknown as { claude: { mesh?: unknown } }).claude.mesh;
+    entry();
+    expect(screen.getByText('Remote access entry')).toBeTruthy();
+  });
   it('stays when the Mesh is on but could not start (Devices then only shows its own problem row)', async () => {
     state = { on: true, startFailed: true };
     entry();
