@@ -942,6 +942,8 @@ export class ChatStore {
     // WHY the line's own time is kept next to the arrival time (review S4): arrival is when the lines reached THIS device, so a freshly paired device would show every chat as just used
     st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: newestTime(lastLineTime(fresh, this.now()), st.summary.lastLineMs), lines: st.count };
     st.summaryDirty = true;
+    // the appended lines carried no time (only bookkeeping): look back through what is held, bounded and not on every append
+    if (st.summary.lastLineMs == null) await this.fillLineTime(st);
     // From here the lines ARE durable. A full disk for the small side files is not a failed append (they are rebuilt on load).
     try {
       // The summary file is only rewritten when a fact in it changed, to keep a live append at three small syncs.
@@ -1120,12 +1122,17 @@ export class ChatStore {
   /** WHY (review S3): a chat stored before the line time existed has none until its next append, and would fall back to the arrival time ("just now" for every old chat). Found once, from the last few held lines, when the summary is loaded. */
   private async fillLineTime(st: VState): Promise<void> {
     if (st.summary.lastLineMs != null || st.count === 0) return;
-    const got: Buffer[] = [];
-    for (let n = st.count - 1; n >= Math.max(st.evictedLines, st.count - 3); n--) {
-      try { got.unshift((await this.readRange(st, n, n + 1, false))[0]); } catch (e) { if (e instanceof StoreError && e.code === 'corrupt') continue; throw e; }
-    }
-    st.summary.lastLineMs = lastLineTime(got, this.now());
+    // WHY not tried again until 64 more lines exist (review M2): a chat whose lines carry no time at all would otherwise be read again on every open and every append
+    if (this.lineTimeTriedAt.get(st) !== undefined && st.count - (this.lineTimeTriedAt.get(st) as number) < 64) return;
+    this.lineTimeTriedAt.set(st, st.count);
+    const from = Math.max(st.evictedLines, st.count - 64); const got: Buffer[] = [];
+    try { got.push(...await this.readRange(st, from, st.count, false)); }
+    catch (e) { if (!(e instanceof StoreError && e.code === 'corrupt')) throw e; /* a hole in the held lines: the lines before it are not tried */ }
+    const t = lastLineTime(got, this.now());
+    // WHY saved (marked for the next summary write): found once, not again on every open
+    if (t !== null) { st.summary.lastLineMs = t; st.summaryDirty = true; }
   }
+  private readonly lineTimeTriedAt = new WeakMap<VState, number>();
 
   // ---- versions ------------------------------------------------------------------------------------
   /**
@@ -1518,14 +1525,20 @@ export class ChatStore {
 
 const YEAR_2000 = 946_684_800_000;
 const newestTime = (a: number | null, b: number | null | undefined): number | null => (a === null ? (b ?? null) : b == null ? a : Math.max(a, b));
+const MESSAGE_TYPE_RE = /"type":"(user|assistant|user-message|assistant-text)"/;
 const TIME_RE = /"timestamp":(?:"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"|(\d{12,14}))/g;
-/** The recorded time of the newest of these lines that has a `timestamp` (the last 3 lines at most), or null. WHY no full parse (review S4): a line can be megabytes and this runs on every append on the main process; the time sits near an end
- *  of a line (Claude Code writes it after the message; native lines put it early), so only the first 1 KiB and last 4 KiB are looked at, with a narrow match. Times before 2000 or more than a day after `now` are not believed (a damaged or hostile line must not pin a chat as just used). */
-function lastLineTime(lines: Buffer[], now: number): number | null {
-  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 3; i--) {
+/** The recorded time of the newest of these lines that has a `timestamp`, looking back at most `back` lines (default 64), or null. WHY so far back (review M2): real transcripts END in bookkeeping lines with no time (snapshots, queue and mode lines), so
+ *  the last 3 lines held none for most chats. WHY no full parse (review S4): a line can be megabytes. Claude Code writes its time after the message, a median 7 KiB and at most about 65 KiB from the end of a long line and never in the first KiB, so the last
+ *  64 KiB of each line are searched (native lines put it early: their first 1 KiB too); a line where nothing is found is skipped. Times before 2000 or more than a day after `now` are not believed. */
+function lastLineTime(lines: Buffer[], now: number, back = 64): number | null {
+  const TAIL = 65_536;
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - back; i--) {
     const b = lines[i];
-    const windows = [b.subarray(Math.max(0, b.length - 4096)).toString('latin1'), b.length > 4096 ? b.subarray(0, 1024).toString('latin1') : ''];
+    // WHY only a person's or the assistant's own line counts (live run 16): bookkeeping lines (attachments, system notes) carry times too, written minutes after the last message, and would make a chat read as used later than its last message. The type key sits near the start of a line.
+    if (!MESSAGE_TYPE_RE.test(b.subarray(0, 1024).toString('latin1'))) continue;
+    const windows = [b.subarray(Math.max(0, b.length - TAIL)).toString('latin1'), b.length > TAIL ? b.subarray(0, 1024).toString('latin1') : ''];
     for (const w of windows) {
+      if (!w) continue;
       let found: number | null = null;
       for (const m of w.matchAll(TIME_RE)) { const t = m[1] ? Date.parse(m[1]) : Number(m[2]); if (Number.isFinite(t) && t >= YEAR_2000 && t <= now + 86_400_000) found = t; }
       if (found !== null) return found;

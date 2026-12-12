@@ -27,7 +27,8 @@ describe('the cut for a chat with no finished reply', () => {
     expect(await keep([u1, L.assistantText('done', 'msg_1'), L.compactSummaryUser('summary')])).toBe(1);
   });
   it('a message typed while a reply runs (a queued attachment) is not a prompt', async () => {
-    expect(await keep([u1, call('a'), L.attQueuedPrompt('meanwhile')])).toBe(1);
+    // (no open call here, so nothing else could be the reason the cut stays at the first prompt)
+    expect(await keep([u1, L.assistantText('done', 'msg_1'), L.attQueuedPrompt('meanwhile')])).toBe(1);
   });
   it('native chats follow the same rule with their own line kinds', async () => {
     const n = (type: string, data: object = {}): Buffer => nl({ type, uuid: type, timestamp: 1, data });
@@ -35,4 +36,16 @@ describe('the cut for a chat with no finished reply', () => {
     expect(await keep([n('user-message'), n('tool-use', { toolUseId: 'a' }), n('tool-result', { toolUseId: 'a' }), n('user-message')], 'native')).toBe(4);
   });
   it('no prompt at all gives 0', async () => { expect(await keep([call('a'), result('a')])).toBe(0); });
+  it('a call made by the server itself (server_tool_use) is not a call that needs a result', async () => {
+    const server = nl({ type: 'assistant', message: { id: 'ms', role: 'assistant', content: [{ type: 'server_tool_use', id: 'srv1', name: 'web_search', input: {} }] } });
+    expect(await keep([u1, server, u2])).toBe(3);
+  });
+  it('an early call that never gets a result keeps every later prompt out: the cut stays at the last prompt before it (the rest stays in the other copy)', async () => {
+    expect(await keep([u1, call('orphan'), u2, L.assistantText('later', 'msg_2'), L.user('three')])).toBe(1);
+  });
+  it('lines that are not held any more (evicted head) are skipped as "nothing open", not an error', async () => {
+    const lines = [u1, call('a'), u2, u1];
+    const evicting = { head: async () => ({ lines: lines.length, evictedLines: 2 }) as never, read: async (_l: Buffer, _s: number, a: number, b: number) => (a < 2 ? 'evicted' : lines.slice(a, b)) as never };
+    expect(await keepThroughLastPrompt(evicting as never, Buffer.alloc(0), 'claude-code')).toBe(4);
+  });
 });

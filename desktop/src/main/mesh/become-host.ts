@@ -134,8 +134,9 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     const pointFile = nodePath.join(d.aliasDir, `${hash16(chat)}-${hash16(T.idHex)}.point`);
     let saved: { atLines: number; atHash: string } | null = null;
     try { const j = JSON.parse((await d.fs.readFile(pointFile))?.toString('utf8') ?? 'null') as { atLines?: unknown; atHash?: unknown } | null; if (j && Number.isSafeInteger(j.atLines) && (j.atLines as number) > 0 && typeof j.atHash === 'string') saved = { atLines: j.atLines as number, atHash: j.atHash }; } catch { saved = null; /* benign: a damaged note is treated as absent; the point is chosen again */ }
+    // WHY "no child for THIS takeover", not "no copy of my own at all" (review): an older copy of this device from an earlier time as host has another token and says nothing about this takeover; the point is still to be chosen
     if (saved) { atLines = saved.atLines; atHash = saved.atHash; }
-    else if (!copies.some((c) => c.writer === self)) {
+    else if (!copies.some((c) => c.writer === self && c.token === token)) {
       const parentEntries = (await d.ctl.entries(chat)).filter((e) => (T.body as TakeoverBody).parent.includes(e.idHex));
       const oldHosts = new Set(parentEntries.map((e) => (e.body?.kind === 'claim' ? (e.body as { host: string }).host : e.body?.kind === 'takeover' ? (e.body as TakeoverBody).to : '')).filter(Boolean));
       // WHY the copy that carries the parent entry's own token first (review S5): a device that was host, moved away and came back holds an older copy under the same writer too; the copy the entry made is the one the chat ran on

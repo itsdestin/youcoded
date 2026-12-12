@@ -504,8 +504,8 @@ describe('a chat with no finished reply', () => {
     const seen: string[] = [];
     const B3 = await W.boot('B', { onHostReady: (c) => seen.push(c.outcome) });
     await W.until(() => fs.existsSync(fileOf(B3)) && fs.readFileSync(fileOf(B3)).length >= cat(hist).length, 'the older file is extended to the point', 60_000);
-    expect(seen, 'never left as it was').not.toContain('kept-own-file');
-    expect(seen.length, `a pass ran after the restart (${seen.join(',')})`).toBeGreaterThan(0);
+    void seen;   // (onHostReady fires only for a placement, so it cannot show a file left as it was; the file's length and the status below can)
+    expect((B3.svc.hostStatus(CHAT) as { outcome: string }).outcome).not.toBe('kept-own-file');
     expect(fs.readFileSync(fileOf(B3)).equals(cat(hist))).toBe(true);
     expect(['placed', 'already-placed']).toContain((B3.svc.hostStatus(CHAT) as { outcome: string }).outcome);
     expect(await ownVersions(B3)).toBe(1);

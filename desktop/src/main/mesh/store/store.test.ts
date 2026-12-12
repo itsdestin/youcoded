@@ -196,6 +196,28 @@ describe('reply ends, summary, conversation reads', () => {
     expect((await s2.summary(V(2))).lastLineMs).toBe(Date.parse('2026-03-01T00:00:00.000Z'));
     await s2.close();
   });
+  const bookkeeping = (n: number): Buffer[] => Array.from({ length: n }, (_, i) => Buffer.from(JSON.stringify({ type: 'file-history-snapshot', messageId: `m${i}`, snapshot: {} }) + '\n'));
+  it('a transcript that ends in bookkeeping lines with no time still gets the time of the last line that has one', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [stamped('2026-04-05T06:07:08.000Z'), ...bookkeeping(12)]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
+    // a later append of bookkeeping only keeps it
+    await s.append(V(1), 0, 13, bookkeeping(3));
+    expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
+    await s.close();
+    // and a summary rebuilt on open finds it past the same trailing lines, and keeps it saved
+    const dir = path.join(t.dir, 'versions'); fs.rmSync(path.join(dir, fs.readdirSync(dir)[0], 'summary.json'));
+    const s2 = await ChatStore.open(t.dir);
+    expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
+    await s2.close();
+  });
+  it('bookkeeping lines with a time, written minutes after the last message, do not move the chat\'s time', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    const note = Buffer.from(JSON.stringify({ type: 'system', subtype: 'turn_duration', timestamp: '2026-04-05T06:12:08.000Z', sessionId: 'x' }) + '\n');
+    await s.append(V(1), 0, 0, [stamped('2026-04-05T06:07:08.000Z'), note, note]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
+    await s.close();
+  });
   it('a chat stored before the line time existed gets it from its last held lines when it is opened', async () => {
     const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
     await s.append(V(1), 0, 0, [stamped('2026-02-03T04:05:06.000Z')]);

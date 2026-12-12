@@ -128,6 +128,19 @@ describe('a window watching a chat that moves to another device', () => {
     await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });
     expect(x.rc.owns('host-session-1')).toBe(false);                             // the old entry was replaced once the chat could be opened
   });
+  it('a new device whose copy is announced late (copy-not-here-yet) is waited for, quick and slow phases, and the tab comes back by itself', async () => {
+    let tries = 0;
+    const x = await world(async () => { tries++; return tries <= 5 ? { ok: false, reason: 'copy-not-here-yet' } : { ok: true }; }, { repointSlowTries: 10, repointSlowWaitMs: 150 });
+    x.host.watching.router.chatMoved('chat-1');
+    await vi.waitFor(() => expect(tries).toBe(6), { timeout: 10_000 }); await settle();
+    await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });   // the old entry was replaced by the re-opened one
+  });
+  it('the app missing (not-available) is not waited for', async () => {
+    let tries = 0;
+    const x = await world(async () => { tries++; return { ok: false, reason: 'not-available' }; });
+    x.host.watching.router.chatMoved('chat-1'); await settle();
+    expect(tries).toBe(1);
+  });
   // Destin (questions-4 Q-6): a chat the person ended on one device closes in every window; one that was NOT ended keeps its tab.
   it.each([['complete', 'not-hosted'], ['deleted', 'not-hosted'], ['complete', 'gone'], ['deleted', 'gone']] as const)('a chat that was %s closes the tab (state %s), with no look for it elsewhere', async (ended, why) => {
     let tries = 0;

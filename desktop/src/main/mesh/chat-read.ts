@@ -182,7 +182,8 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: shown ? shown.v.lines : null }) : [],
     });
   }
-  return out.sort((a, b) => (b.lastUsedMs ?? 0) - (a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));
+  // WHY the message time first (live run 16): lastUsedMs is when lines ARRIVED on this device (the storage rules need exactly that), and every start re-delivers lines, so every chat would sort as just used
+  return out.sort((a, b) => (b.lastMessageMs ?? b.lastUsedMs ?? 0) - (a.lastMessageMs ?? a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));
 }
 
 /** Lines [from, to) of one version as the raw bytes the writer's chat file holds (each ends in a newline), each checked against the chain by the store. Throws 'evicted' / 'unknown version' by name. */

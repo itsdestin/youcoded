@@ -1352,7 +1352,7 @@ export class MeshService {
         for (let i = 0; i < 6; i++) {
           const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined);
           if (r?.ok) return true;
-          if (r && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available') return false;
+          if (r && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet') return false;
           await new Promise((res) => this.#clock.setTimeout(() => res(null), 800));
         }
         return false;

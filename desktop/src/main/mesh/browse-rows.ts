@@ -35,10 +35,12 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY the title too (live run 14): this device's own list names a chat from its own leftover file (the first message it holds), while the device that runs it showed the title the mesh keeps (the chat's name or the title Claude gave it). One title: the mesh's, when it has one.
     // WHY a chat that runs HERE also takes the shared title when its own name is only the first message it holds (live run 15): the device that runs a chat listed it by its first prompt while every other device showed the shared title,
     // two names for one chat. A saved topic or rename on this device still wins (nameIsFallback is absent then).
-    const named = f.isThisDevice && s.nameIsFallback && f.title ? { name: f.title } : {};
+    // WHY only a fallback name is replaced, on either kind of row (review S3): a name the person saved on this device is never overridden
+    const named = s.nameIsFallback && f.title ? { name: f.title } : {};
     // WHY the message time too when the chat runs here (live run 15): the device that runs a chat shows the same last-message time it publishes, not a second figure from its own file's reading
+    // WHY exactly the mesh's figure, not the larger of it and this file's time (live run 16): the same chat must read the same instant on every device, and this file's time may come from bookkeeping lines written after the last message
     const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};
-    const figures = !f.isThisDevice ? { ...(f.title ? { name: f.title } : {}), size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? f.lastUsedMs ?? s.lastModified } : {};
+    const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};   // message time, else THIS file's own last time (a row never jumps back when the message time arrives except from the arrival time, which only a row with no file uses)
     return { ...s, ...named, ...when, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);

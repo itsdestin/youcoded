@@ -109,9 +109,10 @@ describe('the Resume list merge', () => {
   });
   it('a chat that runs on another device shows the title the mesh keeps, not the name this device\'s own leftover file gives it; a chat without one keeps the local name', () => {
     const named = chatFacts([chat('t1', PHONE, { writer: PHONE }, { title: 'Single-word replies' })], on(PHONE));
-    expect(mergeMeshRows([{ ...past('t1'), name: 'Reply with the single word projT20' }], named)[0].name).toBe('Single-word replies');
+    expect(mergeMeshRows([{ ...past('t1'), name: 'Reply with the single word projT20', nameIsFallback: true as const }], named)[0].name).toBe('Single-word replies');
+    expect(mergeMeshRows([{ ...past('t1'), name: 'my saved name' }], named)[0].name, 'a name the person saved is never overridden').toBe('my saved name');
     const unnamed = chatFacts([chat('t2', PHONE, { writer: PHONE }, { title: null })], on(PHONE));
-    expect(mergeMeshRows([{ ...past('t2'), name: 'local name' }], unnamed)[0].name).toBe('local name');
+    expect(mergeMeshRows([{ ...past('t2'), name: 'local name', nameIsFallback: true as const }], unnamed)[0].name).toBe('local name');
     const own = chatFacts([chat('t3', SELF, { writer: SELF, mine: true }, { title: 'mesh name' })], on());
     expect(mergeMeshRows([{ ...past('t3'), name: 'local name' }], own)[0].name).toBe('local name');
   });
@@ -120,8 +121,20 @@ describe('the Resume list merge', () => {
     const row = mergeMeshRows([{ ...past('t4'), name: 'first message', nameIsFallback: true as const }], own)[0];
     expect(row.name).toBe('shared name'); expect(row.lastModified).toBe(7);
     expect(mergeMeshRows([{ ...past('t4'), name: 'my topic' }], own)[0].name).toBe('my topic');
+    // another device's chat: message time, else THIS file's own time (never the arrival time while a local file exists); a row with no file at all falls back to the arrival time
     const away = chatFacts([chat('t5', PHONE, { writer: PHONE }, { lastUsedMs: 9, lastMessageMs: null })], on(PHONE));
-    expect(mergeMeshRows([{ ...past('t5'), lastModified: 1 }], away)[0].lastModified).toBe(9);
+    expect(mergeMeshRows([{ ...past('t5'), lastModified: 1 }], away)[0].lastModified).toBe(1);
+    expect(mergeMeshRows([], away)[0].lastModified).toBe(9);
+    // a chat that runs here shows the same instant as the other devices, even when its own file's time is later (bookkeeping lines written afterwards)
+    const here = chatFacts([chat('t6', SELF, { writer: SELF, mine: true }, { lastMessageMs: 7 })], on());
+    expect(mergeMeshRows([{ ...past('t6'), lastModified: 20 }], here)[0].lastModified).toBe(7);   // exactly the mesh's figure
+  });
+  it('the same chat reads the same instant on the device that runs it and on the one that does not, whatever times the local files carry', () => {
+    const msg = 1_700_000_000_000;
+    const rowFor = (host: string) => chatFacts([chat('same', host, { writer: host, mine: host === SELF }, { lastMessageMs: msg, lastUsedMs: msg + 9_999_999 })], on(PHONE));
+    const here = mergeMeshRows([{ ...past('same'), lastModified: msg + 300_000 }], rowFor(SELF))[0].lastModified;       // this file carries a time 5 minutes later (bookkeeping)
+    const away = mergeMeshRows([{ ...past('same'), lastModified: msg - 3_600_000 }], rowFor(PHONE))[0].lastModified;    // an old leftover file
+    expect(here).toBe(msg); expect(away).toBe(msg);
   });
   it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));

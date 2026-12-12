@@ -67,7 +67,7 @@ describe('opening a chat that runs on a device that is on', () => {
     const base = row();
     const other = { ...base.versions[0], version: 'v-other', writer: 'cc'.repeat(16), writerName: 'Tablet' };
     const { ui, watchChat } = fake({ chats: [{ ...base, versions: [other] } as ChatRow] });
-    expect(await ui.openChat('claude-code:c1', 7)).toEqual({ ok: false, reason: 'not-available' });
+    expect(await ui.openChat('claude-code:c1', 7)).toEqual({ ok: false, reason: 'copy-not-here-yet' });
     expect(watchChat).not.toHaveBeenCalled();
   });
   it('a host that holds two copies of the chat: the copy the control log names as running is the one opened', async () => {

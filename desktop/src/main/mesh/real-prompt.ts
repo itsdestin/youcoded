@@ -3,11 +3,13 @@
 import type { RuntimeKind } from './store/chain';
 import type { ChatStore } from './store';
 
+type Parsed = { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
+const parseLine = (line: Uint8Array): Parsed | null => {
+  try { const o = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')) as Parsed | null; return o && typeof o === 'object' ? o : null; } catch { return null; /* benign: a line that is not JSON is not a prompt and carries no tool ids */ }
+};
 /** A person's own message: Claude Code `user` line that is not a tool result, not the interrupt marker and not a meta line; native `user-message`. */
-export function isRealUserPrompt(runtime: RuntimeKind, line: Uint8Array): boolean {
-  let o: { type?: unknown; isMeta?: unknown; isSidechain?: unknown; isCompactSummary?: unknown; message?: { content?: unknown } } | null;
-  try { o = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')) as typeof o; } catch { return false; /* benign: a line that is not JSON is not a prompt */ }
-  if (!o || typeof o !== 'object') return false;
+export function isRealUserPrompt(runtime: RuntimeKind, line: Uint8Array): boolean { const o = parseLine(line); return !!o && isPromptObject(runtime, o); }
+function isPromptObject(runtime: RuntimeKind, o: Parsed): boolean {
   if (runtime === 'native') return o.type === 'user-message';
   // WHY sidechain and compact-summary lines are not prompts (review S3): a helper agent's own conversation and the summary Claude Code writes when it compacts are `user` lines the person never typed
   if (o.type !== 'user' || o.isMeta === true || o.isSidechain === true || o.isCompactSummary === true) return false;
@@ -20,13 +22,8 @@ export function isRealUserPrompt(runtime: RuntimeKind, line: Uint8Array): boolea
   return true;
 }
 
-/** The tool-call ids a line opens and the ones it answers (Claude Code: `tool_use` / `tool_result` blocks of any assistant / user line; native: `tool-use` / `tool-result` lines carrying `data.toolUseId`). */
-function toolIds(runtime: RuntimeKind, line: Uint8Array): { opens: string[]; answers: string[] } | null {
-  const text = Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8');
-  // WHY a cheap look first: most lines have no tool block, and this walk reads a whole chat on the main process
-  if (!text.includes('tool_use') && !text.includes('tool_result') && !text.includes('tool-use') && !text.includes('tool-result')) return null;
-  let o: { type?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
-  try { o = JSON.parse(text); } catch { return null; /* benign: a line that is not JSON carries no tool ids */ }
+/** The tool-call ids a parsed line opens and the ones it answers (Claude Code: `tool_use` / `tool_result` blocks of any assistant / user line, so `server_tool_use` is ignored; native: `tool-use` / `tool-result` lines carrying `data.toolUseId`). */
+function toolIds(runtime: RuntimeKind, o: Parsed): { opens: string[]; answers: string[] } {
   const opens: string[] = []; const answers: string[] = [];
   if (runtime === 'native') {
     const id = o.data?.toolUseId;
@@ -39,21 +36,30 @@ function toolIds(runtime: RuntimeKind, line: Uint8Array): { opens: string[]; ans
   }
   return { opens, answers };
 }
+const MIGHT_MATTER = /tool_use|tool_result|tool-use|tool-result|"type"\s*:\s*"user(-message)?"/;
 
-/** The number of lines to keep so the copy ends with its last real user prompt that comes after every tool call has its result (0: none). One forward walk in batches; throws 'checking' when lines are evicted.
+/** The number of lines to keep so the copy ends with its last real user prompt that comes after every tool call has its result (0: none). One forward walk in batches.
  *  WHY every call needs its result, with no adjacency (review): the line before a prompt is usually bookkeeping (a snapshot, a queue line), assistant content is one block per line, and calls can run in parallel, so "the previous line
- *  is an open call" almost never fires. A cut after a prompt that still has an unanswered call anywhere before it would carry a call with no result. */
+ *  is an open call" almost never fires. A cut after a prompt that still has an unanswered call anywhere before it would carry a call with no result.
+ *  WHY an early orphan call (one that never gets a result) keeps every later prompt out: the cut then stays at the last prompt before it. Nothing is lost: the rest of the chat stays in the old host's copy (the other version).
+ *  WHY lines that are not here (evicted) are skipped, treated as "nothing open": the walk starts at the first held line; throwing would leave a chat with an evicted head unable to be taken over for ever.
+ *  WHY the walk gives the loop back every few milliseconds: it can cover a whole chat on the main process. */
 export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind): Promise<number> {
-  const total = (await store.head(local)).lines; const BATCH = 256;
-  const open = new Set<string>(); let best = 0;
-  for (let from = 0; from < total; from += BATCH) {
+  const head = await store.head(local) as { lines: number; evictedLines?: number };
+  const total = head.lines; const BATCH = 256;
+  const open = new Set<string>(); let best = 0; let sliceStart = Date.now();
+  for (let from = head.evictedLines ?? 0; from < total; from += BATCH) {
     const got = await store.read(local, 0, from, Math.min(total, from + BATCH));
     if (got === 'evicted') throw new Error('checking');
     for (let i = 0; i < got.length; i++) {
-      const ids = toolIds(runtime, got[i]);
-      if (ids) { for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id); }
-      // a prompt counts only when nothing before it is still waiting for its result (checked before this line's own ids, which are none for a prompt)
-      if (open.size === 0 && isRealUserPrompt(runtime, got[i])) best = from + i + 1;
+      const line = got[i];
+      // a cheap look at the text first; most lines are neither a prompt nor carry a tool block, and a line is parsed once for both questions
+      if (!MIGHT_MATTER.test(Buffer.from(line.buffer, line.byteOffset, Math.min(line.byteLength, 65_536)).toString('latin1')) && line.byteLength <= 65_536) continue;
+      const o = parseLine(line); if (!o) continue;
+      const ids = toolIds(runtime, o);
+      for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id);
+      if (open.size === 0 && isPromptObject(runtime, o)) best = from + i + 1;
+      if (Date.now() - sliceStart > 8) { await new Promise<void>((r) => setImmediate(r)); sliceStart = Date.now(); }
     }
   }
   return best;

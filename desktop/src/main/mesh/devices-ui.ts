@@ -240,7 +240,9 @@ export class MeshDevicesUi {
     // WHY the host's own copy: the host serves the live chat from the copy it writes; the most-lines copy is only a stand-in when no copy names the host as its writer. MESH-VERSIONS-SEAM: which version to open is not final (owner, chats-3 V-1: "need to come back to versions/forking"); today it is the host's.
     const version = (row?.versions.find((v) => v.version === row.mainVersion) ?? row?.versions.find((v) => v.writer === f.device))?.version;   // WHY no "first copy" fallback (review S6): when no copy by the named host is held, the first one is another device's copy and would open under the host's name; the answer is the existing not-available   // review S5: the copy the control log names as the running one, the same as the row's figures
     const app = meshWatcher();
-    if (!version || !app) return { ok: false, reason: 'not-available' };
+    // WHY two answers (review M1): the app missing cannot change by waiting, but a copy that is simply not listed YET (the new host's copy is announced late after a takeover) can; a watching window re-points on the second and must not give up
+    if (!app) return { ok: false, reason: 'not-available' };
+    if (!version) return { ok: false, reason: 'copy-not-here-yet' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
     const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const };
     const r = await app.show(svc.watchChat(f.device, version), o);
