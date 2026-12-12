@@ -71,6 +71,7 @@ import { ArtifactProvider, createArtifactStore } from './state/ArtifactContext';
 import { createArtifactToolUseTracker } from './state/artifact-tool-use-tracker';
 import { createDeliverableAutoOpen } from './state/deliverable-auto-open';
 import { openFilepath } from './hooks/useOpenFilepath';
+import { useAskAgainOnMeshChange } from './hooks/useAskAgainOnMeshChange';
 import { useOnRemoteReconnect } from './hooks/useOnRemoteReconnect';
 import { useSendReconcile } from './hooks/useSendReconcile';
 import { useStaleSends } from './hooks/useStaleSends';
@@ -3536,6 +3537,8 @@ function AppInner() {
   // synced device may have sessions this device has not pulled yet, so the
   // unknown state errs toward showing the button.
   useOnRemoteReconnect(() => setResumeProbe((n) => n + 1));
+  // Asks the past-conversations question again when the Mesh reports a change, while this device is empty (see the hook).
+  useAskAgainOnMeshChange(sessions.length === 0 && hasResumable !== true, () => setResumeProbe((n) => n + 1));
   // WHY the phone opens on the last chat (Destin, 2026-12-09, phone start-screen deck: "i actually just want to always
   // have the app open with the last-used session in focus. the only way to create a new session or resume would be to
   // open the menu. the only exception would be the first-ever app launch"): in the phone layout, with no chat open and
