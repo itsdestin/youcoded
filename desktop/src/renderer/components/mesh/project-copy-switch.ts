@@ -15,10 +15,13 @@ import type { SessionChatState } from '../../state/chat-types';
 import { HISTORY_EXPAND_PROMPT_ID } from '../../state/chat-types';
 
 /** Is anything in progress in this tab that closing it would cut? (review S4: the real state fields) */
+// WHY these questions do not count (Z1, live run 18: the switch sat 126 s behind the restricted chat's own "Trust this folder?"): Claude Code asks them only BEFORE a session starts, so while one is unanswered nothing
+// is running and closing the tab cuts nothing. The real chat that replaces it asks its own question for the project's folder.
+const STARTUP_ONLY_QUESTIONS = new Set(['Trust This Folder?', 'Security notes', 'Allow External Imports?', 'New MCP Server Found']);
 export function tabBusy(s: SessionChatState | undefined): boolean {
   if (!s) return false;
   return !!s.isThinking || s.queuedMessages.length > 0 || !!s.currentTurnId || s.activeTurnToolIds.size > 0 || !!s.compactionPending
-    || s.timeline.some((e) => e.kind === 'prompt' && !e.prompt.completed && e.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID);
+    || s.timeline.some((e) => e.kind === 'prompt' && !e.prompt.completed && e.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID && !STARTUP_ONLY_QUESTIONS.has(e.prompt.title));
 }
 
 export interface Draft { text: string; attachments: string[] }
@@ -84,6 +87,8 @@ export interface SwitchDeps {
   watch(sessionId: string, cb: () => void): () => void;
   continueInfo(chat: string): Promise<MeshContinueResult>;
   swap(a: { chat: string; claudeSessionId: string; target: MeshResumeTarget; oldId: string }): Promise<SwapOutcome>;
+  /** write the one "switched" line in the app log (fire and forget) */
+  noteSwitched?(): void;
   /** how often to look again whether the tab is still there while waiting */
   pollMs?: number;
 }
@@ -133,8 +138,8 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     setSwitching(chat, 'switching');
     const out = await d.swap({ chat, claudeSessionId: tab.resumeSessionId, target: r.resume, oldId: tab.id });
     if (out === 'busy') return 'again';
-    // WHY one quiet line on success (Y4): a live run could only see the switch happen; the log now proves it (no chat text, no chat name)
-    if (out === 'switched') { console.info('[app] project-copy.switch: chat switched to its project files'); setSwitching(chat, undefined); } else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
+    // WHY one quiet line on success (Y4/Z2): a live run could only see the switch happen. It goes through the app (renderer console lines never reach desktop.log); nothing is passed, so no chat text or name is in it.
+    if (out === 'switched') { try { d.noteSwitched?.(); } catch (cause) { reportFailure({ what: 'note the switch in the log', cause, where: 'project-copy.switch', show: 'log-only' }); } setSwitching(chat, undefined); } else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
     return 'done';
   };
   try {

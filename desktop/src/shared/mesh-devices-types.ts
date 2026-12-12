@@ -287,6 +287,7 @@ export interface MeshChannelTypes {
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
   'mesh:fetch-project': { request: { chatId: string }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
+  'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
 }
@@ -329,6 +330,8 @@ export interface MeshBridge {
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
   fetchProject?(req: { chatId: string }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
+  /** Say in the app log that a chat switched to its project's files. Carries nothing. */
+  noteSwitched?(): Promise<{ ok: boolean }>;
   /** Projects whose sync needs a person, read on demand; and the push that says "ask again" (no payload). Optional like the rest of the project calls. */
   syncProblems?(): Promise<MeshSyncProblemsResult>;
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;

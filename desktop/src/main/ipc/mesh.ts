@@ -45,6 +45,8 @@ export const meshChannels: MainChannelDef[] = [
   // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
   defineChannel({ name: IPC.MESH_FETCH_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProject(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
+  // WHY (live run 18: the renderer's console line never reached desktop.log): the one line that proves a chat switched to its project's files. Nothing is passed in, so no chat text or name can reach the log; with the Mesh off it does nothing.
+  defineChannel({ name: IPC.MESH_NOTE_SWITCHED, kind: 'handle', remoteAllowed: false, handler: () => { if (!activeMeshUi()) return { ok: false }; log('INFO', 'Mesh', 'project-switched'); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_CANCEL, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelFetchProject(typeof req?.job === 'string' ? req.job : ''), { ok: false }) }),
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),

@@ -628,6 +628,8 @@ export const IPC = {
   MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
   MESH_RESETUP_PROJECT: 'mesh:resetup-project',
   MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
+  // The window tells the app log that a chat switched to its project's files (the renderer's own console lines never reach desktop.log). Carries nothing: no chat id, no text.
+  MESH_NOTE_SWITCHED: 'mesh:note-switched',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

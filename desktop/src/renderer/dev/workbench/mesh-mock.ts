@@ -193,6 +193,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     },
     resetupProject: async () => ({ ok: true as const }),
     onSyncProblemsChanged: () => () => undefined,
+    noteSwitched: async () => ({ ok: true }),
     cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },
     onFetchProjectEvent: (cb) => { copyListeners.add(cb); return () => { copyListeners.delete(cb); }; },
     fetchProjectActive: async () => { const e = copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },

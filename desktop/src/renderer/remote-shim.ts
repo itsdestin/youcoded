@@ -3603,6 +3603,7 @@ export function installShim(): void {
       fetchProjectActive: () => invoke('mesh:fetch-project-active', {}),
       fetchProject: (req: { chatId: string }) => invoke('mesh:fetch-project', req),
       cancelFetchProject: (req: { job: string }) => invoke('mesh:fetch-project-cancel', req),
+      noteSwitched: () => invoke('mesh:note-switched', {}),
       syncProblems: () => invoke('mesh:sync-problems', {}),
       resetupProject: (req: { project: string }) => invoke('mesh:resetup-project', req),
       onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },

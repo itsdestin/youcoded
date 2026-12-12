@@ -234,19 +234,29 @@ describe('the switch to full abilities', () => {
     expect(d.swap).toHaveBeenCalledWith({ chat: CHAT, claudeSessionId: 'c1', target, oldId: 't1' });
     expect(getCopy(CHAT)?.switching).toBeUndefined();
   });
-  it('Y4: a successful switch leaves one quiet log line, with no chat text or name in it; a failed one leaves none', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  it('Y4/Z2: a successful switch asks the app to write its one log line (nothing passed in); a failed one does not', async () => {
+    rememberAndDone();
+    const noteSwitched = vi.fn();
+    await runSwitch(CHAT, mk({ noteSwitched }));
+    expect(noteSwitched).toHaveBeenCalledTimes(1);
+    expect(noteSwitched.mock.calls[0]).toEqual([]);
+    noteSwitched.mockClear();
+    rememberAndDone();
+    await runSwitch(CHAT, mk({ noteSwitched, swap: vi.fn(async () => 'failed-restored' as const) }));
+    expect(noteSwitched).not.toHaveBeenCalled();
+  });
+  it('Z1: a restricted chat still on its own folder question switches within 2 s of the copy finishing (nothing is running, so nothing is waited for)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     try {
       rememberAndDone();
-      await runSwitch(CHAT, mk());
-      const lines = info.mock.calls.map((c) => String(c[0]));
-      expect(lines.filter((l) => l.includes('project-copy.switch'))).toHaveLength(1);
-      expect(lines.join(' ')).not.toContain('Budget');
-      info.mockClear();
-      rememberAndDone();
-      await runSwitch(CHAT, mk({ swap: vi.fn(async () => 'failed-restored' as const) }));
-      expect(info.mock.calls.filter((c) => String(c[0]).includes('project-copy.switch'))).toHaveLength(0);
-    } finally { info.mockRestore(); }
+      const asking = { isThinking: false, queuedMessages: [], currentTurnId: null, activeTurnToolIds: new Set(), compactionPending: null, timeline: [{ kind: 'prompt', prompt: { completed: undefined, promptId: 'p1', title: 'Trust This Folder?' } }] } as never;
+      const swap = vi.fn(async () => 'switched' as const);
+      const p = runSwitch(CHAT, mk({ busy: () => tabBusy(asking), swap }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(swap).toHaveBeenCalledTimes(1);
+      await p;
+      expect(getCopy(CHAT)?.switching).toBeUndefined();
+    } finally { vi.useRealTimers(); }
   });
   it('a reply in progress is never interrupted: the switch waits until it ends', async () => {
     rememberAndDone();
@@ -374,6 +384,11 @@ describe('what counts as busy (S4) and where a kept text goes (M4)', () => {
     expect(tabBusy(base({ activeTurnToolIds: new Set(['x']) }))).toBe(true);
     expect(tabBusy(base({ compactionPending: { startedAt: 1 } }))).toBe(true);
     expect(tabBusy(base({ timeline: [{ kind: 'prompt', prompt: { completed: false, promptId: 'p' } }] }))).toBe(true);
+    // Z1: the folder question Claude Code asks before a session starts is not work; any other unanswered question still is, and so is a reply running beside it
+    const trust = { kind: 'prompt', prompt: { completed: undefined, promptId: 'p', title: 'Trust This Folder?' } };
+    expect(tabBusy(base({ timeline: [trust] }))).toBe(false);
+    expect(tabBusy(base({ timeline: [trust], isThinking: true }))).toBe(true);
+    expect(tabBusy(base({ timeline: [{ kind: 'prompt', prompt: { completed: undefined, promptId: 'q', title: 'Usage Limit Reached' } }] }))).toBe(true);
   });
   it('the text goes only into the new tab of that chat, and the screen goes back to where the person was', () => {
     const stash = new Map([[CHAT, { text: 'typed', attachments: [], oldId: 't1', restoreTo: 'other' }]]);
