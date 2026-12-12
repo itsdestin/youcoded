@@ -65,6 +65,7 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                     // reopened. TEST TOOLING: a number in Documents/Logs/box-cpus.txt asks for more, to keep trying
                     // over the cable without a build each time (host-worker.mjs falls back to one by itself).
                     URLQueryItem(name: "cpus", value: BoxHost.askedProcessors()),
+                    URLQueryItem(name: "build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"),
                 ]
                 guard let url = parts.url else { self.stop(); done("The app could not open Claude Code's page."); return }
                 self.note("opening the box")

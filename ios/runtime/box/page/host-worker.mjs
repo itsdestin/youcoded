@@ -109,13 +109,16 @@ async function lendSharedMemory() {
 
 /** A note in the page's private storage saying "a several-processor start is under way". Found still there at the
  *  next start, it means that start never finished. `done()` removes it. */
-async function smpTrial() {
+async function smpTrial(build) {
   try {
     const dir = await navigator.storage.getDirectory();
+    // WHY the note carries the app's build number: a note left by one build stopped every later build from ever
+    // trying again, also after the engine itself was replaced (Destin's phone, 2026-12-12). One try per build.
+    const note = 'smp-trying-' + (build || '0');
     let failedBefore = false;
-    try { await dir.getFileHandle('smp-trying'); failedBefore = true; } catch { /* benign: no note means no unfinished try */ }
-    if (!failedBefore) await dir.getFileHandle('smp-trying', { create: true });
-    return { failedBefore, done: () => dir.removeEntry('smp-trying').catch(() => { /* benign: already gone */ }) };
+    try { await dir.getFileHandle(note); failedBefore = true; } catch { /* benign: no note means no unfinished try */ }
+    if (!failedBefore) await dir.getFileHandle(note, { create: true });
+    return { failedBefore, done: () => dir.removeEntry(note).catch(() => { /* benign: already gone */ }) };
   } catch { return { failedBefore: false, done: async () => {} }; }
 }
 
@@ -138,7 +141,7 @@ try {
   }
   // A start with several processors that never finished is not tried a second time: a box that cannot start means
   // no Claude Code at all, which is far worse than a slow one. The note is cleared once the box is ready.
-  const smpNote = cpus > 1 ? await smpTrial() : null;
+  const smpNote = cpus > 1 ? await smpTrial(q.get('build')) : null;
   if (smpNote && smpNote.failedBefore) { log('several processors: the last try did not finish starting, so one is used'); cpus = 1; }
   const kernel = await loadKernelModule(new URL('uk/unkernel.wasm', self.location.href), cpus > 1 ? { smp: true } : undefined);
   // The lasting disk (the page's private storage) keeps Claude Code and installed tools between launches and updates.
