@@ -12,7 +12,7 @@ describe('windows follow mesh changes', () => {
     expect(src).toMatch(/onChatsChange: \(\) => tellChats\?\.\(\)/);
   });
   it('the Resume list, the device chip and the Settings row all ask again when poked', () => {
-    expect(read('renderer/components/ResumeBrowser.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => refreshMeshFacts\(\)\)/);
+    expect(read('renderer/components/ResumeBrowser.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{ if \(document\.hidden\) \{ pending = true; return; \} refreshMeshFacts\(\); \}\)/ /* the open list asks again when poked (and, while hidden, when it is shown again) */);
     expect(read('renderer/components/mesh/WatchChat.tsx')).toMatch(/onNoticesChanged\?\.\(ask\)/);
     expect(read('renderer/components/mesh/DevicesFlow.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{ void refresh\(\); \}\)/);
   });

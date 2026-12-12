@@ -12,6 +12,10 @@ describe('meshOpenStep', () => {
   it('shows the existing offline popup when the device went off after the list was drawn', () => {
     expect(meshOpenStep({ ok: false, reason: 'device-offline' }, true)).toBe('offline-popup');
   });
+  it('a chat that just moved (its new copy is not listed yet) is "still checking", not the generic failure', () => {
+    expect(meshOpenStep({ ok: false, reason: 'copy-not-here-yet' }, false)).toBe('checking');
+    expect(meshOpenStep({ ok: false, reason: 'copy-not-here-yet' }, true)).toBe('checking');
+  });
   it('reports a failure for any other refusal or a missing answer', () => {
     expect(meshOpenStep({ ok: false, reason: 'gone' }, true)).toBe('failure');
     expect(meshOpenStep(undefined, false)).toBe('failure');

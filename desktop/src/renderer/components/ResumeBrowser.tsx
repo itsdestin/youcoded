@@ -29,6 +29,8 @@ import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
 import { SyncProblemMark } from './mesh/SyncProblems';
+import { failureWords } from './mesh/mesh-words';
+import { announce } from '../utils/announce';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
 import { TagGlyph } from './tags/glyphs';
 import { useResumeOptions, ResumeOptionsForm, type ResumeHandler } from './ResumeOptions';
@@ -413,6 +415,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // re-renders — only when the row it is about to show changes.
   const sessionsRef = useRef<PastSession[]>([]);
   sessionsRef.current = sessions;
+  // the person's own change to a row (optimistic): counted so a quiet re-read that began before it is not applied over it
+  const editGen = useRef(0);
+  const editSessions: typeof setSessions = (u) => { editGen.current++; setSessions(u); };
   const [renameSession, setRenameSession] = useState<PastSession | null>(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -729,18 +734,24 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return () => clearTimeout(t);
   }, [loading, loadGen]);
 
+  // WHY one increasing number for every read of the list (R2): an older answer must never overwrite a newer one. `editGen` counts the person's own edits (pin, tag, note, complete) so a quiet read that started before one is not applied over it.
+  const readNo = useRef(0);
+  const loadingNow = useRef(false);
   const loadSessions = useCallback(() => {
+    const mine = ++readNo.current;
+    loadingNow.current = true;
     setLoadGen((g) => g + 1);
     setLoading(true);
     setLoadError(null);
     (window as any).claude.session.browse()
-      .then((list: PastSession[]) => { setSessions(list); setLoadError(null); setLoadedOnce(true); })
+      .then((list: PastSession[]) => { if (mine !== readNo.current) return; setSessions(list); setLoadError(null); setLoadedOnce(true); })
       .catch((err: any) => {
+        if (mine !== readNo.current) return;
         setSessions([]);
         // The real message when there is one; never a guess about the cause.
         setLoadError(err?.message ? String(err.message) : '');
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (mine === readNo.current) { loadingNow.current = false; setLoading(false); } });
   }, []);
 
   useEffect(() => {
@@ -758,6 +769,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       setSelectedProjects(new Set());
       setSelectedTagIds(new Set());
       setSortDir('desc');
+      triedMissing.current.clear();   // a fresh open asks about every unknown chat again (R1)
       loadSessions();
       // WHY: no autofocus on touch — the on-screen keyboard covered half the list; tapping the box still opens it (2026-11-01 phone test).
       if (prefersTouchInput()) return;
@@ -1093,7 +1105,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // we revert. A meta-changed push from other tabs/devices also refreshes the
   // list — see the subscription effect below.
   const toggleFlag = async (sessionId: string, flag: FlagName, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId ? { ...s, flags: { ...(s.flags || {}), [flag]: val } } : s,
     ));
     apply(next);
@@ -1130,7 +1142,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // Mirrors toggleFlag's revert-on-ok:false — without it a refused write (native
   // session) left the tag showing until the next browse, which read as "saved".
   const toggleTag = async (sessionId: string, tagId: string, next: boolean) => {
-    const apply = (val: boolean) => setSessions((prev) => prev.map((s) =>
+    const apply = (val: boolean) => editSessions((prev) => prev.map((s) =>
       s.sessionId === sessionId
         ? { ...s, tags: val ? [...new Set([...(s.tags ?? []), tagId])] : (s.tags ?? []).filter((t) => t !== tagId) }
         : s));
@@ -1143,7 +1155,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   const saveNote = async (sessionId: string, note: string) => {
     const prev = sessions.find((s) => s.sessionId === sessionId)?.note ?? '';
-    const apply = (text: string) => setSessions((list) =>
+    const apply = (text: string) => editSessions((list) =>
       list.map((s) => s.sessionId === sessionId ? { ...s, note: text } : s));
     apply(note);
     try {
@@ -1158,7 +1170,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const sub = (window as any).claude?.on?.sessionMetaChanged;
     if (!sub) return;
     const off = sub((sid: string, meta: { flag?: string; value?: boolean; note?: string }) => {
-      setSessions((prev) => prev.map((s) => {
+      editSessions((prev) => prev.map((s) => {
         if (s.sessionId !== sid) return s;
         let next = s;
         if (meta.flag && meta.flag.startsWith('tag:')) {
@@ -1269,6 +1281,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (step === 'mark-launched') { setLaunched((prev) => new Set(prev).add(s.sessionId)); return true; }
     // the device went off after the list was drawn: say so with the same popup rather than a failure
     if (step === 'offline-popup') { setMeshPrompt({ kind: 'offline', fact: { ...f, deviceOnline: false } }); return true; }
+    if (step === 'checking') { const w = failureWords({ reason: 'chat-checking' }); if ('message' in w) announce(w.message); return true; }
     reportFailure({ what: 'open this chat', cause: r?.reason, where: 'ResumeBrowser.meshOpen', show: 'toast' });
     return true;
   };
@@ -1290,13 +1303,31 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // A quiet re-read of the list: no loading state, no spinner, no new load number, so the list stays mounted and the reader keeps their place (the chunked reveal's reset key holds query/filter/sort only, never the rows).
   // WHY one at a time: the poke can come in bursts; a read already running answers them all.
   const quietReloading = useRef(false);
+  // chats a quiet read was started for and that STILL had no row when its answer arrived (so they are not asked about again at every poke); cleared each time the list opens
   const triedMissing = useRef(new Set<string>());
-  const reloadQuietly = useCallback(() => {
-    if (quietReloading.current) return;
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reloadQuietly = useCallback((wanted: string[], isRetry = false, again = true) => {
+    // hidden means idle (R3): nothing is read and nothing is marked; the list asks again when it is visible
+    if (document.hidden || quietReloading.current || loadingNow.current) return;
     quietReloading.current = true;
+    const mine = ++readNo.current; const edits = editGen.current;
+    const retryOnce = (ids: string[]): void => {
+      if (isRetry || ids.length === 0 || retryTimer.current) return;
+      retryTimer.current = setTimeout(() => { retryTimer.current = null; reloadQuietly(ids, true); }, 3000);
+    };
     (window as any).claude.session.browse()
-      .then((list: PastSession[]) => setSessions(list))
-      .catch(() => undefined /* benign: the next poke asks again; the rows already shown stay */)
+      .then((list: PastSession[]) => {
+        if (mine !== readNo.current) return;                     // an older answer never lands over a newer one (R2)
+        if (edits !== editGen.current) { if (again) setTimeout(() => reloadQuietly(wanted, isRetry, false), 0); return; }   // the person changed a row meanwhile: this answer would flip it back, so read once more
+        setSessions(list);
+        const have = new Set<string>();
+        for (const r of list) { have.add(r.sessionId); if (r.mesh) have.add(r.mesh.sessionId); }
+        const still = wanted.filter((id) => !have.has(id));
+        // WHY marked only now (R1): a chat is "tried" once an answer has really arrived without it, never at the start (a failed or shared older answer must not hide it)
+        for (const id of still) triedMissing.current.add(id);
+        retryOnce(still);
+      })
+      .catch(() => retryOnce(wanted) /* benign: the rows already shown stay; one more try shortly */)
       .finally(() => { quietReloading.current = false; });
   }, []);
   // Re-ask the engine for the facts of the rows that came from the mesh and put them in place (where a chat runs, whether it is here, how much has arrived).
@@ -1309,7 +1340,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       for (const r of sessionsRef.current) { known.add(r.sessionId); if (r.mesh) known.add(r.mesh.sessionId); }
       const missing = facts.filter((f) => !f.isThisDevice && !known.has(f.sessionId) && !(f.placedAs && known.has(f.placedAs))).map((f) => f.sessionId);
       // WHY each missing chat is tried once: the list may leave a chat out on purpose, and asking again at every poke for a chat that stays out would read the whole list for nothing
-      if (missing.some((id) => !triedMissing.current.has(id))) { for (const id of missing) triedMissing.current.add(id); reloadQuietly(); }
+      if (missing.some((id) => !triedMissing.current.has(id))) reloadQuietly(missing);
       setSessions((prev) => prev.filter((r) => {
         // WHY a row built from the mesh alone goes when its chat is gone from the facts (deleted everywhere): it has no file of its own, so nothing would be lost. Never on an empty answer (an engine hiccup must not empty the list).
         return !(facts.length > 0 && r.mesh && r.mesh.transcriptHere === false && !byId.has(r.mesh.sessionId));
@@ -1324,7 +1355,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // WHY (a chat moved while this list was open still said "Mesh A" on the old row until the list was reopened): the app pokes every window when a device list or a chat's host may have changed (boot-hook.ts), and the open list asks again then.
   useEffect(() => {
     if (!open) return;
-    return (window as any).claude.mesh?.onNoticesChanged?.(() => refreshMeshFacts());
+    // WHY nothing while hidden (R3, performance rule 2): a poke that arrives while nobody is looking is remembered, and answered when the window shows again
+    let pending = false;
+    const off = (window as any).claude.mesh?.onNoticesChanged?.(() => { if (document.hidden) { pending = true; return; } refreshMeshFacts(); });
+    const shown = (): void => { if (!document.hidden && pending) { pending = false; refreshMeshFacts(); } };
+    document.addEventListener('visibilitychange', shown);
+    return () => { off?.(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } };
   }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;

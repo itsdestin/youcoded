@@ -64,6 +64,48 @@ describe('the list', () => {
     await act(async () => { (window as any).claude.mesh.poke?.(); });
     expect(browse).toHaveBeenCalledTimes(3);
   });
+  it('R1: a read that answers WITHOUT the new chat does not hide it for good: it is asked once more shortly', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      m.mesh.chats.mockResolvedValue([fact('a'), fact('n', { title: 'brand new chat' })]);
+      browse.mockResolvedValueOnce([row('a', 'first chat', { deviceName: 'Phone' })]);          // an older, shared answer: no new chat in it
+      browse.mockResolvedValue([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]);
+      await act(async () => { (window as any).claude.mesh.poke(); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.queryByText('brand new chat')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+      expect(screen.getByText('brand new chat')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+  it('R2: a quiet read that began before the person changed a row is not applied over it, and is read once more', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    let release!: (v: unknown) => void;
+    browse.mockImplementationOnce(() => new Promise((res) => { release = res; }));
+    browse.mockResolvedValue([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]);
+    m.mesh.chats.mockResolvedValue([fact('a'), fact('n', { title: 'brand new chat' })]);
+    await act(async () => { (window as any).claude.mesh.poke(); });
+    await waitFor(() => expect(browse).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: /Mark first chat complete/i }));          // the person's own change, while the read is in flight
+    await act(async () => { release([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]); });
+    await waitFor(() => expect(browse).toHaveBeenCalledTimes(3));                                 // the stale answer was dropped and read again
+  });
+  it('R3: while the window is hidden a poke reads nothing; it is answered when the window shows again', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    m.mesh.chats.mockClear();
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    try {
+      await act(async () => { (window as any).claude.mesh.poke(); });
+      expect(m.mesh.chats).not.toHaveBeenCalled(); expect(browse).toHaveBeenCalledTimes(1);
+    } finally { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); }
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(m.mesh.chats).toHaveBeenCalled());
+  });
   it('a row built from the mesh alone goes when its chat is gone from the facts, but never on an empty answer', async () => {
     const m = mount([row('a', 'kept chat', { deviceName: 'Phone' }), row('g', 'gone chat', { deviceName: 'Phone', transcriptHere: false })]);
     await screen.findByText('gone chat');

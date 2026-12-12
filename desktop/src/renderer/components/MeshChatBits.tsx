@@ -60,10 +60,12 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
  * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the
  * screen closes. Failure words are the existing ones: the offline popup, or the failure toast.
  */
-export type MeshOpenStep = 'close-list' | 'mark-launched' | 'offline-popup' | 'failure';
+export type MeshOpenStep = 'close-list' | 'mark-launched' | 'offline-popup' | 'checking' | 'failure';
 export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined, inWelcomeBack: boolean): MeshOpenStep {
   if (r?.ok) return inWelcomeBack ? 'mark-launched' : 'close-list';
   if (r?.reason === 'device-offline') return 'offline-popup';
+  // WHY its own step: a chat that just moved answers `copy-not-here-yet` until the new device's copy is listed; that is "still checking", said with the existing words, not the generic failure toast
+  if (r?.reason === 'copy-not-here-yet') return 'checking';
   return 'failure';
 }
 
