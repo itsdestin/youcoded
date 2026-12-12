@@ -13,10 +13,10 @@ import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
 const proj = (id: string, name: string, reason: string, path?: string, chatIds: string[] = []): MeshSyncProblemProject => ({ project: id, name, folder: `/home/x/${name}`, items: [{ reason, ...(path ? { path } : {}), at: 1 }], chatIds });
 const install = (projects: MeshSyncProblemProject[], over: Record<string, unknown> = {}) => {
-  const listeners = new Set<() => void>();
-  const mesh = { syncProblems: vi.fn(async () => ({ ok: true, projects, canResetup: true })), resetupProject: vi.fn(async () => ({ ok: true })), onSyncProblemsChanged: (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); }, ...over };
+  const listeners = new Set<() => void>(); const chatListeners = new Set<() => void>();
+  const mesh = { syncProblems: vi.fn(async () => ({ ok: true, projects, canResetup: true })), resetupProject: vi.fn(async () => ({ ok: true })), onSyncProblemsChanged: (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); }, onNoticesChanged: (cb: () => void) => { chatListeners.add(cb); return () => chatListeners.delete(cb); }, ...over };
   (window as unknown as { claude: unknown }).claude = { mesh };
-  return { mesh, poke: () => listeners.forEach((l) => l()) };
+  return { mesh, poke: () => listeners.forEach((l) => l()), pokeChats: () => chatListeners.forEach((l) => l()) };
 };
 afterEach(() => { cleanup(); resetSyncProblems(); delete (window as { claude?: unknown }).claude; setActiveMeshUi(null); });
 const ch = (n: string) => meshChannels.find((c) => c.name === n)!;
@@ -129,6 +129,39 @@ describe('the mark and the list', () => {
     expect(screen.getByTestId('mine')).toHaveTextContent('Sync problem');
     fireEvent.click(screen.getByText('Sync problem'));
     expect(await screen.findByText('A file over 50 MB was not synced. It stays on the device it is on.')).toBeInTheDocument();
+  });
+  it('an older, slower read never lands after a newer one', async () => {
+    let release!: (v: unknown) => void;
+    const { mesh } = install([]);
+    mesh.syncProblems.mockImplementationOnce(() => new Promise((res) => { release = res; }) as never);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);          // read 1 starts and waits
+    await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-over-limit')], canResetup: true });
+    await refreshSyncProblems();                                       // read 2 finishes first: the mark shows
+    expect(await screen.findByText('Sync problem')).toBeInTheDocument();
+    release({ ok: true, projects: [], canResetup: false });             // read 1 finishes last, with old (empty) data
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Sync problem')).toBeInTheDocument();
+  });
+  it('a failed or refused read keeps the last marks', async () => {
+    const { mesh } = install([proj('a', 'notes', 'file-over-limit')]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    expect(await screen.findByText('Sync problem')).toBeInTheDocument();
+    mesh.syncProblems.mockRejectedValueOnce(new Error('blip')); await refreshSyncProblems();
+    expect(screen.getByText('Sync problem')).toBeInTheDocument();
+    mesh.syncProblems.mockResolvedValueOnce({ ok: false, failure: { reason: 'error' } } as never); await refreshSyncProblems();
+    expect(screen.getByText('Sync problem')).toBeInTheDocument();
+    warn.mockRestore();
+  });
+  it('a chat newly attached to a project that already has a problem is marked after the chat list changes', async () => {
+    const { mesh, pokeChats } = install([proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1'])]);
+    render(<SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" />);
+    await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Sync problem')).toBeNull();
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1', 'claude-code:c2'])], canResetup: true });
+    pokeChats();
+    expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });

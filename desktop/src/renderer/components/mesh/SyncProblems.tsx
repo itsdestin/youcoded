@@ -41,7 +41,7 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
   const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED)) ?? null : null));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const rows = useMemo(() => (only ? projects.filter((p) => pathKey(p.folder) === only) : projects), [projects, only]);
+  const rows = useMemo(() => (only !== undefined ? projects.filter((p) => pathKey(p.folder) === only) : projects), [projects, only]);
   const go = useCallback(async () => {
     if (!confirm) return;
     setBusy(true); setFailed(false);
@@ -89,7 +89,7 @@ export function SyncProblemMark({ projectPath, chatId }: { projectPath: string; 
         data-sync-problem-mark onClick={(e) => { e.stopPropagation(); setOpen('list'); }}>
         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{W.mark}
       </button>
-      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? '') : name} startConfirm={open === 'confirm'} />}
+      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? projectPath) : name} startConfirm={open === 'confirm'} />}
     </>
   );
 }
