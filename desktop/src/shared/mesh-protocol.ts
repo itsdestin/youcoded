@@ -110,6 +110,9 @@ export const CLOSE_RELAY_BUSY = 4009;
 export const CLOSE_MEET_ENDED = 4010;       // pairing meeting point closed, expired or used up (never a member's room)
 export const CLOSE_MEET_REFUSED = 4011;     // a meeting-point socket the meeting will not take (busy, wrong ticket, full)
 
+/** The production relay's address. WHY undefined for now: no production relay exists yet. With the Mesh switch on and no address, the engine is in a clean state: a set of one works offline, pairing answers its existing "cannot reach" state, nothing throws. Only a rig (test mode) can supply another address. */
+export const MESH_RELAY_URL: string | undefined = undefined;
+
 // ---- Pairing meeting point (T5 C10, threat model P-3 / P-9, design 5.1) ----
 /** A meeting point lives at most as long as the invite does (pairing.ts INVITE_LIFETIME_MS). */
 export const MEET_LIFETIME_MS = 5 * 60_000;

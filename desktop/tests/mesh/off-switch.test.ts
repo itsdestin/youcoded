@@ -86,7 +86,7 @@ describe('mesh ON with a real secret store', () => {
     const d = tmp('profile-');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h).not.toBeNull();
-    expect(listFiles(d)).toEqual(['mesh/keys.bin']);
+    expect(listFiles(d).filter((f) => !f.startsWith('mesh/'))).toEqual([]);
     await h!.stop();
   });
 });
@@ -98,16 +98,21 @@ describe('the chat store and the replicator create their folders only on request
     expect(fs.existsSync(path.join(d, 'mesh', 'witness'))).toBe(false); // the writer's second record folder (review 3, finding 11): another folder this feature adds, absent when it is off
     expect(listFiles(d).filter((f) => /(^|\/)(store|replicator|witness)\//.test(f))).toEqual([]);
   };
-  it('with the feature off, and with the switch on but no relay, no store or replicator folder appears (even with the replicator variable set)', async () => {
+  it('with the feature off no store or replicator folder appears; with the switch on they do, and a rig can turn the replicator off with its variable', async () => {
     const off = tmp('profile-');
     expect(await startMeshIfEnabled({ userData: off, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false })).toBeNull();
     noChatFolders(off);
-    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_REPLICATOR = '1'; // the replicator variable alone, outside test mode, does nothing
-    const on = tmp('profile-');
-    const h = await startMeshIfEnabled({ userData: on, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_REPLICATOR = '0';
+    const rig = tmp('profile-');
+    const h = await startMeshIfEnabled({ userData: rig, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h).not.toBeNull();
-    noChatFolders(on);
+    noChatFolders(rig);
     await h!.stop();
+    delete process.env.YOUCODED_MESH_REPLICATOR; delete process.env.YOUCODED_MESH_TEST;
+    const on = tmp('profile-');
+    const h2 = await startMeshIfEnabled({ userData: on, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    expect(fs.existsSync(path.join(on, 'mesh', 'store'))).toBe(true);
+    await h2!.stop();
   });
   it('a live set in test mode WITHOUT the replicator flag never creates them; with the flag they appear (the control that proves this test can fail)', async () => {
     const relay = await new FakeRelay().ready();
@@ -130,16 +135,14 @@ describe('the chat store and the replicator create their folders only on request
 });
 
 describe('the set of one, "Continue here" and "Continue in a new chat" create nothing unless asked', () => {
-  it('the set-of-one variable alone (switch on, but not in test mode, or without the replicator) makes no set, no store, no new-chat or aside folder; only its test-mode flags make one', async () => {
-    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_SET_OF_ONE = '1';
+  it('the set of one is made by the switch alone; a rig turns it off with its variable set to 0, and "Continue here" folders appear only when used', async () => {
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_SET_OF_ONE = '0';
     const d = tmp('profile-');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h).not.toBeNull();
-    expect(listFiles(d)).toEqual(['mesh/keys.bin']);          // identity only: no roster, no store, no folders of the new steps
-    for (const f of ['store', 'replicator', 'new-chat', 'placed', 'aside', 'feed']) expect(fs.existsSync(path.join(d, 'mesh', f)), f).toBe(false);
+    expect(listFiles(d).some((f) => f.startsWith('mesh/roster'))).toBe(false);   // no set made
     await h!.stop();
-    // the control: test mode + replicator + the variable DO make a set of one (so the check above can fail)
-    process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_REPLICATOR = '1';
+    delete process.env.YOUCODED_MESH_SET_OF_ONE;
     const d2 = tmp('profile-');
     const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h2).not.toBeNull();

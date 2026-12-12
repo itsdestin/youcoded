@@ -7,8 +7,8 @@
 // (design 8: any device may add or remove; the confirm is the tap on THIS device's own screen). The Android app's own screen is the backend's owner, so it still gets the
 // real answers. A visiting browser's refused `mesh:state` is read by the shim as "off".
 import { IPC } from '../../shared/backend-contract';
-import { activeMeshUi, setMeshPushSink } from '../mesh/active';
-import { OFF_STATE, type MeshDevicesUi } from '../mesh/devices-ui';
+import { activeMeshUi, meshOffState, setMeshPushSink } from '../mesh/active';
+import type { MeshDevicesUi } from '../mesh/devices-ui';
 import fs from 'fs';
 import path from 'path';
 import { log } from '../logger';
@@ -24,7 +24,7 @@ const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { r
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };
 
 export const meshChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: (_p, ctx) => { setMeshPushSink(ctx.desktop?.sendToWindows); return live((ui) => ui.state(), OFF_STATE); } }),
+  defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: (_p, ctx) => { setMeshPushSink(ctx.desktop?.sendToWindows); return live((ui) => ui.state(), meshOffState()); } }),
   defineChannel({ name: IPC.MESH_ADD_OPEN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.addOpen(), OFF) }),
   defineChannel({ name: IPC.MESH_ADD_CLOSE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.addClose(), OFF) }),
   defineChannel({ name: IPC.MESH_ADD_DECIDE, kind: 'handle', remoteAllowed: false, handler: ({ approve, id, number }) => live((ui) => ui.addDecide(approve === true, typeof id === 'string' && typeof number === 'string' ? { id, number } : undefined), OFF) }),

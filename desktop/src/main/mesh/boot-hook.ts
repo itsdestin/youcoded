@@ -12,6 +12,9 @@ import { meshSwitch } from './config';
 import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
+import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
+import { NativeHome } from '../native-home';
+import { setMeshStartFailed } from './active';
 
 export interface MeshBootInput {
   userData: string;
@@ -35,6 +38,8 @@ const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
+  // WHY: a product default that a rig can still turn off. Only test mode honours "0", so a stray variable in a user's shell changes nothing.
+  const on = (name: string): boolean => !(sw.testMode && process.env[name] === '0');
   const event = (e: string, f: Record<string, string | number | boolean> = {}): void => log('INFO', 'Mesh', e, f);
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
@@ -46,7 +51,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       // secret store and REFUSES otherwise (design 5.1; round-15 P-3 default: refuse, never plaintext).
       sealer = sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
     } catch (e) {
-      if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); return null; }
+      if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); return null; }
       throw e;
     }
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
@@ -58,7 +63,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       onChatsChange: () => tellChats?.(),
       onPresenceChange: () => tellPresence?.(),
       userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
-      relayUrl: sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined,
+      // WHY: only a rig may name another relay; everyone else gets the product constant (empty today: no production relay exists yet, which is a clean state, not an error)
+      relayUrl: (sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined) ?? MESH_RELAY_URL,
       relayBaseDelayMs: sw.testMode && process.env.YOUCODED_MESH_RELAY_BACKOFF_MS ? Number(process.env.YOUCODED_MESH_RELAY_BACKOFF_MS) : undefined,
       // Shrunk timers for the rig (test mode only; a normal run uses the service's own defaults).
       pairConfirmMs: sw.testMode && process.env.YOUCODED_MESH_PAIR_CONFIRM_MS ? Number(process.env.YOUCODED_MESH_PAIR_CONFIRM_MS) : undefined,
@@ -66,17 +72,16 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       relayRetryMs: sw.testMode && process.env.YOUCODED_MESH_RELAY_RETRY_MS ? Number(process.env.YOUCODED_MESH_RELAY_RETRY_MS) : undefined,
       genTakeoverMs: sw.testMode && process.env.YOUCODED_MESH_GEN_TAKEOVER_MS ? Number(process.env.YOUCODED_MESH_GEN_TAKEOVER_MS) : undefined,
       headsEveryMs: sw.testMode && process.env.YOUCODED_MESH_HEADS_MS ? Number(process.env.YOUCODED_MESH_HEADS_MS) : undefined,
-      // The chat replicator (and so the chat store folder) exists only in test mode AND behind its own variable: no adapter feeds it yet, so a real run must never create its folders.
-      replicator: sw.testMode && process.env.YOUCODED_MESH_REPLICATOR === '1',
-      // The real chat files flow into the store only in test mode, with the replicator on AND its own variable. WHY the same fence as the replicator: the product path (a relay address
-      // outside test mode) does not exist yet, so nothing may start reading a user's chats because of this; the product switch-on is a one-line change here when that exists.
-      // The folders are the ones the app writes: Claude Code's `projects` and YouCoded's own `sessions` (design 3.1), under THIS process's home (a dev or rig instance has its own).
-      chatRoots: sw.testMode && process.env.YOUCODED_MESH_REPLICATOR === '1' && process.env.YOUCODED_MESH_CHAT_FEED === '1'
-        ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(os.homedir(), '.youcoded', 'sessions') }] : undefined,
+      // WHY one gate (owner, 2026-12-11): with the Mesh switch on, the chat replicator (and its store), the chat feed, project files and the set of one are ON with no test mode and no per-feature variable.
+      // A rig can still switch one OFF by setting its variable to 0 (test mode only; see `on`).
+      replicator: on('YOUCODED_MESH_REPLICATOR'),
+      // The folders are the ones the app itself reads: Claude Code's `projects` (the same place transcript-watcher.ts watches) and YouCoded's own `sessions` (NativeHome), under THIS process's home (a dev or rig instance has its own).
+      chatRoots: on('YOUCODED_MESH_REPLICATOR') && on('YOUCODED_MESH_CHAT_FEED')
+        ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(new NativeHome().root, 'sessions') }] : undefined,
       // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
       direct: sw.testMode ? { env: process.env } : undefined,
-      // Project files over the mesh: test mode only, and still needs YOUCODED_MESH_FILES=1 (service.ts fence).
-      files: sw.testMode ? { env: process.env } : undefined,
+      // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
+      files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in
@@ -84,8 +89,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       // WHY: the older GitHub-based sync keeps its own hidden history in the same folder name; a folder it manages is never shared here too
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
-      // A device with the Mesh on and nobody paired yet is its own set of one (test mode with the replicator only; the service re-checks both).
-      setOfOne: sw.testMode && process.env.YOUCODED_MESH_SET_OF_ONE === '1',
+      // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
+      setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),
       keeper: process.env[KEEPER_ENV] === '1',
       keeperPath: process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
@@ -136,6 +141,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');
+    // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
+    setMeshStartFailed(true);
     return null;
   }
 }

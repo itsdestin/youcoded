@@ -112,6 +112,8 @@ export interface MeshStaleOffer { id: string; name: string; platform: string; da
 export interface MeshState {
   /** False when the Mesh switch is off: nothing else is filled in and nothing was done to answer. */
   on: boolean;
+  /** The switch is on but the engine could not start (`on` is true, nothing else is filled in). */
+  startFailed?: boolean;
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */

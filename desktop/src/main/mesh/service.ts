@@ -493,7 +493,7 @@ export class MeshService {
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
   async start(): Promise<void> {
     // WHY before anything is created: a keeper without the chat store would pass for a keeper in the roster of an owner who trusts it to hold every chat while the laptop sleeps. Loud and named, nothing written.
-    if (this.o.keeper && !(this.o.testMode && this.o.replicator)) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
+    if (this.o.keeper && !this.o.replicator) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
     this.#k = await this.keys.loadOrCreate();
     // WHY before the roster is read: a set switch (join-sets.ts) that a kill stopped half way is finished (committed) or removed (not committed) here, so the roster and the
@@ -517,7 +517,7 @@ export class MeshService {
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
     // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
     // option is honoured only with test mode and the replicator flag, exactly like the store itself
-    if (!this.inSet() && this.o.setOfOne === true && this.o.testMode && this.o.replicator) await this.createSet();
+    if (!this.inSet() && this.o.setOfOne === true && this.o.replicator) await this.createSet();
     if (this.inSet()) await this.activate();
     this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
     if (this.inSet()) {
@@ -679,7 +679,7 @@ export class MeshService {
     const carrier0 = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
     // WHY an offline stand-in for a set of one with no relay: the chat store, the control log and the feed are built on the link, which needs a carrier; this one is never connected and keeps nothing, so the link
     // holds every frame in its own outbox (relay-off is "not an error: offered again later") until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
-    const carrier = carrier0 ?? (this.o.setOfOne === true && this.o.testMode && this.o.replicator ? offlineCarrier() : null);
+    const carrier = carrier0 ?? (this.o.setOfOne === true && this.o.replicator ? offlineCarrier() : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
@@ -714,7 +714,7 @@ export class MeshService {
       log: this.o.log,
     });
     await this.#link.start(this.o.testMode ? [GROUP_ROSTER, GROUP_TEST_NOTE] : [GROUP_ROSTER]);
-    if (this.o.testMode && this.o.replicator) await this.startReplicator(setId, this.#link);
+    if (this.o.replicator) await this.startReplicator(setId, this.#link);
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
     const armHeads = (): void => {
@@ -933,7 +933,7 @@ export class MeshService {
   #runNo = ++serviceObjectsMade;
   private async runContinueInNewChat(chat: string): Promise<NewChatResult> {
     const rep = this.#rep; const store = this.#repStore;
-    if (!rep || !store || !this.o.chatRoots) throw new Error('the replicator is not running (needs test mode, the replicator flag and chat folders)');
+    if (!rep || !store || !this.o.chatRoots) throw new Error('the replicator is not running (needs the replicator and chat folders)');
     const r = await continueInNewChat({ fs: this.o.chatFs ?? realFs, dir: path.join(this.dir, 'new-chat'), self: this.id.deviceId, roots: this.o.chatRoots, rep, store, feedPath: (c) => this.#feed?.pathOf(c) ?? null }, chat);
     if (r.outcome === 'started') {
       this.#continued.set(chat, { newChat: r.newChat, stage: 'placed' });
@@ -1098,7 +1098,7 @@ export class MeshService {
     await this.saveSettings();
     this.#policy?.announce();
   }
-  private get policy(): StoragePolicy { if (!this.#policy) throw new Error('the replicator is not running (needs test mode, the replicator flag and a set)'); return this.#policy; }
+  private get policy(): StoragePolicy { if (!this.#policy) throw new Error('the replicator is not running (needs the replicator and a set)'); return this.#policy; }
   private async chatFactsOf(chatId: string): Promise<import('./storage-policy').ChatFacts> { const f = (await this.storageFacts()).find((c) => c.chatId === chatId); if (!f) throw new Error('no-such-chat'); return f; }
   /** A person opens a chat here: it counts as used, it is never let go while open, and any lines this device let go of are fetched back. Resolves when they are back, or says by name which devices hold them. */
   async openChat(chatId: string): Promise<FetchResult> { await this.policy.noteOpened(chatId); return this.policy.fetchChat(await this.chatFactsOf(chatId)); }
@@ -1575,7 +1575,7 @@ export class MeshService {
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
    *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
   async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean } = {}): Promise<MeshProject> {
-    if (!this.#files || !this.#link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    if (!this.#files || !this.#link) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     // WHY the real folder: a link or a different spelling of the same folder must be one project, and the history is written where the folder REALLY is
     const real = await realOrResolved(space.root); const key = this.foldKey(real);
     const have = this.heldAt(real); if (have) { if (opt.watch !== false) this.startWatcher(real); return have.project; }
@@ -1586,7 +1586,7 @@ export class MeshService {
   }
   private async registerNew(space: SyncSpace, projectId: string, watch: boolean): Promise<MeshProject> {
     const files = this.#files; const link = this.#link;
-    if (!files || !link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    if (!files || !link) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     // WHY first of all: the older sync keeps its history in the same hidden place; a folder it manages (or one inside or above such a folder) is never shared by both
     if (await this.oldSyncClaims(space.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
     // WHY the identity checked again here: the folder was looked at a moment ago (the sharing check); a folder replaced by a link or by another folder since must not be registered
@@ -1783,7 +1783,7 @@ export class MeshService {
     await ids.adopt(id, folder);
   }
   async shareFolder(folder: string): Promise<MeshProject> {
-    const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     const real = await realOrResolved(folder);
     const marked = await this.markedIdFor(real, ids);
     if (marked && 'duplicate' in marked) { this.o.log('files', { note: 'duplicate-of-shared-project' }); throw new Error('duplicate-of-shared-project'); }
@@ -1872,7 +1872,7 @@ export class MeshService {
   onFetchEvent(cb: (e: FetchEvent & { chat: string | null }) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   watchChat(hostDeviceHex: string, version: string): SessionProxy {
-    if (!this.#watching) throw new Error('watching is not running (needs test mode, the replicator flag and a set)');
+    if (!this.#watching) throw new Error('watching is not running (needs the replicator and a set)');
     return this.#watching.client.watch(hostDeviceHex, version);
   }
   /** Which chat a stored version (hex) belongs to, or null when this device knows no such version. Needed by "Continue here": the window names the VERSION it is watching, the takeover names the CHAT. */
@@ -1930,7 +1930,7 @@ export class MeshService {
   restoreChat(chat: string, stableId: string): Promise<string[]> { return this.hostChange.restoreChat(chat, stableId); }
   /** The real pieces the one-time switch-over (switchover/) works with: the import's way into the store (the same derived version ids as the chat feed, so a feed started later finds one version),
    *  the Mesh's own list of this device's chats, the write-back source of a rollback, and `onChatImported`, which says "I hold this chat" with a claim carrying its combine head (the same call the chat feed
-   *  makes). Needs the replicator (test mode, flag, a set). Nothing here runs by itself. */
+   *  makes). Needs the replicator and a set. Nothing here runs by itself. */
   switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; rollbackSource: RollbackSource; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void> } {
     const rep = this.rep; const store = this.#repStore as import('./store').ChatStore; const setId = this.#k.setId as Buffer;
     return {
@@ -1965,7 +1965,7 @@ export class MeshService {
   /** TEST CONTROL: look at every chat folder now and copy what grew, as a folder watcher would. */
   async chatFeedPoke(): Promise<void> { await this.#recovery; await this.#feed?.poke(); }
   /** TEST CONTROL (rig): the replicator's surface, so a real process can be driven the way an adapter will drive it later. */
-  private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs test mode, the replicator flag and a set)'); return this.#rep; }
+  private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs the replicator and a set)'); return this.#rep; }
   /** The rig's way to start a chat: the version id is DERIVED from the set, the chat, this device and a nonce (the first 16 bytes of `nonce`), like any adapter must; the derived id is returned. */
   async repCreate(nonce: Buffer, chatId: string): Promise<Buffer> {
     const n = nonce.subarray(0, 16); const version = deriveRootId(this.#k.setId as Buffer, chatId, this.id.deviceId, n);

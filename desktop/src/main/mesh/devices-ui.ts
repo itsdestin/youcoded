@@ -24,7 +24,6 @@ import { reportFailure } from '../report-failure';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
 export const STALE_AFTER_DAYS = 30;
-export const OFF_STATE: MeshState = { on: false };
 const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: false; failure: MeshFailure } => ({ ok: false, failure: detail === undefined ? { reason } : { reason, detail } });
 
 /** The engine's refusal words for two sets that cannot join, as the screen's named reasons. */
