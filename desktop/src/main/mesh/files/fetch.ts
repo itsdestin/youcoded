@@ -26,7 +26,11 @@ import {
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
 } from './fetch-wire';
 
-export interface FetchLink { sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean }
+export interface FetchLink {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; bulk?: boolean }): boolean;
+  /** Milliseconds until the link has room for more bulk pieces (0: now). Absent: no limit. */
+  roomInMs?(): number;
+}
 export interface FetchFrame { header: { kind: string; from: Buffer }; body: unknown }
 const HEX32 = /^[0-9a-f]{32}$/;
 const newId = (): string => randomBytes(12).toString('hex');
@@ -324,7 +328,10 @@ export class FetchHolder {
       try {
         if (!(await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: nothing was ever prepared here */))) continue;
         await this.sweepLeftovers(dir);
-        const k = await readKept(dir); if (k) this.armKept(dir, k.at);
+        const k = await readKept(dir);
+        // WHY dropped as soon as the device that asked has the project (live run 8: a prepared copy of a whole project sat next to the history for up to 12 hours when the asker's "done" message was lost): it is a second copy of everything and nobody can still need it
+        if (k && ![...this.#transfers.values()].some((t) => t.file.endsWith(`fetch-${k.id}.bundle`)) && (await p.project.peerHolds(k.sender, k.tip))) { await dropKept(dir, k); continue; }
+        if (k) this.armKept(dir, k.at);
       } catch (cause) { this.#o.log?.('fetch-sweep-held-failed', { err: String((cause as Error).message).slice(0, 80) }); }
     }
   }
@@ -362,7 +369,14 @@ export class FetchHolder {
     const buf = Buffer.alloc(len);
     const fh = await fs.promises.open(t.file, 'r');
     try { const r = await fh.read(buf, 0, len, start); if (r.bytesRead !== len) throw new Error('the prepared copy is shorter than it should be'); } finally { await fh.close(); }
-    this.send(sender, KIND_FETCH_CHUNK, chunkBody({ id: g.id, index: g.index, bytes: buf }));
+    // WHY paced (live run 8: the relay closed the connection every ~12 s during a 400 MB copy, 4008 "too many messages"): a piece is bulk traffic and waits for room under the connection's share of the relay's allowance, shared with everything else this device sends.
+    // It waits here (the asker re-asks only after seconds), but not for ever: a piece still unsent after the waits is left for the asker's own re-ask.
+    for (let tries = 0; tries < 200; tries++) {
+      if (!this.#transfers.has(k)) return;
+      if (this.#o.link.sendLive({ group: GROUP_FETCH, kind: KIND_FETCH_CHUNK, body: chunkBody({ id: g.id, index: g.index, bytes: buf }), to: Buffer.from(sender, 'hex'), bulk: true })) return;
+      const ms = this.#o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker re-asks
+      await new Promise<void>((r) => { const t = setTimeout(r, Math.min(ms, 1000)); t.unref?.(); });
+    }
   }
 
   /** The asker is done or gives up: stop work for that request and remove its file. */
@@ -432,6 +446,7 @@ export class FetchClient {
     else if (kind === KIND_FETCH_CHUNK) { const b = parseChunkBody(f.body); this.#chunks.get(`${from}:${b.id}`)?.(b.index, b.bytes); }
   }
   private send(to: string, kind: string, body: CborValue): boolean { return this.#o.link.sendLive({ group: GROUP_FETCH, kind, body, to: Buffer.from(to, 'hex') }); }
+  private sendBulk(to: string, kind: string, body: CborValue): boolean { return this.#o.link.sendLive({ group: GROUP_FETCH, kind, body, to: Buffer.from(to, 'hex'), bulk: true }); }
 
   /** Ask `to` (hex) about the chat's project. Repeats the same question when no answer comes; "offline" when it cannot even be sent. */
   async ask(to: string, chat: string, signal?: AbortSignal): Promise<AskResult & { id?: string }> {
@@ -506,8 +521,8 @@ export class FetchClient {
         const now = Date.now(); let inFlight = 0;
         // WHY asked once, at the FIRST late piece: five retries of 8 s each took ~40 s to notice a device that had simply been switched off; presence knows within moments
         if (this.#o.isOnline && [...asked].some(([i, a]) => !got.has(i) && a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
-        for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.send(to, KIND_FETCH_GET, getBody({ id, index: i }))) a.at = now - wait + 500; } }
-        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } asked.set(next, { at: now, n: 1 }); this.send(to, KIND_FETCH_GET, getBody({ id, index: next })); next++; inFlight++; }
+        for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: i }))) { a.n--; a.at = now - wait + 500; } } }
+        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: next }))) break; asked.set(next, { at: now, n: 1 }); next++; inFlight++; }   // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
         await sleep(10, signal);
         // every two seconds what is certainly on disk is recorded, so a crash of this app loses at most a couple of seconds of pieces
         if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; const snap = new Set(stored); await fh.sync(); await resume.save(snap); }   // WHY the snapshot BEFORE the sync: a piece that lands during the sync is not yet synced and must not be recorded

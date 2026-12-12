@@ -117,3 +117,24 @@ describe('frame sizes against the relay limit', () => {
     expect(sizes.copy).toBeLessThan(540_000);
   });
 });
+
+describe('bulk pieces and the relay\'s message allowance', () => {
+  it('a 400 MB-sized stream of pieces (1,600 of them) with an ack per piece coming back and a chat catch-up running beside it makes the relay close nothing', async () => {
+    const r = await rig();
+    for (const n of ['A', 'B'] as const) r.carriers[n].rules = { now: () => Date.now(), timer: (fn, ms) => { setTimeout(fn, ms); } };
+    const t0 = Date.now(); let sent = 0; let catchUp = 0;
+    const PIECES = 1600;
+    while (sent < PIECES) {
+      if (r.links.A.sendLive({ group: GROUP, kind: 'test.live', body: chunk(1000), to: r.bHex, bulk: true })) {
+        sent++;
+        r.links.B.sendLive({ group: GROUP, kind: 'test.live', body: chunk(10), to: r.ids.A.deviceId });   // the ack for it: never refused
+        if (sent % 4 === 0 && r.links.A.budget.tryMessage()) catchUp++;                                    // the chat replicator's batches share the same budget
+      } else await vi.advanceTimersByTimeAsync(Math.max(20, r.links.A.roomInMs()));
+    }
+    const seconds = (Date.now() - t0) / 1000;
+    expect(r.carriers.A.relayStats.closes).toBe(0); expect(r.carriers.B.relayStats.closes).toBe(0);
+    expect(catchUp).toBeGreaterThan(0);
+    // 1,600 pieces of 256 KiB (about 400 MB) take about this long, i.e. this many MB/s
+    expect(seconds).toBeGreaterThan(60); expect(seconds).toBeLessThan(120);
+  });
+});

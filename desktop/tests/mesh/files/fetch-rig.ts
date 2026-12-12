@@ -17,6 +17,8 @@ export interface Rig {
   /** return true to lose a live frame */
   drop: Array<(kind: string, from: string, to: string, body: any) => boolean>;
   sent: Array<{ kind: string; from: string; to: string }>;
+  /** return true to say "no room" to a bulk send (the relay's allowance used up); bulk sends are listed in `bulk` */
+  noRoom: Array<(kind: string) => boolean>; bulk: string[];
   members: Set<string>;
   chats: Map<string, HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
 }
@@ -25,7 +27,7 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
   const world = new FilesWorld(['A', 'B'], { maxFileBytes: o.maxFileBytes });
   const a = await world.device('A', o.extraA as never);
   const homeA = o.homeA ? o.homeA(path.dirname(path.dirname(a.root))) : tmp('homeA-'); const homeB = tmp('homeB-');
-  const r = { world, drop: [], sent: [], members: new Set([A_HEX, B_HEX]), chats: new Map(), folderA: a.root, homeA, homeB } as unknown as Rig;
+  const r = { world, drop: [], sent: [], noRoom: [], bulk: [], members: new Set([A_HEX, B_HEX]), chats: new Map(), folderA: a.root, homeA, homeB } as unknown as Rig;
   r.chats.set(CHAT, { id: 'p1', project: a.project, folder: a.root, name: path.basename(a.root) });
   const deliver = (from: string, to: string, kind: string, body: CborValue): boolean => {
     r.sent.push({ kind, from, to });
@@ -36,12 +38,12 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
     return true;
   };
   r.holder = new FetchHolder({
-    link: { sendLive: (a2) => deliver(A_HEX, a2.to!.toString('hex'), a2.kind, a2.body) }, isMember: (h) => r.members.has(h), home: homeA, ...o.holderOpts,
+    link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; } return deliver(A_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20 }, isMember: (h) => r.members.has(h), home: homeA, ...o.holderOpts,
     port: { projectOfChat: async (c) => r.chats.get(c) ?? 'no-such-chat', projectById: (id) => [...r.chats.values()].find((v): v is HeldProject => typeof v !== 'string' && v.id === id) ?? null,
       allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string'),
       unsharedOfChat: async () => 'no-project', share: async () => { throw new Error('not shared in this rig'); }, keep: async () => undefined, unshare: async () => undefined, ...o.holderPort },
   });
-  r.client = new FetchClient({ link: { sendLive: (a2) => deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body) }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, ...o.clientOpts });
+  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20 }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, ...o.clientOpts });
   fs.mkdirSync(path.join(a.root), { recursive: true });
   return r;
 }

@@ -285,7 +285,7 @@ export class Link {
     });
   }
   /** 0 when a bulk message would be taken now; else the milliseconds until room (the sender of pieces comes back then). */
-  roomInMs(): number { return this.budget.hasMessageRoom() ? 0 : this.budget.retryInMs(); }
+  roomInMs(): number { return this.budget.hasBulkRoom() ? 0 : this.budget.bulkRetryInMs(); }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
@@ -297,7 +297,7 @@ export class Link {
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
-      if (a.bulk) { if (!this.budget.tryMessage()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
+      if (a.bulk) { if (!this.budget.tryBulk()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.

@@ -1,7 +1,7 @@
 // One send budget per relay connection, shared by everything the device sends on it: the link's holds, passes, fetches and acknowledgements and the replicator's asks, announcements and batches.
 // WHY one budget and not one per feature (review 8, finding 1): the relay counts every message of the connection together, so separate limits per feature add up past its ceiling.
 // `spend` records traffic that cannot wait (an answer, an ack: it is never refused, but it uses up room); `try*` is for traffic that can wait (bulk work), which asks first and is told when to come back.
-import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
+import { RELAY_BULK_SHARE, RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from './relay-limits';
 
 export class SendBudget {
   readonly #msgs: number[] = [];
@@ -23,6 +23,11 @@ export class SendBudget {
   hasMessageRoom(): boolean { this.trim(); return this.#msgs.length < this.maxMessages; }
   /** One message if there is room under this device's share, recorded; else false. */
   tryMessage(): boolean { this.trim(); if (this.#msgs.length >= this.maxMessages) return false; this.#msgs.push(this.now()); return true; }
+  /** One BULK message (a piece of project files) if the connection is under the bulk share of the relay's allowance; recorded. WHY a larger share than `tryMessage` but not all of it: pieces are the one stream that can run flat out, and everything else (answers, acks, beats, chat batches) is never refused and needs the rest. */
+  tryBulk(): boolean { this.trim(); if (this.#msgs.length >= Math.floor(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE)) return false; this.#msgs.push(this.now()); return true; }
+  hasBulkRoom(): boolean { this.trim(); return this.#msgs.length < Math.floor(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE); }
+  /** Milliseconds until a bulk message would fit, at least 20. */
+  bulkRetryInMs(): number { this.trim(); const cap = Math.floor(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE); const t = this.now(); return this.#msgs.length < cap ? 20 : Math.max(20, this.#msgs[this.#msgs.length - cap] + RELAY_RATE_WINDOW_MS - t + 1); }
   /** One hold (which is also a message) if there is room for both; else false. */
   tryHold(): boolean {
     this.trim(); if (this.#msgs.length >= this.maxMessages || this.#holds.length >= this.maxHolds) return false;

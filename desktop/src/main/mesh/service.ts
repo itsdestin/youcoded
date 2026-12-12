@@ -1533,6 +1533,8 @@ export class MeshService {
   /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
   private async recheckAbsentOnce(): Promise<void> {
     // running projects first: one look each (all at once); a root that is gone or is not this project's is noted (said once) and stays registered
+    // WHY here too: a prepared copy of a project is let go within a minute of the asking device having it (see FetchHolder.sweepHeld)
+    await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]).catch((cause) => reportFailure({ what: 'let go of prepared project copies that are no longer wanted', cause, where: 'mesh.files' }));
     const running = [...this.#sharedProjects.values()].filter((h) => !this.#absent.has(h.id));
     const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
     for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);

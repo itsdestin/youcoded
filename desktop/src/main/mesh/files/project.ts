@@ -35,7 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
-import { dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
+import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
@@ -994,24 +994,46 @@ export class MeshProject {
   private lastTidy = -Infinity; private tidyToldOnce = false;
   /** One tidy now (a project just started: an older layout shrinks without waiting for the next change). */
   tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
+  /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
+  peerHolds(device: string, tip: string): Promise<boolean> {
+    return this.serial(async () => {
+      await this.loadState();
+      const ph = this.state.peerHeads[device];
+      if (!ph || /^0+$/.test(ph)) return false;
+      if (ph === tip) return true;
+      return (await this.hist.has(ph)) && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, ph));
+    });
+  }
+  /** One short line: where the hidden folder's bytes are (numbers first). Computed at most once a minute (a walk of the hidden folder). */
+  private lastParts = -Infinity;
+  private async logStoreParts(): Promise<void> {
+    const t = this.now(); if (t - this.lastParts < 60_000) return; this.lastParts = t;
+    const hid = path.join(this.root, '.youcoded'); const mb = (b: number): string => `${Math.round(b / 1_048_576)}MB`;
+    const [hist, quar, held] = await Promise.all([dirBytes(path.join(hid, 'sync.git')), dirBytes(path.join(hid, 'mesh-remote.git')), dirBytes(path.join(hid, 'deleted'))]);
+    const mf = path.join(hid, 'mesh-files'); const prepared = await dirBytes(path.join(mf, 'out')); const rest = await dirBytes(mf) - prepared;
+    this.log(`disk hist ${mb(hist)}, check ${mb(quar)}, prepared ${mb(prepared)}, held ${mb(held)}, other ${mb(Math.max(0, rest))}`);
+  }
   /** Keep the project's disk use near one copy of the history: drop the quarantine's duplicates and gather loose history files into a pack.
    *  Never throws (a failed tidy leaves the layout it found, which works), at most once a minute unless `force`. Runs inside the queue, so no other
    *  operation is touching either store at the same time. */
   private async tidyStore(force: boolean): Promise<void> {
     const t = this.now(); if (!force && t - this.lastTidy < 60_000) return;
     this.lastTidy = t;
+    const first = !this.tidyToldOnce;
     try {
       await this.checkMr();
       const r = await shrinkQuarantine({ sgit: this.sgit, mgit: this.mgit, mrDir: this.mrDir, histDir: this.histDir, minBytes: this.o.tidyMinBytes });
-      // WHY one line every time the first run of a session, and after that whenever something changed or failed (live run 7: an old layout did not shrink and nothing said why)
-      if (!r.ok) this.log(`store not shrunk (${r.why}); the quarantine holds ${r.before} bytes of its own`); else if (r.after < r.before) this.log(`store shrunk from ${r.before} to ${r.after} bytes`); else if (!this.tidyToldOnce) this.log(`store checked: the quarantine holds ${r.after} bytes of its own, nothing to drop`);
-      this.tidyToldOnce = true;
-      // WHY after an import (force): a history received as one pack arrives next to the loose copies of the same files this device already made (a re-setup makes its own first commit); git keeps both until the loose ones are pruned. Git's own safe cleanup: it removes only loose objects that a pack holds
-      if (force) await this.sgit.run(['prune-packed', '-q'], { ok: true });
+      // WHY the logger keeps only the first 80 characters: lines here are short and put the numbers first (live run 7: an older project did not shrink and the line said nothing useful)
+      if (!r.ok) this.log(`store not shrunk: ${r.why}`); else if (r.after < r.before) this.log(`store shrunk ${r.before} to ${r.after} bytes`);
+      // WHY after an import (force): a history received as one pack arrives next to the loose copies of the same files this device already made (a re-setup makes its own first commit); git keeps both until the loose ones are pruned.
+      // WHY also at the first tidy of a session, and a gathering of many packs (live run 8: an older project sat at 2.7 times its size): the history's own store can hold the same objects several times over (loose copies next to packs, a pack per received history). Git's own safe cleanup, see consolidateHistory.
+      if (force || first) { const c = await consolidateHistory(this.sgit); if (c.repacked) this.log('store: history gathered into one pack'); }
       await packLoose(this.sgit);
+      if (force || first) await this.logStoreParts();
     } catch (e) {
       this.log(`store tidy failed (nothing changed that matters): ${(e as Error).message.slice(0, 160)}`);
     }
+    this.tidyToldOnce = true;
   }
   /** The carrier repository is inside the project folder, which may have come from anywhere: it gets the same trust check as sync.git, before
    *  any call that reads it: an unexpected setting (a helper program, an include, an alternate object store) refuses the project loudly. */

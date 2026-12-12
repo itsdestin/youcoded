@@ -6,6 +6,7 @@ const reported: string[] = [];
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.cause instanceof Error ? r.cause.message : r.what); } }));
 import { FilesWorld } from './world';
 import { sweepHolding } from '../../../src/main/mesh/files/trash';
+import { jobRig, A_HEX, B_HEX, CHAT } from './fetch-rig';
 const hidden = (w: FilesWorld, n: string): string => path.join(w.devs.get(n)!.root, '.youcoded');
 const mk = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { extra: { tidyMinBytes: 0 } } as never); await w.all(); return w; };
 const settle = async (w: FilesWorld): Promise<void> => { expect(await w.quiesce({ cap: 400 })).not.toBeNull(); };
@@ -136,4 +137,34 @@ describe('disk use', () => {
     await w.device('A', { tidyMinBytes: 0 }); w.tick += 40; await w.devs.get('A')!.project.pump();
     expect(ratioOf(w, 'A')).toBeLessThanOrEqual(2.3);
   }, 300_000);
+});
+
+describe('an older project in a bloated state returns to about two copies after one start-up tidy', () => {
+  it('the history stored several times over (extra packs and loose copies): gathered; history and files intact', async () => {
+    const w = await mk(); bigFill(w.devs.get('A')!.root); await settle(w);
+    const A = w.devs.get('A')!.root; const sg = new CarrierGit({ gitDir: path.join(A, '.youcoded', 'sync.git'), cwd: A });
+    const r0 = ratioOf(w, 'A'); expect(r0).toBeLessThanOrEqual(2.3);
+    await sg.run(['repack', '-a', '-q']); await sg.run(['repack', '-a', '-q']);                          // two more full packs next to the first
+    const head = await w.devs.get('A')!.project.head(); const filesBefore = w.files('A');
+    expect(ratioOf(w, 'A')).toBeGreaterThan(2.8);
+    await w.device('A', { tidyMinBytes: 0 }); await w.devs.get('A')!.project.tidyNow();                 // the app restarted: the first tidy of the session
+    expect(ratioOf(w, 'A')).toBeLessThanOrEqual(r0 + 0.1);
+    expect(await w.devs.get('A')!.project.head()).toBe(head); expect(w.files('A')).toEqual(filesBefore);
+    await sg.run(['fsck', '--no-dangling']);
+    w.write('B', 'later.txt', 'x\n'); await settle(w); expect(w.read('A', 'later.txt')).toBe('x\n');
+  }, 300_000);
+
+  it('a prepared copy of the whole project kept for a device that already has the project is let go at the next look', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x\n');
+    const a = r.world.devs.get('A')!; await a.project.pump(); const head = (await a.project.head())!;
+    const out = a.project.outDir; fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, 'fetch-abc123.bundle'), Buffer.alloc(300_000, 1));
+    fs.writeFileSync(path.join(out, 'fetch-kept.json'), JSON.stringify({ id: 'abc123', req: 'r1', tip: head, count: 1, total: 300_000, sha: '00'.repeat(32), sender: B_HEX, at: Date.now() }));
+    const held = r.chats.get(CHAT) as never;
+    await r.holder.sweepHeld([held]);                                                                     // B has not said it holds the project: the copy stays
+    expect(fs.existsSync(path.join(out, 'fetch-abc123.bundle'))).toBe(true);
+    await a.project.onTip(B_HEX, { project: 'p1', tip: head, count: 1, ack: false });                    // B reports the same head: it has the project
+    await r.holder.sweepHeld([held]);
+    expect(fs.existsSync(path.join(out, 'fetch-abc123.bundle'))).toBe(false); expect(fs.existsSync(path.join(out, 'fetch-kept.json'))).toBe(false);
+  }, 60_000);
 });

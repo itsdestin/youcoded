@@ -123,6 +123,33 @@ export async function packLoose(sgit: CarrierGit, minLoose = 1000): Promise<bool
   return rp.code === 0;
 }
 
+/** Bring the history's own store down to one copy of each object: loose files a pack also holds are removed, and when several packs have piled up (each received history arrives as one) they are gathered into one.
+ *  `repack -A -d`: reachable objects into one pack, the old packs removed, UNREACHABLE objects kept (as loose files) rather than dropped, so nothing a later step may still need (the empty tree, a staged blob) is ever lost.
+ *  Git's own operations, atomic per step; a cut leaves the old files. Returns what it did, for the log. */
+export async function consolidateHistory(sgit: CarrierGit, o: { maxPacks?: number } = {}): Promise<{ prunedLoose: boolean; repacked: boolean }> {
+  const r = await sgit.run(['count-objects', '-v'], { ok: true });
+  const n = (k: string): number => Number(new RegExp(`^${k}: (\\d+)`, 'm').exec(r.out)?.[1] ?? 0);
+  let repacked = false; let prunedLoose = false;
+  if (n('packs') > (o.maxPacks ?? 4)) { repacked = (await sgit.run(['repack', '-A', '-d', '-q'], { ok: true })).code === 0; }
+  if (n('prune-packable') > 0 || repacked) { prunedLoose = (await sgit.run(['prune-packed', '-q'], { ok: true })).code === 0; }
+  return { prunedLoose, repacked };
+}
+
+/** Bytes the disk holds under a folder (blocks where the file system says, else sizes), never following a link. Async; 0 for a folder that is not there. */
+export async function dirBytes(dir: string): Promise<number> {
+  let n = 0;
+  const walk = async (d: string): Promise<void> => {
+    const ents = await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [] as fs.Dirent[] /* benign: not there or unreadable counts as empty */);
+    for (const e of ents) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) await walk(p);
+      else { const st = await fs.promises.lstat(p).catch(() => null /* benign: gone since the listing */); if (st) n += st.blocks ? st.blocks * 512 : st.size; }
+    }
+  };
+  await walk(dir);
+  return n;
+}
+
 /** Give the quarantine back its own full copy and stop borrowing. WHY: the history is about to be repaired, and its second repair tier REPLACES the
  *  hidden folder; a quarantine that still borrowed from the old one would be left pointing at objects that are gone, and the carrier copy of our
  *  head (the way the history is restored after such a repair) would be lost with them. Without `-l`, `repack -a -d` pulls the borrowed objects in.
