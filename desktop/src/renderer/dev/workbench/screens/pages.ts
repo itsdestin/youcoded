@@ -150,6 +150,15 @@ const R4: readonly ScreenEntry[] = [
   r4('pages/library/settings/r4-notes-line-phone', 'pages', true, { pagesSettings: 'page-money' }),
 ];
 
+// Design round 5 (2026-12-12): DRAWN OPTIONS for saving a file when GitHub is not connected, and a newer file of a page you have
+// (components/pages/sharing/ShareDesignsR5.tsx). WHY listed here: each opens by name in the photo-only build only.
+const R5: readonly ScreenEntry[] = [
+  ...['a', 'b', 'c'].flatMap((k) => [r3(`${MONEY}/r5-nogh-${k}`), r3(`${MONEY}/r5-nogh-${k}-phone`, true)]),
+  r4('pages/library/settings/r5-nogh-settings', 'pages', false, { pagesSettings: 'page-money', shareState: 'none', pagesSettingsView: 'sharing' }),
+  r4('pages/library/settings/r5-nogh-settings-phone', 'pages', true, { pagesSettings: 'page-money', shareState: 'none', pagesSettingsView: 'sharing' }),
+  ...['b', 'c'].flatMap((k) => [r3(`pages/library/r5-file-${k}`), r3(`pages/library/r5-file-${k}-phone`, true)]),
+];
+
 const PAGES_LIST: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
@@ -328,6 +337,7 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   ...R2,
   ...R3,
   ...R4,
+  ...R5,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
   { ...pg('pages/library/settings', 'dialog'), newIn: 'after' },
