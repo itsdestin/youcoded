@@ -48,22 +48,23 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
     } catch (cause) { console.warn('[sync-problems] set up again failed', cause); setFailed(true); }
     setBusy(false);
   }, [confirm]);
-  if (confirm) {
-    return (
-      <Dialog open={open} onClose={() => setConfirm(null)} busy={busy} size="panel" title={W.confirmTitle} screen="chat/resume/sync-problems-confirm"
-        footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.setUp}</Button></div>}>
-        <div className="text-xs text-fg-2 leading-relaxed">{W.confirmBody(confirm.name)}</div>
-        {failed && <div className="mt-2"><ErrorState message={W.setUpFailed} onRetry={() => void go()} busy={busy} /></div>}
-      </Dialog>
-    );
-  }
   return (
+    <>
     <Dialog open={open} onClose={onClose} size="panel" title={W.title} screen="chat/resume/sync-problems">
       <div className="space-y-2">
         {rows.slice(0, shown).map((p) => <Card key={p.project} p={p} canResetup={canResetup} onSetUp={setConfirm} />)}
         {rows.length > shown && <Button size="sm" variant="secondary" onClick={() => setShown((n) => n + PROBLEM_CHUNK)}>Show more</Button>}
       </div>
     </Dialog>
+      {/* WHY a second Dialog over the list and not a swap (shoot check, Escape closes only the top layer): the list stays open underneath, Escape or Cancel closes just the question */}
+      {confirm && (
+        <Dialog open onClose={() => setConfirm(null)} busy={busy} layer={3} size="panel" title={W.confirmTitle} screen="chat/resume/sync-problems-confirm"
+          footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)} disabled={busy}>Cancel</Button><Button onClick={() => void go()} disabled={busy}>{W.setUp}</Button></div>}>
+          <div className="text-xs text-fg-2 leading-relaxed">{W.confirmBody(confirm.name)}</div>
+          {failed && <div className="mt-2"><ErrorState message={W.setUpFailed} onRetry={() => void go()} busy={busy} /></div>}
+        </Dialog>
+      )}
+    </>
   );
 };
 

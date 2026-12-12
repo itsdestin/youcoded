@@ -27,14 +27,15 @@ describe('the channels', () => {
     expect(await ch('mesh:sync-problems').handler({} as never, {} as never)).toEqual({ ok: true, projects: [], canResetup: false });
     expect(await ch('mesh:resetup-project').handler({ project: 'p' } as never, {} as never)).toEqual({ ok: false, failure: { reason: 'off' } });
   });
-  it('the Devices layer shows nothing and offers no button until the engine has the calls, then reads them', async () => {
-    const none = new MeshDevicesUi({ inSet: () => true } as never);
-    expect(await none.syncProblems()).toEqual({ ok: true, projects: [], canResetup: false });
-    expect(await none.resetupProject('p')).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
+  it('the Devices layer reads the engine\'s lists (only projects with something to say), says "error" when the engine throws, and hands a set-up to the engine', async () => {
     const resetupProject = vi.fn(async () => undefined);
     const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-over-limit', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], resetupProject } as never);
     expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-over-limit', at: 1 }] }] });
     expect(await has.resetupProject('a')).toEqual({ ok: true }); expect(resetupProject).toHaveBeenCalledWith('a');
+    const bad = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => { throw new Error('x'); }, resetupProject: async () => { throw new Error('x'); } } as never);
+    expect(await bad.syncProblems()).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect(await bad.resetupProject('a')).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect(await bad.resetupProject('')).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
   });
 });
 
@@ -84,6 +85,16 @@ describe('the mark and the list', () => {
     expect(mesh.resetupProject).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole('button', { name: 'Set up sync again' }).at(-1)!);
     await waitFor(() => expect(mesh.resetupProject).toHaveBeenCalledWith({ project: 'c' }));
+  });
+  it('the question is a second layer over the list: the list stays on screen, and Cancel closes only the question', async () => {
+    install([proj('c', 'finances', 'project-root-gone:history-gone')]);
+    render(<SyncProblemsDialogHost />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up sync again' }));
+    expect(await screen.findByText('Set up sync again?')).toBeInTheDocument();
+    expect(screen.getByText('Sync problems')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Set up sync again?')).toBeNull());
+    expect(screen.getByText('Sync problems')).toBeInTheDocument();
   });
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });
