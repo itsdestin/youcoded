@@ -1,3 +1,3 @@
 # Changing this file on session/89-iphone-app asks GitHub for a cable copy of the iPhone app (see
 # .github/workflows/ios-cable.yml). TEST TOOLING.
-request: 7 (2026-12-12, the engine's threads start from real files)
+request: 8 (2026-12-12, the hook relay runs in shell inside the box)

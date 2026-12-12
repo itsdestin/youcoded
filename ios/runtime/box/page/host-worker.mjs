@@ -184,6 +184,8 @@ try {
   // BROWSER. This one hands the address to the app (over the socket ../register.ts opens), which opens it on the phone.
   const OPENER = '#!/bin/sh\nexec node -e \'const c=require("net").createConnection("/tmp/youcoded-open.sock",()=>c.end(process.argv[1]+"\\n"));c.on("error",()=>process.exit(1))\' "$1"\n';
   await vm.exec('sh', ['-c', 'mkdir -p "$HOME/.local/bin" && printf %s "$CODE" > "$HOME/.local/bin/yc-open" && chmod +x "$HOME/.local/bin/yc-open"'], { env: { HOME: BOX_HOME, PATH, CODE: OPENER }, signal: AbortSignal.timeout(20000) });
+  // The quick stand-in for `node` (FAST_NODE above). Written at every start, so a newer app replaces an older one's.
+  await vm.exec('sh', ['-c', 'printf %s "$CODE" > "$HOME/.local/bin/node" && chmod +x "$HOME/.local/bin/node"'], { env: { HOME: BOX_HOME, PATH, CODE: FAST_NODE }, signal: AbortSignal.timeout(20000) });
   if (smpNote && !smpNote.failedBefore) await smpNote.done();
   tell({ ready: true, claude: /^\d+\.\d+\.\d+/.test(cc.out) ? cc.out.split(' ')[0] : null, tools: tools.out, startS: secs() });
 } catch (e) {
@@ -237,7 +239,7 @@ async function runOnce(m) {
 // (the engine lets the page dial a port inside the box, not the other way round). Frames on that line, both ways:
 //   4 bytes connection number, 1 byte kind (0 opened, 1 data, 2 finished), 4 bytes length, then the data.
 const FORWARDER = `const net=require('net'),fs=require('fs');
-const [sock,port]=process.argv.slice(2);
+const [sock,port,tcp]=process.argv.slice(2);
 let up=null,next=1;const conns=new Map();
 const frame=(id,t,d)=>{const h=Buffer.alloc(9);h.writeUInt32BE(id,0);h[4]=t;h.writeUInt32BE(d?d.length:0,5);return d?Buffer.concat([h,d]):h};
 net.createServer((u)=>{up=u;let buf=Buffer.alloc(0);
@@ -245,16 +247,52 @@ u.on('data',(x)=>{buf=Buffer.concat([buf,x]);while(buf.length>=9){const len=buf.
 const c=conns.get(buf.readUInt32BE(0)),t=buf[4],d=buf.subarray(9,9+len);buf=buf.subarray(9+len);if(!c)continue;if(t===1)c.write(d);else c.end();}});
 u.on('close',()=>{if(up===u)up=null;for(const c of conns.values())c.destroy();conns.clear();});u.on('error',()=>{});}).listen(+port,'127.0.0.1');
 try{fs.unlinkSync(sock)}catch{}
-net.createServer({allowHalfOpen:true},(c)=>{if(!up){c.destroy();return;}const id=next++;conns.set(id,c);up.write(frame(id,0));
+const on=(c)=>{if(!up){c.destroy();return;}const id=next++;conns.set(id,c);up.write(frame(id,0));
 c.on('data',(d)=>{if(up)up.write(frame(id,1,d));});c.on('end',()=>{if(up)up.write(frame(id,2));});
-c.on('close',()=>{conns.delete(id);});c.on('error',()=>{});}).listen(sock);`;
+c.on('close',()=>{conns.delete(id);});c.on('error',()=>{});};
+net.createServer({allowHalfOpen:true},on).listen(sock);
+if(tcp)net.createServer({allowHalfOpen:true},on).listen(+tcp,'127.0.0.1');`;
+
+// The same socket file's connections are also taken on a port inside the box, this many above the tunnel's own:
+// the box's small shell tools can dial a port but not a socket file (see FAST_NODE).
+const TUNNEL_TCP_OFFSET = 50;
+/** The port, inside the box, that carries the app's hook messages (the hooks tunnel is opened on 5100, ../register.ts). */
+const HOOK_TCP_PORT = 5100 + TUNNEL_TCP_OFFSET;
+
+// A stand-in for `node`, first on the box's PATH. Everything is handed straight to the real Node EXCEPT the app's
+// fire-and-forget hook script (desktop/hook-scripts/relay.js), whose whole job it does itself with shell tools.
+// WHY (measured on Destin's iPhone, 2026-12-12): starting Node costs 0.43 s in the box, and Claude Code runs that
+// script at every message, every tool call and every stop; a one-word answer spent 3.7 of its 11 seconds there.
+// The shell does the same in about a hundredth of that. It must stay in step with relay.js: add the app's session
+// id (and Claude Code's process id) to the message, send it with one newline, never fail, never print.
+// relay-blocking.js (permission prompts, where a person is the slow part) still runs in the real Node.
+const FAST_NODE = `#!/bin/sh
+case "$1" in
+  */relay.js)
+    if [ $# -eq 1 ]; then
+      [ -n "$CLAUDE_DESKTOP_PIPE" ] || exit 0
+      in=$(cat)
+      sid=$(printf %s "$CLAUDE_DESKTOP_SESSION_ID" | tr -cd 'A-Za-z0-9_.:-')
+      pid=$(printf %s "$CLAUDE_PID" | tr -cd '0-9')
+      add=""
+      if [ -n "$sid" ]; then add="\\"_desktop_session_id\\":\\"$sid\\""; [ -n "$pid" ] && add="$add,\\"_claude_pid\\":\\"$pid\\""; fi
+      if [ -n "$add" ]; then
+        printf '%s\\n' "$in" | sed -e "1s/^[[:space:]]*{[[:space:]]*}[[:space:]]*\$/{$add}/" -e t -e "1s/^[[:space:]]*{/{$add,/" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
+      else
+        printf '%s\\n' "$in" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
+      fi
+      exit 0
+    fi;;
+esac
+exec /usr/bin/node "$@"
+`;
 
 /** Connections programs in the box make to a socket file there, carried to the backend (../bridge.ts, `tunnel`). */
 async function tunnel(m) {
   let line;
   try {
-    const r = await vm.exec('sh', ['-c', 'printf %s "$CODE" > "$HOME/.yc-forward.js" && (nohup node "$HOME/.yc-forward.js" "$SOCK" "$PORT" >/dev/null 2>&1 &) ; i=0; while [ ! -S "$SOCK" ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; [ -S "$SOCK" ]'],
-      { env: { HOME: BOX_HOME, PATH, CODE: FORWARDER, SOCK: m.listen, PORT: String(m.port) }, signal: AbortSignal.timeout(45000) });
+    const r = await vm.exec('sh', ['-c', 'printf %s "$CODE" > "$HOME/.yc-forward.js" && (nohup /usr/bin/node "$HOME/.yc-forward.js" "$SOCK" "$PORT" "$TCP" >/dev/null 2>&1 &) ; i=0; while [ ! -S "$SOCK" ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; [ -S "$SOCK" ]'],
+      { env: { HOME: BOX_HOME, PATH, CODE: FORWARDER, SOCK: m.listen, PORT: String(m.port), TCP: String(m.port + TUNNEL_TCP_OFFSET) }, signal: AbortSignal.timeout(45000) });
     if (r.exitCode !== 0) throw new Error('the forwarder did not start: ' + (r.stderr || ''));
     // WHY tries: the forwarder opens its socket file a moment before its port. On a busy machine the first dial
     // was refused, and every hook (so every permission prompt) was lost for the life of the box.
