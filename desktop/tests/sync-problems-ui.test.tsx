@@ -41,7 +41,7 @@ describe('the channels', () => {
 
 describe('the words', () => {
   it('one plain sentence per reason; an unknown code gets the general line and no invented cause; no banned words', () => {
-    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing', 'history-rebuilt', 'trash-failed']) {
+    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing', 'history-rebuilt', 'trash-failed', 'repair-postponed']) {
       expect(problemLine(r)).not.toBe(problemWords.general);
       expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
     }
@@ -95,6 +95,19 @@ describe('the mark and the list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByText('Set up sync again?')).toBeNull());
     expect(screen.getByText('Sync problems')).toBeInTheDocument();
+  });
+  it('an update that has not arrived names the device when the devices list knows it, and never shows the hex id', async () => {
+    const p1 = { ...proj('a', 'notes', 'update-never-arrived'), items: [{ reason: 'update-never-arrived', device: 'ab12cd34', at: 1 }, { reason: 'update-never-arrived', device: 'ffffffff', at: 2 }] };
+    install([p1], { state: vi.fn(async () => ({ on: true, devices: [{ id: 'ab12cd34ef567890', name: 'Phone' }] })) });
+    render(<SyncProblemsDialogHost />);
+    expect(await screen.findByText('An update from Phone has not arrived yet. It will carry on by itself.')).toBeInTheDocument();
+    expect(screen.getByText(problemWords.neverArrived)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/ab12cd34|ffffffff/);
+  });
+  it('the mark shows on this device\'s own rows too (the engine\'s list is per device): it depends only on the project, not on where the chat runs', async () => {
+    install([proj('a', 'notes', 'project-root-gone:missing')]);
+    render(<SyncProblemMark projectPath="/home/me/notes" />);
+    expect(await screen.findByText('Sync problem')).toBeInTheDocument();
   });
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });

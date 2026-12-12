@@ -11,20 +11,23 @@ import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types'
 export const PROBLEM_CHUNK = 50;
 const STOPPED = 'project-root-gone:history-gone';
 
-/** One line per distinct reason, in the order the engine gave them (the same reason for ten files is said once). */
-function distinctReasons(p: MeshSyncProblemProject): string[] {
-  const seen = new Set<string>(); const out: string[] = [];
-  for (const it of p.items) { const line = problemLine(it.reason); if (!seen.has(line)) { seen.add(line); out.push(it.reason); } }
+/** One sentence per distinct thing, in the order the engine gave them (the same reason for ten files is said once; two different devices are two sentences). */
+function distinctLines(p: MeshSyncProblemProject, deviceNames: ReadonlyMap<string, string>): Array<{ key: string; line: string; stopped: boolean }> {
+  const seen = new Set<string>(); const out: Array<{ key: string; line: string; stopped: boolean }> = [];
+  for (const it of p.items) {
+    const line = problemLine(it.reason, it.device ? deviceNames.get(it.device) : undefined);
+    if (!seen.has(line)) { seen.add(line); out.push({ key: line, line, stopped: it.reason === STOPPED }); }
+  }
   return out;
 }
 
-const Card = ({ p, canResetup, onSetUp }: { p: MeshSyncProblemProject; canResetup: boolean; onSetUp: (p: MeshSyncProblemProject) => void }) => {
-  const reasons = distinctReasons(p);
-  const stopped = reasons.includes(STOPPED);
+const Card = ({ p, canResetup, deviceNames, onSetUp }: { p: MeshSyncProblemProject; canResetup: boolean; deviceNames: ReadonlyMap<string, string>; onSetUp: (p: MeshSyncProblemProject) => void }) => {
+  const lines = distinctLines(p, deviceNames);
+  const stopped = lines.some((l) => l.stopped);
   return (
     <div className={`${CARD_LEVEL_1} rounded-lg p-3 space-y-1.5`} data-sync-problem={p.project}>
       <div className="text-xs font-bold text-fg">{p.name}</div>
-      {reasons.map((r) => <div key={r} className="text-xs text-fg-2 leading-relaxed">{problemLine(r)}</div>)}
+      {lines.map((l) => <div key={l.key} className="text-xs text-fg-2 leading-relaxed">{l.line}</div>)}
       {/* WHY only when the engine can do it (Q-5): a button for something that cannot happen would be a lie */}
       {stopped && canResetup && <Button size="sm" variant="secondary" onClick={() => onSetUp(p)}>{W.setUp}</Button>}
     </div>
@@ -33,7 +36,7 @@ const Card = ({ p, canResetup, onSetUp }: { p: MeshSyncProblemProject; canResetu
 
 /** The list popup. `projectName` narrows it to one project (the mark on a row opens its own project first); without it every project with a problem is shown. */
 export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open: boolean; onClose: () => void; only?: string; /** photo-only build: open straight on the set-up-again question */ startConfirm?: boolean }) {
-  const { projects, canResetup } = useSyncProblems();
+  const { projects, canResetup, deviceNames } = useSyncProblems();
   const [shown, setShown] = useState(PROBLEM_CHUNK);
   const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED)) ?? null : null));
   const [busy, setBusy] = useState(false);
@@ -52,7 +55,7 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
     <>
     <Dialog open={open} onClose={onClose} size="panel" title={W.title} screen="chat/resume/sync-problems">
       <div className="space-y-2">
-        {rows.slice(0, shown).map((p) => <Card key={p.project} p={p} canResetup={canResetup} onSetUp={setConfirm} />)}
+        {rows.slice(0, shown).map((p) => <Card key={p.project} p={p} canResetup={canResetup} deviceNames={deviceNames} onSetUp={setConfirm} />)}
         {rows.length > shown && <Button size="sm" variant="secondary" onClick={() => setShown((n) => n + PROBLEM_CHUNK)}>Show more</Button>}
       </div>
     </Dialog>

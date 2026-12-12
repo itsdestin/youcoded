@@ -257,6 +257,10 @@ export const problemWords = {
   setUpFailed: "Couldn't set up sync again.",
   overLimit: 'A file over 50 MB was not synced. It stays on the device it is on.',
   neverArrived: 'An update from another device has not arrived yet. It will carry on by itself.',
+  // the drawing's own sentence when the device's name is known (the hex id is never shown)
+  neverArrivedFrom: (name: string) => `An update from ${name} has not arrived yet. It will carry on by itself.`,
+  // DRAFT: a repair of the project's history could not run right now (usually the disk is full); nothing was changed
+  repairPostponed: 'Sync for this project needs a repair that could not run right now, often because the disk is full. Nothing was changed, and it will be tried again later.',
   stopped: 'Sync stopped for this project and cannot start by itself.',
   // DRAFT, one per reason
   rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
@@ -273,10 +277,11 @@ export const problemWords = {
   general: "This project's sync needs a look.",
 } as const;
 /** The sentence for one reason code. */
-export function problemLine(reason: string): string {
+export function problemLine(reason: string, deviceName?: string): string {
   const P = problemWords;
   if (reason === 'file-over-limit') return P.overLimit;
-  if (reason === 'update-never-arrived') return P.neverArrived;
+  if (reason === 'update-never-arrived') return deviceName ? P.neverArrivedFrom(deviceName) : P.neverArrived;
+  if (reason === 'repair-postponed') return P.repairPostponed;
   if (reason === 'project-root-gone:history-gone') return P.stopped;
   if (reason === 'project-root-gone:missing') return P.rootMissing;
   if (reason === 'project-root-gone:unreadable') return P.rootUnreadable;

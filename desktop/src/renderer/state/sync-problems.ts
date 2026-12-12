@@ -5,8 +5,8 @@ import { useSyncExternalStore } from 'react';
 import type { MeshSyncProblemProject } from '../../shared/mesh-devices-types';
 
 // `names` is built once per answer (not per render) so a thousand rows share one Set
-interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; names: ReadonlySet<string> }
-const EMPTY: Snapshot = { projects: [], canResetup: false, names: new Set() };
+interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; names: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
+const EMPTY: Snapshot = { projects: [], canResetup: false, names: new Set(), deviceNames: new Map() };
 let snap: Snapshot = EMPTY;
 const subs = new Set<() => void>();
 let started = false;
@@ -24,7 +24,13 @@ export async function refreshSyncProblems(): Promise<void> {
   if (!mesh?.syncProblems) return;
   try {
     const r = await mesh.syncProblems();
-    set(r?.ok && r.projects.length > 0 ? { projects: r.projects, canResetup: r.canResetup, names: new Set(r.projects.map((p) => folderName(p.folder))) } : EMPTY);
+    if (!r?.ok || r.projects.length === 0) { set(EMPTY); return; }
+    // WHY the device list is asked only when a problem names a device: a quiet app pays nothing. A name that cannot be found leaves the unnamed sentence (never the hex id).
+    const deviceNames = new Map<string, string>();
+    if (r.projects.some((p) => p.items.some((i) => i.device))) {
+      try { for (const d of (await mesh.state())?.devices ?? []) deviceNames.set(d.id.slice(0, 8), d.name); } catch (cause) { console.warn('[sync-problems] could not read the device names', cause); }
+    }
+    set({ projects: r.projects, canResetup: r.canResetup, names: new Set(r.projects.map((p) => folderName(p.folder))), deviceNames });
   } catch (cause) { console.warn('[sync-problems] could not read the list', cause); set(EMPTY); }
 }
 
