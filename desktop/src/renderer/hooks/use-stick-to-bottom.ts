@@ -56,7 +56,11 @@ export const HOLD_COAST_MS = 300;
 export const JUMP_GLIDE_MS = 260;
 
 export function distanceFromBottom(m: ScrollMetrics): number {
-  return m.scrollHeight - m.scrollTop - m.clientHeight;
+  // WHY the position is held inside what can really be scrolled (Destin on his iPhone, 2026-12-11: a chat of a few
+  // messages "temporarily shows the 'jump to bottom' button even though ... it cant actually scroll up"): an iPhone
+  // reports a position past either end while the list bounces under the finger, which read as "far from the bottom".
+  const room = Math.max(0, m.scrollHeight - m.clientHeight);
+  return room - Math.min(room, Math.max(0, m.scrollTop));
 }
 
 export function isAtBottom(m: ScrollMetrics, threshold = RESTICK_THRESHOLD_PX): boolean {
