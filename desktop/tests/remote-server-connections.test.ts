@@ -67,7 +67,15 @@ describe('RemoteServer — pairing', () => {
       return { ...actual, remoteDeviceStorePath: () => join(dir, '.remote-devices.json') };
     });
   });
-  afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); vi.resetModules(); vi.doUnmock('../src/main/remote-paths'); });
+  // WHY flush first: the device store saves in the background (temp file + rename), so a sign-in near the end of a
+  // test can still be writing when the folder is removed — ENOTEMPTY on CI (2026-12-11). Wait for every server's
+  // queued save, then remove with retries as the hygiene rule asks.
+  const servers: unknown[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await (s as { flushPairedDevices(): Promise<void> }).flushPairedDevices().catch(() => {}); // benign: a failed final save is not what these tests check
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+    vi.resetModules(); vi.doUnmock('../src/main/remote-paths');
+  });
 
   /** A socket that records what the server sent and how it closed. */
   class FakeSocket extends EventEmitter {
@@ -89,6 +97,7 @@ describe('RemoteServer — pairing', () => {
     };
     const sessions = Object.assign(new EventEmitter(), { getAllSessions: () => [] });
     const server = new RemoteServer(sessions as never, new EventEmitter() as never, config as never);
+    servers.push(server);
     return { server, config };
   }
 

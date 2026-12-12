@@ -514,8 +514,59 @@ export function estimateFit(input: FitInputs): FitEstimate {
       ...(vision > 0 ? { visionBytes: vision } : {}),
       ...(input.kvIsUpperBound ? { contextBytesIsUpperBound: true } : {}),
       ...(fit === 'fits' ? {} : { advice: ADVICE }),
+      memory: {
+        needBytes: need,
+        ...(input.poolIsGpu ? { gpuBytes: input.poolBytes } : {}),
+        ...(shared ? { gpuIsShared: true } : {}),
+        freeNowBytes: input.availableBytes,
+        loadedBytes: input.loadedBytes,
+        roomBytes: room,
+        ...(input.totalMemBytes !== undefined ? { totalBytes: input.totalMemBytes } : {}),
+        why: whyFor({ fit, clamped, splits, shared, poolIsGpu: input.poolIsGpu, need, room, poolFree, available: input.availableBytes, ceiling: splitCeiling, contextLength: input.contextLength, needIsUpperBound: input.kvIsUpperBound === true }),
+      },
     },
   };
+}
+
+/** The one sentence the fit pill's bubble ends on (Destin 2026-12-10: make the
+ *  badge "more tractable"). Written HERE, beside the tiers, so the explanation
+ *  and the verdict are decided by the same numbers and can never disagree. */
+function whyFor(f: {
+  fit: FitEstimate['fit']; clamped: boolean; splits: boolean; shared: boolean; poolIsGpu: boolean;
+  need: number; room: number; poolFree: number; available: number; ceiling: number; contextLength: number;
+  needIsUpperBound: boolean;
+}): string {
+  const g = (n: number) => `${formatGbNumber(n)} GB`;
+  // WHY (review F3): the bubble's own row says "up to" when the context share is
+  // a ceiling, so the sentence must hedge the same figure the same way.
+  const needs = `It needs ${f.needIsUpperBound ? 'up to ' : ''}${g(f.need)}`;
+  const ctxK = Math.round(f.contextLength / 1024);
+  if (f.clamped) return `The model itself fits, but its memory for a ${ctxK}k conversation does not.`;
+  if (f.fit === 'too-large') return `${needs}, more than the ${g(f.ceiling)} this computer can give it.`;
+  // WHY (review F1): with no graphics chip the room is the computer's whole
+  // memory less loaded models, NOT what is free right now, so it is never
+  // called "free" (the row above it shows the real free figure).
+  if (f.fit === 'fits') {
+    return f.poolIsGpu
+      ? `${needs} and the graphics chip has ${g(f.room)} to give it, so it runs entirely there.`
+      : `${needs} and this computer has ${g(f.room)} of memory for it.`;
+  }
+  // WHY `poolIsGpu` (review F2): `splits` alone is true on a RAM-only machine
+  // with a model loaded, and that machine has no graphics chip to name.
+  if (f.splits && f.poolIsGpu) {
+    return `${needs}, more than the graphics chip's ${g(f.poolFree)}, so the rest runs on the main processor, which is slower.`;
+  }
+  // Tight without a split. On a shared-memory machine the room is the SMALLER of
+  // the chip's share and what is free now, so name whichever one is the limit.
+  if (f.shared && f.available < f.poolFree) {
+    return `${needs} and only ${g(f.available)} is free right now. Closing other apps frees more.`;
+  }
+  // WHY (review nit): name what really holds the room, and do not say "close to"
+  // when the need is already past it (a RAM-only machine with a model loaded).
+  const holder = f.poolIsGpu && !f.shared ? 'the graphics chip' : 'this computer';
+  return f.need > f.room
+    ? `${needs}, more than the ${g(f.room)} ${holder} can give it right now.`
+    : `${needs}, close to all of the ${g(f.room)} ${holder} can give it.`;
 }
 
 function labelFor(fit: FitEstimate['fit'], poolIsGpu: boolean, splits: boolean): string {

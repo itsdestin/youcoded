@@ -39,7 +39,7 @@ export function sliceHead(s: string, n: number): string {
   }
   return s.slice(0, end);
 }
-function sliceTail(s: string, n: number): string {
+export function sliceTail(s: string, n: number): string {
   let start = Math.max(0, s.length - n);
   if (start > 0 && start < s.length) {
     const a = s.charCodeAt(start - 1), b = s.charCodeAt(start);

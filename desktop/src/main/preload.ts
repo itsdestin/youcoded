@@ -137,6 +137,8 @@ const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',
   SESSION_NAMING_TITLE: 'session-naming:title',
   SESSION_NAMING_RENAME: 'session-naming:rename',
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop',
+  SESSION_PEER_TITLES: 'session:peer-titles',
   SESSION_GET_META: 'session:get-meta',
   SESSION_REOPEN_LIST: 'session:reopen-list',
   SESSION_FORGET_REOPEN: 'session:forget-reopen',
@@ -326,6 +328,7 @@ const IPC = {
   NATIVE_INVOKE_SKILL: 'native:invoke-skill',
   NATIVE_SET_BINDING: 'native:set-binding',
   NATIVE_SWITCH_MODEL: 'native:switch-model',
+  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   NATIVE_GET_PERMISSION_MODE: 'native:get-permission-mode',
   NATIVE_PERMISSION_MODE: 'native:permission-mode',
@@ -1098,6 +1101,8 @@ contextBridge.exposeInMainWorld('claude', {
     // End a PHONE's watch of one conversation (one-core R5-3). A window has no such thing (its audience is ownership), so the
     // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
+    peerTitles: () => ipcRenderer.invoke(IPC.SESSION_PEER_TITLES) as Promise<Record<string, string>>,
+    stopWorkflow: (sessionId: string, name?: string) => ipcRenderer.invoke(IPC.SESSION_WORKFLOW_STOP, { sessionId, name }),
     // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
     // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {
@@ -2154,6 +2159,7 @@ contextBridge.exposeInMainWorld('claude', {
     setBinding: (sessionId: string, binding: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_BINDING, { sessionId, binding }),
     // U11: the picker's fit-checked switch; `summarize` answers the popup.
     switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SWITCH_MODEL, { sessionId, binding, summarize }),
+    setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_SIZE, { sessionId, mode, summarize }),
     setPermissionMode: (sessionId: string, mode: string) => ipcRenderer.invoke(IPC.NATIVE_SET_PERMISSION_MODE, { sessionId, mode }),
     // Read the session's current permission mode — seeds the chip on create/resume.
     getPermissionMode: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_GET_PERMISSION_MODE, { sessionId }),

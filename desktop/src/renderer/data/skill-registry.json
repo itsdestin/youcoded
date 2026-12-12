@@ -89,17 +89,5 @@
     "category": "work",
     "prompt": "search the web for",
     "source": "plugin"
-  },
-  "youcoded-core": {
-    "displayName": "YouCoded Core",
-    "description": "Foundation toolkit — safety hooks, commands, sync infrastructure",
-    "category": "productivity",
-    "source": "youcoded-core"
-  },
-  "wecoded-themes-plugin": {
-    "displayName": "Theme Builder",
-    "description": "Build and share custom themes — AI-generated or from scratch",
-    "category": "design",
-    "source": "youcoded-core"
   }
 }

@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ModelDownloader } from '../src/main/models/model-downloader';
 import type { DownloadProgress, QuantOption } from '../src/shared/model-manager-types';
+import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-')); });
@@ -455,5 +456,21 @@ describe('ModelDownloader — the vision folder', () => {
     await dl.wait(id);
     expect(calls).toEqual([`bytes=${PART1.length}-`]); // no restart from zero
     expect(fs.readFileSync(path.join(dir, 'S-Q4.gguf'))).toEqual(PART1);
+  });
+});
+
+describe('ModelDownloader when the disk fills up', () => {
+  // WHY: model files are the largest downloads in the app. A write error raised
+  // outside a write callback must end the download as a normal failure, never
+  // crash the app, and must never publish a half file.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the download with the system message and publishes nothing', async (mode) => {
+    const rig = diskFullRig(mode);
+    const fetchImpl = (async () => rig.response()) as unknown as typeof fetch;
+    const dl = new ModelDownloader(dir, fetchImpl, rig.openWrite);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
+    await expect(dl.wait(id)).rejects.toThrow(ENOSPC_TEXT);
+    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: ENOSPC_TEXT });
+    expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
   });
 });

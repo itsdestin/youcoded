@@ -119,7 +119,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -1226,6 +1226,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
     control: async () => ({ status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
@@ -1740,6 +1742,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           // Main attaches this to EVERY non-fits verdict (R8). Without it the
           // fake's "tight" row draws a bubble the real app never draws.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
+          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          memory: {
+            needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
+            gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
+            roomBytes: 8_589_934_592, totalBytes: 34_359_738_368,
+            why: fit === 'fits'
+              ? 'It needs this much and the graphics chip has 8.6 GB to give it, so it runs entirely there.'
+              : fit === 'tight'
+                ? "It needs more than the graphics chip's 8.6 GB, so the rest runs on the main processor, which is slower."
+                : 'It needs more than the 34.4 GB this computer can give it.',
+          },
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');
@@ -1882,7 +1896,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -2228,6 +2242,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };

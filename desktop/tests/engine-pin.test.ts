@@ -26,10 +26,10 @@ describe('engine-pin', () => {
 
   it('ships a ROCm build for both AMD platforms, with the right archive shape', () => {
     const linux = pickAsset('linux', 'x64', 'rocm')!;
-    expect(linux.assetName).toBe(`llama-${ENGINE_VERSION}-bin-ubuntu-rocm-7.14-x64.tar.gz`);
+    expect(linux.assetName).toBe(`llama-${ENGINE_VERSION}-bin-ubuntu-rocm-10.0-x64.tar.gz`);
     expect(linux.binaryRelPath).toBe(`llama-${ENGINE_VERSION}/llama-server`);   // tar.gz nests
     const win = pickAsset('win32', 'x64', 'rocm')!;
-    expect(win.assetName).toBe(`llama-${ENGINE_VERSION}-bin-win-rocm-7.14-x64.zip`);
+    expect(win.assetName).toBe(`llama-${ENGINE_VERSION}-bin-win-rocm-10.0-x64.zip`);
     expect(win.binaryRelPath).toBe('llama-server.exe');                         // zip is flat
     // No ROCm build for arm64 or macOS — upstream publishes neither.
     expect(pickAsset('linux', 'arm64', 'rocm')).toBeNull();

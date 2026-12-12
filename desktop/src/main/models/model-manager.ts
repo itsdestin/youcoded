@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { NativeHome } from '../native-home';
 import { EngineManager } from '../engine/engine-manager';
-import { readEngineConfig, modelSettingsFor } from '../engine/engine-config';
+import { readEngineConfig, modelSettingsFor, DEFAULT_ENGINE_SPEED } from '../engine/engine-config';
 import { readManifest, readManifestAsync, isManifestComplete, downloadDirFor, installedDirFor } from './download-manifest';
 import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
@@ -68,6 +68,9 @@ export class ModelManager extends EventEmitter {
       fetchImpl?: typeof fetch; totalMemBytes?: number; totalVramBytes?: number | null;
       /** Test seam: the injected totalVramBytes is shared system memory. */
       vramIsShared?: boolean;
+      /** Test seam: the injected totalVramBytes is a reading taken THIS launch
+       *  (Linux AMD sysfs), which then outranks the engine's install-time record. */
+      vramIsLiveReading?: boolean;
       /** Test seam: what the machine reports it has free right now. */
       availableMemBytes?: number;
       /** Test seam: bytes free on the volume holding the cache dir. `statfsSync`
@@ -100,14 +103,22 @@ export class ModelManager extends EventEmitter {
 
   // Detected VRAM, cached once (undefined = not yet probed). Injected value in
   // opts wins so tests are deterministic. GPU-aware fit — Amendment 2026-07-14 F.
-  private vramCache: { bytes: number | null; shared: boolean } | undefined = undefined;
-  private async vram(): Promise<{ bytes: number | null; shared: boolean }> {
+  private vramCache: { bytes: number | null; shared: boolean; live: boolean } | undefined = undefined;
+  private async vram(): Promise<{ bytes: number | null; shared: boolean; live: boolean }> {
     if (this.opts.totalVramBytes !== undefined) {
-      return { bytes: this.opts.totalVramBytes, shared: this.opts.vramIsShared === true };
+      return { bytes: this.opts.totalVramBytes, shared: this.opts.vramIsShared === true, live: this.opts.vramIsLiveReading === true };
     }
     if (this.vramCache === undefined) {
       const gpu = await detectGpu();
-      this.vramCache = { bytes: gpu.totalVramBytes, shared: gpu.sharedMemory === true };
+      // `live`: an AMD chip flagged shared comes ONLY from the Linux sysfs
+      // reading (gpu-detector's readAmdSysfsPool), taken this launch. Apple's
+      // shared figure is a 0.7 × RAM guess, so the engine's own Metal record
+      // stays the better number there.
+      this.vramCache = {
+        bytes: gpu.totalVramBytes,
+        shared: gpu.sharedMemory === true,
+        live: gpu.sharedMemory === true && gpu.vendor === 'amd',
+      };
     }
     return this.vramCache;
   }
@@ -125,10 +136,18 @@ export class ModelManager extends EventEmitter {
    *  "device" — so the probe is the only source. */
   private async pool(): Promise<MemoryPool & { isDedicatedVram: boolean; isShared: boolean }> {
     const vram = await this.vram();
-    const base = poolFromDevices(this.engine.installedDevices(), {
-      totalMemBytes: this.opts.totalMemBytes ?? os.totalmem(),
-      detectedVramBytes: vram.bytes,
-    });
+    // WHY a live reading outranks the engine's device list (2026-12-10): that
+    // list is frozen when the engine is installed. On Destin's Z13 it still said
+    // 84 GiB from September, after a kernel setting raised the chip's share of
+    // memory to 116 GiB, so 90 GB models read as "splits across your GPU and
+    // memory" when they fit. A shared AMD chip's allowance on Linux is a
+    // kernel setting that can change between boots; the sysfs reading is today's.
+    const base = vram.live && vram.bytes !== null && vram.bytes > 0
+      ? { poolBytes: vram.bytes, poolIsGpu: true }
+      : poolFromDevices(this.engine.installedDevices(), {
+        totalMemBytes: this.opts.totalMemBytes ?? os.totalmem(),
+        detectedVramBytes: vram.bytes,
+      });
     return {
       ...base,
       // The graphics pool (from the engine's device list OR the probe) is
@@ -173,13 +192,12 @@ export class ModelManager extends EventEmitter {
   /** Which KV cache types the engine will actually allocate with. The supervisor
    *  passes `--cache-type-k q8_0` and NOT `--cache-type-v`: a quantized value
    *  cache is a fatal load error whenever flash attention resolves to off. So
-   *  the value cache is always f16, and the key cache is 8-bit unless the
-   *  "compress context memory" switch has been turned off. An ABSENT switch
-   *  means compressed — that is what the engine is spawned with today, not a
-   *  guess — and reading it the other way round would over-state every model's
-   *  cache by 25%. */
+   *  the value cache is always f16, and the key cache is 8-bit only while the
+   *  "compress context memory" switch is on. An ABSENT switch means the shipped
+   *  default (DEFAULT_ENGINE_SPEED, off since b13146) — the same value the
+   *  supervisor spawns with, so the fit estimate and the real cache agree. */
   private cacheTypes(): KvCacheTypes {
-    let compress = true;
+    let compress = DEFAULT_ENGINE_SPEED.compressCache;
     try {
       const speed = (this.home.readJson('config.json') as any)?.engine?.speed;
       if (speed && typeof speed === 'object' && typeof speed.compressCache === 'boolean') {

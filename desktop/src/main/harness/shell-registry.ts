@@ -606,6 +606,7 @@ export class ShellRegistry extends EventEmitter {
     // colour code is dropped rather than shown as junk.
     if (run.rawCarry === '\r') this.ingest(run, '\n', true);
     run.rawCarry = '';
+    // WHY: lineSeq counts every line ever pushed so the capped-log fallback can tell new ring lines from old.
     if (run.partial) { run.tail.push(run.partial); run.lineSeq++; run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
     const logClosed = new Promise<void>((res) => {
       if (run.logStream.destroyed) return res();

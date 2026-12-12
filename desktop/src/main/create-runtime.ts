@@ -317,20 +317,24 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // remote/API models keep the catalog's context number and report
     // totalSlots: null (hosted concurrency is a flat constant, not
     // engine-measured — see capability-profile.ts's CLOUD_DEFAULT).
-    async (binding) => {
+    async (binding, mode) => {
       const providers = await providerRegistry.list();
       const p = providers.find((x) => x.id === binding.providerId);
       if (p?.type === 'local-engine') return engineManager.effectiveContextWindow(binding.modelId);
+      // Card #342: ChatGPT and OpenRouter chats each keep their own size. `mode` is the
+      // chat's saved size; without one (a new chat, or one from before this existed)
+      // the default for new chats applies, and is reported back so the host saves it.
+      const contextMode = p?.type === 'chatgpt' || p?.type === 'openrouter' ? (mode ?? contextSettings.read()[p.type]) : undefined;
       // WHY cacheOnly for a custom endpoint: its rows come from models.dev or its own /models, and
       // a session start must never wait on either — an unknown window falls back to the profile's
       // assumption until the picker or Providers screen has loaded the list (custom-providers plan C-1).
       const cacheOnly = p?.type === 'openai-compatible';
-      const contextLength = await modelCatalog.contextLengthFor(binding, providers, { cacheOnly });
+      const contextLength = await modelCatalog.contextLengthFor(binding, providers, { cacheOnly, mode: contextMode });
       // The published per-reply output maximum, for providers/output-cap.ts (same cache rule).
       const maxOutputTokens = await modelCatalog.maxOutputTokensFor(binding, providers, { cacheOnly });
       // A custom endpoint on this computer (Ollama, LM Studio): its unknown window is assumed 32k, not 250k.
       if (p?.type === 'openai-compatible' && p.baseUrl) return { contextLength, totalSlots: null, maxOutputTokens, onThisComputer: isLocalEndpoint(p.baseUrl) };
-      return { contextLength, totalSlots: null, maxOutputTokens };
+      return { contextLength, totalSlots: null, maxOutputTokens, contextMode };
     },
     // Provider TYPE resolver: the host picks a CapabilityProfile from
     // this. Unknown provider → null, so the host falls back to a cloud-safe

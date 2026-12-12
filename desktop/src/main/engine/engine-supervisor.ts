@@ -747,16 +747,16 @@ export class EngineSupervisor extends EventEmitter {
         // a 736-token file rewrite went 16 → 104 tok/s; a 700-token essay was
         // unchanged (the drafter never fires on novel prose), so there is no
         // measured penalty. Router children inherit it (probe-speed.mjs pins that).
-        // Both switches default ON, so a config file that has never been touched
-        // spawns exactly the command line that shipped before they existed.
+        // Speculative decoding is on unless switched off; cache compression only
+        // when switched on (off by default since b13146 — engine-config.ts says why).
         ...(speed.speculative !== false ? ['--spec-default'] : []),
-        // 8-bit KEY cache: +40% generation at 16k of context and half the K-cache
-        // memory, quality loss negligible. Deliberately K ONLY — a quantized V
+        // 8-bit KEY cache: half the K-cache memory, but slower on the b13146
+        // engine, so it is opt-in. Deliberately K ONLY — a quantized V
         // cache is a FATAL load error whenever flash attention resolves to off
         // ("quantized V cache requires flash_attn", verified 2026-09-04 with -fa off),
         // and -fa is 'auto', so on a CPU fallback or an unsupported GPU every
         // local send would break. Keys never had that dependency.
-        ...(speed.compressCache !== false ? ['--cache-type-k', 'q8_0'] : []),
+        ...(speed.compressCache === true ? ['--cache-type-k', 'q8_0'] : []),
         // The context length and the auto-sleep are NOT on the command line any
         // more: llama-server merges the router's own arguments OVER every preset,
         // so a `-c` here would outrank — and silently defeat — the per-model

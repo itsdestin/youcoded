@@ -116,6 +116,13 @@ export type NativeSendResult =
 export type NativeSwitchFailure =
   | 'not-live' | 'turn-in-flight' | 'nothing-to-compact' | 'summary-failed'
   | 'interrupted' | 'cannot-fit' | 'too-small' | 'error';
+/** Card #342 — the Context popup's size change (`native:set-context-size`). Same shape
+ *  as a model switch: 'needs-summary' changes nothing yet; every failure keeps the size.
+ *  'not-adjustable': the chat's model is not one whose size is chosen here. */
+export type NativeContextSizeResult =
+  | { status: 'changed'; summarized?: true }
+  | { status: 'needs-summary' }
+  | { status: 'failed'; reason: NativeSwitchFailure | 'not-adjustable'; detail?: string };
 export type NativeSwitchResult =
   // `summarized`: a summary committed first, so its marker ends the chat's card.
   | { status: 'switched'; summarized?: true }
@@ -260,7 +267,10 @@ export type TranscriptEventType =
   // <task-notification>. The launching card's tool result is only "launched",
   // so this is the ONLY signal the work is over (2026-09-24). Carries
   // `data.backgroundTask`, and `data.toolUseId` when Claude Code names the call.
-  | 'background-task';
+  | 'background-task'
+  // Claude Code only: what became of a message Claude sent to another of your sessions — parsed from the hidden
+  // "[Cross-session delivery notice]" line (shared/peer-delivery.ts). Carries `data.msgId` and `data.state`.
+  | 'peer-delivery';
 
 /** A Claude Code background task's end state, as its <task-notification> says.
  *  Claude Code writes 'completed' | 'failed' | 'killed' | 'stopped'; 'killed'
@@ -785,6 +795,11 @@ export interface SessionContext {
   modelLabel?: string | null;
   /** The model's context window in tokens, when known. */
   contextWindowTokens?: number | null;
+  /** Card #342: how this chat's size is decided, for the Context popup. `chosen`:
+   *  ChatGPT/OpenRouter, the user picks 250k/500k/1M (`mode`), and `capped` says the
+   *  model holds less than that. `local`: set in Local models. `fixed`: the model's own.
+   *  Absent on Claude Code records and on hosts from before this existed. */
+  contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from. WHY split
@@ -978,7 +993,7 @@ export interface SkillEntry {
   description: string;
   category: 'personal' | 'work' | 'development' | 'admin' | 'other';
   prompt: string;
-  source: 'youcoded-core' | 'self' | 'project' | 'plugin' | 'marketplace';
+  source: 'self' | 'project' | 'plugin' | 'marketplace';
   pluginName?: string;
 
   // New — marketplace fields
@@ -1027,7 +1042,7 @@ export interface SkillEntry {
   sourceSubdir?: string;
   // WHY: reconcileBundledPlugins (Task B3) needs the entry's marketplace to
   // pick the right cache clone / repo when refreshing and upgrading a
-  // bundled plugin — 'youcoded' vs 'youcoded-core' vs upstream Anthropic.
+  // bundled plugin — 'youcoded' (our own marketplace) vs upstream Anthropic.
   sourceMarketplace?: string;
 
   // Marketplace overhaul (2026-08-27): type / origin / scan / capabilities /

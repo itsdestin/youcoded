@@ -206,6 +206,8 @@ export const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',       // ({ mode, model })
   SESSION_NAMING_TITLE: 'session-naming:title',   // (sessionId, fallback) -> { title, manual }
   SESSION_NAMING_RENAME: 'session-naming:rename', // (sessionId, title)
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
+  SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // Welcome back (design 2026-09-24 §3): the per-install "open at last
   // shutdown" list. Desktop-only — Android always answers []/{ok:true}.
@@ -526,6 +528,7 @@ export const IPC = {
   NATIVE_SET_BINDING: 'native:set-binding',
   // U11: fit-checked switch from the model picker (NativeSwitchResult).
   NATIVE_SWITCH_MODEL: 'native:switch-model',
+  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   // Read the session's current native permission mode. Seeds the StatusBar chip
   // on create/resume so a fresh Coder session shows AUTO EDIT (not the default ASK).
@@ -1071,6 +1074,11 @@ interface SessionBridge {
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** End a phone's watch of one conversation (one-core R5-3); `open` starts it. A window answers ok and changes nothing. */
   unwatch(sessionId: string): Promise<{ ok: true }>;
+  /** Your titles for the Claude Code sessions open in YouCoded, keyed by the code or `uds:` address Claude Code uses for them
+   *  (main/peer-sessions.ts). Sessions not open in YouCoded are absent and keep their code. */
+  peerTitles(): Promise<Record<string, string>>;
+  /** Stop one running workflow by driving Claude Code's /workflows screen on the computer (deck cc-workflows-messaging A-6). */
+  stopWorkflow(sessionId: string, name?: string): Promise<import('./workflow-stop-driver').WorkflowStopResult>;
   /** Hand an open's pushes (`before` / `after`) to the same listeners a live push reaches. */
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
@@ -1466,6 +1474,8 @@ interface ClaudeApi {
     // U11: switch only if the chat fits the chosen model; otherwise
     // 'needs-summary' (nothing changed) until called with summarize=true.
     switchModel: (sessionId: string, binding: { providerId: string; modelId: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
+    /** Card #342: change one chat's size from the Context popup. */
+    setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     // Per-session native permission mode (StatusBar chip, Task 13). Returns
     // the APPLIED mode — authoritative; the chip renders the return value.
     setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;

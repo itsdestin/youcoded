@@ -224,7 +224,7 @@ export interface ThemeDefinition {
  * A loaded theme — same as ThemeDefinition but guaranteed slug is kebab-case.
  *
  * source values:
- *   'youcoded-core' — ships natively with the app (official themes). Legacy name: the value now just means built-in; youcoded-core itself is archived
+ *   'youcoded-core' — ships natively with the app (official themes). Legacy name: the value now just means built-in; the old plugin it was named after is archived. DO NOT RENAME: the live theme registries stamp this value and already-installed apps filter on it
  *   'community'    — installed from the theme marketplace (user-submitted, approved)
  *   'user'         — created locally by the user on their machine
  */

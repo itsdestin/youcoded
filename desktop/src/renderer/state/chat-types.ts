@@ -19,8 +19,8 @@ export interface InteractivePrompt {
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option — a bare digit for CC's
-  // numbered menus. `submitInput` is a rare SECOND write (Android's native
-  // detector / older builds only); arrows and `\r` must never share one write.
+  // numbered menus. `submitInput` is a rare SECOND write (older builds' state
+  // only; nothing in this build creates it); arrows and `\r` must never share one write.
   // `pick` = a menu with no printed numbers: answered by verified navigation
   // (state/ink-menu-driver.ts), never by a fixed keystroke. See
   // parser/ink-select-parser.menuToButtons.
@@ -524,6 +524,12 @@ export interface SessionChatState {
   backgroundCommands: import('./background-commands').BackgroundCommands;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
+  /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
+   *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
+   *  workflow's card reads its result from ccBackground. Absent = none seen. */
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -584,6 +590,10 @@ export type ChatAction =
   | { type: 'SESSION_WORKING_SYNCED'; sessionId: string; working: boolean }
   | { type: 'SESSION_INIT'; sessionId: string }
   | { type: 'SESSION_REMOVE'; sessionId: string }
+  /** A past chat read on the phone became a running chat (App, past tab): its timeline moves to the new
+   *  session's id as it is, so the screen does not empty and refill (Destin, 2026-12-07: "the transition
+   *  from resumable to active should feel pretty much seamless"). */
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
@@ -596,6 +606,10 @@ export type ChatAction =
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
+      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
+       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
+       *  The restarted chat's real send of the same sendId starts the turn. */
+      noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
   | {
@@ -666,6 +680,10 @@ export type ChatAction =
       sessionId: string;
       queueId: string;
     }
+  /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
+  | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
+  /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
+  | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
   | {
@@ -1312,6 +1330,8 @@ export interface SerializedSessionChatState {
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
 }
 
 export interface SerializedChatState {
@@ -1359,6 +1379,8 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         ccBackgroundOutcomes: s.ccBackgroundOutcomes,
         backgroundCommands: s.backgroundCommands,
         browserAsk: s.browserAsk ?? null,
+        ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
+        ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
       },
     ]);
   }
@@ -1431,6 +1453,8 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
       // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
+      ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
+      ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
     });
   }
   return result;
