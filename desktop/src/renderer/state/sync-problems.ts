@@ -19,26 +19,37 @@ export const pathKey = (p: string): string => { const q = p.replace(/\\/g, '/').
 
 function set(next: Snapshot): void { snap = next; for (const s of subs) s(); }
 
-/** Which read is the newest. WHY (review): every change event starts a read, and a slower earlier one must never land after a newer one and put old data back. */
+/** Reads are numbered. `applied` is the number of the read whose answer is on screen. WHY (review): a read may be applied unless a NEWER one already was, so a slow older read never puts old data back,
+ *  but a good older read still lands when the newer one failed (otherwise a real "all clear" would be missed until some later event). */
 let latest = 0;
-/** Ask the engine again. A failure or refusal is logged and the LAST answer stays (a blip must not hide real problems; an invented cause is never drawn); only a successful, newest answer replaces it. */
-export async function refreshSyncProblems(): Promise<void> {
+let applied = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/** After a failed read: ask once more shortly (never a chain; cleared when the window stops listening). */
+export const RETRY_AFTER_MS = 2_000;
+const clearRetry = (): void => { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } };
+/** Ask the engine again. A failure or refusal is logged and the LAST answer stays (a blip must not hide real problems; an invented cause is never drawn); a successful answer replaces it unless a newer one already did. */
+export async function refreshSyncProblems(isRetry = false): Promise<void> {
   const mesh = typeof window === 'undefined' ? undefined : window.claude?.mesh;
   if (!mesh?.syncProblems) return;
   const mine = ++latest;
+  const failedRead = (): void => {
+    if (isRetry || retryTimer || !started) return;
+    retryTimer = setTimeout(() => { retryTimer = null; void refreshSyncProblems(true); }, RETRY_AFTER_MS);
+  };
   try {
     const r = await mesh.syncProblems();
-    if (mine !== latest) return;
-    if (!r?.ok) { console.warn('[sync-problems] the engine did not give a list; keeping the last one'); return; }
-    if (r.projects.length === 0) { set(EMPTY); return; }
+    if (!r?.ok) { console.warn('[sync-problems] the engine did not give a list; keeping the last one'); failedRead(); return; }
+    if (mine < applied) return;
+    if (r.projects.length === 0) { applied = mine; set(EMPTY); return; }
     // WHY the device list is asked only when a problem names a device: a quiet app pays nothing. A name that cannot be found leaves the unnamed sentence (never the hex id).
     const deviceNames = new Map<string, string>();
     if (r.projects.some((p) => p.items.some((i) => i.device))) {
       try { for (const d of (await mesh.state())?.devices ?? []) deviceNames.set(d.id.slice(0, 8), d.name); } catch (cause) { console.warn('[sync-problems] could not read the device names', cause); }
     }
-    if (mine !== latest) return;
+    if (mine < applied) return;
+    applied = mine;
     set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(r.projects.map((p) => pathKey(p.folder))), chatIds: new Set(r.projects.flatMap((p) => p.chatIds ?? [])), deviceNames });
-  } catch (cause) { console.warn('[sync-problems] could not read the list; keeping the last one', cause); }
+  } catch (cause) { console.warn('[sync-problems] could not read the list; keeping the last one', cause); failedRead(); }
 }
 
 function start(): void {
@@ -49,11 +60,11 @@ function start(): void {
   // WHY also the chat list's own change signal (the one the Resume list listens to): a chat newly attached to a project that already has a problem changes `chatIds`, not the attention list. No timer, no per-row work: one shared read.
   const offA = mesh.onSyncProblemsChanged?.(() => { void refreshSyncProblems(); });
   const offB = mesh.onNoticesChanged?.(() => { void refreshSyncProblems(); });
-  unsub = () => { offA?.(); offB?.(); };
+  unsub = () => { offA?.(); offB?.(); clearRetry(); };
   void refreshSyncProblems();
 }
 
 /** Tests only: forget everything so the next reader starts fresh. */
-export function resetSyncProblems(): void { unsub?.(); unsub = null; started = false; snap = EMPTY; latest++; }
+export function resetSyncProblems(): void { unsub?.(); unsub = null; clearRetry(); started = false; snap = EMPTY; latest++; applied = latest; }
 
 export function useSyncProblems(): Snapshot { return useSyncExternalStore(subscribe, () => snap, () => EMPTY); }

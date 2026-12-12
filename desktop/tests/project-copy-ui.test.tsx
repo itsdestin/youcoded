@@ -51,6 +51,22 @@ describe('the offer\'s second button', () => {
       unmount();
     }
   });
+  it('a start that answers only AFTER the wait ended is cancelled and its events ignored: no copy is left that no card owns', async () => {
+    vi.useFakeTimers();
+    try {
+      let late!: (v: unknown) => void;
+      const cancelFetchProject = vi.fn(async () => ({ ok: true }));
+      install({ fetchProject: () => new Promise((res) => { late = res; }), cancelFetchProject });
+      const p = startCopy(CHAT, null);
+      await vi.advanceTimersByTimeAsync(START_ANSWER_MS + 10);
+      expect(await p).toEqual({ ok: false, failure: { reason: 'error' } });
+      late({ ok: true, job: 'jlate' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cancelFetchProject).toHaveBeenCalledTimes(1); expect(cancelFetchProject).toHaveBeenCalledWith({ job: 'jlate' });
+      noteCopyEvent({ type: 'failed', job: 'jlate', chat: CHAT, failure: { reason: 'cancelled' } });
+      expect(getCopy(CHAT)).toBeUndefined();      // zero copies shown; the engine refuses a second start for the same chat as "busy", so there are never two
+    } finally { vi.useRealTimers(); }
+  });
   it('R9: a start that never answers ends as the general error after the bounded wait', async () => {
     vi.useFakeTimers();
     try {

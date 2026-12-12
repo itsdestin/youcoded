@@ -8,7 +8,7 @@ import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
 import { setActiveMeshUi } from '../src/main/mesh/active';
 import { SyncProblemMark, SyncProblemsDialog, PROBLEM_CHUNK } from '../src/renderer/components/mesh/SyncProblems';
 import { problemLine, problemWords } from '../src/renderer/components/mesh/mesh-words';
-import { resetSyncProblems, refreshSyncProblems } from '../src/renderer/state/sync-problems';
+import { resetSyncProblems, refreshSyncProblems, RETRY_AFTER_MS } from '../src/renderer/state/sync-problems';
 import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
 const proj = (id: string, name: string, reason: string, path?: string, chatIds: string[] = []): MeshSyncProblemProject => ({ project: id, name, folder: `/home/x/${name}`, items: [{ reason, ...(path ? { path } : {}), at: 1 }], chatIds });
@@ -142,6 +142,36 @@ describe('the mark and the list', () => {
     // read 1 finishes last, with old (empty) data; act() flushes its continuation, so no fixed wait is needed
     await act(async () => { release({ ok: true, projects: [], canResetup: false }); });
     expect(screen.getByText('Sync problem')).toBeInTheDocument();
+  });
+  it('a good older read still lands when the newer read failed (a real "all clear" is not missed)', async () => {
+    let releaseOld!: (v: unknown) => void;
+    const { mesh } = install([proj('a', 'notes', 'file-over-limit')]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    expect(await screen.findByText('Sync problem')).toBeInTheDocument();
+    mesh.syncProblems.mockImplementationOnce(() => new Promise((res) => { releaseOld = res; }) as never);   // read A waits
+    const a = refreshSyncProblems();
+    mesh.syncProblems.mockRejectedValueOnce(new Error('blip'));                                              // read B fails first
+    await refreshSyncProblems();
+    await act(async () => { releaseOld({ ok: true, projects: [], canResetup: true }); await a; });          // read A answers "all clear" last
+    await waitFor(() => expect(screen.queryByText('Sync problem')).toBeNull());
+    warn.mockRestore();
+  });
+  it('after a failed read it asks once more shortly, one time only, and stops when the window stops listening', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mesh } = install([]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      mesh.syncProblems.mockRejectedValue(new Error('blip'));
+      const { unmount } = render(<SyncProblemMark projectPath="/home/x/notes" />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mesh.syncProblems).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS + 10);
+      expect(mesh.syncProblems).toHaveBeenCalledTimes(2);                 // the one retry
+      await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS * 5);
+      expect(mesh.syncProblems).toHaveBeenCalledTimes(2);                 // never a chain
+      unmount(); warn.mockRestore();
+    } finally { vi.useRealTimers(); }
   });
   it('a failed or refused read keeps the last marks', async () => {
     const { mesh } = install([proj('a', 'notes', 'file-over-limit')]);

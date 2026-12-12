@@ -1,6 +1,6 @@
 // project-copy-actions.ts — starting a copy, and starting it again. No screen here: the popup, the strip's Try again and the tests all call these.
 import type { MeshFetchEvent, MeshFetchFactsResult, MeshFetchFailure, MeshFetchStartResult } from '../../../shared/mesh-devices-types';
-import { beginCopy, getCopy, noteCopyEvent, rememberCopyMeta } from '../../state/project-copy';
+import { abandonCopy, beginCopy, getCopy, noteCopyEvent, rememberCopyMeta } from '../../state/project-copy';
 
 const mesh = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 const failed = (reason: MeshFetchFailure['reason']): { ok: false; failure: MeshFetchFailure } => ({ ok: false, failure: { reason } });
@@ -31,7 +31,11 @@ export async function startCopy(chat: string | undefined, facts: { name: string;
   let r: MeshFetchStartResult;
   // WHY a bounded wait (live run 9): a start that never answers must end as the general error, never as a card that closes and a person who waits for nothing
   let timer: ReturnType<typeof setTimeout> | undefined;
-  try { r = await Promise.race([b.fetchProject({ chatId: chat ?? '' }), new Promise<MeshFetchStartResult>((res) => { timer = setTimeout(() => res(failed('error')), START_ANSWER_MS); })]); } catch { return failed('error'); } finally { if (timer) clearTimeout(timer); }
+  let timedOut = false;
+  const asked = b.fetchProject({ chatId: chat ?? '' });
+  // WHY a late success is cancelled (review): after the timeout the person sees the error and may press Try again; a job the engine starts LATE would be a copy no card owns. The engine itself refuses a second start for the same chat as 'busy' (fetcher.ts start), so cancelling the late one is what lets Try again work, and its late events are ignored.
+  const giveUp = (late: MeshFetchStartResult): void => { if (late.ok && chat) { abandonCopy(chat, late.job); void Promise.resolve(b.cancelFetchProject?.({ job: late.job })).catch((cause) => console.warn('[project-copy] could not stop a copy that started after the wait ended', cause)); } };
+  try { r = await Promise.race([asked, new Promise<MeshFetchStartResult>((res) => { timer = setTimeout(() => { timedOut = true; res(failed('error')); }, START_ANSWER_MS); })]); } catch { return failed('error'); } finally { if (timer) clearTimeout(timer); if (timedOut) asked.then(giveUp, (cause) => console.warn('[project-copy] the start answered with an error after the wait ended', cause)); }
   if (r.ok && chat) beginCopy(chat, r.job, 0)  // WHY 0: no total is known until the other device has the project ready; the estimate is never shown as a total (U3);
   return r;
 }
