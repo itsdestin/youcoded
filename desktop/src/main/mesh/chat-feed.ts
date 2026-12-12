@@ -24,6 +24,7 @@
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as readline from 'node:readline';
 import { createHash } from 'node:crypto';
 import { poll, initAdapterState, isRewritten, type AdapterState } from './store/adapter';
 import { chainStep, defaultChainSeeds, hex, unhex, type RuntimeKind } from './store/chain';
@@ -93,6 +94,8 @@ interface Chat {
 
 export interface FeedStatus { chats: number; copied: number; faults: Array<{ chat: string; why: string }>; scans: number }
 
+/** Two copies of one chat larger than this are not compared line by line (reported as unknown, never read whole on the main thread). */
+const UNIQUE_ROWS_MAX_BYTES = 256 * 1024 * 1024;
 export class ChatFeed {
   readonly #o: ChatFeedOptions;
   readonly #clock: Clock;
@@ -251,9 +254,17 @@ export class ChatFeed {
   /** How many lines of `from` are not in `inFile` (read once per pair, when two files for one chat are first noticed). -1 when a file cannot be read: counted as "unknown", which is reported. */
   private async uniqueRows(from: string, inFile: string): Promise<number> {
     try {
-      const [a, b] = await Promise.all([fsp.readFile(from, 'utf8'), fsp.readFile(inFile, 'utf8')]);
-      const have = new Set(b.split('\n'));
-      let n = 0; for (const l of a.split('\n')) if (l && !have.has(l)) n++;
+      // WHY (review): this runs on the main thread and the files can be hundreds of MB. Two files with the same size and time are the same copy; an enormous pair is reported as "unknown"
+      // (-1, which is raised) instead of being read; anything else is read in streamed pieces and compared by a hash of each line, so memory stays small and the loop is never held for long.
+      const [sa, sb] = await Promise.all([fsp.stat(from), fsp.stat(inFile)]);
+      if (sa.size === sb.size && sa.mtimeMs === sb.mtimeMs) return 0;
+      if (sa.size > UNIQUE_ROWS_MAX_BYTES || sb.size > UNIQUE_ROWS_MAX_BYTES) return -1;
+      const hashes = async (file: string, each: (h: string) => void): Promise<void> => {
+        const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
+        for await (const l of rl) if (l) each(createHash('sha1').update(l).digest('base64'));
+      };
+      const have = new Set<string>(); await hashes(inFile, (h) => have.add(h));
+      let n = 0; await hashes(from, (h) => { if (!have.has(h)) n++; });
       return n;
     } catch (cause) { this.#o.log?.('chat-in-two-places-unreadable', { cause: String(cause).slice(0, 80) }); return -1; }
   }
