@@ -1859,7 +1859,8 @@ void app.whenReady().then(async () => {
       leaseClient?.handleTakeoverRequest(ev.sessionId, ev.from, ev.transferNonce, ev.senderDeviceId);
     }
   });
-  await (await import('./mesh/switchover/boot')).decideSwitchover({ userData: app.getPath('userData') }); // WHY: the saved switch-over phase says whether old sync may start (never both)
+  // WHY: the saved switch-over phase says whether old sync may start (never both); same inputs as the Mesh start below (packaged), and a failure to load it must never stop the app: old sync then starts as before
+  await import('./mesh/switchover/boot').then((m) => m.decideSwitchover({ userData: app.getPath('userData'), packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'read the switch-over phase (old sync starts as before)', cause, where: 'main' })));
   startSyncSpaces(
     async () => {
       // Daily dated backup targets come from the SAME backend config the legacy

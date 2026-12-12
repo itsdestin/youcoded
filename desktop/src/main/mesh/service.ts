@@ -304,6 +304,9 @@ async function transcriptCwds(dir: string): Promise<string[]> {
   return [...out];
 }
 
+/** A pairing was asked for while no relay address is set (a typed error, so callers never match on its words). */
+export class NoRelayConfiguredError extends Error { constructor() { super('no relay configured'); this.name = 'NoRelayConfiguredError'; } }
+
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -612,12 +615,20 @@ export class MeshService {
     const changed = url !== undefined && this.o.relayUrl !== url;
     if (changed) (this.o as { relayUrl?: string }).relayUrl = url;
     if (!this.o.relayUrl || this.#stopped) return;
-    if (!this.#relayAsked || changed) {
-      this.#relayAsked = true;
-      // WHY one shared restart: "Add a device" and the pairing call can both ask in the same moment; two restarts would tear down each other's connection
-      // WHY undone when the restart fails (review): a failed restart must not leave the ask recorded, or the next ask would think the relay is already being opened and pairing would answer not-ready until the app restarts
-      try { if (this.inSet() && !this.#halted && (changed || !this.#relay)) await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; })); } catch (cause) { this.#relayAsked = false; throw cause; }
-    } else if (this.#relayOpening) await this.#relayOpening;
+    this.#relayAsked = true;
+    // WHY one single-flight for opening AND for the idle close (review): the idle close used to call restartLive on its own, so a second Add/Join arriving during it ran a second restart and the two tore each other down (a wait of more than 30 s could be cut).
+    // Now every restart goes through #relayOpening; a caller first lets one in flight finish, then judges again whether the relay is open (at most three rounds).
+    // WHY undone when a restart fails: a failed restart must not leave the ask recorded, or the next ask would think the relay is already being opened and pairing would answer not-ready until the app restarts.
+    try {
+      let forced = false;
+      for (let n = 0; n < 3; n++) {
+        if (this.#relayOpening) await this.#relayOpening;
+        const need = this.inSet() && !this.#halted && ((changed && !forced) || !this.#relay);
+        if (!need) break;
+        forced = true;
+        await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; }));
+      }
+    } catch (cause) { this.#relayAsked = false; throw cause; }
     this.watchRelayIdle();   // after the restart above (it cancels the look)
     const relay = this.#relay;
     if (!relay || relay.state === 'ready') return;
@@ -638,10 +649,11 @@ export class MeshService {
       this.#relayIdleTimer = null;
       if (this.#stopped || !this.#relayAsked) return;
       const joining = !!this.#joinMeeting && !this.#joinState.done && !this.#joinState.failed;
-      if (!this.isSetOfOne() || this.#hostMeeting || this.#joiner || this.#merging || joining) { this.watchRelayIdle(); return; }
+      // WHY looked at again right before closing (review): an opening in flight, a meeting, a joiner or a join in progress all mean somebody is using the relay now
+      if (!this.isSetOfOne() || this.#hostMeeting || this.#joiner || this.#merging || joining || this.#relayOpening) { this.watchRelayIdle(); return; }
       this.#relayAsked = false;
       if (this.wantsRelay()) return;                   // a roster change or pairing still waits for the relay: it stays open
-      if (this.#relay && !this.#halted) this.bg('close the relay again for a device that is alone (it is opened again by Add a device or Join)', this.restartLive());
+      if (this.#relay && !this.#halted) this.bg('close the relay again for a device that is alone (it is opened again by Add a device or Join)', (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; })));
     }, this.o.relayIdleMs ?? 30_000);
   }
   #relayOpening: Promise<void> | null = null;
@@ -2468,7 +2480,7 @@ export class MeshService {
    * (the matching number to show, done, failed) is read from joinStatus(). Throws MeshCryptoError('invalid-code') for a typo.
    */
   async joinWithCode(typed: string): Promise<void> {
-    if (!this.o.relayUrl) throw new Error('no relay configured');
+    if (!this.o.relayUrl) throw new NoRelayConfiguredError();
     await this.openRelay();   // a set of one has no relay connection until now (a device in no set only remembers the ask)
     // WHY (crossing joins): a device that holds an open invitation for another device does not also join one (see openPairingViaRelay); the person closes one of the two
     if (this.inSet() && this.#hostMeeting) throw new JoinRefused('hosting-invite');

@@ -13,7 +13,7 @@ import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { SessionProxy } from './watch/proxy';
-import type { MeshService } from './service';
+import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
@@ -469,7 +469,7 @@ export class MeshDevicesUi {
       this.#joinStarted = false;
       if (e instanceof MeshCryptoError && e.code === 'invalid-code') return fail('bad-code');
       // WHY (review): no relay address is the same clean answer "Add a device" gives, not a general error
-      if (e instanceof Error && e.message === 'no relay configured') return fail('relay-not-ready');
+      if (e instanceof NoRelayConfiguredError) return fail('relay-not-ready');
       if (e instanceof JoinRefused) return fail(refusalReason(e.why));
       return fail('error');
     }

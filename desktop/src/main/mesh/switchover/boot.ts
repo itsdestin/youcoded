@@ -32,7 +32,7 @@ export interface SwitchBootInput {
   port?: OldSyncPort; switchWithGithubOn?: boolean;
 }
 interface Hooks { startMesh?: () => Promise<void>; stopMesh?: () => Promise<void>; runImport?: () => Promise<Outcome> }
-interface Ctx { decision: SwitchDecision; driver: SwitchDriver | null; hooks: Hooks; /** the phase is `old` and may begin the switch: `update-arrived` is saved when the Mesh start runs (never before: a device that cannot start the Mesh writes nothing) */ begin?: boolean }
+interface Ctx { decision: SwitchDecision; driver: SwitchDriver | null; hooks: Hooks; /** the phase is `old` and may begin the switch: `update-arrived` is saved when the Mesh start runs (never before: a device that cannot start the Mesh writes nothing) */ begin?: boolean; /** asked again right before the first step is saved (GitHub sync may have been turned on since the decision) */ refuse?: () => boolean }
 const decided = new Map<string, Promise<Ctx>>();
 
 async function realPort(): Promise<OldSyncPort> {
@@ -62,6 +62,8 @@ async function decide(i: SwitchBootInput): Promise<Ctx> {
   };
   const driver = new SwitchDriver(new FileSwitchStorage(path.join(i.userData, 'mesh', 'switchover')), effects);
   await driver.load();
+  // WHY three reads (review): a read that fails once (a busy disk, a moment of EIO) must not strand a session with neither sync running; only a read that fails three times blocks
+  for (const wait of [60, 250]) { if (!driver.unreadable()) break; await new Promise<void>((r) => { const t = setTimeout(r, wait); t.unref?.(); }); await driver.load(); }
   if (driver.unreadable()) { setSwitchBlocked('phase-unreadable'); await port.setPullOff(true); return { decision: { gate: true, phase: null, oldTwoWay: false, mesh: false, block: 'phase-unreadable' }, driver, hooks }; }
   let block: SwitchBlock | null = null; let begin = false;
   if (driver.state().phase === 'old') {
@@ -73,7 +75,7 @@ async function decide(i: SwitchBootInput): Promise<Ctx> {
   if (!flags.oldTwoWay) await port.setPullOff(true);
   if (!block && driver.state().lastSyncFailure) block = 'last-sync-failed';
   setSwitchBlocked(block);
-  return { decision: { gate: true, phase: driver.state().phase, oldTwoWay: flags.oldTwoWay, mesh: flags.mesh, block }, driver, hooks, begin };
+  return { decision: { gate: true, phase: driver.state().phase, oldTwoWay: flags.oldTwoWay, mesh: flags.mesh, block }, driver, hooks, begin, refuse: () => old.githubSyncOn() && !(i.switchWithGithubOn ?? SWITCH_WHEN_GITHUB_SYNC_ON) };
 }
 
 /** Called once by each start-up BEFORE the old sync starts. Safe to call again (the same answer). */
@@ -100,7 +102,16 @@ export async function runSwitchover(i: SwitchBootInput, start: () => Promise<Mes
     if (!m) return { ok: false, reason: 'the Mesh has not started' };
     return meshSwitchEffects(m.svc, { chatRoots: m.chatRoots, oldSyncConversationsDir: m.oldSyncConversationsDir, folder: path.join(i.userData, 'mesh', 'switchover') }).runImport();
   };
-  try { if (ctx.begin) { ctx.begin = false; await driver.begin({ type: 'update-arrived' }); } await driver.resume(); }
+  try {
+    if (ctx.begin) { ctx.begin = false; if (ctx.refuse?.()) { setSwitchBlocked('github-sync-on'); return null; } 
+      // WHY a trial start first (review): no phase that turns old sync off is saved until the new sync has really started once. If it cannot start, nothing is saved, old sync keeps running and the state says startFailed.
+      const trial = await start();
+      if (!trial) return null;
+      await trial.stop();
+      await driver.begin({ type: 'update-arrived' });
+    }
+    await driver.resume();
+  }
   catch (cause) { reportFailure({ what: 'run the switch-over steps (the saved phase is kept; the next start continues)', cause, where: 'mesh.switchover.boot' }); }
   const phaseNow = driver.state().phase; setSwitchBlocked(driver.state().lastSyncFailure ? 'last-sync-failed' : ctx.decision.block);
   if (!driver.flags().mesh || !started || (phaseNow !== 'importing' && phaseNow !== 'mesh')) { const s = started as MeshHandle | null; if (s && !driver.flags().mesh) await s.stop(); return null; }

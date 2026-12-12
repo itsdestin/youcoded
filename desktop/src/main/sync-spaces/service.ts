@@ -21,7 +21,7 @@ import { readProjectRegistry, ensureProjectEntry, setProjectDisplayName, setProj
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
-import { setOldChatSyncOff } from '../conversations/transcript-mirror';
+import { setOldChatSyncOff } from '../conversations/old-sync-flag';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -260,6 +260,8 @@ function broadcast(e: SpaceSyncEvent): void {
 let oldPullOff = false;
 let started: Promise<void> = Promise.resolve();
 /** True when GitHub sync has been turned on on this device (the saved setting; the engine need not be running). */
+/** Test seam: is the old pull switched off right now. */
+export const isOldSyncPullOff = (): boolean => oldPullOff;
 export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
 export async function setOldSyncPullOff(off: boolean): Promise<void> {
@@ -729,7 +731,12 @@ export async function syncSpacesStopProject(name: string) {
   return { ok: true as const };
 }
 
+/** The error an enable gets while the old pull is off. WHY an empty message: the Settings panel prints `plainMessage(err)` of a rejected enable, which for an empty message is its own existing "Something went wrong." line, so no new sentence is added; `code` is for code and tests. */
+export class OldSyncPausedError extends Error { readonly code = 'old-sync-paused'; constructor() { super(''); this.name = 'OldSyncPausedError'; } }
+
 export async function syncSpacesEnable(enabled: boolean) {
+  // WHY refused BEFORE anything is saved (review): with the pull off, "on" would be persisted and shown while nothing syncs, and a person would believe chats are backed up. Turning it off stays allowed.
+  if (enabled && oldPullOff) throw new OldSyncPausedError();
   manager!.setEnabled(enabled);
   // Chain this toggle onto the previous one (see `transition` comment above).
   // The .catch() keeps a failed earlier transition from poisoning every later
@@ -754,7 +761,8 @@ export async function syncSpacesEnable(enabled: boolean) {
   return syncSpacesStatus();
 }
 
-export async function syncSpacesSyncNow(spaceId?: string) {
+export async function syncSpacesSyncNow(spaceId?: string): Promise<{ ok: boolean; reason?: string }> {
+  if (oldPullOff) return { ok: false, reason: 'old-sync-paused' }; // WHY: nothing would sync, so "ok" would be a lie
   // spaceId narrows to one space (the Project View hero's "Sync now" button);
   // no arg keeps the SyncPanel's existing sync-everything behavior.
   // Resolves when the requested syncs have FINISHED (engine.syncSpace never

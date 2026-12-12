@@ -83,7 +83,10 @@ async function startMeshNow(i: MeshBootInput): Promise<MeshHandle | null> {
   const teardown = async (): Promise<void> => {
     tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
-    await control?.close(); await superControl?.close(); await started?.stop();
+    // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
+    let failure: unknown; let failed = false;
+    for (const step of [() => control?.close(), () => superControl?.close(), () => started?.stop()]) { try { await step(); } catch (cause) { if (!failed) { failed = true; failure = cause; } } }
+    if (failed) throw failure;
   };
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.

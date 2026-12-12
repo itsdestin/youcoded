@@ -21,7 +21,7 @@ function chatBytes(seed: number, bytes: number, sid: string): Buffer {
   return Buffer.concat(parts);
 }
 
-const MB = Number(process.env.FEED_MEASURE_MB ?? 24); const CHATS = Number(process.env.FEED_MEASURE_CHATS ?? 12);
+const MB = Number(process.env.FEED_MEASURE_MB ?? 160); const CHATS = Number(process.env.FEED_MEASURE_CHATS ?? 8);
 describe('the first copy of the whole chat history', () => {
   it(`does not hold the main thread (${MB} MB in ${CHATS} chats)`, async () => {
     J = await new JoinWorld().init();
@@ -38,6 +38,8 @@ describe('the first copy of the whole chat history', () => {
     if (process.env.FEED_MEASURE_OUT) fs.appendFileSync(process.env.FEED_MEASURE_OUT, `FEED-MEASURE ${MB} MB / ${CHATS} chats: total ${Math.round(total)} ms, longest main-thread block ${longest.toFixed(1)} ms, p99 ${p99.toFixed(1)} ms, p99.9 ${(h.percentile(99.9) / 1e6).toFixed(1)} ms\n`);
     expect((await X.chats()).length).toBe(CHATS);
     // generous bound: a block of this size would be a visible freeze; the target is one or two frames
-    expect(longest).toBeLessThan(Number(process.env.FEED_MAX_BLOCK_MS ?? 250));
+    // WHY 70 ms and a p99.9 bound: measured here the longest block is about 20-30 ms and p99.9 about 15 ms; whole 8 MiB batches (the old behaviour) held the thread for about 95 ms with files of this size (20 MB each, more than two batches)
+    expect(longest).toBeLessThan(Number(process.env.FEED_MAX_BLOCK_MS ?? 70));
+    expect(h.percentile(99.9) / 1e6).toBeLessThan(Number(process.env.FEED_MAX_P999_MS ?? 45));
   }, 3_600_000);
 });

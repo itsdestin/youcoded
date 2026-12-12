@@ -264,7 +264,7 @@ export class ControlStore {
 
   /** A log reported `damaged`: move log.bin aside (kept) and start empty. Returns the kept file's name. */
   async quarantine(chat: string): Promise<string> {
-    this.cache.delete(chat);
+    this.cache.delete(chat); this.#chatIndex = null;
     const dir = this.dirOf(chat);
     let n = 1; while (await this.fs.exists(nodePath.join(dir, `quarantine-${n}.bin`))) n++;
     const name = `quarantine-${n}.bin`;
@@ -284,7 +284,9 @@ export class ControlStore {
    * A chat whose log and parked folder hold no readable entry is not listed (it has nothing to share).
    */
   async chats(): Promise<string[]> {
-    const out = new Set<string>();
+    // WHY an index kept in memory (review; measured): this used to read every chat's whole log file on every call, and it is called every 30 s and on every control change, so the cost grew with the number of chats already recorded (the long block of a big first copy). The folder is now read once; after that every append adds its chat here, and a quarantine drops the index so it is read again.
+    if (this.#chatIndex) return [...this.#chatIndex].sort();
+    const out = new Set<string>(); const adds = (this.#scanAdds = new Set<string>());   // an append that lands while the folder is being read is kept too
     for (const d of await this.fs.readdir(this.root)) {
       const dir = nodePath.join(this.root, d);
       const buf = await this.fs.readFile(nodePath.join(dir, 'log.bin'));
@@ -302,8 +304,13 @@ export class ControlStore {
         if (e) { out.add(e.chat); break; }
       }
     }
+    for (const c of adds) out.add(c);
+    this.#scanAdds = null; this.#chatIndex = out;
     return [...out].sort();
   }
+  #chatIndex: Set<string> | null = null;
+  #scanAdds: Set<string> | null = null;
+  #noteChat(chat: string): void { this.#chatIndex?.add(chat); this.#scanAdds?.add(chat); }
 
   /** Byte ranges of this chat's log that could not be read and were skipped (empty when the log is clean). They stay in log.bin. */
   async damage(chat: string): Promise<ControlDamage[]> { return [...(await this.safe(chat, (l) => l.damage))]; }
@@ -338,10 +345,11 @@ export class ControlStore {
         const pdir = nodePath.join(log.dir, 'parked');
         await mkdirDurable(this.fs, pdir);
         await writeFileAtomic(this.fs, nodePath.join(pdir, `${e.id}.ent`), frame(encode(e))); // DESTRUCTIVE-OK(verified-record): the file name is the entry id; the same id means the same body (checked in checkEntry), a rewrite replaces identical bytes
-        log.parked.set(e.id, e.seen);
+        log.parked.set(e.id, e.seen); this.#noteChat(e.chat);
         return 'parked';
       }
       await this.apply(log, e);
+      this.#noteChat(e.chat);
       await this.drain(e.chat, log);
       return 'ok';
     } catch (err) { this.cache.delete(e.chat); throw err; }

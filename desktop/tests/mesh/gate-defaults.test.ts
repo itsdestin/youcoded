@@ -7,7 +7,7 @@ import os from 'os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
-import { setOldChatSyncOff } from '../../src/main/conversations/transcript-mirror';
+import { setOldChatSyncOff } from '../../src/main/conversations/old-sync-flag';
 import { setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { MeshService } from '../../src/main/mesh/service';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
@@ -17,7 +17,7 @@ const VARS = ['YOUCODED_MESH_KEEPER', 'YOUCODED_MESH_KEEPER_PATH', 'YOUCODED_SUP
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 let fakeHome = '';
 beforeEach(() => { fakeHome = tmp('home-'); process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; expect(os.homedir()).toBe(fakeHome); });
-afterEach(async () => { vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); setSwitchBlocked(null); setOldChatSyncOff(false); await setOldSyncPullOff(false); for (const [k, v] of Object.entries(savedHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+afterEach(async () => { delete process.env.YOUCODED_MESH_TEST_TOKEN; vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); setSwitchBlocked(null); setOldChatSyncOff(false); await setOldSyncPullOff(false); for (const [k, v] of Object.entries(savedHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 const seen: MeshService[] = [];
 const watchStarts = (): void => { seen.length = 0; const orig = MeshService.prototype.start; vi.spyOn(MeshService.prototype, 'start').mockImplementation(function (this: MeshService) { seen.push(this); return orig.call(this); }); };
 const switchOn = (d: string): void => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}'); };
@@ -35,9 +35,9 @@ describe('one gate turns the product on', () => {
       expect(files.some((f) => f.startsWith('mesh/roster'))).toBe(true);        // the set of one exists
       expect(dirs(d)).toEqual(expect.arrayContaining(['store', 'feed']));       // chat store and chat feed
       // project files: a folder can be shared (the service refuses with "not running" otherwise)
-      expect(activeMeshUi()).not.toBeNull(); expect(seen).toHaveLength(1);
+      expect(activeMeshUi()).not.toBeNull(); expect(seen).toHaveLength(2); // a trial start, then the real one (the switch-over)
       const folder = path.join(fakeHome, 'work'); fs.mkdirSync(folder);
-      expect(await seen[0].shareFolder(folder)).toBeDefined();
+      expect(await seen[seen.length - 1].shareFolder(folder)).toBeDefined();
       expect(listens).not.toHaveBeenCalled(); expect(connects).not.toHaveBeenCalled();   // no direct socket, no relay connection
       expect(dirs(d)).not.toContain('direct');
       expect(meshOffState()).toEqual({ on: false });
@@ -73,7 +73,7 @@ describe('one gate turns the product on', () => {
     const listens = vi.spyOn(net.Server.prototype, 'listen');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
     try {
-      expect(h).not.toBeNull(); expect(seen[0].status().keeper).toBe(false);
+      expect(h).not.toBeNull(); expect(seen[seen.length - 1].status().keeper).toBe(false);
       expect(listens).not.toHaveBeenCalled(); expect(fs.existsSync(process.env.YOUCODED_SUPERHOST_SOCKET)).toBe(false);
     } finally { await h?.stop(); }
   });
@@ -87,11 +87,25 @@ describe('one gate turns the product on', () => {
     expect(seen).toHaveLength(1); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(1);
     expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toEqual({ on: true, startFailed: true });
   });
+  it('a control socket that throws on close does not keep the service from being stopped', async () => {
+    watchStarts();
+    let armed = false; // the trial start of the switch-over stops its own copy first; only the final stop must fail
+    const tc = await import('../../src/main/mesh/test-control');
+    vi.spyOn(tc, 'startTestControl').mockImplementation(async () => { process.env.YOUCODED_MESH_TEST_TOKEN = 'x'.repeat(40); return { close: async () => { if (armed) throw new Error('close failed'); } } as never; });
+    const stop = vi.spyOn(MeshService.prototype, 'stop');
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_TEST_TOKEN = 'x'.repeat(40);
+    const d = tmp('profile-');
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    expect(meshOffState()).toEqual({ on: false }); expect(h).not.toBeNull();
+    armed = true; await expect(h!.stop()).rejects.toThrow('close failed');
+    expect(stop).toHaveBeenCalled();
+  });
   it('the quit sequence stops a running Mesh within its bound, and stopping again does nothing', async () => {
     watchStarts(); const stop = vi.spyOn(MeshService.prototype, 'stop');
     const d = tmp('profile-'); switchOn(d);
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).not.toBeNull();
-    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(1);
-    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(1);
+    const trial = stop.mock.calls.length;                                    // the switch-over's trial start stopped its own copy already
+    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(trial + 1);
+    await stopMeshForQuit(3000); expect(stop).toHaveBeenCalledTimes(trial + 1);
   });
 });

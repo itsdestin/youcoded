@@ -4,11 +4,12 @@
 // every action here is then a no-op, which is what makes the switch trivially safe for the early-access devices.
 //
 // WHAT "old sync" IS in the app (found with `rg -n "syncSpaces|reconciler|lease|handoff" src/main`), and what the port stops:
-//   STOPPED   the sync engine of sync-spaces/service.ts (git pull/push, folder watchers, the polling timers) and its hub socket
-//   STOPPED   the lease and takeover wiring: it rides the hub socket (hubLeaseRequest answers null without it) and the Claude Code SessionStart lease gate asks isSyncSpacesEnabled() (now false)
-//   STOPPED   the conversation store's reconcile timer and sweeps (conversations/service.ts runReconcile / materializeSweep) and the transcript mirror in and out of the Personal space (transcript-mirror.ts)
-//   STOPPED   project discovery / materialize (they run on engine events; there are none) and the Settings switch that turns sync on (it is refused while the pull is off)
-//   NOT STOPPED  the daily dated backup to Drive / iCloud (a backup, not a sync), the legacy SyncService backends, the tag registry and naming store (local files; nothing pulls them)
+//   STOPPED   the sync engine of sync-spaces/service.ts (git pull/push, folder watchers, the polling timers) and its hub socket, actually stopped (tests/mesh/old-sync-stop.test.ts)
+//   STOPPED   the lease and takeover wiring: it rides the hub socket (hubLeaseRequest answers null without it) and the Claude Code SessionStart lease gate asks isSyncSpacesEnabled() (false while the pull is off)
+//   STOPPED   the transcript mirror in and out of the Personal space (transcript-mirror.ts mirrorIn / materializeOut, through conversations/old-sync-flag.ts) and the materialize sweep (it pulls from the space)
+//   REFUSED   turning GitHub sync on in Settings and "Sync now" while the pull is off: the enable is rejected and saves nothing, Sync now answers not ok
+//   NOT STOPPED  the conversation reconciler's LOCAL bookkeeping (names, records, list entries for chats on this device); only its copy into the Personal space is off
+//   NOT STOPPED  the daily dated backup to Drive / iCloud and the legacy SyncService that makes it (a backup that copies out; its conversations are excluded), the tag registry and the naming store
 import type { Outcome } from './driver';
 
 interface SpaceOutcome { spaceId: string; ok: boolean; /** a plain name, never text of a chat */ reason: string | null }

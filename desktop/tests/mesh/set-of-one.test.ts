@@ -2,7 +2,7 @@
 // ordinary join and every chat is listed exactly once on both devices.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
@@ -246,6 +246,27 @@ describe('a set of one joins another set the ordinary way (no second question), 
     // and a real pairing keeps working through it
     await J.boot('Y'); await J.pair('X', 'Y');
     expect(J.get('X').status().relay).toBe('ready');
+  }, 240_000);
+});
+
+describe('the idle close of the relay and a second ask', () => {
+  it('an ask that arrives while the idle close is running waits for it and ends with the relay open, and two restarts never run at once', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayIdleMs: 100 });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    let running = 0; let most = 0; let hold: { p: Promise<void>; go(): void } | null = null;
+    const real = (X as unknown as { restartLive(): Promise<void> }).restartLive;
+    vi.spyOn(X as unknown as { restartLive(): Promise<void> }, 'restartLive').mockImplementation(async function (this: unknown) { running++; most = Math.max(most, running); try { if (hold) await hold.p; return await real.call(this); } finally { running--; } });
+    for (let round = 0; round < 4; round++) {
+      await X.openRelay(); expect(X.status().relay).toBe('ready');
+      let go = (): void => undefined; hold = { p: new Promise<void>((r) => { go = r; }), go: () => go() };
+      await until(() => running > 0, 'the idle close started', 30_000);           // it is closing right now (held open by the test)
+      const asks = Promise.all([X.openRelay(), X.openRelay()]);                    // two asks land in the middle of it
+      hold.go(); hold = null; await asks;
+      expect(X.status().relay).toBe('ready');
+    }
+    expect(most).toBe(1);
   }, 240_000);
 });
 

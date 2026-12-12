@@ -154,6 +154,19 @@ describe('chat feed: what is and is not a chat', () => {
     expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
   }, 120_000);
 
+  it('one chat id in two files of the same size and time but different rows: the rows that are not copied are reported, not taken as the same copy', async () => {
+    const spy = vi.spyOn(reportModule, 'reportFailure');
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const base = turnLines(1); write(f1, base);
+    const text = fs.readFileSync(f1, 'utf8'); const i = text.indexOf('"type"') + 20;
+    fs.writeFileSync(f2, text.slice(0, i) + (text[i] === 'z' ? 'y' : 'z') + text.slice(i + 1));   // one character different, same length
+    const t = new Date(Date.now() - 60_000); fs.utimesSync(f1, t, t); fs.utimesSync(f2, t, t);
+    await A.svc.chatFeedPoke();
+    expect(failures()).not.toContain('"unique":0');
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
+  }, 120_000);
+
   it('only top-level .jsonl files are chats; subagent folders, other files and links are left alone', async () => {
     const A = await one();
     const dir = path.join(A.claudeDir, '-synthetic-p'); fs.mkdirSync(path.join(dir, ID, 'subagents'), { recursive: true });

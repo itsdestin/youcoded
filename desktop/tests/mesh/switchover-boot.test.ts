@@ -4,12 +4,13 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MeshService } from '../../src/main/mesh/service';
 import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
 import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
 import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
 import { FileSwitchStorage, SwitchDriver } from '../../src/main/mesh/switchover/driver';
 import { flagsFor, type Phase, type SwitchEvent } from '../../src/main/mesh/switchover/machine';
-import { isOldChatSyncOff, setOldChatSyncOff } from '../../src/main/conversations/transcript-mirror';
+import { isOldChatSyncOff, setOldChatSyncOff } from '../../src/main/conversations/old-sync-flag';
 import { setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { fakeSafeStorage, tmp } from './helpers';
 
@@ -66,6 +67,14 @@ describe('the switch-over start-up', () => {
     expect(dec.block).toBeNull(); expect(dec.oldTwoWay).toBe(true); expect(dec.mesh).toBe(false); // old sync keeps running until the Mesh start saves the first step
   });
 
+  it('a Mesh that cannot start on a device still on old sync saves nothing and leaves old sync running', async () => {
+    const d = tmp('profile-'); switchOn(d);
+    vi.spyOn(MeshService.prototype, 'start').mockRejectedValue(new Error('no'));
+    expect(await boot(d)).toBeNull();
+    expect(await savedPhase(d)).toBeNull(); expect(isOldChatSyncOff()).toBe(false);
+    expect(meshOffState()).toEqual({ on: true, startFailed: true });
+  });
+
   it('an unreadable saved phase starts neither sync and says so', async () => {
     const d = tmp('profile-'); switchOn(d);
     fs.mkdirSync(phaseDir(d), { recursive: true });
@@ -73,6 +82,14 @@ describe('the switch-over start-up', () => {
     expect(await boot(d)).toBeNull();
     expect(meshRuns()).toBe(false); expect(isOldChatSyncOff()).toBe(true);
     expect(meshOffState()).toEqual({ on: true, switchBlocked: 'phase-unreadable' });
+  });
+
+  it('a phase file that fails to read once is read again and the start goes on', async () => {
+    const d = tmp('profile-'); switchOn(d); await seed(d, [{ type: 'update-arrived' }]);
+    const real = FileSwitchStorage.prototype.load; let n = 0;
+    vi.spyOn(FileSwitchStorage.prototype, 'load').mockImplementation(async function (this: FileSwitchStorage) { if (++n === 1) return { state: null, problem: 'EIO' }; return real.call(this); });
+    const h = await boot(d);
+    try { expect(h).not.toBeNull(); expect(meshOffState()).toEqual({ on: false }); } finally { await h?.stop(); }
   });
 
   const WALK: Array<[string, SwitchEvent[]]> = [

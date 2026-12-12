@@ -13,7 +13,8 @@ import { NamingRecord, effectiveName, isManuallyNamed, normalizeManualName } fro
 import { log } from '../logger';
 import { NativeHome } from '../native-home';
 import type { ConversationRecord, PortableModelRef } from './store-core';
-import { mirrorIn, materializeOut, isOldChatSyncOff } from './transcript-mirror';
+import { mirrorIn, materializeOut } from './transcript-mirror';
+import { isOldChatSyncOff } from './old-sync-flag';
 import { publishHandoffTranscript, importHandoffTranscript, type Publication, type FreshnessCheck } from './handoff-transcript';
 import type { TransferContext } from './handoff-receipt';
 import { reconcile } from './reconciler';
@@ -992,7 +993,7 @@ export async function flushSessionToSpace(claudeSessionId: string): Promise<void
 let reconcileMirrorTail: Promise<unknown> = Promise.resolve();
 
 function runReconcile(): void {
-  if (isOldChatSyncOff()) return; // switch-over: old sync is off, nothing reconciles the Personal space any more
+  // WHY no switch-over guard here (review): the reconciler also fills the conversation store (names, records, list entries) from LOCAL transcripts, which chats created after the switch still need. Its only old-sync part, the copy into the Personal space, is switched off inside mirrorIn.
   // Fix: quiesced for the slug repair — see pauseSweeps' WHY. resumeSweeps()
   // re-fires this exact call once the pause lifts.
   if (pauseDepth > 0) { reconcilePending = true; return; }

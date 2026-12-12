@@ -80,6 +80,8 @@ export interface ChatFeedOptions {
 const DEBOUNCE_MS = 40;
 const RETRY_MS = 1_000;
 /** WHY these numbers (measured, tests/mesh/feed-main-thread.test.ts): at 8 MiB a batch held the one thread for about 95 ms (600 MB, 40 chats); work grows with the batch, so about 512 KiB keeps one slice near 6 ms, under a frame. */
+/** More lines than this in a pair of files that exist twice: not compared, reported as unknown. */
+const UNIQUE_ROWS_MAX_LINES = 2_000_000;
 const BATCH_BYTES = 512 * 1024;
 /** After a batch of the history (not a live chat) the loop rests about as long as the batch took (at most this long), so the app keeps about half the thread while the history is copied. */
 const BACKFILL_PAUSE_MAX_MS = 20;
@@ -272,19 +274,28 @@ export class ChatFeed {
   /** How many lines of `from` are not in `inFile` (read once per pair, when two files for one chat are first noticed). -1 when a file cannot be read: counted as "unknown", which is reported. */
   private async uniqueRows(from: string, inFile: string): Promise<number> {
     try {
-      // WHY (review): this runs on the main thread and the files can be hundreds of MB. Two files with the same size and time are the same copy; an enormous pair is reported as "unknown"
-      // (-1, which is raised) instead of being read; anything else is read in streamed pieces and compared by a hash of each line, so memory stays small and the loop is never held for long.
+      // WHY (review): this runs on the main thread and the files can be hundreds of MB. An enormous pair, or one with more lines than UNIQUE_ROWS_MAX_LINES, is reported as "unknown" (-1)
+      // instead of being read; anything else is read in streamed pieces and compared by an 8-byte digest of each line, so memory stays near 16 bytes a line. Two files of the same size are called
+      // the same copy only when the first and last 64 KiB match too (same size and time alone proved nothing).
       const [sa, sb] = await Promise.all([fsp.stat(from), fsp.stat(inFile)]);
-      if (sa.size === sb.size && sa.mtimeMs === sb.mtimeMs) return 0;
       if (sa.size > UNIQUE_ROWS_MAX_BYTES || sb.size > UNIQUE_ROWS_MAX_BYTES) return -1;
-      const hashes = async (file: string, each: (h: string) => void): Promise<void> => {
+      if (sa.size === sb.size && await this.sameEnds(from, inFile, sa.size)) return 0;
+      let lines = 0;
+      const hashes = async (file: string, each: (h: bigint) => void): Promise<boolean> => {
         const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-        for await (const l of rl) if (l) each(createHash('sha1').update(l).digest('base64'));
+        for await (const l of rl) { if (!l) continue; if (++lines > UNIQUE_ROWS_MAX_LINES) { rl.close(); return false; } each(createHash('sha1').update(l).digest().readBigUInt64LE(0)); }
+        return true;
       };
-      const have = new Set<string>(); await hashes(inFile, (h) => have.add(h));
-      let n = 0; await hashes(from, (h) => { if (!have.has(h)) n++; });
+      const have = new Set<bigint>(); if (!await hashes(inFile, (h) => have.add(h))) return -1;
+      lines = 0; let n = 0; if (!await hashes(from, (h) => { if (!have.has(h)) n++; })) return -1;
       return n;
     } catch (cause) { this.#o.log?.('chat-in-two-places-unreadable', { cause: String(cause).slice(0, 80) }); return -1; }
+  }
+  /** The first and last 64 KiB of two files of one size are equal. */
+  private async sameEnds(a: string, b: string, size: number): Promise<boolean> {
+    const n = Math.min(size, 64 * 1024); if (n === 0) return true;
+    const read = async (file: string, at: number): Promise<Buffer> => { const fh = await fsp.open(file, 'r'); try { const buf = Buffer.alloc(n); await fh.read(buf, 0, n, at); return buf; } finally { await fh.close(); } };
+    return (await read(a, 0)).equals(await read(b, 0)) && (await read(a, size - n)).equals(await read(b, size - n));
   }
   private seedsFor(chatId: string): ReturnType<typeof defaultChainSeeds> { return defaultChainSeeds({ chatId, version: Buffer.alloc(0), segment: 0 }); }
 

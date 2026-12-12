@@ -315,8 +315,10 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // --- main.ts's post-window services ---
   const syncService = new SyncService();
   setSyncService(syncService);
-  // WHY gated: the saved switch-over phase says whether old sync may run (never both); with the Mesh switch off this is true and nothing changes
-  if ((await (await import('../mesh/switchover/boot')).decideSwitchover({ userData })).oldTwoWay) syncService.start().catch((e) => log('ERROR', 'Headless', 'SyncService start failed', { error: String(e) }));
+  // WHY asked here (before the chat store below starts its old-sync copying): the saved switch-over phase. A failure to load it must not stop the phone's backend: old sync then runs as before.
+  await import('../mesh/switchover/boot').then((m) => m.decideSwitchover({ userData, packaged: false })).catch((cause) => reportFailure({ what: 'read the switch-over phase (old sync starts as before)', cause, where: 'headless-boot' }));
+  // WHY not gated by the switch-over (review): this service is the daily Drive/iCloud BACKUP (it copies out, and its conversations are excluded); the phone must keep it after the switch
+  syncService.start().catch((e) => log('ERROR', 'Headless', 'SyncService start failed', { error: String(e) }));
   setGithubClient(createGithubClient({ storageDir: userData, safeStorage, log: (m) => log('INFO', 'GithubClient', m) }));
   setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
   setSyncSpacesAuthStore(marketplaceAuthStore);
