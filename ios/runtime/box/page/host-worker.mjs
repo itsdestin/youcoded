@@ -85,6 +85,41 @@ const terminals = new Map();
 const BOX_HOME = '/home/user';
 const PATH = `${BOX_HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/kw/bin`;
 
+/** Puts the name SharedArrayBuffer back from a WebAssembly shared memory, only if a second thread can change a
+ *  number in it that this thread then reads. Returns why not, or null when it worked. */
+async function lendSharedMemory() {
+  try {
+    const buf = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer;
+    const SAB = buf.constructor;
+    if (SAB.name !== 'SharedArrayBuffer') return 'WebAssembly gave no shared memory';
+    const url = URL.createObjectURL(new Blob(['onmessage=(e)=>{Atomics.store(new Int32Array(e.data),0,7);postMessage(1)}'], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    const seen = await new Promise((done) => {
+      const t = setTimeout(() => done('a second thread did not answer'), 4000);
+      w.onmessage = () => { clearTimeout(t); done(null); };
+      w.onerror = (e) => { clearTimeout(t); done('a second thread failed: ' + (e.message || 'no detail')); };
+      try { w.postMessage(buf); } catch (e) { clearTimeout(t); done('memory could not be handed to a second thread: ' + e); }
+    });
+    w.terminate(); URL.revokeObjectURL(url);
+    if (seen) return seen;
+    if (Atomics.load(new Int32Array(buf), 0) !== 7) return 'the second thread got a copy, not the same memory';
+    self.SharedArrayBuffer = SAB;
+    return null;
+  } catch (e) { return 'check failed: ' + e; }
+}
+
+/** A note in the page's private storage saying "a several-processor start is under way". Found still there at the
+ *  next start, it means that start never finished. `done()` removes it. */
+async function smpTrial() {
+  try {
+    const dir = await navigator.storage.getDirectory();
+    let failedBefore = false;
+    try { await dir.getFileHandle('smp-trying'); failedBefore = true; } catch { /* benign: no note means no unfinished try */ }
+    if (!failedBefore) await dir.getFileHandle('smp-trying', { create: true });
+    return { failedBefore, done: () => dir.removeEntry('smp-trying').catch(() => { /* benign: already gone */ }) };
+  } catch { return { failedBefore: false, done: async () => {} }; }
+}
+
 let vm;
 try {
   const support = await checkSupport();
@@ -92,7 +127,20 @@ try {
   // WHY several processors (2026-12-11, first real task on Destin's iPhone: a 20-second test run took 13 minutes to
   // start; the box had one processor): the engine can give the box more, each on a thread of the page. `cpus` in
   // the address says how many; what the box really got is logged below (the engine falls back to one by itself).
-  const cpus = Math.max(1, Math.min(8, Number(q.get('cpus') || 1)));
+  let cpus = Math.max(1, Math.min(8, Number(q.get('cpus') || 1)));
+  // WHY this detour (Destin's iPhone, build 41: "isolated=true sharedMemory=undefined", so one processor): a page
+  // inside an iPhone app is not given the name SharedArrayBuffer even when isolated, but the same thing can still be
+  // made through WebAssembly (measured on his phone the same day). The engine only looks for the name, so it is put
+  // back, after proving a second thread really sees the same memory. Any doubt leaves one processor, as before.
+  if (cpus > 1 && typeof SharedArrayBuffer === 'undefined') {
+    const why = await lendSharedMemory();
+    log(why ? `several processors not tried: ${why}` : 'shared memory reached through WebAssembly');
+    if (why) cpus = 1;
+  }
+  // A start with several processors that never finished is not tried a second time: a box that cannot start means
+  // no Claude Code at all, which is far worse than a slow one. The note is cleared once the box is ready.
+  const smpNote = cpus > 1 ? await smpTrial() : null;
+  if (smpNote && smpNote.failedBefore) { log('several processors: the last try did not finish starting, so one is used'); cpus = 1; }
   const kernel = await loadKernelModule(new URL('uk/unkernel.wasm', self.location.href), cpus > 1 ? { smp: true } : undefined);
   // The lasting disk (the page's private storage) keeps Claude Code and installed tools between launches and updates.
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
@@ -124,6 +172,7 @@ try {
   // BROWSER. This one hands the address to the app (over the socket ../register.ts opens), which opens it on the phone.
   const OPENER = '#!/bin/sh\nexec node -e \'const c=require("net").createConnection("/tmp/youcoded-open.sock",()=>c.end(process.argv[1]+"\\n"));c.on("error",()=>process.exit(1))\' "$1"\n';
   await vm.exec('sh', ['-c', 'mkdir -p "$HOME/.local/bin" && printf %s "$CODE" > "$HOME/.local/bin/yc-open" && chmod +x "$HOME/.local/bin/yc-open"'], { env: { HOME: BOX_HOME, PATH, CODE: OPENER }, signal: AbortSignal.timeout(20000) });
+  if (smpNote && !smpNote.failedBefore) await smpNote.done();
   tell({ ready: true, claude: /^\d+\.\d+\.\d+/.test(cc.out) ? cc.out.split(' ')[0] : null, tools: tools.out, startS: secs() });
 } catch (e) {
   tell({ failed: String(e && e.message || e) });
