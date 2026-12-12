@@ -23,6 +23,7 @@ import { deriveForkId } from './store/fork';
 import { mkdirDurable, writeFileAtomic, type Fs } from './store/fsio';
 import { createHash, randomUUID } from 'node:crypto';
 import { scanChain } from './switchover/chainscan';
+import { keepThroughLastPrompt } from './real-prompt';
 import { defaultProjectFolder, findChatFile, isWritable, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -106,11 +107,30 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     let local: Buffer; try { local = await d.rep.localId(wire); } catch { continue; /* benign: announced but not set up here yet: it holds nothing to read */ }
     copies.push({ wire, local, writer: toHex(desc.writer), parent: desc.parent, token: desc.token, lines: (await d.store.head(local)).lines });
   }
-  // WHY (live run 12, a takeover signed before the chat had any finished reply: its point is line 0, so nothing was ever placed and the chat could be opened nowhere): when this device holds NO copy of its own and the other
-  // device's copy has no finished reply at all, the point is the end of that copy's last whole line, which is what a takeover signed today would say (host-change.ts takeOver). A chat WITH finished replies keeps the signed point.
-  if (atLines === 0 && !copies.some((c) => c.writer === self)) {
-    const donor = copies.filter((c) => c.writer !== self && c.lines > 0).sort((a, b) => b.lines - a.lines)[0];
-    if (donor && (await d.store.replyEnds(donor.local)).confirmed.length === 0) { const h = await d.store.hashAt(donor.local, 0, donor.lines); if (h) { atLines = donor.lines; atHash = h; } }
+  // WHY (live run 12; reworked in review T3): entries signed by builds BEFORE the takeover rule was fixed can carry point 0 for a chat that had no finished reply, so nothing was ever placed and the chat could be opened nowhere.
+  // Such an entry cannot be changed, so THIS device decides the point once, by today's rule, from the OLD HOST's copy (the writer of the entry the takeover names as its parent): the last confirmed reply end as of now, else the last real
+  // user prompt. As of now (not "only while no reply has finished"): a reply that finished between signing and placing must not leave the chat unplaceable for ever. The choice is saved BEFORE the new version is made, so a restart (or a
+  // failure right after the version was made) reuses it and never makes a second child for one takeover.
+  if (atLines === 0 && d.aliasDir && !copies.some((c) => c.writer === self)) {
+    const pointFile = nodePath.join(d.aliasDir, `${hash16(`${chat}|${T.idHex}`)}.point`);
+    let saved: { atLines: number; atHash: string } | null = null;
+    try { const j = JSON.parse((await d.fs.readFile(pointFile))?.toString('utf8') ?? 'null') as { atLines?: unknown; atHash?: unknown } | null; if (j && Number.isSafeInteger(j.atLines) && (j.atLines as number) > 0 && typeof j.atHash === 'string') saved = { atLines: j.atLines as number, atHash: j.atHash }; } catch { saved = null; /* benign: a damaged note is treated as absent; the point is chosen again */ }
+    if (saved) { atLines = saved.atLines; atHash = saved.atHash; }
+    else {
+      const parentEntries = (await d.ctl.entries(chat)).filter((e) => (T.body as TakeoverBody).parent.includes(e.idHex));
+      const oldHosts = new Set(parentEntries.map((e) => (e.body?.kind === 'claim' ? (e.body as { host: string }).host : e.body?.kind === 'takeover' ? (e.body as TakeoverBody).to : '')).filter(Boolean));
+      const donor = copies.filter((c) => oldHosts.has(c.writer) && c.lines > 0).sort((x, y) => y.lines - x.lines)[0];
+      if (donor) {
+        const ends = (await d.store.replyEnds(donor.local)).confirmed;
+        const n = ends.length ? Math.max(...ends) + 1 : await keepThroughLastPrompt(d.store, donor.local, parts.runtime as 'claude-code' | 'native');
+        const h = n > 0 ? await d.store.hashAt(donor.local, 0, n) : null;
+        if (n > 0 && h) {
+          await mkdirDurable(d.fs, d.aliasDir);
+          await writeFileAtomic(d.fs, pointFile, Buffer.from(JSON.stringify({ atLines: n, atHash: h })));
+          atLines = n; atHash = h;
+        }
+      }
+    }
   }
   const hasPoint = async (c: { local: Buffer; lines: number }): Promise<boolean> => c.lines >= atLines && (atLines === 0 ? true : (await d.store.hashAt(c.local, 0, atLines)) === atHash);
   const matching: typeof copies = []; for (const c of copies) if (await hasPoint(c)) matching.push(c);

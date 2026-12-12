@@ -21,6 +21,7 @@ class World {
   pre: Record<string, MoveRefusal | null> = {};
   /** Devices that run the chat now (a live session), and the ones writing a reply. */
   runs = new Set<string>(); replying = new Set<string>(); started: string[] = []; prov = new Map<string, string>(); waiting = new Set<string>();
+  readonly logs: string[] = [];
   add(me: string, mutate: Partial<MoveTargetPort> = {}): ChatMover {
     const port: MoveTargetPort = {
       runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me),
@@ -32,7 +33,7 @@ class World {
       ...mutate,
     };
     const m = new ChatMover({
-      self: me, port, nameOf: (h) => ({ [A]: 'Laptop', [B]: 'Desktop', [C]: 'Phone' } as Record<string, string>)[h] ?? null, isMember: (h) => this.members.has(h) && this.members.has(me), waitMs: 1000, tries: 3, hostOf: async () => this.host,
+      self: me, port, nameOf: (h) => ({ [A]: 'Laptop', [B]: 'Desktop', [C]: 'Phone' } as Record<string, string>)[h] ?? null, isMember: (h) => this.members.has(h) && this.members.has(me), waitMs: 1000, tries: 3, hostOf: async () => this.host, log: (e, f) => { this.logs.push(`${e} ${JSON.stringify(f ?? {})}`); },
       setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; },
       link: { sendLive: ({ kind, body, to }) => {
         const dest = (to as Buffer).toString('hex');
@@ -340,5 +341,13 @@ describe('moving a chat safely: the hold comes first, holds have owners, a slow 
     w.add(B, { precheck: async (_c, p) => { preProv = p; return null; }, startHere: async (_c, p) => { startProv = p; } });
     await settle(a.move(B, CHAT));
     expect(preProv).toBe('openrouter'); expect(startProv).toBe('openrouter');
+  });
+  it('a switch that waits for a running reply leaves one quiet line (not one a try), never chat text', async () => {
+    const w = new World(); w.host = C; const a = w.add(A); w.add(C); w.runs.add(C); w.replying.add(C);
+    const waits = (): number => w.logs.filter((l) => l.startsWith('move-waits-for-reply')).length;
+    await settle(a.prepare(CHAT, A, false)); const afterOne = waits();
+    expect(afterOne).toBeGreaterThan(0); expect(w.logs.some((l) => l.includes('"reason":"reply-running"'))).toBe(true);
+    for (let i = 0; i < 3; i++) await settle(a.prepare(CHAT, A, false));
+    expect(waits(), 'four tries write at most one line per device, not one a try').toBeLessThanOrEqual(2);
   });
 });

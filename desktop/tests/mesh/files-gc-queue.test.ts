@@ -38,4 +38,19 @@ describe('garbage collection and snapshots of one project', () => {
     await Promise.all([p.gcLocked(), p.pump()]);                 // a round is queued right behind it
     expect(gc).toHaveBeenCalledTimes(1);                         // so it stepped aside
   }, 120_000);
+
+  it('still runs after 20 skips in a row on a project that is never quiet', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const A = await W.boot('A'); await A.svc.createSet();
+    const root = path.join(tmp('files-A-'), 'work'); fs.mkdirSync(root, { recursive: true });
+    const p = await A.svc.registerProject({ id: 'project:p1', kind: 'project', root }, 'p1');
+    const gc = vi.spyOn(p.inner, 'maybeGc').mockResolvedValue(undefined);
+    let release!: () => void; const hold = new Promise<void>((r) => { release = r; });
+    const busy = (p as unknown as { serial<T>(f: () => Promise<T>): Promise<T> }).serial(() => hold);   // something is always queued behind the tidy-up
+    const calls: Array<Promise<void>> = [];
+    for (let i = 0; i < 21; i++) calls.push(p.gcLocked());
+    const tail = (p as unknown as { serial<T>(f: () => Promise<T>): Promise<T> }).serial(async () => undefined);   // and one more behind the last, so even the 21st finds a round waiting
+    release(); await busy; await Promise.all(calls); await tail;
+    expect(gc).toHaveBeenCalledTimes(1);                         // 20 skipped, the 21st ran
+  }, 120_000);
 });

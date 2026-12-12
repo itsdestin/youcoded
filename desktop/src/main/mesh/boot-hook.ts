@@ -15,6 +15,7 @@ import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
 import { NativeHome } from '../native-home';
 import { setMeshStartFailed } from './active';
+import { trailingThrottle } from './trailing-throttle';
 
 export interface MeshBootInput {
   userData: string;
@@ -79,9 +80,10 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let presenceTimer: ReturnType<typeof setTimeout> | null = null;
   let tell: (() => void) | null = null;
   let tellChats: (() => void) | null = null;
+  let chatsThrottle: import('./trailing-throttle').TrailingThrottle | null = null;
   let tellPresence: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
+    chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
     let failure: unknown; let failed = false;
@@ -174,8 +176,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY (sync problems, owner deck project-copy-3 Q-1): the windows are poked when any project's list of problems changes, and read the list themselves
     svc.onProjectAttention(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
-    let lastChatsPoke = 0;
-    tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };
+    // WHY a trailing poke (review T4): a poke inside the first second used to be dropped, so a change that came just after another (a placed file) was never announced
+    chatsThrottle = trailingThrottle(pokeAll, 1000);
+    tellChats = () => chatsThrottle?.call();
     // WHY one poke 0.4 s after the first change, shared by any change inside that moment: a device that reconnects flips on/off a few times in a row; the windows ask once, for the settled answer.
     tellPresence = () => { if (presenceTimer) return; presenceTimer = setTimeout(() => { presenceTimer = null; pokeAll(); }, 400); presenceTimer.unref?.(); };
     tell = () => { pokeAll(); void ui.noticesChanged().then(() => undefined /* the poke above already told the windows; this only keeps the "last told" list current */).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };

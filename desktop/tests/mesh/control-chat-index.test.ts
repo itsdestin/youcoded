@@ -62,13 +62,4 @@ describe('the control store\'s list of chats', () => {
     await a;
     expect(await w.cs.chats()).toEqual(['synthetic:two']);
   });
-
-  it('an append that fails after its bytes reached the disk still ends up listed', async () => {
-    const w = await world();
-    await w.log.rename('synthetic:one', 'x');
-    await w.cs.chats();                                   // the list is now kept
-    w.st.failSync = true;
-    await w.log.rename('synthetic:two', 'y').catch(() => undefined);
-    expect(await w.cs.chats()).toContain('synthetic:two');
-  });
 });

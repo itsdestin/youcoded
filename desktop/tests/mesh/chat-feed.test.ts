@@ -206,6 +206,22 @@ describe('chat feed: what is and is not a chat', () => {
     expect(compared()[1], 'only the new tail was read').toBe(fs.statSync(f2).size - first);
     expect(await linesOf(A.svc), 'a first part adds nothing: one copy').toEqual([9]);
   }, 120_000);
+  it('when the first file is rewritten (compacted) so it no longer holds the second file\'s rows, the second file is followed, not remembered as "adds nothing"', async () => {
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const t1 = turnLines(1); const t2 = turnLines(2); const t3 = turnLines(3); const other = turnLines(9);
+    write(f1, [...t1, ...t2, ...t3]); write(f2, [...t1]);
+    setAge(f1, 5); setAge(f2, 600);
+    await A.svc.chatFeedPoke();
+    const kept = (): boolean[] => W.logs.filter((l) => l.includes('chat-in-two-places {')).map((l) => (JSON.parse(l.slice(l.indexOf('{'))) as { kept: boolean }).kept);
+    expect(kept()).toEqual([false]);                                 // the second file is a first part of the first: it adds nothing
+    // the first file is replaced by a compacted one (a new file in its place) whose rows no longer include the second file's
+    const tmpF = `${f1}.new`; write(tmpF, [...other, ...t3]); fs.renameSync(tmpF, f1); setAge(f1, 3);
+    append(f2, t2);                                                  // and the second file changed, so it is looked at again
+    await W.elapse(3_000, 500);
+    await A.svc.chatFeedPoke();
+    await vi.waitFor(async () => { expect(kept().includes(true)).toBe(true); }, { timeout: 20_000 });
+  }, 120_000);
   it('one chat id in two files of the same size and time but different rows: both are copied, never taken as the same copy', async () => {
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');

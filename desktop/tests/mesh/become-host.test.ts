@@ -8,7 +8,8 @@ import { FaultFs, InjectedCrash } from '../../src/main/mesh/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import type { BesideInfo } from '../../src/main/mesh/become-host';
 import { serviceWorld } from './service-world';
-import { ChatStore } from '../../src/main/mesh/store';
+import { ControlLog } from '../../src/main/mesh/control';
+import { Replicator } from '../../src/main/mesh/replicator/replicator';
 import { vi } from 'vitest';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -420,29 +421,68 @@ describe('a chat with no finished reply', () => {
     await W.until(() => tells.includes(true), 'the windows are told again once the file is there', 5000);
     expect(fs.readFileSync(fileOf(B)).equals(cat(hist))).toBe(true);
   }, 120_000);
-  it('a takeover already signed at line 0 (the broken shape of live run 12: host is B, nothing placed) is repaired at the next start and the file appears', async () => {
+  /** Signs the takeover the way builds before the fix did (a REAL signed entry with point 0), by rewriting the point just before the control log signs it. */
+  const signZero = (): { restore(): void } => {
+    const orig = ControlLog.prototype.takeover;
+    const spy = vi.spyOn(ControlLog.prototype, 'takeover').mockImplementation(function (this: ControlLog, c, a) { return orig.call(this, c, { ...a, atLines: 0, atHash: '00'.repeat(32) }); });
+    return { restore: () => spy.mockRestore() };
+  };
+  const ownVersions = async (d: Dev): Promise<number> => ((await rowOf(d))?.versions ?? []).filter((v) => v.writer === hexOf(d)).length;
+  it('a takeover really signed at line 0 (what builds before the fix wrote) is placed from the old host\'s copy, and a restart keeps the one version and the file', async () => {
     const hist = [...first(3)];
     const { A, B } = await three(hist);
     A.carrier.setOnline(false);
-    // sign the takeover the way the old rule did: no finished reply -> point 0 (the spy makes the store report an end at position -1, so the point is 0 and the new rule is not used)
-    const spy = vi.spyOn(ChatStore.prototype, 'replyEnds').mockResolvedValue({ confirmed: [-1], pending: null });
-    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
-    spy.mockRestore();
-    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'nothing-to-place' });
-    expect(fs.existsSync(fileOf(B))).toBe(false);
+    const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
+    await W.until(() => fs.existsSync(fileOf(B)), 'the file is placed from the old host\'s copy', 60_000);
+    expect(fs.readFileSync(fileOf(B)).equals(cat(hist))).toBe(true);
     await W.stop('B');
     const B2 = await W.boot('B');
-    await W.until(() => fs.existsSync(fileOf(B2)), 'the file is placed after the restart', 60_000);
+    await W.until(async () => (await ownVersions(B2)) === 1, 'B holds one version of its own', 60_000);
+    expect(B2.svc.hostStatus(CHAT)).toMatchObject({ outcome: expect.stringMatching(/placed|already-placed/) });
     expect(fs.readFileSync(fileOf(B2)).equals(cat(hist))).toBe(true);
-    expect(B2.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'placed' });
   }, 180_000);
+  it('a reply that finished between signing and placing is taken in: the point is the last finished reply as of the placement', async () => {
+    const hist = [...first(4)]; const grown = [...hist, ...done(1)];
+    // B has no chat folder at first, so its takeover is signed but cannot be placed yet
+    const { A, B } = await three(hist, { chatRoots: [] });
+    A.carrier.setOnline(false);
+    const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
+    fs.writeFileSync(fileOf(A), cat(grown)); await A.svc.chatFeedPoke(); A.carrier.setOnline(true);   // the old host finishes a reply meanwhile
+    await W.until(async () => (await rowOf(B))?.versions.some((v) => v.writer === hexOf(A) && v.lines === grown.length) === true, 'B holds the grown copy', 60_000);
+    expect(fs.existsSync(fileOf(B))).toBe(false);                    // still not placed: B has no chat folder
+    await W.stop('B');
+    const B2 = await W.boot('B');
+    await W.until(() => fs.existsSync(fileOf(B2)), 'the file is placed', 60_000);
+    // the point is the end of the finished reply (its last line), as for any takeover: the new reply is in, its trailing duration line is not
+    expect(fs.readFileSync(fileOf(B2)).equals(cat([...hist, ...done(1).slice(0, 2)]))).toBe(true);
+  }, 180_000);
+  it('the chosen point is kept: a failure right after the new version was made, then the old host growing, then a restart still ends with ONE version of B and the file at the first point', async () => {
+    const hist = [...first(5)]; const grown = [...hist, ...done(2)];
+    const { A, B } = await three(hist);
+    A.carrier.setOnline(false);
+    const known = new Set(((await rowOf(B))?.versions ?? []).map((v) => v.version));
+    const orig = Replicator.prototype.localId; let block = true;
+    vi.spyOn(Replicator.prototype, 'localId').mockImplementation(async function (this: Replicator, v: Buffer) { if (block && !known.has(v.toString('hex'))) throw new Error('not ready'); return orig.call(this, v); });
+    const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
+    await W.stop('B');
+    // the repair on the next start makes the version, fails to open it once, and has chosen its point by then
+    const B2 = await W.boot('B');
+    await W.until(() => fs.readdirSync(path.join(W.dirs.B, 'mesh', 'placed')).some((n) => n.endsWith('.point')), 'the point was chosen and kept', 60_000);
+    fs.writeFileSync(fileOf(A), cat(grown)); await A.svc.chatFeedPoke(); A.carrier.setOnline(true);   // the old host moves on
+    block = false; vi.mocked(Replicator.prototype.localId).mockRestore();
+    await W.stop('B');
+    const B3 = await W.boot('B');
+    await W.until(() => fs.existsSync(fileOf(B3)), 'the file is placed', 60_000);
+    expect(fs.readFileSync(fileOf(B3)).equals(cat(hist))).toBe(true);        // the first point, not the grown one
+    expect(await ownVersions(B3)).toBe(1); void B2;
+  }, 240_000);
   it('with finished replies and a partial reply is cut at the last finished reply as before', async () => {
     const hist = [...done(1), ...unfinished(2)];
     const { A, B } = await three(hist);
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     const st = B.svc.hostStatus(CHAT) as { outcome: string; lines: number };
-    expect(st.outcome).toBe('placed'); expect(st.lines).toBeLessThanOrEqual(hist.length - unfinished(2).length);
+    expect(st.outcome).toBe('placed'); expect(st.lines).toBe(2);   // exactly the finished exchange (question + answer; the trailing duration line is not part of it), nothing of the partial reply
   }, 120_000);
 });
 });

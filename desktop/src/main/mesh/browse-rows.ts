@@ -28,7 +28,11 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   const have = new Set<string>();
   // WHY: a chat that runs on another device is pinned / completed THERE; this device's own record of it (if any) never saw those changes, so the shared record's word wins and the list sorts and hides it as that device's list does.
   const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...f.flags } : s.flags);
-  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); const flags = withFlags(s, f); return { ...s, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
+  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); const flags = withFlags(s, f); 
+    // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
+    // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
+    const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastUsedMs ?? s.lastModified } : {};
+    return { ...s, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
@@ -36,7 +40,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // was never written (a takeover before any finished reply) and then closed had no row on the one device it runs on, and nothing else could reach it. Callers that cannot say what is open (no set given) keep the old skip.
     if (have.has(f.sessionId)) continue;
     const openNow = !openIds || openIds.has(f.sessionId) || (!!f.placedAs && openIds.has(f.placedAs));
-    if (f.isThisDevice && openNow) continue;
+    // WHY only when the chat really has no file here (review T5): the service knows which file the chat feed follows; a chat that has a file but is left out of the list for another reason is not brought back as an unopenable row
+    if (f.isThisDevice && (openNow || !f.noFileHere)) continue;
     out.push({
       sessionId: f.sessionId, name: f.title ?? 'Untitled',
       projectSlug: defaultProjectFolder(f.runtime, f.cwd) ?? '', projectPath: f.cwd ?? '',

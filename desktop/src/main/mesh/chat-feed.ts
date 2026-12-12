@@ -129,7 +129,7 @@ export class ChatFeed {
   /** Second files already compared with the chat's first file, by size and time at the time: not compared again until they change. */
   readonly #twinSig = new Map<string, string>();
   /** How many leading bytes of a second file are known to be the first part of the chat's first file (so a file that only grew is compared from there), and the first file they were compared with. */
-  readonly #twinPrefix = new Map<string, { upTo: number; winner: string }>();
+  readonly #twinPrefix = new Map<string, { upTo: number; winner: string; inoSecond: number; inoWinner: number }>();
   /** One comparison per second file at a time, and when each last ran (clock ms). */
   readonly #twinLock = new Map<string, Promise<void>>();
   readonly #twinAt = new Map<string, number>();
@@ -197,6 +197,8 @@ export class ChatFeed {
   }
   /** The chat's file on this device (where the feed reads it), or null. */
   pathOf(chatId: string): string | null { return this.#chats.get(chatId)?.path ?? null; }
+  /** The feed has seen a file for this chat and it is still there (memory only). */
+  hasFile(chatId: string): boolean { const c = this.#chats.get(chatId); return !!c && !c.missing; }
   /** The version a chat is currently written into on this device (hex), or null. */
   versionOf(chatId: string): string | null { return this.#chats.get(chatId)?.version?.toString('hex') ?? null; }
 
@@ -344,8 +346,15 @@ export class ChatFeed {
       // or `from` being the first part of `inFile`, mean no row is lost by not copying `from`; this is the cheap and exact answer for the common pairs, including the very big ones.
       // WHY only the new tail when the file only grew (review S3): the part already known to be the first part of the other file is not read again
       this.#compared = 0;
-      const known = this.#twinPrefix.get(from); const start = known && known.winner === inFile && known.upTo <= sa.size ? known.upTo : 0;
-      if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size, start)) { this.#twinPrefix.set(from, { upTo: sa.size, winner: inFile }); return 0; }
+      // WHY the memory is trusted only while both files are plainly the same files, grown (review T6): the same file identity (a rewrite by rename gets a new one), neither shrunk below the compared part, and the first and last 64 KiB of that part
+      // still equal in both. Any doubt starts again from the beginning: an earlier answer "adds nothing" must never outlive a rewrite of either file, or the second file's rows would never be followed.
+      const known = this.#twinPrefix.get(from); let start = 0;
+      if (known && known.winner === inFile && known.upTo <= sa.size && known.upTo <= sb.size && known.inoSecond === sa.ino && known.inoWinner === sb.ino) {
+        const edge = 64 * 1024;
+        if (await this.startsWith(inFile, from, Math.min(known.upTo, edge), 0) && await this.startsWith(inFile, from, known.upTo, Math.max(0, known.upTo - edge))) start = known.upTo;
+      }
+      this.#compared = 0;   // (the bytes read by the checks above are not counted: the figure says how much NEW tail was read)
+      if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size, start)) { this.#twinPrefix.set(from, { upTo: sa.size, winner: inFile, inoSecond: sa.ino, inoWinner: sb.ino }); return 0; }
       this.#twinPrefix.delete(from);
       // WHY these limits stay (review): the line-by-line comparison runs on the main thread. An enormous pair, or one with more lines than UNIQUE_ROWS_MAX_LINES, is not compared (-1: the file is kept as its own copy instead);
       // anything else is read in streamed pieces and compared by an 8-byte digest of each line, kept in a Set of bigints (about 60 bytes a line in memory: the 250,000 line limit is about 15 MB).

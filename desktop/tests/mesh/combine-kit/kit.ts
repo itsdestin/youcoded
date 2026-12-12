@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { Log, roster, DEVS, hexId, decide, planRelation, relatedPairs, makeEntry, readStored, encodeEntry, CHAT, M, type ParsedEntry, type DeviceIdentity, type NewEntry } from './harness';
 import { combineHeadFor, scanCombine, countsForCombine, COMBINE_RULE, type LineSource } from '../../../src/main/mesh/control/combine-chain';
 import { HostChange } from '../../../src/main/mesh/host-change';
+import { analyseLine, replyEndStep, type ReplyState } from '../../../src/main/mesh/store/classify';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -73,7 +74,8 @@ export class SimDev {
       read: async (l: Buffer, _s: number, a: number, b: number) => { const c = copyOf(l); return me.evicted.has(`${c.writer}:${c.gen}`) ? 'evicted' : c.lines.slice(a, b); },
       hashAt: async (l: Buffer, _s: number, n: number) => rawHashAt(copyOf(l).lines, n),
       // WHY `i`, not `i + 1`: the real store's reply ends are 0-based positions of the reply's last line (a stand-in with a different rule hid an off-by-one in the takeover point)
-      replyEnds: async (l: Buffer) => ({ confirmed: copyOf(l).lines.flatMap((x, i) => (JSON.parse(x.toString()).type === 'assistant' ? [i] : [])), pending: null }),
+      // WHY the real rule (review T1): "every assistant line is a finished reply" hid that a tool call or a lone last reply is NOT confirmed; the takeover cut for such a chat needs the real answer
+      replyEnds: async (l: Buffer) => { let rs: ReplyState | null = null; const confirmed: number[] = []; copyOf(l).lines.forEach((x, i) => { const st = replyEndStep('claude-code', rs, analyseLine('claude-code', x), i); rs = st.rs; confirmed.push(...st.confirmed); }); return { confirmed, pending: null }; },
       summary: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, conversationLines: c.lines.length, replyEnds: 0, title: null, cwd: null, model: null, lastAppendMs: 1 }; },
     };
     const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false, removalsOf: () => [] }) };

@@ -17,6 +17,7 @@ import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control
 import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, TakeoverBody } from './control/entries';
 import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
+import { keepThroughLastPrompt } from './real-prompt';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -82,18 +83,21 @@ export class HostChange {
     const ownHost = (e: ParsedEntry): boolean => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '') === this.#self;
     // rule 4: the host entry taken over, and every host entry of this device that is still a tip
     const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex)).map((e) => e.idHex)])].sort();
-    // the takeover point: the last finished reply of the host's copy in THIS device's store (nothing held: line 0)
+    // the takeover point: the last finished reply of the host's copy in THIS device's store
     let atLines = 0; let atHash = ZERO;
     const hostHex = typeof mv.host === 'string' ? mv.host : null;
     const copy = (await this.copies(chat)).find((c) => c.writer === hostHex) ?? (await this.copies(chat))[0];
-    if (copy) {
+    // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
+    if (!copy) throw new Error('checking');
+    {
       const ends = (await this.#d.store.replyEnds(copy.local)).confirmed;
       // WHY +1 (a moved chat arrived on the other device WITHOUT its last reply, so the assistant there did not know it and the watcher showed the last question unanswered): the store gives a reply end as the
       // 0-based position of its LAST LINE, but the takeover point is a COUNT of lines kept. Using the position as the count cut the finished reply's own final line off, every time.
       atLines = ends.length ? Math.max(...ends) + 1 : 0;
-      // WHY (live run 12): with no finished reply the point was line 0, so the new host held nothing and the chat could be opened nowhere. The point is then the end of the last WHOLE line the copy holds (the store keeps whole lines only),
-      // so the new device gets the person's own messages and resumes from there (an unanswered last message is an ordinary cut-off turn). A copy with no line at all has nothing to continue: no host change, refused with the general error.
-      if (ends.length === 0) { atLines = (await this.#d.store.head(copy.local)).lines; if (atLines === 0) throw new Error('nothing-to-continue'); }
+      // WHY (live run 12; tightened in review T1): with no finished reply the point used to be line 0, so the new host held nothing and the chat could be opened nowhere. It is now the end of the LAST REAL USER PROMPT: only the
+      // person's own messages (and what came before them) cross. "The last whole line" would also carry a half-written reply or a tool call without its result, which the old device may still be writing. A single reply that looks
+      // finished but is not confirmed yet is cut off too (the point is before it); it still reaches the new device as the OTHER copy of the chat, so nothing is lost. No prompt at all = nothing to continue: no host change.
+      if (ends.length === 0) { atLines = await keepThroughLastPrompt(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code'); if (atLines === 0) throw new Error('nothing-to-continue'); }
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
     }
     // WHY 'host-removed' whenever no parent is left: a removal without a cut-off voids the removed host's own entries, so there may be no host entry to name. entries.ts refuses a
@@ -158,7 +162,11 @@ export class HostChange {
       const copy = copies.find((c) => c.writer === t.owner);
       if (!copy && !mine) continue;            // nothing to speak for: this device does not hold the removed owner's lines
       const E = byId.get(t.entry); if (!E) continue;
-      const point = E.body?.kind === 'takeover' ? E.body.atLines : E.body?.kind === 'claim' ? (E.body as ClaimBody).head.lines : 0;
+      let point = E.body?.kind === 'takeover' ? E.body.atLines : E.body?.kind === 'claim' ? (E.body as ClaimBody).head.lines : 0;
+      // WHY (review T3d): a takeover signed at line 0 can only come from a build before the takeover rule was fixed (a chat with no finished reply). The new host places that chat up to today's point (become-host.ts), so the old host's tail
+      // starts there too; counted from 0 it would be a second "tail" version holding the very lines the new host's copy already has, shown beside it as two versions. (A release written before this fix still says from 0: decide keeps the longest.)
+      if (point === 0 && E.body?.kind === 'takeover' && copy && !(await this.#d.store.replyEnds(copy.local)).confirmed.length) point = await keepThroughLastPrompt(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code');
+      else if (point === 0 && E.body?.kind === 'takeover' && copy) point = Math.max(...(await this.#d.store.replyEnds(copy.local)).confirmed) + 1;
       let tailLines = 0; let tailHash = ZERO; let lastReplyEnd: number | null = null;
       if (copy) {
         const h = await this.linesOf(copy);

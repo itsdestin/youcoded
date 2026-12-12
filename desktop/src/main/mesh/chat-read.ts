@@ -68,6 +68,8 @@ export interface ChatRow {
   logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; tail: boolean; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean }>;
   /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
   notices: NoticeRow[];
+  /** The stored copy the control log names as the chat's running one (the host's copy); absent when the host holds none here. Facts and the row's figures describe this copy. */
+  mainVersion?: string;
 }
 
 export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which device wrote which host entry). Omitted: no copy is treated as absorbed. */ entries?(chat: string): Promise<Array<{ idHex: string; entry: { device: Buffer }; body: { kind: string; host?: string; to?: string; head?: { lines: number } } | null }>> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer; /** Pairs this device confirmed by content, kept after bodies are let go. Absent: an evicted copy can never be confirmed (it is listed). */ confirmed?: ConfirmedPairs }
@@ -77,7 +79,7 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ announced: number; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc) continue;
@@ -100,7 +102,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs };
     }
     const list = byChat.get(desc.chatId) ?? [];
-    list.push({ v: row, runtime: desc.runtime, ...meta, held, announced: announcedLines });
+    list.push({ v: row, runtime: desc.runtime, ...meta, held, announced: announcedLines, token: desc.token ?? null });
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
@@ -151,6 +153,9 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const mv = dec ? dec.versions[dec.main] : null;
     // WHY the decision wins: it is the same answer on every device (decide.ts), made from signed entries; "who wrote the biggest copy" is only a guess for when no entry has arrived.
     const hostId = dec?.control.host ?? main?.v.writer ?? '';
+    // WHY the copy the decision names (review T7): the copy of the host's device that the control log's host entry made, not "any copy by that writer" (a device that was host, moved away and came back holds an old copy too). A takeover's copy carries the token `<device>:<entry>`; otherwise the host's longest copy.
+    const hostCopies = list.filter((x) => x.v.writer === hostId);
+    const mainCopy = (mv?.hostEntry && hostCopies.find((x) => x.token === `${hostId}:${mv.hostEntry}`)) || [...hostCopies].sort((a, b) => b.v.lines - a.v.lines)[0];
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
     const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
@@ -159,6 +164,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       lastUsedMs: list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null),
       hostDevice: hostId, hostDeviceName: hostName, behindBy: main?.v.behindBy ?? 0, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
       versions: list.map((x) => x.v),
+      ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       state: checking ? 'checking' : 'ok',
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,

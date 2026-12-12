@@ -107,6 +107,7 @@ export interface ProjectOptions {
 }
 
 /** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
+const GC_MAX_SKIPS = 20;
 export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : why === 'other' ? 'now a different folder (it is never adopted)' : why === 'history-gone' ? 'here without its hidden history (it is not rebuilt on a guess)' : 'not readable'}`); } }
 
 interface State {
@@ -1010,7 +1011,9 @@ export class MeshProject {
   private async cutting_<T>(file: string, run: () => Promise<T>): Promise<T> { this.cutting.add(file); try { return await run(); } finally { this.cutting.delete(file); } }
   // WHY skipped when anything else is waiting (review note): the tidy-up holds this project's queue for as long as git takes to repack, which on a big history is minutes, and a save or a received update waits behind it the whole time.
   // The tidy-up is a "once every N rounds" job, so skipping one under load only moves it to a quieter round; the alternative (letting it run beside a snapshot) is what made a snapshot fail with "cannot lock ref" (live run 10).
-  gcLocked(): Promise<void> { return this.serial(async () => { if (this.#pending > 1) return; await this.inner.maybeGc(this.o.space); }); }
+  // WHY it still runs after GC_MAX_SKIPS skips in a row (review T8): on a project that is never quiet the counter that decides when the tidy-up is due only advances when it runs, so skipping for ever would mean it never ran.
+  #gcSkipped = 0;
+  gcLocked(): Promise<void> { return this.serial(async () => { if (this.#pending > 1 && this.#gcSkipped < GC_MAX_SKIPS) { this.#gcSkipped++; return; } this.#gcSkipped = 0; await this.inner.maybeGc(this.o.space); }); }
   tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
   /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
   peerHolds(device: string, tip: string): Promise<boolean> {

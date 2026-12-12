@@ -160,6 +160,8 @@ export interface MeshChatFact {
   heldOn: string | null;
   /** The id of THIS device's own file for the chat when that differs from `sessionId` (the chat was taken over onto this device and its transcript placed beside an older file under a fresh name). The Resume list shows ONE row for the chat, on that file. */
   placedAs?: string;
+  /** This device runs the chat and has NO transcript file for it (checked by the service, never by reading folders on the list's path). Absent otherwise. */
+  noFileHere?: true;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */
   flags?: { priority?: boolean; complete?: boolean };
   /** True while the chat's running version is talk-only (its project is on another device; the control log says so). Absent otherwise. No screen reads it yet. */

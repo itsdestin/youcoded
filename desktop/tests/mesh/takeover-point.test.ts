@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { SimNet, claimBody, CHAT } from './combine-kit/kit';
 import { L } from './combine-kit/lines';
+import { isRealUserPrompt } from '../../src/main/mesh/real-prompt';
 import { analyseLine, replyEndStep } from '../../src/main/mesh/store/classify';
 import type { ReplyState } from '../../src/main/mesh/store/classify';
 
@@ -38,5 +39,37 @@ describe('the takeover point', () => {
     let rs: ReplyState | null = null; const ends: number[] = [];
     [u1, a1, u2].forEach((l, i) => { const s = replyEndStep('claude-code', rs, analyseLine('claude-code', l), i); rs = s.rs; ends.push(...s.confirmed); });
     expect(ends).toEqual([1]); // the first answer is line index 1 = the second line
+  });
+  // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
+  const cutFor = async (own: Buffer[]): Promise<number> => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn(own); B.setOwn(own);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    return ([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines;
+  };
+  it('no finished reply: a tool call still without its result is left behind, the person\'s prompt is kept', async () => {
+    expect(await cutFor([u1, L.assistantTool('msg_9')])).toBe(1);
+  });
+  it('no finished reply: a trailing tool result is not a prompt, so the cut stays before the tool call', async () => {
+    expect(await cutFor([u1, u2, L.assistantTool('msg_9'), L.toolResult()])).toBe(2);
+  });
+  it('a single finished reply that is not yet confirmed is cut off (it reaches the new device as the other copy; nothing is lost)', async () => {
+    expect(await cutFor([u1, a1])).toBe(1);
+  });
+  it('a chat holding only tool results and no real prompt is refused', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([L.toolResult()]); B.setOwn([L.toolResult()]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await expect(B.hc.takeOver(CHAT, { reason: 'chip', knowing: true })).rejects.toThrow('nothing-to-continue');
+  });
+  it('what counts as a real prompt, for both runtimes', () => {
+    const b = (o: object): Uint8Array => Buffer.from(JSON.stringify(o));
+    expect(isRealUserPrompt('claude-code', u1)).toBe(true);
+    expect(isRealUserPrompt('claude-code', L.toolResult())).toBe(false);
+    expect(isRealUserPrompt('claude-code', L.metaUser())).toBe(false);
+    expect(isRealUserPrompt('claude-code', b({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } }))).toBe(false);
+    expect(isRealUserPrompt('native', b({ type: 'user-message' }))).toBe(true);
+    expect(isRealUserPrompt('native', b({ type: 'assistant-message' }))).toBe(false);
   });
 });

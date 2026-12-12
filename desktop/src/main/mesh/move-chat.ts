@@ -147,6 +147,15 @@ export class ChatMover {
   /** Target side: take requests that were cancelled before commit, and the one that is past the point of no return. */
   readonly #cancelled = new Set<string>();
   #committing: string | null = null;
+  /** When each chat's "the switch waits" was last written to the log (clock ms). */
+  readonly #waitLogged = new Map<string, number>();
+  /** WHY a quiet line (live run 13): a switch that waits for a running reply wrote nothing anywhere, so a reply that never ends looked like a hang with no trace. One line a minute per chat; never chat text. */
+  private noteWaiting(chat: string, reason: string, where: 'here' | 'asked'): void {
+    const now = Date.now(); const last = this.#waitLogged.get(chat);
+    if (last !== undefined && now - last < 60_000) return;
+    this.#waitLogged.set(chat, now);
+    this.#o.log?.('move-waits-for-reply', { reason, where, chat: chat.slice(-8) });
+  }
   /** Asker side: request id -> who waits for its answer. */
   readonly #waiting = new Map<string, (a: AnswerBody) => void>();
   constructor(o: MoverOptions) { this.#o = o; }
@@ -196,13 +205,13 @@ export class ChatMover {
       if (this.otherHolds(chat, owner)) return { refused: { ok: false, reason: 'busy', notes }, notes, held: null, from: host, prov: null };
       // hold first, then look: a reply that starts after the look would otherwise be cut by the move
       this.holdSends(chat, HOLD_MS, this.#o.nameOf?.(taker) ?? undefined, owner);
-      if (this.#o.port.replyRunning(chat)) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
+      if (this.#o.port.replyRunning(chat)) { this.noteWaiting(chat, 'reply-running', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
       if (this.#o.port.messageWaiting(chat)) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
       prov = this.#o.port.providerOf(chat);
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
       const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
-      if (!r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) return { refused: r, notes, held: null, from: host, prov: null };
+      if (!r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) { this.noteWaiting(chat, r.reason, 'asked'); return { refused: r, notes, held: null, from: host, prov: null }; }
       if (!r.ok && r.reason === 'busy') return { refused: r, notes, held: null, from: host, prov: null };
       // a running device that is off or silent is not running the chat for anyone: nothing to hold, and the target's own checks decide
       if (r.ok) { notes.push(...r.notes); prov = r.prov ?? null; if (!check) held = { device: host, owner }; }

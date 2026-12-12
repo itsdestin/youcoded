@@ -99,15 +99,26 @@ describe('the Resume list merge', () => {
     expect(onHost).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });
     expect(elsewhere).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });          // the same figures on both devices
   });
-  it('a chat this device runs with no file is listed once it is closed (marked not synced yet), and not doubled while it is open', () => {
-    const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on());
+  it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
+    const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));
     const closed = mergeMeshRows([], facts, new Set<string>());
     expect(closed.map((r) => r.sessionId)).toEqual(['closed-one']);
     expect(closed[0]).toMatchObject({ notSyncedYet: true, mesh: { isThisDevice: true, transcriptHere: false } });
     expect(mergeMeshRows([], facts, new Set(['closed-one']))).toEqual([]);                 // open right now: left out as always
     const placed = facts.map((f) => ({ ...f, placedAs: 'fresh' }));
     expect(mergeMeshRows([], placed, new Set(['fresh']))).toEqual([]);                      // open under its placed name
-    expect(mergeMeshRows([past('closed-one')], facts, new Set<string>())).toHaveLength(1);   // it has a row: not doubled
+    expect(mergeMeshRows([past('fresh')], placed, new Set<string>()).map((r) => r.sessionId)).toEqual(['fresh']);   // listed under its placed name: no second row for the chat's own id
+    // a chat the service says HAS a file (left out of the list for another reason) is never turned into an unopenable row
+    expect(mergeMeshRows([], facts.map(({ noFileHere: _n, ...f }) => f), new Set<string>())).toEqual([]);
+  });
+  it('a chat that runs on another device shows that device\'s figures even when this device has an old file of it; one that runs here keeps its own file\'s', () => {
+    const base = chatFacts([chat('x1', PHONE, { writer: PHONE, bytes: 450_350, lines: 73 })], on(PHONE));
+    const stale = { ...past('x1'), size: 164_562, lastModified: 1 };
+    const [row] = mergeMeshRows([stale], base);
+    expect(row).toMatchObject({ size: 450_350 }); expect(row.lastModified).toBe(5);
+    expect(row.mesh).toMatchObject({ isThisDevice: false });   // so Resume goes the watch way (resumeRoute is 'watch'), never a local resume of the old file
+    const own = chatFacts([chat('x2', SELF, { writer: SELF, mine: true, bytes: 999 })], on());
+    expect(mergeMeshRows([{ ...past('x2'), size: 164_562 }], own)[0]).toMatchObject({ size: 164_562 });
   });
   it('a chat placed beside an older file of the same chat is ONE row, on the placed file (moved away and back)', () => {
     const facts = chatFacts([chat('old', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
