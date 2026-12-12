@@ -13,8 +13,9 @@ name: iPhone cable copy
 #   IOS_CABLE_PASSPHRASE  (secret)    the phrase the app file is encrypted with; the laptop holds the same phrase
 # The phone itself needs Developer Mode on (Settings > Privacy & Security), or iOS refuses to open the app.
 #
-# Remove this workflow, and the test iPhone's registration, with the rest of the test tooling before a public
-# release.
+# This stays: Destin, 2026-12-11, "we should still retain those tools for our own use ... most future
+# development/updates/etc will be built autonomously this way". It builds OUR copy only; nothing it makes is
+# ever given to outside testers or the App Store.
 
 on:
   workflow_dispatch:
