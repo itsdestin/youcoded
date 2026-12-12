@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The remote shim (src/renderer/remote-shim.ts) — files over remote: downloads open through an
 // <a download> link, and the file lists and watchers come back after a reconnect.
-// WHY a separate file: these cases need jsdom (anchors, React hooks); remote-shim.test.ts runs in node.
+// WHY a separate file: these cases need jsdom (anchors, React hooks); remote-browser-bridge.test.ts runs in node.
 import { isolateGlobals, makeFakeWebSocket, type FakeSocket } from './helpers/remote-shim-rig';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import React from 'react';

@@ -13,7 +13,7 @@ import { EventEmitter } from 'events';
  * mocked to hand back that address, exactly as it would hand back a real tailnet IP — the code
  * under test (`start()` binding to `this.bindAddress`) does not know or care which address it is.
  *
- * `ws` is intentionally left unmocked here (unlike tests/remote-server.test.ts): the WebSocketServer
+ * `ws` is intentionally left unmocked here (unlike tests/remote-access-server.test.ts): the WebSocketServer
  * just attaches upgrade handling to the real http.Server, and no test below opens a socket to it.
  */
 
@@ -41,7 +41,7 @@ vi.mock('../src/main/remote-config', async () => {
 });
 
 function makeServer() {
-  // Typed `any`, matching tests/remote-server.test.ts: RemoteServer's real SessionManager/
+  // Typed `any`, matching tests/remote-access-server.test.ts: RemoteServer's real SessionManager/
   // HookRelay types carry many fields these tests never touch, and this file only exercises
   // start()'s bind/error paths.
   const mockSessionManager: any = Object.assign(new EventEmitter(), {

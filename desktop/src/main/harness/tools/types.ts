@@ -247,7 +247,7 @@ export interface ToolContext {
   /** The Task-tool call's own toolCallId (Task 6/7), when the driver knows
    *  one — used as createChild's parentToolCallId so the host can later stamp
    *  the child's display events with the launch card they belong under.
-   *  Absent for every non-driver test construction (harness-tools-core.test.ts
+   *  Absent for every non-driver test construction (assistant-file-tools.test.ts
    *  and friends never set it), which is fine: those never drive the Task tool. */
   toolCallId?: string;
   /** read-before-edit registry: canonical path → content fingerprint

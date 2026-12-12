@@ -5,7 +5,7 @@
 // (~/.claude/youcoded-folders.json), so a MANAGED-only project (never saved) was
 // invisible to the repair even though the reconciler buckets by it — the repair
 // silently did nothing for that project's mis-filed data. This is a mirror of
-// conversations-service.test.ts's "passes managed + saved folder paths as
+// conversation-list.test.ts's "passes managed + saved folder paths as
 // knownFolders to the reconciler" test, for the repair side of the same contract.
 //
 // Isolated in its own file (per the fix plan) because vi.mock on

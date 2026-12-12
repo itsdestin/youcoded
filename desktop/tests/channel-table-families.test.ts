@@ -61,7 +61,7 @@ import { bindFirstRunManager } from '../src/main/ipc/first-run';
 const broadcastReloadPlugins = vi.fn();
 const install = vi.fn(async () => ({ status: 'installed', type: 'plugin' }));
 const uninstall = vi.fn(async () => ({ type: 'plugin' }));
-// Stands in for the provider's own id resolution: a skill id names its parent plugin (see skill-provider-bundled.test.ts for the real one).
+// Stands in for the provider's own id resolution: a skill id names its parent plugin (see skill-catalogue.test.ts for the real one).
 const resolveUninstallTarget = vi.fn(async (id: string) => (id === 'youcoded-chatsearch:chatsearch' ? 'youcoded-chatsearch' : id === 'some-plugin' ? 'some-plugin' : null));
 
 let server: RemoteServer;

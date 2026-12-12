@@ -568,7 +568,7 @@ function getWsUrl(): string {
  *                   false, since a resize does change the host and is still safe to repeat.
  *   'transport'   — the connection talking about itself.
  *
- * An unclassified channel fails remote-shim.test.ts. That is deliberate: the way
+ * An unclassified channel fails remote-browser-bridge.test.ts. That is deliberate: the way
  * this goes wrong again is a new channel quietly defaulting to the queue.
  */
 export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'transport'>> = {
@@ -2316,7 +2316,7 @@ export function installShim(): void {
       // `count || 10` / `all || false` mirror preload so the wire always carries
       // real number/boolean types (Android's optInt/optBoolean and the server's
       // slice(-count) both need them). Guard: SessionBridge.loadHistory (shared/backend-contract.ts,
-      // parameter types) + remote-shim.test.ts (the order on the wire).
+      // parameter types) + remote-browser-bridge.test.ts (the order on the wire).
       loadHistory: (sessionId: string, projectSlug: string, count?: number, all?: boolean) =>
         invoke('session:history', { sessionId, projectSlug, count: count || 10, all: all || false }),
       switch: (sessionId: string) => invoke('session:switch', { sessionId }),
@@ -2774,7 +2774,7 @@ export function installShim(): void {
       // WHY these are real now (Destin, 2026-09-11: the phone kept an old theme until it was
       // reloaded): a phone is one more window on the computer's appearance. A change here
       // goes to the computer to pass on; a change there arrives as appearance:sync.
-      // tests/remote-shim.test.ts.
+      // tests/remote-browser-bridge.test.ts.
       broadcast: (prefs: Record<string, any>) => { fire('appearance:broadcast', prefs); },
       onSync: (cb: (prefs: Record<string, any>) => void) => {
         const handler = addListener('appearance:sync', cb);

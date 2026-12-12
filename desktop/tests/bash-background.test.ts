@@ -13,7 +13,7 @@ import type { ToolContext } from '../src/main/harness/tools/types';
 // — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
 // every process, so two concurrent runs could mint the SAME filename within one
 // millisecond and write over each other. Same class as the shared spill dir
-// fixed in harness-tools-core.test.ts (2026-08-28).
+// fixed in assistant-file-tools.test.ts (2026-08-28).
 const TEST_SESSION_ID = `bg-test-${process.pid}`;
 
 

@@ -306,7 +306,7 @@ export function noteSessionStarted(claudeSessionId: string, cwd: string, session
  * Idempotent (a second run finds nothing) and best-effort — a failure here must
  * never block store startup.
  */
-// Exported for tests (conversations-service.test.ts imports the module namespace
+// Exported for tests (conversation-list.test.ts imports the module namespace
 // and calls this directly); production callers use the in-scope reference above.
 export async function pruneNativePhantomRecords(opts?: { nativeHomeRoot?: string }): Promise<number> {
   const s = store;

@@ -2,7 +2,7 @@
 // The remote shim (src/renderer/remote-shim.ts) — how it refuses: a host failure rejects rather
 // than resolving, an unbridged channel is announced in plain words, the phone's own bridge
 // refuses as "on the phone", and voice typing exists only on that bridge.
-// WHY a separate file: these cases need jsdom (window events, location); remote-shim.test.ts runs in node.
+// WHY a separate file: these cases need jsdom (window events, location); remote-browser-bridge.test.ts runs in node.
 import { isolateGlobals, makeFakeWebSocket, type FakeSocket } from './helpers/remote-shim-rig';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';

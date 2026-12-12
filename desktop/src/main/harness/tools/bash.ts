@@ -21,7 +21,7 @@ import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
 import { ADMIN_WORK_GUIDANCE } from '../prompts/admin-work-guidance';
 import { adminRefusedModelLine } from '../../../shared/admin-password-copy';
-// Why re-exported: harness-tools-core.test.ts and other callers import
+// Why re-exported: assistant-file-tools.test.ts and other callers import
 // stripAnsi from here; moving the implementation into shell-text.ts (so the
 // ShellRegistry can use it without an import cycle) must not move the import
 // path out from under them.

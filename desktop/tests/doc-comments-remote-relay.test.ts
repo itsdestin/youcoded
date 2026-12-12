@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { __resetDocCommentsWatcherForTest, initDocCommentsWatcher } from '../src/main/doc-comments/doc-comments-watcher';
 
-// Same three module-scope mocks remote-server.test.ts itself relies on to
+// Same three module-scope mocks remote-access-server.test.ts itself relies on to
 // import remote-server.ts at all (WebSocketServer, the HTTP listener, and
 // Tailscale detection) — copied rather than shared, per this suite's own
 // "a test lives with its feature" convention (test-suite-hygiene.md).

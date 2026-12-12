@@ -1605,7 +1605,9 @@ export class EngineSupervisor extends EventEmitter {
 /** Σ `sizeBytes` over the rows the engine reports as `loaded`. Split out as a
  *  pure function so the rule it enforces — loaded yes, sleeping no — is testable
  *  without a running supervisor. */
-export function sumLoadedModelBytes(models: EngineModel[]): number {
+// WHY not exported: its own test was folded into the supervisor scenario
+// (tests/engine-process.test.ts), which reaches it through loadedModelsBytes.
+function sumLoadedModelBytes(models: EngineModel[]): number {
   let total = 0;
   for (const m of models) {
     if (m.state !== 'loaded') continue;

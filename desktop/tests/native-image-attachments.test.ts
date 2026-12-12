@@ -17,7 +17,7 @@
 // story. Read now ALSO delivers images for MODEL-INITIATED reads (a vision
 // model asking to see a path it was told about) via ToolResultPayload.images —
 // see tools/read.ts and the "Read: image delivery" suite in
-// harness-tools-core.test.ts. Images live canonically in the tool-result
+// assistant-file-tools.test.ts. Images live canonically in the tool-result
 // message as the AI SDK v7 'content' output shape; the wire-level
 // "Anthropic-only" problem this comment used to describe is solved per-provider
 // by adaptForWire (src/main/harness/wire-adapter.ts, see wire-adapter.test.ts),
@@ -162,7 +162,7 @@ describe('Read tool — images are refused with the RIGHT reason', () => {
     // The base `description` (what a text-only model sees) still says only
     // "TEXT file" and refuses images — it no longer tells the model to go
     // attach the image elsewhere, because for a VISION model that advice is
-    // now false (see descriptionFor, exercised in harness-tools-core.test.ts's
+    // now false (see descriptionFor, exercised in assistant-file-tools.test.ts's
     // "Read: image delivery" suite).
     expect(ReadTool.description).toMatch(/TEXT file/);
     expect(ReadTool.description).toMatch(/refused/i);
