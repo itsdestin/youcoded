@@ -12,7 +12,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
 import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
-import { W } from './mesh-words';
+import { nothingToCombine, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
@@ -176,6 +176,9 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
 
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
+  // WHY (two-computer test: "Combine your devices?" said both sides hold chats and projects while both held none): when both sides were counted and neither has anything, the question is skipped. The joining device answers yes for the person (nothing is combined, nothing can be lost); the host goes straight to adding.
+  const emptyJoin = joining?.stage === 'combine' && !!joining.combine && nothingToCombine(joining.combine.mine, joining.combine.theirs);
+  useEffect(() => { if (emptyJoin && !busy) void doCombine(); }, [emptyJoin]); // eslint-disable-line react-hooks/exhaustive-deps -- once per question; busy and doCombine change with it
   // Destin, devices built-screens deck, R-3, 2026-12-07: when the shown code's time runs out the engine reports stage 'closed'; this makes the next code at once.
   // WHY the engine's addOpen is enough: it shuts the old meeting before opening the new one (service.openPairingViaRelay), so only one code is ever valid.
   // WHY only while the Add screen is showing: the effect below needs `open`, view 'add' and a visible window; no background loop exists. A failure stops it (no retry loop): the person presses Try again.
@@ -213,12 +216,14 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     body = <OneJobText><p>Loading {W.loading}…</p></OneJobText>;
   } else if (joining) {
     // This device is joining another set.
-    title = joining.stage === 'combine' ? W.combineTitle : W.waitTitle;
-    size = joining.stage === 'combine' ? 'panel' : 'prompt';
+    title = joining.stage === 'combine' && !emptyJoin ? W.combineTitle : W.waitTitle;
+    size = joining.stage === 'combine' && !emptyJoin ? 'panel' : 'prompt';
     if (joining.stage === 'failed') {
       body = <FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={() => setReport(true)} onRetry={() => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); }} />;
     } else if (joining.stage === 'done') {
       body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
+    } else if (emptyJoin) {
+      body = <NumberWaitBody number={joining.number ?? null} waiting={W.finishing} />;
     } else if (joining.stage === 'combine' && joining.combine) {
       body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} busy={busy}
         onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
@@ -234,7 +239,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     } else if (hosting.stage === 'asking') {
       title = W.askTitle; size = 'prompt';
       body = <NumberAskBody name={nameOfWho} number={hosting.number ?? ''} busy={busy}
-        onAdd={() => (hosting.combine ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
+        onAdd={() => (hosting.combine && !nothingToCombine(hosting.combine.mine, hosting.combine.theirs) ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'waiting-agree') {
       title = W.waitTitle; size = 'prompt';
       body = <NumberWaitBody number={null} waiting={W.waitAgree(nameOfWho)} />;

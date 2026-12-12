@@ -252,6 +252,27 @@ describe('Join your devices', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', false]));
   });
+  // WHY (two-computer test: the question said both sides hold chats and projects while both held none)
+  it('two sets joining with nothing on either side: the question is never shown, the joiner answers yes for the person', async () => {
+    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } };
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+    await openDevices();
+    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
+    expect(screen.queryByText('Combine your devices?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Combine everything' })).toBeNull();
+  });
+  it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {
+    const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: one } });
+    await openDevices();
+    expect(screen.queryByText(/Both sides/)).toBeNull();
+    expect(screen.getByText(/Only one side holds chats or projects/)).toBeInTheDocument();
+    cleanup(); forgetMeshAnswer();
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: { ...one, mine: null } } });
+    await openDevices();
+    expect(screen.getByText('Combine your devices?')).toBeInTheDocument(); // not counted yet: asked, never skipped
+    expect(calls.filter((c) => c[0] === 'joinDecide')).toHaveLength(0);
+  });
 });
 
 describe('the device that is asked "Add this device?"', () => {
@@ -283,6 +304,13 @@ describe('the device that is asked "Add this device?"', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
     await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));
     expect(calls.filter((c) => c[0] === 'addDecide')).toHaveLength(1);
+  });
+  it('two sets joining with nothing on either side: Add this device adds at once, with no counts step', async () => {
+    current = asking({ combine: { together: [{ name: 'Tablet' }], theirs: { chats: 0, projects: 0 }, mine: { chats: 0, projects: 0 } } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));
+    expect(screen.queryByText('Combine your devices?')).toBeNull();
   });
   it('a yes for a question that has changed is refused by the engine and said in words', async () => {
     answers.addDecide = { ok: false, failure: { reason: 'question-changed' } };

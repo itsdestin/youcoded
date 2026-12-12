@@ -11,7 +11,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Button, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { agoText, failureWords, holdingsText, kindLabel, W } from './mesh-words';
+import { agoText, combineIntroFor, failureWords, holdingsText, kindLabel, W } from './mesh-words';
 
 const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 
@@ -123,7 +123,7 @@ export function NumberWaitBody({ number, onCancel, waiting }: { number: string |
 export function CountsBody({ mine, theirs, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; onYes: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onYes} disabled={busy}>{W.combineYes}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{W.combineIntro}</p></OneJobText>
+      <OneJobText><p>{combineIntroFor(mine, theirs)}</p></OneJobText>
       <div className="space-y-2">
         <SettingRow variant="item" title={W.combineThis} value={holdingsText(mine)} />
         <SettingRow variant="item" title={W.combineOthers} value={holdingsText(theirs)} />

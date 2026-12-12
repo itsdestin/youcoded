@@ -41,6 +41,17 @@ export function holdingsText(h: MeshHoldings | null): string {
   return `${chats}, ${h.projects === 1 ? '1 project' : `${h.projects} projects`}`;
 }
 
+/** Does a side hold anything to combine? Unknown (null: not counted yet) counts as "maybe", so nothing is ever claimed empty without being counted. */
+const holdsAny = (h: MeshHoldings | null): boolean => !h || h.chats > 0 || h.projects === null || h.projects > 0;
+/** True only when BOTH sides were counted and both are empty: then there is nothing to combine and the question is never asked. */
+export function nothingToCombine(mine: MeshHoldings | null, theirs: MeshHoldings | null): boolean {
+  return !!mine && !!theirs && !holdsAny(mine) && !holdsAny(theirs);
+}
+/** The sentence under "Combine your devices?", true to the counts: "Both sides" only when both hold something. DRAFT for the one-sided sentence (not yet approved by Destin). */
+export function combineIntroFor(mine: MeshHoldings | null, theirs: MeshHoldings | null): string {
+  return holdsAny(mine) && holdsAny(theirs) ? W.combineIntro : W.combineIntroOneSide;
+}
+
 /** "Phone, Laptop and Tablet" (no "this device"). */
 function joinNames(names: string[]): string {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -104,6 +115,8 @@ export const W = {
   // B-5, owner note: clearer about what happens on combining, still short.
   combineTitle: 'Combine your devices?',
   combineIntro: 'Both sides already hold chats and projects. Combining puts them together. Nothing is deleted.',
+  /** DRAFT: used when only one side holds anything. */
+  combineIntroOneSide: 'Only one side holds chats or projects so far. Combining shares them with the other. Nothing is deleted.',
   combineThis: 'This device',
   combineOthers: 'Other devices',
   // Destin, devices built-screens deck, R-6, 2026-12-07: the lines under the two groups ("A chat on both shows once...", "Together: ...") are gone.
