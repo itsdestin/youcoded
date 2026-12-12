@@ -421,6 +421,12 @@ const sessionEntries: MainChannelDef[] = [
       // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
       if (o.sessionManager.sendInput(sessionId, text)) {
         o.liveFacts?.noteInput(sessionId, text);
+        // WHY (two-computer test: after Auto -> Normal on the running device, a watching device kept saying AUTO MODE for good): Claude Code draws no footer for its plain mode, so nothing ever told this device's own record
+        // that the mode had changed, and that record is what the status push sends to watchers. A Shift+Tab typed here is read off the screen once it settles, exactly as a step asked for by a watcher already is (peer-actions.ts).
+        if (text === '\x1b[Z') {
+          const screens = o.screens;
+          o.liveFacts?.noteModeStepped(sessionId, () => (!screens || screens.queueInputBlock(sessionId) !== null ? { covered: true, screen: null } : { covered: false, screen: screens.visibleScreen(sessionId) }));
+        }
         // A submitted line (Enter) is a sent message: the setup staircase's last step (deck U-2).
         // One in-memory check after the first time — this runs at typing speed.
         // A bare answer to a terminal prompt (Enter, a menu number, y/n) is not a message.
