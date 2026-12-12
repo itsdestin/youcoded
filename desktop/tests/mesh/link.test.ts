@@ -108,7 +108,7 @@ describe('link: restart and saved state', () => {
     const w = await world(['A', 'B']);
     await send(w.devs.A, 'before');
     await settle();
-    w.devs.B.link.stop();
+    await w.devs.B.link.stop();
     const b2 = await w.remake('B');
     await settle();
     expect(b2.got).toEqual([]); // nothing redelivered
@@ -132,7 +132,7 @@ describe('link: restart and saved state', () => {
     await send(w.devs.A, 'two');
     await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two']); expect(w.devs.B.saves.n).toBeGreaterThan(olderCount); }, { timeout: 60_000, interval: 10 });
     const newer = fs.readFileSync(stateFile); const newerCount = w.devs.B.saves.n;
-    w.devs.B.link.stop();
+    await w.devs.B.link.stop();
     // the disk holds the older save; a save of an earlier link finishes exactly when the file has just been read: the file goes newer, then the counter
     fs.writeFileSync(stateFile, older); w.devs.B.saves.n = olderCount;
     const real = fs.promises.readFile.bind(fs.promises);
@@ -151,9 +151,8 @@ describe('link: restart and saved state', () => {
     await send(w.devs.A, 'one'); await vi.waitFor(() => expect(w.devs.B.got).toEqual(['one']), { timeout: 20_000, interval: 10 });
     const before = w.devs.B.saves.n;
     void w.devs.B.link.persist(); void w.devs.B.link.persist();   // two saves under way
-    w.devs.B.link.stop();
-    await w.devs.B.link.idle();
-    expect(w.devs.B.saves.n).toBeGreaterThan(before);              // both finished before idle() answered
+    await w.devs.B.link.stop();
+    expect(w.devs.B.saves.n).toBeGreaterThan(before);              // both finished before stop() answered
     const after = w.devs.B.saves.n;
     await w.devs.B.link.persist();                                 // refused: nothing is written once stopped
     expect(w.devs.B.saves.n).toBe(after);
@@ -176,7 +175,7 @@ describe('link: restart and saved state', () => {
     // rewrites the state file and the counter AFTER this test has put the old copy back. The restore then looked newer (nothing to roll back: the wait below never ended) or the counter ran ahead of the new link's file.
     // (In the app the service waits for the old link's saves before it starts a new one on the same folder: shutdownLive; see the next test.)
     await w.devs.B.link.persist();
-    w.devs.B.link.stop();
+    await w.devs.B.link.stop();
     fs.writeFileSync(stateFile, old); // a backup restore of just this file
     const b2 = await w.remake('B');                 // start() has read the state when it returns
     await vi.waitFor(() => { expect(b2.events).toContain('rolled-back'); expect(b2.got).toEqual(['two', 'three']); }, { timeout: 20_000, interval: 10 });
@@ -186,7 +185,7 @@ describe('link: restart and saved state', () => {
     expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(2);
     // and the counter has moved past the recorded one, so the NEXT restart is clean
     await b2.link.persist();                        // (the re-read frames were saved again: finished before the next link starts)
-    b2.link.stop();
+    await b2.link.stop();
     const b3 = await w.remake('B');
     await settle();
     expect(b3.events).not.toContain('rolled-back');
@@ -336,7 +335,7 @@ describe('link: a frame can never freeze a group', () => {
     await send(c, 'second leftover');
     const rem = (await import('../../src/main/mesh/crypto/roster')).makeRemoveEntry(b.id, c.id.deviceId, seenForNextEntry(b.roster.entries, b.id.deviceId), 9);
     await b.roster.append(rem);
-    b.link.stop();
+    await b.link.stop();
     b.carrier.setOnline(true);
     const b2 = await w.remake('B');
     await send(w.devs.A, 'live');

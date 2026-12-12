@@ -3,7 +3,7 @@
 // and with the fence closed no project carrier exists.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SyncSpace } from '../../src/main/sync-spaces/types';
 import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
@@ -76,4 +76,18 @@ describe('project files over the real services', () => {
     const A = await W.boot('A'); await A.svc.createSet();
     await expect(A.svc.registerProject({ id: 'project:p1', kind: 'project', root: tmp('x-') }, 'p1')).rejects.toThrow('project files are not running');
   }, 60_000);
+
+  it('unsharing a folder waits for a running gathering of packs before the project is let go', async () => {
+    const { A, sa, pa } = await two();
+    const priv = pa as unknown as { consolidating: Promise<void> | null };
+    let release!: () => void; priv.consolidating = new Promise<void>((r) => { release = r; });
+    const waited = vi.spyOn(pa, 'storeIdle'); const dropped = vi.spyOn(pa, 'dropAcks');   // dropAcks runs when the project is let go
+    const done = A.svc.unshareFolder(sa.root, sa);
+    await vi.waitFor(() => expect(waited).toHaveBeenCalled(), { timeout: 20_000 });
+    for (let i = 0; i < 60; i++) await new Promise<void>((r) => setImmediate(r));
+    expect(dropped, 'still held while the gathering runs').not.toHaveBeenCalled();
+    priv.consolidating = null; release();
+    await done;
+    expect(dropped).toHaveBeenCalled();
+  }, 300_000);
 });

@@ -28,13 +28,13 @@ describe('a copy that was rolled back or damaged', () => {
     await world.append('A', V, lineSet(12));
     await vi.waitFor(async () => expect((await world.heads('B', V)).lines).toBe(12));
     await world.settle();
-    await world.devs.B.store.close(); world.devs.B.rep.stop(); world.devs.B.link.stop();
+    await world.devs.B.store.close(); world.devs.B.rep.stop(); await world.devs.B.link.stop();
     const snap = nodePath.join(world.dirs.B, 'snap'); fs.cpSync(vdir(world, 'B', V), snap, { recursive: true });
     await world.restart('B');
     await world.append('A', V, lineSet(18, 'later', 12));
     await vi.waitFor(async () => expect((await world.heads('B', V)).lines).toBe(30));
     await world.settle();
-    world.devs.B.rep.stop(); world.devs.B.link.stop(); await world.devs.B.store.close();
+    world.devs.B.rep.stop(); await world.devs.B.link.stop(); await world.devs.B.store.close();
     fs.rmSync(vdir(world, 'B', V), { recursive: true }); fs.cpSync(snap, vdir(world, 'B', V), { recursive: true });
     world.devs.A.carrier.setOnline(false);
     const b = await world.restart('B');
@@ -58,7 +58,7 @@ describe('a copy that was rolled back or damaged', () => {
     await world.append('A', V, lineSet(20));
     await vi.waitFor(async () => expect((await world.heads('B', V)).lines).toBe(20));
     await world.settle();
-    world.devs.B.rep.stop(); world.devs.B.link.stop(); await world.devs.B.store.close();
+    world.devs.B.rep.stop(); await world.devs.B.link.stop(); await world.devs.B.store.close();
     const body = nodePath.join(vdir(world, 'B', V), 'body-0000000000000000.bin');
     const raw = fs.readFileSync(body); const lineLen = lineSet(1, 'm', 0)[0].length; raw[lineLen * 5 + 10] ^= 0xff; fs.writeFileSync(body, raw);
     world.devs.A.carrier.setOnline(false);
@@ -88,7 +88,7 @@ describe('two rotted lines', () => {
     const lineLen = lineSet(1, 'm', 0)[0].length;
     let b = world.devs.B;
     for (const at of [lineLen * 4 + 10, 12]) { // the first rot is in line 4, then another in line 0 (below it), both while the writer is away
-      b.rep.stop(); b.link.stop(); await b.store.close();
+      b.rep.stop(); await b.link.stop(); await b.store.close();
       const raw = fs.readFileSync(body); raw[at] ^= 0xff; fs.writeFileSync(body, raw);
       b = await world.restart('B', { graceful: true });
       const hd = await b.store.head(await world.local('B', V));

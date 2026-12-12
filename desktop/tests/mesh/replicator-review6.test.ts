@@ -16,7 +16,7 @@ import { unhex } from '../../src/main/mesh/store/chain';
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
+const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 const listedLines = async (world: World, n: string): Promise<Set<string>> => { const out = new Set<string>(); for (const v of world.devs[n].rep.versions()) for (const l of await world.readAll(n, v).catch(() => [])) out.add(l.toString()); return out; };
 

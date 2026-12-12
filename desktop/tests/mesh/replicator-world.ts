@@ -272,7 +272,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       const d = devs[n]; log(`restart ${n} graceful=${opts.graceful !== false}`);
       // WHY idle first: a real kill ends in-flight work; here the old objects would otherwise keep writing into the folder the new ones are opening
       await d.rep.idle();
-      d.rep.stop(); d.link.stop();
+      d.rep.stop(); await d.link.stop();
       if (opts.graceful !== false) await d.store.close();
       else { const lp = path.join(dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); }
       d.carrier.newConnection();                                                  // (a restarted process is a new connection: the relay counts it from zero)
@@ -284,7 +284,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     /** Change the step ceiling of every device (undefined: the product's default) from now on; steps already running keep the one they started with. */
     setStepLimit(ms: number | undefined): void { stepLimit.ms = ms; },
     cleanup(): void { fs.rmSync(worldRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); },   // (retries: a late write must not throw ENOTEMPTY into a passing test)
-    async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
+    async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); await devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
   };
   // WHY: a test that fails only on a busy machine must explain itself: the last 120 things the world saw (virtual and real time of each) and every device's counters are printed with the failure, so the cause can be read instead of guessed
   try { onTestFailed(() => { console.log('WORLDDIAG ' + JSON.stringify({ counters: Object.fromEntries(names.map((n) => [n, devs[n].rep.counters()])), link: linkEvents, events: events.slice(-120) })); }); } catch { /* outside a test */ }

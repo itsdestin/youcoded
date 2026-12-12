@@ -76,7 +76,7 @@ describe('direct path: frames with no relay', () => {
     expect(w.devs.B.got).toEqual(['once']);
     expect(fs.existsSync(path.join(w.devs.B.dir, 'link-state.bin'))).toBe(true);
     // B restarts (new link over the same folder) and A offers the SAME sealed bytes again, as a retry after a lost acknowledgement would
-    w.devs.B.link.stop();
+    await w.devs.B.link.stop();
     const { Link } = await import('../../src/main/mesh/link');
     const again: string[] = [];
     const link2 = new Link({ identity: w.devs.B.id, setId: w.setId, carrier: w.devs.B.direct, meshDir: w.devs.B.dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => w.devs.B.roster.signKeyFor(d), counter: { get: () => w.devs.B.saves.n, set: async () => undefined }, onFrame: () => { again.push('applied'); } });
@@ -85,7 +85,7 @@ describe('direct path: frames with no relay', () => {
     // settle: a repeat must not be applied
     await new Promise((r) => setTimeout(r, 50));
     expect(again).toEqual([]);
-    link2.stop();
+    await link2.stop();
   });
 });
 

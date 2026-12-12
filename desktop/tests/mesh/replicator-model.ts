@@ -83,7 +83,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   };
   const headLines = async (n: string, v: Buffer): Promise<number> => { const l = await world.localOf(n, v); if (!l) return 0; try { return (await world.devs[n].store.head(l)).lines; } catch (e) { if ((e as { code?: string })?.code === 'damaged') return 0; throw e; } };
   const mineOf = (wr: string): Array<{ v: Buffer; root: string }> => [...vs.filter((v) => writer.get(v.toString('hex')) === wr).map((v) => ({ v, root: v.toString('hex') })), ...kidsOf().filter(([, root]) => writer.get(root) === wr).map(([k, root]) => ({ v: k, root }))];
-  const stopDevice = async (d: string): Promise<void> => { await world.devs[d].rep.idle(); world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close(); };
+  const stopDevice = async (d: string): Promise<void> => { await world.devs[d].rep.idle(); world.devs[d].rep.stop(); await world.devs[d].link.stop(); await world.devs[d].store.close(); };
   const putBack = async (wr: string, s2: { dir: string }): Promise<void> => {
     await stopDevice(wr);
     ops['replicator-folder-put-back'] = (ops['replicator-folder-put-back'] ?? 0) + 1;
@@ -252,7 +252,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         const kinds = ['fsnap', 'fsnap', 'restore-store', 'restore-replicator', 'restore-both', 'restore-all', 'rot-own', 'trunc-own', 'trunc-witness'] as const;
         const kind = pick(kinds); const d = pick(NAMES);
         const writesSomething = vs.some((v) => writer.get(v.toString('hex')) === d);
-        const stopDev = async (): Promise<void> => { await world.devs[d].rep.idle(); world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close(); };
+        const stopDev = async (): Promise<void> => { await world.devs[d].rep.idle(); world.devs[d].rep.stop(); await world.devs[d].link.stop(); await world.devs[d].store.close(); };
         const files = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => nodePath.join(dir, f)) : []);
         if (kind === 'fsnap') {
           const dir = `${world.dirs[d]}-fsnap-${counter++}`; await stopDev();
@@ -280,7 +280,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           // (a whole-profile restore of a WRITER is now part of the model: review 3. Lines it re-uses positions of end up in a second version; the oracle below is the ledger of lines told saved)
           if (e && lossless) {
             const parts = kind === 'restore-store' ? ['store'] : kind === 'restore-replicator' ? ['replicator'] : kind === 'restore-both' ? ['store', 'replicator'] : ['store', 'replicator', 'witness'];
-            const dd = e.dev; await world.devs[dd].rep.idle(); world.devs[dd].rep.stop(); world.devs[dd].link.stop(); await world.devs[dd].store.close();
+            const dd = e.dev; await world.devs[dd].rep.idle(); world.devs[dd].rep.stop(); await world.devs[dd].link.stop(); await world.devs[dd].store.close();
             for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[dd], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(e.dir, k))) fs.cpSync(nodePath.join(e.dir, k), nodePath.join(world.dirs[dd], k), { recursive: true }); }
             const lp = nodePath.join(world.dirs[dd], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
             fs.rmSync(e.dir, { recursive: true, force: true });
@@ -303,7 +303,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         await world.append(wr, v, ls).then(() => { oracle.get(v.toString('hex'))?.push(...ls); for (const l of ls) { told.add(l.toString()); toldBy.set(l.toString(), v.toString('hex')); } }, (e) => { if (!/refilling|version-not-ready|writer-|unknown version/.test(String(e))) throw e; });
         note('idle-then-chat');
       } else if (x < 0.19) { // review 3: one flipped bit in ANY file the replicator owns (own records, witness, announcements, signed points, faults, self-fork notes)
-        const d = pick(NAMES); await world.devs[d].rep.idle(); world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close();
+        const d = pick(NAMES); await world.devs[d].rep.idle(); world.devs[d].rep.stop(); await world.devs[d].link.stop(); await world.devs[d].store.close();
         const all: string[] = []; const walk = (dir: string): void => { if (!fs.existsSync(dir)) return; for (const f of fs.readdirSync(dir)) { const pth = nodePath.join(dir, f); if (fs.statSync(pth).isDirectory()) walk(pth); else all.push(pth); } };
         walk(nodePath.join(world.dirs[d], 'replicator')); walk(nodePath.join(world.dirs[d], 'witness'));
         if (all.length) { const f = pick(all); if (f.includes(`${nodePath.sep}heads${nodePath.sep}`)) ops['signed-points-file-rotted'] = (ops['signed-points-file-rotted'] ?? 0) + 1; const raw = fs.readFileSync(f); if (raw.length) { raw[Math.floor(rand() * raw.length)] ^= 1 << Math.floor(rand() * 8); fs.writeFileSync(f, raw); } }
@@ -329,7 +329,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       else if (r < 75) { // remember a non-writer's folder
         const v = pick(vs); const d = pick(NAMES.filter((n) => n !== writer.get(v.toString('hex'))));
         const local = await world.localOf(d, v);
-        if (local) { const src = nodePath.join(world.dirs[d], 'store', 'versions', local.toString('hex')); const dst = `${world.dirs[d]}-snap-${counter++}`; if (fs.existsSync(src) && local.equals(incarnationId(v, 0))) { world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close(); fs.cpSync(src, dst, { recursive: true }); await world.restart(d); snaps.set(`${d}/${v.toString('hex')}`, { dev: d, v, dir: dst }); } }
+        if (local) { const src = nodePath.join(world.dirs[d], 'store', 'versions', local.toString('hex')); const dst = `${world.dirs[d]}-snap-${counter++}`; if (fs.existsSync(src) && local.equals(incarnationId(v, 0))) { world.devs[d].rep.stop(); await world.devs[d].link.stop(); await world.devs[d].store.close(); fs.cpSync(src, dst, { recursive: true }); await world.restart(d); snaps.set(`${d}/${v.toString('hex')}`, { dev: d, v, dir: dst }); } }
         note('snapshot');
       } else if (r < 79) { // put it back
         const e = [...snaps.entries()][0];
@@ -340,7 +340,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         if (local && local.equals(incarnationId(v, 0))) {
           const body = nodePath.join(world.dirs[d], 'store', 'versions', incarnationId(v, 0).toString('hex'), 'body-0000000000000000.bin');
           if (fs.existsSync(body) && fs.statSync(body).size > 40) {
-            world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close();
+            world.devs[d].rep.stop(); await world.devs[d].link.stop(); await world.devs[d].store.close();
             const raw = fs.readFileSync(body); raw[Math.floor(rand() * (raw.length - 1))] ^= 0xff; fs.writeFileSync(body, raw);
             const dev = await world.restart(d, { graceful: true });
             // what a reader (a screen, an adapter) does: read the lines; a `corrupt` answer is reported to the replicator, the only way the store tells damage past its scrub mark
@@ -384,7 +384,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           const local = await world.localOf(wr, v);
           if (local) { await world.devs[wr].store.setAsideDamaged(local).catch(() => undefined /* benign (fuzz): already retired */); await world.devs[wr].rep.reportCorrupt(v); note('writer-retire'); }
         } else if (safe) {
-          await world.devs[wr].rep.idle(); world.devs[wr].rep.stop(); world.devs[wr].link.stop(); await world.devs[wr].store.close();
+          await world.devs[wr].rep.idle(); world.devs[wr].rep.stop(); await world.devs[wr].link.stop(); await world.devs[wr].store.close();
           const root = nodePath.join(world.dirs[wr], 'store'); const snap = `${world.dirs[wr]}-wsnap-${counter++}`;
           fs.cpSync(root, snap, { recursive: true });
           // a few lines more, so the put-back copy is genuinely older than what peers hold
@@ -396,7 +396,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           const heldNow = await Promise.all(others.map(async (n) => (await world.heads(n, v)).lines));
           const covered = others.some((n, i) => online.has(n) && heldNow[i] === O.length) && online.has(wr);
           if (!covered) { fs.rmSync(snap, { recursive: true, force: true }); note('writer-rollback-skipped'); continue; }
-          await world.devs[wr].rep.idle(); world.devs[wr].rep.stop(); world.devs[wr].link.stop(); await world.devs[wr].store.close();
+          await world.devs[wr].rep.idle(); world.devs[wr].rep.stop(); await world.devs[wr].link.stop(); await world.devs[wr].store.close();
           fs.rmSync(root, { recursive: true, force: true }); fs.cpSync(snap, root, { recursive: true }); fs.rmSync(snap, { recursive: true, force: true });
           await world.restart(wr); if (!online.has(wr)) world.devs[wr].carrier.setOnline(false);
           // the first exchange with the peers: the window before it cannot be closed by any device (store limit 4), so the model lets it happen before the next append

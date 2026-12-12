@@ -253,12 +253,14 @@ export class Link {
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
   }
   /** Resolves when every save that was started has finished (call it after stop() before another link starts on the same folder). */
-  idle(): Promise<void> { return this.#persistChain; }
-  stop(): void {
+  /** Stops the link at once (nothing new is sent, saved or accepted from this call on) and returns when the saves that were already running have landed.
+   *  WHY it waits (review): a switch of set or a new relay address starts a new link on the same folder right away; a save of this one that landed after that would put the state file or the counter of the old link over the new one's. */
+  async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#liveSave) { clearTimeout(this.#liveSave); this.#liveSave = null; }
     for (const o of this.#outbox) o.reject(new Error('stopped'));
     this.#outbox = [];
+    await this.#persistChain;
   }
   follow(group: string): void {
     if (!this.#cursors.has(group)) this.#cursors.set(group, 0);

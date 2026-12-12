@@ -102,12 +102,12 @@ describe('F1 the writer cannot replace its own history, and takes its own lines 
     w = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 10_000 }); const world = w; const V = wireId('f1b');
     await world.create('A', V);
     await world.append('A', V, lineSet(3)); await world.settle();
-    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); world.devs.A.link.stop(); await world.devs.A.store.close();
+    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); await world.devs.A.link.stop(); await world.devs.A.store.close();
     const snap = nodePath.join(world.dirs.A, 'snap'); fs.cpSync(nodePath.join(world.dirs.A, 'store'), snap, { recursive: true });
     await world.restart('A'); await world.settle(); // the first append after a start waits for a peer to be heard (review 2, finding 1)
     await world.append('A', V, lineSet(3, 't', 3)); await world.settle();
     const six = await world.readAll('A', V);
-    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); world.devs.A.link.stop(); await world.devs.A.store.close();
+    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); await world.devs.A.link.stop(); await world.devs.A.store.close();
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(snap, nodePath.join(world.dirs.A, 'store'), { recursive: true });
     await world.restart('A');
     await world.elapse(60_000, 10_000); // peers have spoken: A now KNOWS it is behind
@@ -180,12 +180,12 @@ describe('F2 an ack is a statement about a copy that still exists', () => {
   it('a holder whose folder was put back loses its ack as soon as it says what it now holds', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 20_000 }); const world = w; const V = wireId('f2c');
     await world.create('A', V); await world.append('A', V, lineSet(3)); await world.settle();
-    await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop(); await world.devs.B.store.close();
+    await world.devs.B.rep.idle(); world.devs.B.rep.stop(); await world.devs.B.link.stop(); await world.devs.B.store.close();
     const snap = nodePath.join(world.dirs.B, 'snap'); fs.cpSync(nodePath.join(world.dirs.B, 'store'), snap, { recursive: true });
     await world.restart('B'); await world.append('A', V, lineSet(3, 'x', 3));
     await vi.waitFor(() => expect(ackOf(world, 'B', V)?.lines).toBe(6)); await world.settle();
     world.devs.A.carrier.setOnline(false);
-    await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop(); await world.devs.B.store.close();
+    await world.devs.B.rep.idle(); world.devs.B.rep.stop(); await world.devs.B.link.stop(); await world.devs.B.store.close();
     fs.rmSync(nodePath.join(world.dirs.B, 'store'), { recursive: true, force: true }); fs.cpSync(snap, nodePath.join(world.dirs.B, 'store'), { recursive: true });
     await world.restart('B');
     world.hub.holdFilter = () => 'drop'; // nothing can be refilled yet: B can only SAY what it now holds

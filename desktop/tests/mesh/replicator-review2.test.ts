@@ -16,7 +16,7 @@ const restore = (world: World, n: string, ks: string[], from: string): void => {
   for (const k of ks) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
   const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
 };
-const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
+const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 
 /** A writes 5, backs up its folders, writes 5 more (B holds 10), then A goes down and `what` is put back from the backup; B is unreachable while A comes back and appends at once. */
 async function restoredWriter(what: string[], tweak?: (world: World) => void): Promise<{ world: World; V: Buffer; result: string }> {

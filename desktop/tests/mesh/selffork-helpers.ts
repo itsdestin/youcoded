@@ -9,7 +9,7 @@ export async function splitHistories(world: World, V: Buffer, onSaved?: (v2: Buf
   const { chainStep, defaultChainSeeds } = await import('../../src/main/mesh/store');
   const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads');
   const { realFs } = await import('../../src/main/mesh/store/fsio');
-  await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop(); await world.devs.B.store.close(); const dev = await world.restart('B', { graceful: false, start: false });
+  await world.devs.B.rep.idle(); world.devs.B.rep.stop(); await world.devs.B.link.stop(); await world.devs.B.store.close(); const dev = await world.restart('B', { graceful: false, start: false });
   const y = lineSet(5, 'yy'); const ch = y.reduce((h, l) => chainStep(h, l), defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw);
   await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 0, y);
   await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)), spanBytes: 100 });

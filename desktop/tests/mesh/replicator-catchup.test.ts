@@ -26,7 +26,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   for (let t = 0; t < 240 && (await linesOf('D')) < K * 30; t++) await tick();       // D is fully in sync with A before it loses everything
   expect(await linesOf('D')).toBe(K * 30);
   // D loses everything (store, replicator folder, witness); the relay holds nothing for it any more
-  await world.devs.D.rep.idle(); world.devs.D.rep.stop(); world.devs.D.link.stop(); await world.devs.D.store.close();
+  await world.devs.D.rep.idle(); world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
   for (const k of KS) { fs.rmSync(nodePath.join(world.dirs.D, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(snapD, k))) fs.cpSync(nodePath.join(snapD, k), nodePath.join(world.dirs.D, k), { recursive: true }); }
   const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
   world.hub.stored.length = 0;
@@ -224,7 +224,7 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     const live = wireId('lv-small'); await world.create('A', live, { chatId: 'synthetic:lv-small' }); await world.append('A', live, lineSet(3, 's'));
     const all = [...bigs, live];
     for (let t = 0; t < 240; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let ok = true; for (const V of all) for (const n of ['D', 'E']) if ((await world.heads(n, V)).lines === 0) ok = false; if (ok && (await world.heads('D', bigs[7])).lines === 1100 && (await world.heads('E', bigs[7])).lines === 1100) break; }
-    await world.devs.D.rep.idle(); world.devs.D.rep.stop(); world.devs.D.link.stop(); await world.devs.D.store.close();
+    await world.devs.D.rep.idle(); world.devs.D.rep.stop(); await world.devs.D.link.stop(); await world.devs.D.store.close();
     for (const k of KS) { fs.rmSync(nodePath.join(world.dirs.D, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(snapD, k))) fs.cpSync(nodePath.join(snapD, k), nodePath.join(world.dirs.D, k), { recursive: true }); }
     const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
     world.hub.stored.length = 0; await world.restart('D');

@@ -11,7 +11,7 @@ import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
+const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 const wipeReplicator = async (world: World, n: string, parts: string[] = ['']): Promise<void> => { await down(world, n); for (const p of parts) fs.rmSync(nodePath.join(world.dirs[n], 'replicator', p), { recursive: true, force: true }); await world.restart(n); };
 const listed = (world: World, n: string): number => world.devs[n].rep.versions().length;
 

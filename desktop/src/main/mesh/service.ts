@@ -548,9 +548,8 @@ export class MeshService {
     this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
-    this.#link?.stop();
-    // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; a save of this one that landed after that would put the state file or the counter out of step (a false "rolled back", or an older state over a newer one)
-    await this.#link?.idle().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
+    // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
+    await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -662,7 +661,7 @@ export class MeshService {
       this.#relay.on('removal-statement', (st: unknown) => { this.bg('note that this device was removed (checked against the keys it already trusts)', this.takeRemovalStatement(st)); });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
-      this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); this.o.onRosterChange?.(); /* WHY: this device's own screens (the Settings "Devices" row, the chip, the Resume list) still said it was paired until the app was reopened */ });
+      this.#relay.on('removed', () => { this.#removed = true; if (this.#link) this.bg('finish saving the link state after this device was removed', this.#link.stop()); this.o.log('removed-from-set'); this.o.onRosterChange?.(); /* WHY: this device's own screens (the Settings "Devices" row, the chip, the Resume list) still said it was paired until the app was reopened */ });
       this.#relay.on('doorbell', () => { this.#doorbells++; });
       // WHY kick on "on": frames kept while the relay was off are offered again at once, not at the next slow retry.
       this.#relay.on('holding-changed', (m: { on: boolean }) => { this.o.log('relay-holding', { on: m.on }); if (m.on) this.#link?.kick(); });
@@ -2642,7 +2641,7 @@ export class MeshService {
       this.#removedBelieved = true;
       this.#removed = true;
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
-      this.#link?.stop();
+      await this.#link?.stop();
       await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
       // WHY: the device may have started leaving while that save was in flight; the cleanup of the leave may already have passed this file, so take it away again (it belongs to the identity being dropped)
       if (this.#switching) await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });

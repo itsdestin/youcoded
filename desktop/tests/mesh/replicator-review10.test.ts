@@ -13,7 +13,7 @@ import { RELAY_MAX_MESSAGES } from '../../src/main/mesh/relay-limits';
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
+const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); await world.devs[n].link.stop(); await world.devs[n].store.close(); };
 
 /** A writer (A) whose store holds 11 of its lines while its record names ANOTHER history at 7 lines (the state a kill between a refill and its record used to leave), and two paired devices whose replicators are
  *  stopped, so that what they "claim" is exactly what a test forges. */

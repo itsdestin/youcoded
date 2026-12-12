@@ -40,7 +40,7 @@ export async function world(names: string[], o: { hub?: MemoryHub; limits?: Part
     await link.start(['g']);
     devs[n] = { name: n, id: ids[n], hex: hexOf(n), dir, roster, direct, carrier, relay, link, got, saves };
   }
-  const stop = async (): Promise<void> => { for (const d of Object.values(devs)) { d.link.stop(); await d.direct.stop(); } };
+  const stop = async (): Promise<void> => { for (const d of Object.values(devs)) { await d.link.stop(); await d.direct.stop(); } };
   /** Everyone dials everyone with the lower index (one dial per pair is enough; the duplicate rule is tested on its own). */
   const connectAll = async (): Promise<void> => {
     for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) devs[names[i]].direct.dial('127.0.0.1', devs[names[j]].direct.port);

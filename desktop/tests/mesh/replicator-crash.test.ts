@@ -35,7 +35,7 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kil
   // kill itself, not a finding): mark the dead device's head reads as handled; every caller that DOES wait still gets the rejection.
   { const st = world.devs[sc.owner].store; const orig = st.head.bind(st); st.head = ((v: Buffer) => { const p = orig(v); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }) as typeof st.head; }
   // a killed process stops everything it was doing: the moment the simulated kill fires, the device's replicator and link stop too (nothing keeps running against a dead disk)
-  const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); world.devs[sc.owner].rep.stop(); world.devs[sc.owner].link.stop(); } }, 1);
+  const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); world.devs[sc.owner].rep.stop(); void world.devs[sc.owner].link.stop(); } }, 1);
   lap('world built'); const setupOps = ffs.ops; const setupAllocs = ffs.allocs; (sc as unknown as { cur: string }).cur = `k=${k} tear=${tear} mode=${mode}`;
   await sc.run(world, () => { sc.fromOp = ffs.ops - setupOps; sc.fromAlloc = ffs.allocs - setupAllocs; }, ffs).catch((e) => { if (k === 0) console.log('CLEAN-RUN-ERROR', sc.name, String(e?.stack ?? e).slice(0, 400)); });
   const ops = ffs.ops - setupOps;
@@ -207,14 +207,14 @@ describe('a kill at any file operation', () => {
       const world = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world;
       await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
       // a copy of the chat sits in B's store that nothing lists (its announcement was lost): a fork of the chat at line 3 with two lines of its own
-      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop();
+      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); await world.devs.B.link.stop();
       const X = randomBytes(32); const vl = (await world.localOf('B', V)) as Buffer;
       await world.devs.B.store.forkVersion(vl, 3, X); await world.devs.B.store.append(X, 0, 3, lost);
       const dev = await world.restart('B', { graceful: true, start: false, fs: ffs });   // the store is reopened on the file system that dies
       const setupOps = ffs.ops;
       // (every store call of the dying device that floats somewhere unawaited, a scrub tick included, rejects with the kill itself: mark them handled, callers that wait still get the rejection)
       for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions', 'exclusive', 'state', 'load', 'mutate'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
-      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); dev.link.stop(); } }, 1);
+      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); void dev.link.stop(); } }, 1);
       await dev.rep.start().catch(() => undefined /* benign (test): the kill lands inside the start */);
       await world.elapse(60_000, 10_000).catch(() => undefined /* benign (test): the device dies mid-run by design */);
       const ops = ffs.ops - setupOps; clearInterval(killWatch);
@@ -249,14 +249,14 @@ describe('a kill at any file operation', () => {
       const world = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world;
       await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
       // a chat copy sits in B's store whose root announcement exists nowhere
-      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop();
+      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); await world.devs.B.link.stop();
       const X = randomBytes(32); const vl = (await world.localOf('B', V)) as Buffer;
       void vl; await world.devs.B.store.registerVersion(X, { chatId: CHAT, runtime: 'claude-code', parent: null }); await world.devs.B.store.append(X, 0, 0, [...lineSet(3, 'old'), ...lost]);   // a ROOT copy nothing announces (every replicator folder lost)
       const dev = await world.restart('B', { graceful: true, start: false, fs: ffs });   // the store is reopened on the file system that dies
       const setupOps = ffs.ops;
       // (every store call of the dying device that floats somewhere unawaited, a scrub tick included, rejects with the kill itself: mark them handled, callers that wait still get the rejection)
       for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions', 'exclusive', 'state', 'load', 'mutate'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
-      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); dev.link.stop(); } }, 1);
+      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); void dev.link.stop(); } }, 1);
       await dev.rep.start().catch(() => undefined /* benign (test): the kill lands inside the start */);
       await world.elapse(60_000, 10_000).catch(() => undefined /* benign (test): the device dies mid-run by design */);
       const ops = ffs.ops - setupOps; clearInterval(killWatch);
@@ -286,7 +286,7 @@ describe('a kill at any file operation', () => {
     // WHY a made-up unique folder (tmp) and not a fixed `<name>-sA` beside the device folders: the fixed name was never removed and two runs at once shared it
     const sA = tmp(`${name}-sA-`); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
     await world.append('A', V, lineSet(11, 'x')); await world.settle();
-    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); world.devs.A.link.stop(); await world.devs.A.store.close();
+    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); await world.devs.A.link.stop(); await world.devs.A.store.close();
     await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // an older history, signed before a restore
     fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
     const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));

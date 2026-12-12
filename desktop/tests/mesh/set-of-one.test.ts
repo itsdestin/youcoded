@@ -198,4 +198,21 @@ describe('a set of one joins another set the ordinary way (no second question), 
     await until(async () => { const s = await summarize(J!.get('Y')); return Object.keys(s).length === 1 && s[`claude-code:${IDS[0]}`].lines === 9; }, 'Y holds the chat with every line', 60_000);
     for (const n of ['X', 'Y']) { const rows = await J.get(n).chats(); expect(rows.length).toBe(1); expect(rows[0].versions.length).toBe(1); }
   }, 240_000);
+
+  it('asking for the relay while the chat feed is saving loses nothing: no rolled-back state, and after a restart every chat is there once with every line', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });
+    const x = J.devs.get('X')!; const X = J.get('X');
+    for (const [i, id] of IDS.slice(0, 3).entries()) fs.writeFileSync(chatPath(x.claudeDir, id), Buffer.concat([...exchange(i, id), ...exchange(i + 10, id)]));
+    const saving = X.chatFeedPoke().catch(() => undefined /* benign (test): the feed may be stopped by the restart that this test starts on purpose */);
+    await X.openRelay();                                                             // restarts the live parts while the saves above are running
+    await saving; await J.ready('X');
+    await X.chatFeedPoke();
+    const lines = async (n: string): Promise<Record<string, number>> => Object.fromEntries(Object.entries(await summarize(J!.get(n))).map(([k, v]) => [k, v.lines]));
+    const before = await lines('X');
+    expect(Object.keys(before).length).toBe(3);
+    await J.stop('X'); await J.boot('X', { setOfOne: true });
+    await until(async () => JSON.stringify(await lines('X')) === JSON.stringify(before), 'the same chats with the same lines after a restart', 30_000);
+    expect(J.logs.filter((l) => l.includes('rolled-back'))).toEqual([]);
+  }, 240_000);
 });
