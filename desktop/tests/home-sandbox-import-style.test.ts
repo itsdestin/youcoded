@@ -11,7 +11,7 @@ import { homedirViaDefaultImport } from './fixtures/homedir-default-import';
  * Why this exists. `vitest.config.ts` points HOME at a per-run sandbox so no
  * test can touch the developer's real ~/.claude (see home-isolation.test.ts).
  * A test that needs its OWN fixture directory goes one step further and spies
- * on `os.homedir()` — the established pattern in ipc-handlers.test.ts.
+ * on `os.homedir()` — the established pattern in window-requests.test.ts.
  *
  * That spy reaches a module that imported os with a DEFAULT import and does
  * NOT reach one that used a namespace import, with either specifier. The

@@ -1,5 +1,5 @@
 // The providers, ChatGPT / OpenRouter / Claude Code sign-in, search keys, local engine and model-manager
-// channels that moved into the channel table (one-core R3-6). channel-table-families.test.ts proves every entry
+// channels that moved into the channel table (one-core R3-6). channel-table-doors.test.ts proves every entry
 // runs ONE handler for both doors and that no hand-written copy is left. This file pins what that cannot see:
 // what a phone may still do, the two sign-ins a phone is refused, that no key is ever in an answer, the answers
 // a phone gets before the runtime exists, and the one place the doors differ (run-in-terminal).

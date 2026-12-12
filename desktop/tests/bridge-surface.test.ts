@@ -70,7 +70,7 @@ const COMPUTER_ONLY: Record<string, string> = Object.fromEntries([
 const PHONE_ONLY: Record<string, string> = Object.fromEntries([
   'on.promptComplete', 'on.promptDismiss', 'on.promptShow', 'remote.focus', 'session.reportInputBlocked',
 ].map((p) => [p, UNEXAMINED]));
-// Channels the page may call that are answered outside the channel table (see channel-table-complete.test.ts
+// Channels the page may call that are answered outside the channel table (see channel-table-rules.test.ts
 // for the same named exceptions on the registering side).
 const ANSWERED_ELSEWHERE: Record<string, string> = {
   'remote:rehydrate': 'connection housekeeping: ipc-handlers.ts answers a computer window "not remote" by hand',

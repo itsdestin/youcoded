@@ -137,4 +137,4 @@ function/bundle name, per-hour totals, memory start/end per process type), never
 **The channel (`perf:hitch-batch`):** named in `shared/backend-contract.ts` (so the preload's generated list carries it) but deliberately
 NOT a channel-table entry: the recorder is created in `whenReady` and registers its own `ipcMain.on`. A phone can never send it: the phone
 door only dispatches table entries, and `hitch-recorder-wiring.test.ts` pins that remote-shim, remote-server and Kotlin never mention it.
-`channel-table-complete.test.ts` lists the recorder's registrations as its named exceptions.
+`channel-table-rules.test.ts` lists the recorder's registrations as its named exceptions.

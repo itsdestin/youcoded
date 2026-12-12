@@ -62,7 +62,7 @@ function makeDeps(opts?: { liveDesktopIds?: string[]; flushRejects?: boolean; pr
     pushMoved: vi.fn((did: string, device?: string) => { order.push(`push:${did}:${device ?? ''}`); }),
     // WHY in the bundle: see quiesceNative.
     destroyNative: vi.fn(async (did: string) => { order.push(`destroyNative:${did}`); }),
-    // A takeover means the conversation moved, so it must stop being "open here" (ordinary destroys must NOT untrack: ipc-handlers.test.ts).
+    // A takeover means the conversation moved, so it must stop being "open here" (ordinary destroys must NOT untrack: window-requests.test.ts).
     untrackWelcomeBack: vi.fn((did: string) => { order.push(`untrackWelcomeBack:${did}`); }),
   };
   return deps;

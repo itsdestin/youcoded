@@ -565,7 +565,7 @@ export function registerIpcHandlers(
   // This only holds because assignSession runs SYNCHRONOUSLY in that handler,
   // before its first await — nextTick outranks the microtask queue, so an
   // assignSession sitting after any await would drain too late. See the WHY on
-  // the assignSession block itself; pinned by tests/ipc-handlers-create-ownership.test.ts.
+  // the assignSession block itself; pinned by tests/window-request-ownership.test.ts.
   sessionManager.on('session-created', (info) => {
     // A new record, a new epoch (one-core R5-1). Synchronous, so it exists before any of the session's events.
     runtime.records.begin(info.id);
@@ -672,7 +672,7 @@ export function registerIpcHandlers(
     }
     // WHY: assign ownership BEFORE the first native await. session-created is
     // forwarded on nextTick; otherwise it reaches the wrong window (pinned by
-    // ipc-handlers-create-ownership.test.ts). Buddy-created sessions belong to
+    // window-request-ownership.test.ts). Buddy-created sessions belong to
     // the leader main window; the buddy subscribes instead of owning them.
     if (windowRegistry && event) {
       let targetId = event.sender.id;

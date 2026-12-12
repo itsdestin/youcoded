@@ -100,7 +100,7 @@ function parseEntry(json: string): ProjectRegistryEntry | null {
 // fields chosen by DIFFERENT rules, so the key mutates as the fold accumulates
 // and the answer starts depending on `fs.readdirSync` order (measured: 2,116 of
 // 32,768 triples diverged before this wrapper was added). Guard:
-// sync-spaces-project-registry.test.ts → "converges on the same record for
+// sync-projects-and-devices.test.ts → "converges on the same record for
 // every fold order". Same shape as `notePick` in conversations/store-core.ts.
 export function mergeProjectEntries(a: ProjectRegistryEntry, b: ProjectRegistryEntry): ProjectRegistryEntry {
   const state: ProjectState = a.state === 'stopped' || b.state === 'stopped' ? 'stopped' : 'active';

@@ -73,7 +73,7 @@ describe('title hook exemption is anchored to the exact command', () => {
 // (adversarial review 2026-09-27, finding #2) is a stand-in for the random,
 // per-session id `deployClaudeCodeDocCommentsMcp` mints for real — these
 // tests exercise the MATCHING logic against a fixed id so results are
-// deterministic; `claude-code-doc-comments-mcp.test.ts` covers the id itself
+// deterministic; `doc-comments-for-claude-code.test.ts` covers the id itself
 // actually being random per deployment.
 describe('shouldAutoApproveDocComment', () => {
   const SERVER_ID = 'youcoded-doc-comments-deadbeef';

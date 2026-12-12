@@ -1,6 +1,6 @@
 // The sync, syncspaces and github channels (one-core R3-4): one table entry each, served to the
 // computer's windows and to a phone by the same handler. The generic "same handler on both doors"
-// and "nothing left behind" checks are in channel-table-families.test.ts and cover these names
+// and "nothing left behind" checks are in channel-table-doors.test.ts and cover these names
 // automatically; this file pins what those cannot see: who may call what, the one door-specific
 // branch (open-folder), and the device/lease guards that must hold for a phone too.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

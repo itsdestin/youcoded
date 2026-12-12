@@ -125,7 +125,7 @@ import {
 /** The MCP server, verbatim. String.raw so the embedded copy stays free of
  *  backticks/`${` (see this file's own header) — a future Android asset
  *  (T9c) is pinned byte-identical to this constant the same way
- *  claude-code-mcp.test.ts already pins LINK_SERVER_JS. */
+ *  tools-offered-to-claude-code.test.ts already pins LINK_SERVER_JS. */
 export const DOC_COMMENTS_SERVER_JS = String.raw`// YouCoded's document-comments MCP server — the Claude Code half of T9a/T9b
 // (docs/active/specs/2026-09-26-doc-comments-build-design.md §5, §9).
 //

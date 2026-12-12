@@ -56,7 +56,7 @@ export const shellChannels: MainChannelDef[] = [
       //     electron#19492, closed not-planned.
       //   - macOS: filters are a selection allowlist, not a dropdown default, so a list adds nothing once All Files is present.
       // If a category dropdown is ever wanted, that means an upstream Electron patch or an in-app picker — not a filters
-      // array. Pinned by tests/ipc-handlers.test.ts → "dialog:open-file attachment picker filters".
+      // array. Pinned by tests/window-requests.test.ts → "dialog:open-file attachment picker filters".
       const result = await dialog.showOpenDialog(parent(), { properties: ['openFile', 'multiSelections'] });
       return result.canceled ? [] : result.filePaths;
     },

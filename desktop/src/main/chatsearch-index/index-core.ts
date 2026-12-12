@@ -49,7 +49,9 @@ export function isRealUserTurn(parsed: unknown): boolean {
  * `joiner` defaults to '\n' (loadHistory's behavior). The title head-scan uses
  * ' '. The index uses the default.
  */
-export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
+// WHY not exported: only this file calls it. Its tests now go through the real
+// extract functions (tests/searching-past-chats.test.ts), so nothing outside needs it.
+function userTurnText(parsed: unknown, joiner: string = '\n'): string {
   if (!parsed || typeof parsed !== 'object') return '';
   const message = (parsed as Record<string, unknown>).message;
   if (!message || typeof message !== 'object') return '';
@@ -75,13 +77,13 @@ export function userTurnText(parsed: unknown, joiner: string = '\n'): string {
  * prompt — dropping it would blank a real message in the UI. Only the index and
  * the title scan want it gone.
  */
-export function isIndexableText(text: string): boolean {
+function isIndexableText(text: string): boolean {
   const t = text.trim();
   return t.length > 0 && !t.startsWith('<');
 }
 
 /** ISO-8601 from either lane's timestamp format; '' when unparseable. */
-export function normalizeTimestamp(v: unknown): string {
+function normalizeTimestamp(v: unknown): string {
   if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
   if (typeof v === 'string') {
     const ms = Date.parse(v);

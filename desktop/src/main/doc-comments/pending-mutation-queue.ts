@@ -401,7 +401,7 @@ export async function startPendingMutationQueue(sessionId: string, projectRoot: 
   // project ever legitimately IS `os.tmpdir()` (a real one always lives in
   // some subdirectory of it, at worst), and several test suites use the bare
   // temp dir as a stand-in "some real, existing directory" for an unrelated
-  // session's `cwd` (e.g. ipc-handlers-create-ownership.test.ts's `/tmp`).
+  // session's `cwd` (e.g. window-request-ownership.test.ts's `/tmp`).
   // Without this guard those tests would leave a real, permanent
   // `.youcoded/comments/.pending/` under the machine's actual shared temp
   // root — harmless in content, but exactly the "real output touches a

@@ -62,7 +62,7 @@ export interface SessionOps {
   windowRegistry?: WindowRegistry;
   welcomeBackStore?: WelcomeBackStore;
   /** `sender` is the calling window (computer) or null (phone). Called synchronously: ownership must be
-   *  claimed before its first await (tests/ipc-handlers-create-ownership.test.ts). */
+   *  claimed before its first await (tests/window-request-ownership.test.ts). */
   createSession(sender: { id: number; isDestroyed?: () => boolean } | null, opts: any): Promise<any>;
   destroySession(sessionId: string): Promise<boolean>;
   /** `windowId` is the window whose terminal mounted (ctx.sender.id); flow control needs to know WHICH terminal is ready. */

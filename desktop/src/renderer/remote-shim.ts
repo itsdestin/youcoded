@@ -893,7 +893,7 @@ export function markConnectedForNotices(): void {
  *  would be thrown away as an error.
  *
  *  Exported and hoisted to module scope on purpose: pinned by
- *  tests/remote-shim-refusals.test.ts, because deleting an entry restores a bug
+ *  tests/remote-browser-refusals.test.ts, because deleting an entry restores a bug
  *  no other test in the suite can see.
  *
  *  KNOWN GAP, filed rather than fixed here: `models:installed` answers the same
@@ -964,7 +964,7 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
  *  needs a live socket and a pending request before it will run a line, so the
  *  rule that decides whether a user sees their error or a silent success had no
  *  reachable test. Anything that stops consulting REJECT_ON_NOT_OK now fails
- *  tests/remote-shim-refusals.test.ts.
+ *  tests/remote-browser-refusals.test.ts.
  *
  *   'unsupported' — the host does not implement this channel at all.
  *   'failure'     — the host's handler threw; re-throw it to the caller.

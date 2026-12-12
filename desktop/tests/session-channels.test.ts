@@ -1,7 +1,7 @@
 // The session, session-naming and transcript channels that moved into the channel table (one-core R3-4).
-// The generic checks in channel-table-families.test.ts already prove every entry runs ONE handler for both
+// The generic checks in channel-table-doors.test.ts already prove every entry runs ONE handler for both
 // doors and that no hand-written copy is left behind; the meta / browse / create behaviour is pinned in
-// remote-access-server.test.ts and ipc-handlers.test.ts. This file pins what those cannot see: who may call
+// remote-access-server.test.ts and window-requests.test.ts. This file pins what those cannot see: who may call
 // what, the two hot channels, and the places the two doors legitimately differ.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';

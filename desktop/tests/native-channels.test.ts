@@ -1,5 +1,5 @@
 // The native, permission(s), specialists, model and handoff channels that moved into the channel table
-// (one-core R3-5). channel-table-families.test.ts already proves every entry runs ONE handler for both doors
+// (one-core R3-5). channel-table-doors.test.ts already proves every entry runs ONE handler for both doors
 // and that no hand-written copy is left behind. This file pins what those cannot see: what a phone may
 // still do, what it is still refused, and the few places the two doors legitimately differ.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
