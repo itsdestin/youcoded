@@ -1403,13 +1403,19 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
+      link, isMember, online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; }, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
           return this.heldAt(await realOrResolved(await ids.resolve(row.project))) ?? 'not-shared';
+        },
+        // WHY the folder is not counted among the shared ones: it would always overlap itself. Nothing is written; the verdict is the one the request would get.
+        heldRefusal: async (chat, held) => {
+          const row = (await this.chats()).find((r) => r.chatId === chat); if (!row) return null;
+          const v = await this.shareVerdict(await realOrResolved(held.folder), row, { ownShared: true });
+          return v.ok ? null : cannotShareWhy(v.why);
         },
         projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
         allProjects: () => [...this.#sharedProjects.values()],
@@ -1534,7 +1540,8 @@ export class MeshService {
   private async recheckAbsentOnce(): Promise<void> {
     // running projects first: one look each (all at once); a root that is gone or is not this project's is noted (said once) and stays registered
     // WHY here too: a prepared copy of a project is let go within a minute of the asking device having it (see FetchHolder.sweepHeld)
-    await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]).catch((cause) => reportFailure({ what: 'let go of prepared project copies that are no longer wanted', cause, where: 'mesh.files' }));
+    // WHY not awaited (review S8): one busy project's queue must not hold up the absent-folder check for all the others
+    void this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]).catch((cause) => reportFailure({ what: 'let go of prepared project copies that are no longer wanted', cause, where: 'mesh.files' }));
     const running = [...this.#sharedProjects.values()].filter((h) => !this.#absent.has(h.id));
     const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
     for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);
@@ -1663,7 +1670,10 @@ export class MeshService {
     const ids = this.#projectIds; if (!ids) return [];
     const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
     const rows = (await this.chats()).filter((r) => !r.deleted && r.project);
-    const resolved = await Promise.all(rows.map(async (r) => ({ r, key: this.foldKey(path.resolve(await realOrResolved(await ids.resolve(r.project!)).catch(() => path.resolve(r.project!) /* benign: an unresolvable name is compared as written */))) })));
+    // WHY each distinct project string is looked up once (review S5): many chats share one project, and this runs on every attention change; every lookup touches the disk
+    const keyOf = new Map<string, Promise<string>>();
+    const keyFor = (project: string): Promise<string> => { let k = keyOf.get(project); if (!k) { k = (async () => this.foldKey(path.resolve(await realOrResolved(await ids.resolve(project)).catch(() => path.resolve(project) /* benign: an unresolvable name is compared as written */)))) (); keyOf.set(project, k); } return k; };
+    const resolved = await Promise.all(rows.map(async (r) => ({ r, key: await keyFor(r.project!) })));
     const out: Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }> = [];
     for (const [id, folder] of known) {
       const key = this.foldKey(path.resolve(await realOrResolved(folder).catch(() => path.resolve(folder) /* benign: an absent folder is compared as registered */)));
@@ -1779,7 +1789,7 @@ export class MeshService {
    * May this device share this folder because another device asked for the chat's project? Only the person's own project that THIS device itself worked in (design: nothing is shared on another device's
    * say-so alone). See share-guard.ts for the places that are never shared; the evidence and the other-projects list come from the chat records here.
    */
-  async shareVerdict(folder: string, row: ChatRow): ReturnType<typeof checkShareable> {
+  async shareVerdict(folder: string, row: ChatRow, opts: { ownShared?: boolean } = {}): ReturnType<typeof checkShareable> {
     const ids = this.#projectIds;
     const rows = (await this.chats()).filter((r) => !r.deleted && r.project);
     // the REAL folders of the other chats this device ran itself (a folder that holds one of them is a place of many projects)
@@ -1791,7 +1801,7 @@ export class MeshService {
       if (real && (await this.ranHere(r, rec, real))) others.push(real);
     }
     const verdict = await checkShareable({
-      folder, home: this.o.homeFolder ?? null, appData: this.o.userData, shared: [...this.#sharedProjects.values()].map((h) => h.folder), otherChatFolders: others,
+      folder, home: this.o.homeFolder ?? null, appData: this.o.userData, shared: [...this.#sharedProjects.values()].map((h) => h.folder).filter((f) => !opts.ownShared || this.foldKey(f) !== this.foldKey(folder)), otherChatFolders: others,
       evidence: (real) => this.ranHere(row, folder, real),
       oldSyncOwns: async (real) => {
         if (await this.oldSyncClaims(real)) return true;

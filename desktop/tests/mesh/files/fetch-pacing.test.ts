@@ -16,7 +16,9 @@ describe('the first copy under a relay allowance that keeps running out', () => 
     const dest = r.registered[0].folder;
     expect(fs.readFileSync(path.join(dest, 'big.bin')).equals(big)).toBe(true);
     expect(r.bulk).toContain(KIND_FETCH_CHUNK); expect(r.bulk).toContain(KIND_FETCH_GET);
-    // no piece or ask went out on the unpaced path
-    expect(r.sent.filter((m) => m.kind === KIND_FETCH_CHUNK || m.kind === KIND_FETCH_GET).length).toBeLessThanOrEqual(r.bulk.filter((k) => k === KIND_FETCH_CHUNK || k === KIND_FETCH_GET).length);
+    // refusals really happened, and every piece or ask that went out was one the link had accepted as bulk (none took the unpaced path)
+    const wire = (k: string): boolean => k === KIND_FETCH_CHUNK || k === KIND_FETCH_GET;
+    expect(r.bulk.filter(wire).length).toBeGreaterThan(r.bulkTaken.filter(wire).length);
+    expect(r.sent.filter((m) => wire(m.kind)).length).toBe(r.bulkTaken.filter(wire).length);
   }, 120_000);
 });

@@ -299,4 +299,16 @@ describe('an announced update that never arrives', () => {
     expect(w.read('B', 'x1.txt')).toBe('one'); expect(w.read('B', 'x2.txt')).toBe('two');
     expect((await w.heads())[0]).toBe((await w.heads())[1]);
   }, 120_000);
+
+  it('progress answers go back for at most one per interval, not one per piece (each answer is one more relay message), and the file still arrives whole', async () => {
+    const w = new FilesWorld(['A', 'B'], { extra: { ackMinMs: 10 ** 9, ackLateMs: 20 } } as never); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const A = w.devs.get('A')!.project; const orig = A.onHave.bind(A); let progress = 0;
+    (A as { onHave: typeof A.onHave }).onHave = (sender, h) => { if (!h.done && h.have.some((x) => x !== 0)) progress++; return orig(sender, h); };
+    const big = randomBytes(6_000_000); const pieces = Math.ceil(big.length / 240 / 1024);   // about 25 pieces
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), big);
+    await settle(w);
+    expect(bytesOf(w, 'B', 'big.bin').equals(big)).toBe(true);
+    expect(progress).toBeGreaterThan(0); expect(progress).toBeLessThan(pieces / 2);   // (a per-piece answer would be about `pieces`)
+  }, 120_000);
 });

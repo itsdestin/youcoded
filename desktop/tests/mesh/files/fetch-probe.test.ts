@@ -107,3 +107,16 @@ describe('bounded and cancellable', () => {
     expect(r.holder.active()).toBe(0);
   });
 });
+
+describe('the question "do you have this chat\'s project" asks the share guard too', () => {
+  it('a project already shared on the holder that the guard would refuse is answered cannot-share with the reason, with no size offered; an allowed one is still offered', async () => {
+    let verdict: 'no-local-chat' | null = 'no-local-chat'; const asked: string[] = [];
+    const r = await rig({ holderPort: { heldRefusal: async (chat) => { asked.push(chat); return verdict; } } });
+    fs.writeFileSync(path.join(r.folderA, 'a.txt'), 'a');
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'cannot-share', why: 'no-local-chat' });
+    expect(asked).toEqual([CHAT]);
+    verdict = null;
+    const ok = await r.client.ask(A_HEX, CHAT);
+    expect(ok.ok).toBe(true);
+  }, 60_000);
+});

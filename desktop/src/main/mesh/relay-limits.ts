@@ -9,5 +9,7 @@ export const RELAY_MAX_MESSAGES = 300;
 export const RELAY_MAX_HOLDS = 100;
 /** The share of the relay's allowance one device plans to use, for everything it sends on one connection: headroom for bursts the plan does not control (acks, answers, a reconnect). */
 export const RELAY_SELF_SHARE = 0.5;
-/** The most of the relay's allowance that bulk pieces of project files may use on one connection; the rest is headroom for answers, acks, beats and chat batches, which are never refused. */
-export const RELAY_BULK_SHARE = 0.75;
+/** The most of the relay's allowance that bulk pieces of project files may use on one connection (40%). WHY strictly below the chat line (`RELAY_SELF_SHARE`, 50%): everything chat-related waits for the window to hold fewer than that line, so a bulk stream that is stopped at 40% always leaves it room (review: at 75% a flat-out copy kept the window above the chat line for the whole transfer). The rest (up to 300) is headroom for never-refused answers and acks. */
+const RELAY_BULK_SHARE = 0.4;
+/** The same, in messages per window (120). */
+export const RELAY_BULK_MAX = Math.round(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE);

@@ -117,3 +117,46 @@ describe('holding place', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
   });
 });
+
+describe('a slow or failing system trash', () => {
+  it('after one timeout the system trash is not asked again for a while: a batch of deletions goes straight to the holding place', async () => {
+    let calls = 0; const hang = (): Promise<void> => { calls++; return new Promise<void>(() => undefined); };   // never answers
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { trash: hang, trashMs: 50 } as never);
+    for (const n of ['a', 'b', 'c', 'd', 'keep']) w.write('A', `${n}.txt`, `${n}\n`);
+    await settle(w);
+    for (const n of ['a', 'b', 'c', 'd']) w.rm('A', `${n}.txt`);
+    await settle(w);
+    expect(calls).toBe(1);                                                           // only the first deletion waited for the system trash
+    expect(held(w, 'B').sort()).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt']);
+    for (const n of ['a', 'b', 'c', 'd']) expect(w.read('B', `${n}.txt`)).toBeNull();
+  }, 120_000);
+
+  it('a trash call that finishes after the holding place took the file leaves it in ONE place only', async () => {
+    const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'late-')); const bin = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'bin-'));
+    try {
+      fs.writeFileSync(path.join(root, 'x.txt'), 'x');
+      let finished!: () => void; const late = new Promise<void>((r) => { finished = r; });
+      // a system trash that answers only when the test lets it (after the holding place took the file); the limit is 10 ms
+      let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+      const slow = async (abs: string): Promise<void> => { await gate; try { fs.copyFileSync(abs, path.join(bin, 'x.txt')); fs.rmSync(abs); } catch { /* benign: the file is already gone (what a real trash reports) */ } finally { finished(); } };
+      expect(await removeToTrash(root, 'x.txt', { trash: slow, trashMs: 10, today: new Date('2026-12-11T00:00:00Z') })).toBe('held');
+      release(); await late;
+      expect(fs.readdirSync(bin)).toEqual([]);                                       // the late trash found nothing to take
+      expect(fs.readFileSync(path.join(root, '.youcoded', 'deleted', '2026-12-11', 'x.txt'), 'utf8')).toBe('x');
+      expect(fs.existsSync(path.join(root, 'x.txt'))).toBe(false);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); fs.rmSync(bin, { recursive: true, force: true, maxRetries: 5 }); }
+  });
+
+  it('a holding place that is a link is not written through: nothing moves and the caller is told `left`', async () => {
+    const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lnk-')); const other = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'other-'));
+    try {
+      fs.writeFileSync(path.join(root, 'x.txt'), 'x'); fs.mkdirSync(path.join(root, '.youcoded'));
+      fs.symlinkSync(other, path.join(root, '.youcoded', 'deleted'));
+      expect(await removeToTrash(root, 'x.txt', { today: new Date('2026-12-11T00:00:00Z') })).toBe('left');
+      expect(fs.existsSync(path.join(root, 'x.txt'))).toBe(true); expect(fs.readdirSync(other)).toEqual([]);
+      fs.rmSync(path.join(root, '.youcoded'), { recursive: true }); fs.symlinkSync(other, path.join(root, '.youcoded'));   // the hidden folder itself a link
+      expect(await removeToTrash(root, 'x.txt', { today: new Date('2026-12-11T00:00:00Z') })).toBe('left');
+      expect(fs.readdirSync(other)).toEqual([]);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); fs.rmSync(other, { recursive: true, force: true, maxRetries: 5 }); }
+  });
+});

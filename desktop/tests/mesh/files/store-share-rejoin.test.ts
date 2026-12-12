@@ -79,13 +79,15 @@ describe('waiting to join after a re-setup, postponed repair, holding place link
     expect(w.read('A', 'only.txt')).toBe('b\n');
   }, 300_000);
 
-  it('repair that cannot copy the borrowed history while the history is readable: nothing replaced, loud; unreadable history still repairs', async () => {
+  // WHY skipped where a read-only folder can still be written (the super-user, Windows): the failure to copy cannot be made there
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('repair that cannot copy the borrowed history while the history is readable: nothing replaced, reported once however often it is tried; unreadable history still repairs', async () => {
     const w = await mk(); seed(w); await settle(w);
     const B = w.devs.get('B')!; const mr = path.join(hidden(w, 'B'), 'mesh-remote.git', 'objects');
     const headBefore = await B.project.head();
     fs.chmodSync(path.join(mr, 'pack'), 0o500); fs.chmodSync(mr, 0o500);           // no room to write the copy
     try {
-      await B.project.repair();
+      await B.project.repair(); await B.project.repair(); await B.project.repair();
+      expect(reported.filter((r) => r.startsWith('repair-postponed')).length).toBe(1);   // (once, not on every try)
       expect(await B.project.head()).toBe(headBefore);
       expect(fs.readdirSync(path.join(hidden(w, 'B'))).some((n) => n.startsWith('sync.git.broken'))).toBe(false);
       expect((await B.project.status()).attention.map((a) => a.reason)).toContain('repair-postponed');
@@ -148,7 +150,8 @@ describe('an older project in a bloated state returns to about two copies after 
     const head = await w.devs.get('A')!.project.head(); const filesBefore = w.files('A');
     expect(ratioOf(w, 'A')).toBeGreaterThan(2.8);
     await w.device('A', { tidyMinBytes: 0 }); await w.devs.get('A')!.project.tidyNow();                 // the app restarted: the first tidy of the session
-    expect(ratioOf(w, 'A')).toBeLessThanOrEqual(r0 + 0.1);
+    // WHY waited for: the gathering runs beside the project's queue now, not inside it
+    await vi.waitFor(() => expect(ratioOf(w, 'A')).toBeLessThanOrEqual(r0 + 0.1), { timeout: 60_000, interval: 200 });
     expect(await w.devs.get('A')!.project.head()).toBe(head); expect(w.files('A')).toEqual(filesBefore);
     await sg.run(['fsck', '--no-dangling']);
     w.write('B', 'later.txt', 'x\n'); await settle(w); expect(w.read('A', 'later.txt')).toBe('x\n');

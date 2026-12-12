@@ -11,8 +11,14 @@ const HOLD_DAYS = 30;
 
 const dayName = (d: Date): string => d.toISOString().slice(0, 10);
 
+/** True for a real folder or for nothing at all; false for a link or anything else. */
+async function isPlainDirOrAbsent(p: string): Promise<boolean> {
+  const st = await fs.promises.lstat(p).catch(() => null /* benign: not there yet */);
+  return !st || (st.isDirectory() && !st.isSymbolicLink());
+}
+
 /** Move `abs` (a file under `root`) out of the project: trash first, then the holding place. Never throws; `left` means both failed. */
-export async function removeToTrash(root: string, rel: string, o: { trash?: TrashFn; today?: Date; /** the longest the system trash may take before the holding place is used (default 10 s) */ trashMs?: number; /** told how long a slow trash took */ log?: (m: string) => void }): Promise<RemoveOutcome> {
+export async function removeToTrash(root: string, rel: string, o: { trash?: TrashFn; today?: Date; /** the longest the system trash may take before the holding place is used (default 10 s) */ trashMs?: number; /** told how long a slow trash took */ log?: (m: string) => void; /** called when the system trash timed out or failed, so the caller can stop asking it for a while */ onTrashFailed?: () => void }): Promise<RemoveOutcome> {
   const abs = path.join(root, rel);
   if (o.trash) {
     const t0 = Date.now(); let timer: NodeJS.Timeout | undefined;
@@ -22,12 +28,16 @@ export async function removeToTrash(root: string, rel: string, o: { trash?: Tras
       if (Date.now() - t0 > 1000) o.log?.(`the system trash took ${Date.now() - t0} ms`);
       return 'trashed';
     }
-    catch (e) { o.log?.(`the system trash did not take the file (${Date.now() - t0} ms): ${(e as Error).message.slice(0, 80)}`); /* benign: the holding place below is the second way; both failing is reported by the caller */ }
+    catch (e) { o.onTrashFailed?.(); o.log?.(`the system trash did not take the file (${Date.now() - t0} ms): ${(e as Error).message.slice(0, 80)}`); /* benign: the holding place below is the second way; both failing is reported by the caller */ }
     finally { if (timer) clearTimeout(timer); }
   }
   try {
-    const dest = path.join(root, '.youcoded', 'deleted', dayName(o.today ?? new Date()), ...rel.split('/'));
+    // WHY the same rule as the sweep (review S3): when the hidden folder or the holding place is a link (something else made it) a file moved "into" it would land wherever the link points; nothing is moved and the caller reports `left`
+    const hid = path.join(root, '.youcoded'); const day = path.join(hid, 'deleted', dayName(o.today ?? new Date()));
+    for (const d of [hid, path.join(hid, 'deleted')]) if (!(await isPlainDirOrAbsent(d))) return 'left';
+    const dest = path.join(day, ...rel.split('/'));
     await fs.promises.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+    if (!(await isPlainDirOrAbsent(day))) return 'left';
     // a second removal of the same name on the same day keeps both
     let target = dest; for (let n = 2; await fs.promises.lstat(target).then(() => true, () => false /* benign: free name */); n++) target = `${dest}.${n}`;
     try { await fs.promises.rename(abs, target); }

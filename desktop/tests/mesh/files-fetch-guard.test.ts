@@ -117,6 +117,14 @@ describe('what a holder will never share on another device\'s say-so', () => {
     expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer')).toEqual(refused); await untouched(A, proj);
   });
 
+  it('a project ALREADY shared on the holder, in which this device never really ran the chat, is refused at the question, with the reason and no size; the request is refused too', async () => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    const chat = await chatIn(A, B, proj, { transcript: false });
+    await A.svc.shareFolder(proj);                                                   // shared some other way: the project is already held
+    expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why: 'no-local-chat' } });
+    expect(await settle(B.svc.fetchProject(chat), 'the start')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why: 'no-local-chat' } });
+  });
+
   it('the well-known container folders themselves are refused (their subfolders are fine)', async () => {
     const { A, B } = await setup();
     for (const name of ['Documents', 'Desktop', 'Downloads', 'Pictures', 'Music', 'Videos', 'Library', 'AppData', 'snap', 'OneDrive', 'Dropbox']) {

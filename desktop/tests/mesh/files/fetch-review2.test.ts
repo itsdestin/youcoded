@@ -5,8 +5,10 @@ import path from 'path';
 import os from 'os';
 import { execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
-import { describe, expect, it } from 'vitest';
-import { CHAT, jobRig, until } from './fetch-rig';
+import { describe, expect, it, vi } from 'vitest';
+import { A_HEX, B_HEX, CHAT, jobRig, until } from './fetch-rig';
+import { decode, encode } from '../../../src/main/mesh/crypto/cbor';
+import { KIND_FETCH_GET, getBody } from '../../../src/main/mesh/files/fetch-wire';
 import type { HeldProject } from '../../../src/main/mesh/files/fetch';
 import { destinationFor } from '../../../src/main/mesh/files/fetch-place';
 import { tmp } from '../helpers';
@@ -52,6 +54,29 @@ describe('sweepHeld only ever removes its own files', () => {
     expect(fs.lstatSync(path.join(dir, 'fetch-link1.bundle')).isSymbolicLink()).toBe(true); expect(fs.readFileSync(outside, 'utf8')).toBe('precious');
     expect(fs.readFileSync(path.join(dir, 'fetch-dir1.bundle', 'inner'), 'utf8')).toBe('i');
   });
+});
+
+describe('sweepHeld and a copy that is being served', () => {
+  it('keeps a prepared copy that a transfer is using, even when the asking device already holds the project', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x'); const a = r.world.devs.get('A')!; await a.project.pump();
+    const held = r.chats.get(CHAT) as HeldProject; const dir = held.project.outDir;
+    const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
+    const file = fs.readdirSync(dir).find((n) => /^fetch-[A-Za-z0-9]+\.bundle$/.test(n))!; const id = file.slice('fetch-'.length, -'.bundle'.length);
+    const head = (await a.project.head())!;
+    fs.writeFileSync(path.join(dir, 'fetch-kept.json'), JSON.stringify({ id, req: 'r1', tip: head, count: 1, total: 10, sha: '00'.repeat(32), sender: B_HEX, at: Date.now() }));
+    await a.project.onTip(B_HEX, { project: 'p1', tip: head, count: 1, ack: false });      // the asking device says it holds the project
+    await r.holder.sweepHeld([held]);
+    expect(fs.existsSync(path.join(dir, file))).toBe(true);                                  // still being served: not let go
+    fs.rmSync(path.join(dir, 'fetch-kept.json'), { force: true });
+  }, 60_000);
+  it('a transfer for a device that went away ends instead of waiting for room', async () => {
+    let online = true; const r = await jobRig({ holderOpts: { online: () => online } }); r.world.write('A', 'a.txt', 'x');
+    const begun = await r.client.begin(A_HEX, 'p1', CHAT); expect(begun.ok).toBe(true); if (!begun.ok) return;
+    online = false; r.noRoom.push(() => true);                                     // the device is gone and there is no room to send to it anyway
+    expect(r.holder.active()).toBeGreaterThan(0);
+    await r.holder.onFrame({ header: { kind: KIND_FETCH_GET, from: Buffer.from(B_HEX, 'hex') }, body: decode(encode(getBody({ id: begun.id, index: 0 }))) });
+    await vi.waitFor(() => expect(r.holder.active()).toBe(0), { timeout: 10_000, interval: 50 });   // ended (kept for it to continue), not waiting up to 200 s for the piece
+  }, 30_000);
 });
 
 describe('quitting and the queue', () => {

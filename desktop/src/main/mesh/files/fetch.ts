@@ -51,6 +51,8 @@ export interface HolderPort {
   /** Every project this device shares (a kept copy is looked for in each). */
   allProjects(): HeldProject[];
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
+  /** For a project that IS shared here: would the share guard still allow sharing it for this chat? Null when yes; else why not (the same answer the later request gets). Writes nothing. */
+  heldRefusal?(chat: string, held: HeldProject): Promise<CannotShareWhy | null>;
   unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal | { refusal: 'cannot-share'; why: CannotShareWhy }>;
   /** Register that folder for sharing under `id` (the same step as sharing it any other way: hidden history, first snapshot) and hand back the project. The id is NOT remembered yet (`keep`); registering twice gives the same project. */
   share(folder: string, id: string): Promise<HeldProject>;
@@ -61,6 +63,8 @@ export interface HolderPort {
 }
 export interface HolderOptions {
   link: FetchLink; isMember(deviceHex: string): boolean; port: HolderPort;
+  /** Is that device connected right now? Absent: assumed yes. A piece waits for room only while it is. */
+  online?(deviceHex: string): boolean;
   /** This device's home folder (told to the other device so it can place the copy at the same place relative to its own home). */
   home: string;
   /** How long a prepared copy waits with nobody asking for pieces before it is removed. */
@@ -154,6 +158,9 @@ export class FetchHolder {
       const r = await this.#o.port.projectOfChat(b.chat);
       if (r === 'not-shared') return await this.probeUnshared(sender, b, ctl.signal);
       if (typeof r === 'string') return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: r }));
+      // WHY the share guard is asked here too (live run 9): a project that is already shared on this device, but that no chat ever really ran in (here), was offered with a size; the refusal only came after the person pressed the button. The later check stays.
+      const refused = await this.#o.port.heldRefusal?.(b.chat, r);
+      if (refused) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'cannot-share', why: refused }));
       const offer = await r.project.offer(ctl.signal);
       if (!offer.head) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
       if (offer.issues.length) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
@@ -373,6 +380,8 @@ export class FetchHolder {
     // It waits here (the asker re-asks only after seconds), but not for ever: a piece still unsent after the waits is left for the asker's own re-ask.
     for (let tries = 0; tries < 200; tries++) {
       if (!this.#transfers.has(k)) return;
+      // WHY (review): a device that went away must not keep this loop (up to 200 s a piece) alive; the transfer is kept for it to continue (as for any idle drop)
+      if (this.#o.online && !this.#o.online(sender)) { void this.drop(k, true).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) })); return; }
       if (this.#o.link.sendLive({ group: GROUP_FETCH, kind: KIND_FETCH_CHUNK, body: chunkBody({ id: g.id, index: g.index, bytes: buf }), to: Buffer.from(sender, 'hex'), bulk: true })) return;
       const ms = this.#o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker re-asks
       await new Promise<void>((r) => { const t = setTimeout(r, Math.min(ms, 1000)); t.unref?.(); });

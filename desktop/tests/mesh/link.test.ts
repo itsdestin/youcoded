@@ -1,4 +1,5 @@
 // Link layer over the in-memory carrier: delivery, order, offline catch-up, replay, restart, rollback of saved state.
+import { RELAY_BULK_MAX } from '../../src/main/mesh/relay-limits';
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
@@ -440,8 +441,9 @@ describe('link: the live lane', () => {
   });
   it('bulk live frames stop at this device\'s share of the relay allowance and say when there is room again; answers are never refused', async () => {
     const { devs } = await world(['A', 'B']);
+    const before = devs.A.link.budget.used().messages;   // (the link may have said hello already)
     let taken = 0; for (let i = 0; i < 400; i++) if (devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('x'), bulk: true })) taken++;
-    expect(taken).toBeGreaterThan(0); expect(taken).toBeLessThan(300);               // the relay closes a connection past 300 messages in 10 s
+    expect(taken + before).toBe(RELAY_BULK_MAX);                                              // exactly the bulk cap (120): below the chat line (150) and far below the relay's 300 per 10 s
     expect(devs.A.link.roomInMs()).toBeGreaterThan(0);
     expect(devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('answer') })).toBe(true);   // an answer still goes
   });

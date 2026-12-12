@@ -29,11 +29,11 @@ describe('deleting a few files', () => {
     for (const n of ['a', 'b', 'c']) fs.rmSync(path.join(folderA, `${n}.txt`));
     let waited = 0;
     while (fs.existsSync(path.join(folderB, 'a.txt')) || fs.existsSync(path.join(folderB, 'b.txt')) || fs.existsSync(path.join(folderB, 'c.txt'))) {
-      if (waited >= 200_000) break;
+      if (waited >= 120_000) break;
       await W.elapse(2_000, 500); waited += 2_000;
     }
-    // WHY a generous bound: the folder watcher and the files are on the real clock, the rest on the virtual one, so only "it arrives, through the trash" is pinned here (the speed itself is covered by the trash-limit test)
-    expect(waited).toBeLessThan(200_000);
+    // WHY a bound of two virtual minutes (it was 200 s; the run takes about 78 s, mostly the large-deletion wait that a quick burst of removals meets). The slow system trash is covered where the project is driven directly (trash.test.ts): the folder watcher and the files are on the real clock, the rest on the virtual one, so only "it arrives, through the trash" is pinned here (the speed itself is covered by the trash-limit test)
+    expect(waited).toBeLessThan(120_000);
     expect(trashed.sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
   });
 });

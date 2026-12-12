@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const reported: string[] = [];
 vi.mock('../../src/main/report-failure', () => ({ reportFailure: (r: { what: string }) => { reported.push(r.what); } }));
+import { RELAY_MAX_MESSAGES } from '../../src/main/mesh/relay-limits';
 import { MAX_FRAME_BYTES } from '../../src/shared/mesh-protocol';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
@@ -119,22 +120,28 @@ describe('frame sizes against the relay limit', () => {
 });
 
 describe('bulk pieces and the relay\'s message allowance', () => {
-  it('a 400 MB-sized stream of pieces (1,600 of them) with an ack per piece coming back and a chat catch-up running beside it makes the relay close nothing', async () => {
+  it('a 400 MB-sized stream of pieces (1,600) flat out, an answer per third piece coming back and chat holds beside it: the relay closes nothing and chat gets a hold every second', async () => {
     const r = await rig();
     for (const n of ['A', 'B'] as const) r.carriers[n].rules = { now: () => Date.now(), timer: (fn, ms) => { setTimeout(fn, ms); } };
-    const t0 = Date.now(); let sent = 0; let catchUp = 0;
+    const t0 = Date.now(); let sent = 0; let peak = 0; let nextChat = 0; let chatTries = 0; let chatTaken = 0;
     const PIECES = 1600;
     while (sent < PIECES) {
       if (r.links.A.sendLive({ group: GROUP, kind: 'test.live', body: chunk(1000), to: r.bHex, bulk: true })) {
         sent++;
-        r.links.B.sendLive({ group: GROUP, kind: 'test.live', body: chunk(10), to: r.ids.A.deviceId });   // the ack for it: never refused
-        if (sent % 4 === 0 && r.links.A.budget.tryMessage()) catchUp++;                                    // the chat replicator's batches share the same budget
-      } else await vi.advanceTimersByTimeAsync(Math.max(20, r.links.A.roomInMs()));
+        if (sent % 3 === 0) r.links.B.sendLive({ group: GROUP, kind: 'test.live', body: chunk(10), to: r.ids.A.deviceId });   // the answer for every third piece: never refused
+        if (sent % 3 === 0) r.links.A.sendLive({ group: GROUP, kind: 'test.live', body: chunk(10), to: r.bHex });             // and A answers a stream of the same size coming the other way
+      }
+      // a chat that is busy once a second: one hold and one batch message, each asking for room as the real senders do
+      if (Date.now() - t0 >= nextChat) { nextChat += 1000; chatTries += 2; if (r.links.A.budget.tryHold()) chatTaken++; if (r.links.A.budget.tryMessage()) chatTaken++; }
+      peak = Math.max(peak, r.links.A.budget.used().messages);
+      await vi.advanceTimersByTimeAsync(Math.max(20, r.links.A.roomInMs()));
     }
     const seconds = (Date.now() - t0) / 1000;
     expect(r.carriers.A.relayStats.closes).toBe(0); expect(r.carriers.B.relayStats.closes).toBe(0);
-    expect(catchUp).toBeGreaterThan(0);
-    // 1,600 pieces of 256 KiB (about 400 MB) take about this long, i.e. this many MB/s
-    expect(seconds).toBeGreaterThan(60); expect(seconds).toBeLessThan(120);
+    expect(peak).toBeLessThanOrEqual(RELAY_MAX_MESSAGES);
+    // chat was never starved: every ask for room, in every second of the copy, was met
+    expect(chatTaken).toBe(chatTries); expect(chatTries).toBeGreaterThan(200);
+    // alone, 1,600 pieces at 120 per 10 s would take 133 s (about 3 MB/s at 256 KiB pieces); here the answers (about 40 per 10 s) and chat (20) use room below the same 120, so bulk gets what is left: still moving, never faster than its cap
+    expect(seconds).toBeGreaterThanOrEqual(133); expect(seconds).toBeLessThan(270);
   });
 });
