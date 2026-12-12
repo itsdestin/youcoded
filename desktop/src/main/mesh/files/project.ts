@@ -222,6 +222,10 @@ export class MeshProject {
       // WHY here: the quarantine reads the history's objects instead of keeping its own copy of them (store-share.ts says why that is safe). A folder that
       // cannot do it keeps working exactly as before, only larger; an older project is shrunk by the next tidy pass.
       if (!(await linkQuarantine(this.mrDir, this.histDir))) this.log('the quarantine could not be linked to the history; it keeps its own copy');
+      // WHY (review of the disk-use change): after a re-setup the history is a NEW one, but the quarantine may still point at objects only the OLD one held (it borrowed them, and dropped its own copies). A reference with no object makes the next fetch fail
+      // for good, so references whose objects are gone are forgotten here (peers send again what is needed). Only references are removed; no object is touched.
+      try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`${n} carrier reference(s) lost their objects and were dropped`); }
+      catch (e) { this.log(`could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
       await ensureDir(this.meshDir);
       await this.loadState();
       await this.recoverLocked();
@@ -844,7 +848,7 @@ export class MeshProject {
         continue;
       }
       // 5. files that execute need the user's say-so
-      // WHY not for a first copy (owner decision, Q-7/E-9): the older sync (sync-spaces) carries a project's .claude, .vscode and hook files like any other file, with no hold; copying a project to this device does the same.
+      // WHY not for a first copy (owner decision, Q-7/E-9): the older sync (sync-spaces) carries a project's assistant-settings, editor-task and hook files like any other file, with no hold; copying a project to this device does the same.
       // Continuous sync after the copy still holds a later CHANGE to such a file until it is approved (design 5.7); that stricter rule is the carrier's own and is unchanged.
       if (!this.state.approved.includes(tip) && !this.firstCopy) {
         const paths = await this.execChanges(head, bases, tip, scan);
@@ -871,12 +875,13 @@ export class MeshProject {
       if (/^0+$/.test(tip)) continue;
       if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
     }
-    this.state.rejoin = false; this.state.rejoined = false; await this.saveState();
+    this.state.rejoin = false; this.state.rejoined = false; await this.saveState(); this.clearAttention('history-rebuilt');
   }
   /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
-  rejoinWithoutBase(): Promise<void> {
-    return this.serial(async () => { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {}; await this.saveState(); });
-  }
+  rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
+  private async rejoinNow(): Promise<void> { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
+    // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
+    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); }
 
   /** Paths that execute which the tip adds or changes against what we already have. Compared with every merge base (a path the tip changed
    *  against ANY shared ancestor counts) and skipped when our own head already holds exactly the same bytes. */
@@ -1255,6 +1260,8 @@ export class MeshProject {
     return this.serial(async () => {
       // WHY first: see materialize(); the quarantine must hold its own copy before the history can be replaced
       let copied = false;
+      // WHY remembered now: a failed copy drops the quarantine's references below, and with them the sign that this device had published a history before
+      const hadPublished = SHA.test((await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim());
       try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { this.log(`repair: could not copy the borrowed history first: ${(e as Error).message.slice(0, 120)}`); }
       const r = await this.inner.repair(this.o.space);
       if (!copied) {
@@ -1267,7 +1274,13 @@ export class MeshProject {
       await this.checkMr();
       const mrHead = (await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
       // WHY the object check: the quarantine no longer keeps its own copy of our history (it reads it from the history that was just replaced), so the head may be unreachable now
-      if (SHA.test(mrHead) && (await this.mgit.run(['cat-file', '-e', `${mrHead}^{commit}`], { ok: true })).code !== 0) this.log('the carrier copy no longer holds the history; peers will send it again');
+      if (!SHA.test(mrHead) ? hadPublished : (await this.mgit.run(['cat-file', '-e', `${mrHead}^{commit}`], { ok: true })).code !== 0) {
+        this.log('the carrier copy no longer holds the history; peers will send it again');
+        // WHY the re-setup rules (review): the next snapshot is a NEW root that shares nothing with the other devices; without this they would refuse it as "diverged" for good, and so would this device refuse theirs. Joined with no common base nothing is deleted
+        // or replaced anywhere. Loud: the list of problems says so until the histories are joined again.
+        await this.rejoinNow(); this.noteAttention('history-rebuilt');
+        reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
+      }
       else if (SHA.test(mrHead)) {
         await this.sgit.run(['fetch', '--quiet', this.mrDir, '+refs/heads/main:refs/remotes/mesh/self']);
         await this.sgit.run(['update-ref', 'refs/heads/main', mrHead]);

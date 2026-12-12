@@ -24,7 +24,7 @@
 //     simply keeps working the way it always did, only larger.
 import fs from 'fs';
 import path from 'path';
-import { randomBytes } from 'crypto';
+import { writeFileDurable } from '../fs-durable';
 import type { CarrierGit } from './git-run';
 
 /** The ONE line the quarantine's alternates file may hold. WHY relative: the project folder can be moved or copied whole, and an absolute line
@@ -45,10 +45,8 @@ export async function link(mrDir: string, histDir: string): Promise<boolean> {
     if (!(await fs.promises.stat(path.join(histDir, 'objects'))).isDirectory()) return false;
     const info = path.join(mrDir, 'objects', 'info');
     await fs.promises.mkdir(info, { recursive: true });
-    // WHY write aside and rename: a cut half way must never leave a half-written line that git would read as a broken store
-    const tmp = path.join(info, `alternates.${randomBytes(4).toString('hex')}.tmp`);
-    await fs.promises.writeFile(tmp, `${SHARED_ALTERNATE}\n`, { mode: 0o600 });
-    await fs.promises.rename(tmp, path.join(info, 'alternates'));
+    // WHY the durable writer: it writes aside under a per-process temp name and renames in, so a cut half way never leaves a half-written line git would read as a broken store
+    await writeFileDurable(path.join(info, 'alternates'), Buffer.from(`${SHARED_ALTERNATE}\n`), 0o600);
     return true;
   } catch { return false; /* WHY quiet: "cannot share" is an answer, the caller keeps the old layout and says so in its log */ }
 }
