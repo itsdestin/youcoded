@@ -122,7 +122,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // the record has one — showing the app default here would be a
             // guess dressed as history (see PastSession.lastUsedModel).
             // WHY (Mesh, owner deck chats C-1, answered: "hide the model from the main row and instead show the device name next to a monitor icon styled kinda like the folder. model would just show in the expanded view"): with a device chip the model leaves the row; the chip pairs with the project chip.
-            device ? <span key="device" data-meta-segment="device" style={{ flexShrink: 1 }} className="flex items-center min-w-0 max-w-[60%] overflow-hidden">{device}</span> : null,
+            device ? <span key="device" data-meta-segment="device" style={{ flexShrink: 1 }} className="flex items-center min-w-0 max-w-3/5 overflow-hidden">{device}</span> : null,
             s.lastUsedModel && !device ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span

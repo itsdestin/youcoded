@@ -7,7 +7,7 @@ export function ProjectName({ name, missing, className }: { name: string; missin
   return (
     <span className={`flex min-w-0 max-w-full items-baseline ${className ?? ''}`}>
       {/* WHY (D2, live: "p.. (Not Available)" on short names): the name never shrinks below ~12 characters, and a short name is never shortened at all, in every list that shows it */}
-      <span className={name.length <= 12 ? 'shrink-0 whitespace-nowrap' : 'truncate min-w-[12ch]'}>{name}</span>
+      <span className={name.length <= 12 ? 'shrink-0 whitespace-nowrap' : 'truncate'} /* WHY inline: 12ch has no scale token; keeps a long name from collapsing */ style={name.length <= 12 ? undefined : { minWidth: '12ch' }}>{name}</span>
       <span className="shrink-0 whitespace-nowrap">{' '}{NOT_AVAILABLE}</span>
     </span>
   );

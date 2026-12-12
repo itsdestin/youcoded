@@ -166,9 +166,12 @@ export function AttachmentChip({ path, name, onRemove, imageSrc, upload, preview
         {upload?.state === 'failed' && (
           // WHY the shared FieldError (the app's red-tinted notice box) on a plain panel fill: the chip draws no tint of its own, and the fill keeps the preview from showing through the notice. Send stays blocked until it is retried or removed
           <div className="absolute inset-0 bottom-5 flex items-center justify-center p-0.5 bg-panel" data-testid="chip-upload-failed">
-            <FieldError as="div" className="w-full flex flex-col items-center gap-0.5 text-center !py-0.5">
-              <span className="line-clamp-2">{upload.message}</span>
-              <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+            {/* WHY the inner wrapper: FieldError owns its own spacing (design lint), so the stacked layout lives on a plain div inside it */}
+            <FieldError as="div" className="w-full">
+              <div className="flex flex-col items-center gap-0.5 text-center">
+                <span className="line-clamp-2">{upload.message}</span>
+                <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+              </div>
             </FieldError>
           </div>
         )}

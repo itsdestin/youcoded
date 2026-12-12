@@ -68,7 +68,7 @@ export function DeviceChip({ sessionId }: { sessionId: string | null }) {
       <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
         trigger={(
           <button type="button" data-device-chip="" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}
-            className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors max-w-[14rem]"
+            className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors max-w-56"
             aria-label={watch ? `This chat runs on ${name}${off ? ', which is offline' : ''}. Devices` : 'This chat runs on this device. Devices'}>
             <MonitorIcon />
             <span className="truncate min-w-0">{label}</span>

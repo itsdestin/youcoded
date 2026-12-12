@@ -87,7 +87,7 @@ export function SyncProblemMark({ projectPath, chatId }: { projectPath: string; 
     <>
       <button type="button" className="flex items-center gap-1.5 text-2xs text-fg-muted mt-0.5 hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-accent rounded-sm"
         data-sync-problem-mark onClick={(e) => { e.stopPropagation(); setOpen('list'); }}>
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{W.mark}
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-700" aria-hidden />{W.mark}
       </button>
       {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? projectPath) : name} startConfirm={open === 'confirm'} />}
     </>

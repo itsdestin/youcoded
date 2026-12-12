@@ -86,7 +86,7 @@ export function JoinTypeBody({ value, onChange, onJoin, busy, failure, onReport 
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
       <OneJobText><p>{W.joinTypeHow}</p></OneJobText>
-      <TextInput aria-label={W.joinCodeLabel} placeholder={W.joinCodePlaceholder} value={value} onChange={(e) => onChange(e.target.value)} className="font-mono w-full" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+      <TextInput aria-label={W.joinCodeLabel} placeholder={W.joinCodePlaceholder} value={value} onChange={(e) => onChange(e.target.value)} className="w-full" style={{ fontFamily: 'var(--font-mono)' }} /* WHY inline: TextInput owns its typography, but a typed join code reads better monospaced */ autoCapitalize="characters" autoCorrect="off" spellCheck={false}
         onKeyDown={(e) => { if (e.key === 'Enter' && value.trim() && !busy) onJoin(); }} />
       {failure && <FailureNotice failure={failure} onReport={onReport} />}
       <Button className="w-full" onClick={onJoin} disabled={busy || !value.trim()}>{W.joinButton}</Button>
