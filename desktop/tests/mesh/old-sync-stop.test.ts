@@ -102,4 +102,14 @@ describe('stopping the old sync', () => {
     await vi.waitFor(() => expect(log.some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:project:Later$/.test(l))).toBe(true));
     expect(log.slice(first).includes('pull')).toBe(false);                                      // nothing pulled once the backup took over
   });
+
+  it('an idle backup that GitHub confirms moves the last-upload time on and clears an old failure entry', async () => {
+    const { backupStatus, recordBackupFailure } = await import('../../src/main/sync-spaces/backup-lane');
+    await start();
+    recordBackupFailure({ spaceId: 'personal', code: 'backup-push-rejected', message: 'old' });
+    const before = backupStatus().lastOkMs;
+    await setOldSyncPullOff(true, true);                                                        // the engine's first cycle answers "nothing new, GitHub reached"
+    await vi.waitFor(() => expect(backupStatus().failures).toEqual([]));
+    expect(backupStatus().lastOkMs).not.toBe(before); expect(backupStatus().lastOkMs).toBeGreaterThan(0);
+  });
 });

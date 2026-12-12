@@ -266,7 +266,8 @@ let oldPullOff = false;
 let backupMode = false;
 const lastBackupFailure = new Map<string, string>();
 function noteBackupEvent(e: SpaceSyncEvent): void {
-  if (e.type === 'synced' && e.pushed) { recordBackupOk(e.spaceId, e.at); lastBackupFailure.delete(e.spaceId); }
+  // WHY contacted too (not only pushed): an idle device whose branch GitHub already holds reports contact with nothing to send; that is a confirmed backup, so the time moves on and old failure entries clear.
+  if (e.type === 'synced' && (e.pushed || e.contacted === true)) { recordBackupOk(e.spaceId, e.at); lastBackupFailure.delete(e.spaceId); }
   else if (e.type === 'error') {
     const code = e.errorCode ?? 'error';
     recordBackupFailure({ spaceId: e.spaceId, code, message: e.message });
@@ -280,7 +281,10 @@ let started: Promise<void> = Promise.resolve();
 export const isOldSyncPullOff = (): boolean => oldPullOff;
 export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
+// WHY a note for rollback (not wired yet): `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
+// backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.
 export async function setOldSyncPullOff(off: boolean, backupPush = false): Promise<void> {
+  const wasBackup = backupMode;
   oldPullOff = off;
   backupMode = off && backupPush;
   setOldChatSyncOff(off);
@@ -294,6 +298,7 @@ export async function setOldSyncPullOff(off: boolean, backupPush = false): Promi
     if (backupMode) { await started; if (backupMode && manager?.isEnabled() && !engine && roots) await startEngine(logFn, true); }
   } else {
     await started;
+    if (wasBackup) { const e = engine; engine = null; await e?.stop(); }   // the push-only engine must not outlive the switch back to two-way
     if (manager?.isEnabled() && !engine && roots) await startEngine(logFn);
   }
 }
