@@ -276,10 +276,10 @@ export interface MeshStatus {
 const TRANSIENT = new Set(['roster-rate-limited', 'rate-limited', 'too-fast', 'relay-busy']);
 const ADD_PATIENCE = new Set(['already-member']);
 
-/** A carrier that is never connected (see `activate`): holds are refused as "relay off" so the link keeps them, nothing is fetched, nothing is passed. */
+/** A carrier that is never connected (see `activate`): nothing is fetched or passed, and the link keeps no durable frame for it (`standIn`). */
 function offlineCarrier(): Carrier {
   return {
-    connected: false,
+    connected: false, standIn: true,
     hold: () => Promise.reject(new RelayOff()),
     fetchAfter: () => Promise.resolve({ frames: [], more: false }),
     received: () => Promise.resolve(),
@@ -575,6 +575,8 @@ export class MeshService {
   private async restartLive(): Promise<void> {
     this.#stopped = true;
     await this.shutdownLive();
+    // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
+    if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
     this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
@@ -583,21 +585,28 @@ export class MeshService {
     this.roster.flagged.clear();
     this.keys.forget();
     this.#k = await this.keys.loadOrCreate();
+    if (this.#halted) return;
     await this.roster.load();
+    if (this.#halted) return;
     this.#sync = new RelaySyncState(this.dir);
     await this.#sync.load();
+    if (this.#halted) return;
     this.#switching = false;
     this.#stopped = false;
     // (a device that left a set it was removed from is in no set now: nothing to start)
     if (!this.inSet()) return;
     await this.activate();
+    // a stop that came while the live parts were starting: stop them again, so nothing is left running
+    if (this.#halted) { this.#stopped = true; await this.shutdownLive(); return; }
     this.o.log('switched-set', { setId: toHex(this.#k.setId as Buffer).slice(0, 8) });
     this.bg('repeat device removals in the new device set', this.#join.reissueRemovals());
     this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
   }
 
-  /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier,
-   *  what the offline stand-in's outbox held (chat lines and control entries written before) is offered to it, and lines written after are fed by the same feed. Returns once the relay is ready, or after a bounded wait
+  /** How many durable frames the link holds in memory waiting for a connection (a set of one keeps none). */
+  outboxFrames(): number { return this.#link?.outboxSize() ?? 0; }
+  /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier.
+   *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
    *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
   async openRelay(url?: string): Promise<void> {
     const changed = url !== undefined && this.o.relayUrl !== url;
@@ -606,7 +615,8 @@ export class MeshService {
     if (!this.#relayAsked || changed) {
       this.#relayAsked = true;
       // WHY one shared restart: "Add a device" and the pairing call can both ask in the same moment; two restarts would tear down each other's connection
-      if (this.inSet() && !this.#halted && (changed || !this.#relay)) await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; }));
+      // WHY undone when the restart fails (review): a failed restart must not leave the ask recorded, or the next ask would think the relay is already being opened and pairing would answer not-ready until the app restarts
+      try { if (this.inSet() && !this.#halted && (changed || !this.#relay)) await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; })); } catch (cause) { this.#relayAsked = false; throw cause; }
     } else if (this.#relayOpening) await this.#relayOpening;
     this.watchRelayIdle();   // after the restart above (it cancels the look)
     const relay = this.#relay;
@@ -714,7 +724,7 @@ export class MeshService {
     } : undefined;
     const carrier0 = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
     // WHY an offline stand-in for a set of one with no relay: the chat store, the control log and the feed are built on the link, which needs a carrier; this one is never connected and keeps nothing, so the link
-    // holds every frame in its own outbox (relay-off is "not an error: offered again later") until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
+    // keeps no durable frame (`standIn`) until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
     const carrier = carrier0 ?? (this.o.replicator && (this.o.setOfOne === true || (!!this.o.relayUrl && this.isSetOfOne())) ? offlineCarrier() : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.

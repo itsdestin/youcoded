@@ -71,6 +71,8 @@ import { SendBudget } from './send-budget';
 /** What the link needs from a path to the other devices. */
 export interface Carrier {
   readonly connected: boolean;
+  /** True for the offline stand-in of a set of one (service.ts): nobody can receive anything, so durable frames are not kept in memory. Whatever a new device needs is given to it by the heal protocols once it is paired. */
+  readonly standIn?: boolean;
   /** Store a sealed frame durably. `n` is the sender's strictly rising number (counter + 1). */
   /** `line` marks a chat line (the relay keeps those 30 days and may release them under pressure); omitted means control data
    *  (roster, removal bundles), which the relay holds until every device acknowledged it (review finding 5). */
@@ -282,6 +284,8 @@ export class Link {
 
   // ---------------------------------------------------------------- sending
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean }): Promise<{ counter: number }> {
+    // WHY (review): a set of one has nobody to deliver to; keeping every frame here grew the outbox for as long as the app ran, and every one was then rejected when a device was added
+    if (this.#o.carrier.standIn) return Promise.resolve({ counter: 0 });
     return new Promise((resolve, reject) => {
       const o: Outgoing = { ...a, resolve, reject };
       this.#outbox.push(o);
@@ -485,6 +489,8 @@ export class Link {
     this.#blockWake = true;
     this.later(() => { this.#blockWake = false; void this.flush(); }, wait);
   }
+  /** How many durable frames are waiting to be sent (memory held for them). */
+  outboxSize(): number { return this.#outbox.length; }
   /** What is waiting because the relay refused it: one entry per destination ('*' = everyone) with the number of frames. The service names these ("waiting for Phone"). */
   outboxBlocked(): Array<{ to: string | null; frames: number }> {
     const out = new Map<string, number>();

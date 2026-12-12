@@ -468,6 +468,8 @@ export class MeshDevicesUi {
     } catch (e) {
       this.#joinStarted = false;
       if (e instanceof MeshCryptoError && e.code === 'invalid-code') return fail('bad-code');
+      // WHY (review): no relay address is the same clean answer "Add a device" gives, not a general error
+      if (e instanceof Error && e.message === 'no relay configured') return fail('relay-not-ready');
       if (e instanceof JoinRefused) return fail(refusalReason(e.why));
       return fail('error');
     }

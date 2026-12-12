@@ -50,6 +50,16 @@ describe('a device with nobody paired is its own set', () => {
     for (const r of await on.chats()) { expect(r.hostDevice, 'hosted by itself').toBe(me); expect(r.lines).toBe(6); expect(r.logicalVersions.length).toBe(1); }
   }, 120_000);
 
+  it('a set of one that is busy for 10,000 virtual seconds keeps no durable frame in memory', async () => {
+    W = serviceWorld(['X']);
+    const X = await W.boot('X', { setOfOne: true });
+    for (let k = 0; k < 20; k++) {
+      fs.writeFileSync(chatPath(X.claudeDir, IDS[k % 3]), Buffer.concat(Array.from({ length: k + 1 }, (_, i) => exchange(i, IDS[k % 3])).flat()));
+      await X.svc.chatFeedPoke(); await W.elapse(500_000, 50_000);
+    }
+    expect(X.svc.outboxFrames()).toBe(0);
+  }, 240_000);
+
   it('X alone with three chats, then paired with a fresh Y: each chat is listed exactly once on both, hosted by X, same lines', async () => {
     W = serviceWorld(['X', 'Y']);
     const X = await W.boot('X', { setOfOne: true });
@@ -237,4 +247,36 @@ describe('a set of one joins another set the ordinary way (no second question), 
     await J.boot('Y'); await J.pair('X', 'Y');
     expect(J.get('X').status().relay).toBe('ready');
   }, 240_000);
+});
+
+describe('a set of one over a long time and a failing restart', () => {
+  it('keeps no durable frame in memory while it has nobody to deliver to, and every chat still arrives once after pairing', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });
+    const x = J.devs.get('X')!; const X = J.get('X');
+    fs.writeFileSync(chatPath(x.claudeDir, IDS[0]), Buffer.concat(exchange(1, IDS[0])));
+    await X.chatFeedPoke();
+    const outbox = (): number => X.outboxFrames();
+    for (let i = 2; i < 40; i++) { fs.appendFileSync(chatPath(x.claudeDir, IDS[0]), Buffer.concat(exchange(i, IDS[0]))); await X.chatFeedPoke(); }
+    expect(outbox()).toBeLessThanOrEqual(0);
+    await J.boot('Y'); await J.pair('X', 'Y');
+    await until(async () => (await summarize(J!.get('Y')))[`claude-code:${IDS[0]}`]?.lines === 39 * 3, 'Y holds every line', 60_000);
+    expect(Object.keys(await summarize(J!.get('Y'))).length).toBe(1);
+  }, 240_000);
+
+  it('a restart that fails leaves nothing recorded, so the next ask works; a stop during a restart stays a stop', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });
+    const X = J.get('X'); await until(() => X.inSet(), 'X in its set');
+    const priv = X as unknown as { restartLive: () => Promise<void> };
+    const orig = priv.restartLive.bind(X);
+    priv.restartLive = () => Promise.reject(new Error('the restart failed'));
+    await expect(X.openRelay()).rejects.toThrow('the restart failed');
+    priv.restartLive = orig;
+    await X.openRelay(); expect(X.status().relay).toBe('ready');                    // the failed ask was not remembered
+    // a stop that arrives while a restart is waiting to run
+    await X.stop(); const connects = J.relay.connects;
+    await expect(priv.restartLive()).resolves.toBeUndefined();
+    expect(J.relay.connects).toBe(connects); expect(X.status().relay).toBe('stopped');
+  }, 120_000);
 });
