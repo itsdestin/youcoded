@@ -109,3 +109,17 @@ describe('how fast a re-setup joins', () => {
     expect(waited).toBeLessThanOrEqual(60_000);
   });
 });
+
+describe('the chat ids the screens compare', () => {
+  it('a chat has the same id in the Resume list facts and in the sync problems list', async () => {
+    const s = await setup();
+    const row = { chatId: 'claude-code:abc-123', project: s.folderA, deleted: false, versions: [], hostDevice: 'x'.repeat(32), title: 't', lastUsedMs: 1, model: null, runtime: 'claude-code' };
+    vi.spyOn(s.A.svc as unknown as { chats(): Promise<unknown[]> }, 'chats').mockResolvedValue([row]);
+    const ui = new MeshDevicesUi(s.A.svc);
+    fs.renameSync(s.folderA, `${s.folderA}-away`);                                   // a problem, so the project is listed
+    await W.elapse(150_000, 10_000);
+    const facts = await ui.chatFacts(); const problems = await ui.syncProblems();
+    expect(facts?.map((f) => f.chatId)).toEqual(['claude-code:abc-123']);
+    expect(problems.ok && problems.projects[0].chatIds).toEqual(facts!.map((f) => f.chatId));
+  });
+});
