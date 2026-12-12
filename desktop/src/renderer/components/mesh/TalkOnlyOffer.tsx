@@ -1,10 +1,10 @@
 // TalkOnlyOffer.tsx — the popup that replaces the dead end when a chat's project is not on this device (owner decks mesh-sync-talk-only-offer 2026-12-10, and mesh-sync-project-copy).
 //
 // It opens when "Continue here", "Move to this device" or a Resume meets the engine's `project-missing` answer. Two buttons:
-//   * "Continue on this device" (main): continue the chat here WITHOUT the project (continueHere with talkOnly). Cancel leaves the chat exactly where it was.
-//   * "Sync this project here first" (second, quieter): turns on sync for the project and copies it here. When copying is impossible the button is GREYED and the reason is only a hover hint (the app's Tooltip,
-//     which is press-and-hold on a phone), never text in the popup (owner, P-3). Pressing it shows ONE confirmation card (Q-4 "one card"); "Turn on sync and copy" then closes the popup, opens the chat at once exactly
-//     as "Continue on this device" does, and the copy runs in the background with its strip above the message box (ProjectCopyStrip).
+//   * "Continue without project files" (main): continue the chat here WITHOUT the project (continueHere with talkOnly). Cancel leaves the chat exactly where it was.
+//   * "Enable sync for this project" (second, quieter): turns on sync for the project and copies it here. When copying is impossible the button is GREYED and the reason is only a hover hint (the app's Tooltip,
+//     which is press-and-hold on a phone), never text in the popup (owner, P-3). Pressing it shows ONE confirmation card (Q-4 "one card"); "Enable sync and download" then closes the popup, opens the chat at once exactly
+//     as "Continue without project files" does, and the copy runs in the background with its strip above the message box (ProjectCopyStrip).
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -35,7 +35,8 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
 /** The second button. Enabled, or greyed with the reason as a hover hint (the whole reason lives in the hint, owner P-3). */
 function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
   const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
-  return hint && disabled ? <Tooltip text={hint} placement="top">{btn}</Tooltip> : btn;
+  // WHY under the whole button group (owner, project-copy-3 B): above or below the greyed button the hint sat on the main button's words or on Cancel; against the group it hangs below Cancel and covers no label
+  return hint && disabled ? <Tooltip text={hint} placement="bottom" anchorToParent>{btn}</Tooltip> : btn;
 }
 
 /** The storage block: what the copy needs against what is free (the engine's numbers), with the app's own bar. */
@@ -135,7 +136,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     if (r.ok) onStarted(r); else onFailed(r.failure);
   }, [target, continueChat, onClose, onStarted, onFailed]);
 
-  // Turn on sync and copy: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
+  // Enable sync and download: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
   const copy = useCallback(async () => {
     if (!target || facts.kind !== 'ok') return;
     setBusy(true); setError(undefined);

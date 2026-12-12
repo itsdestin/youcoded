@@ -174,33 +174,33 @@ export const watchWords = {
 
 /**
  * The offer shown when "Continue here" / "Move to this device" / Resume meets a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer, 2026-12-10: the "one main button" layout).
- * NEEDS the owner's wording pass. The owner chose "Continue on this device" for the button and rejected "talk here" / "talk only" wording anywhere the person can see it.
+ * Wording approved by the owner (project-copy-3 deck T-1, 2026-12-12): title "Continue on this device", main button "Continue without project files". He rejected earlier "talk here" / "talk only" wording anywhere the person can see it.
  */
 export const talkOfferWords = {
-  title: 'Continue here',
+  title: 'Continue on this device',
   lead: 'The project for this chat is not on this device.',   // from the owner's drawn sample (the approved sentence says "folder"; the deck says "project")
-  main: 'Continue on this device',
+  main: 'Continue without project files',
   cancel: 'Cancel',
 } as const;
 
 /**
  * Copying the chat's project to this device (owner decks mesh-sync-project-copy and -2, 2026-12-10/11). Every sentence is the one on the approved slide, with his edits: the "you can keep chatting" line is gone, the finished
- * line is his own sentence. Marked DRAFT: sentences the slides did not have (the greyed hint when it is not the device being off, the "held files" sentence, the "could not be copied" ones). The owner does the wording pass.
+ * line is his own sentence. The card and button wording is his own (project-copy-3 T-2); every other sentence here was approved as written on that deck's wording page (T-3 to T-8). Still DRAFT: only the ones marked so below (sentences added since).
  */
 export const copyWords = {
-  second: 'Sync this project here first',
+  second: 'Enable sync for this project',
   // P-3, approved: the reason lives only in the hover hint of the greyed button
   offHint: (deviceName: string) => `${deviceName} is off. Turn it on to copy the project.`,
   // DRAFT: the same hint when the app cannot say which device (no name is known)
   offHintUnnamed: 'The other device is off. Turn it on to copy the project.',
   // DRAFT: the hint for a reason the engine names that is not "off" (it stays general: only the engine's own named reasons have their own sentence below)
   unavailableHint: 'This project cannot be copied right now.',
-  confirmTitle: 'Sync this project here?',
-  missing: (deviceName: string) => `This chat's project is on ${deviceName}, not on this device.`,
-  why: 'To read and change its files here, the project has to be copied over.',
-  after: 'After the copy, the project stays in sync between your devices.',
-  stays: 'Secret files, files over 50 MB and files the project can rebuild stay on the other device.',
-  go: 'Turn on sync and copy',
+  confirmTitle: 'Enable sync for this project?',
+  missing: (deviceName: string) => `This chat's project folder is on ${deviceName}, but is not stored on this device.`,
+  why: 'To read and change its files here, the project must first be copied over.',
+  after: 'After the first-time download, the project and all of its files will stay in sync between your devices.',
+  stays: 'Secret files, files over 50 MB, and files the project can rebuild stay on the other device.',
+  go: 'Enable sync and download',
   cancel: 'Cancel',
   // the size block: the engine's own numbers
   needed: (size: string) => `About ${size} needed`,

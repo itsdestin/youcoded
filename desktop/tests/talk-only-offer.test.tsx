@@ -15,26 +15,26 @@ describe('the offer popup', () => {
   it('says exactly the owner\'s words: title, one sentence, "Continue on this device", Cancel — and nothing that says "talk"', () => {
     render(<TalkOnlyOffer open busy={false} onContinue={() => {}} onCancel={() => {}} />);
     expect(screen.getByText('The project for this chat is not on this device.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue on this device' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue without project files' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/talk here|talk only|talk-only/i);
-    expect(screen.getAllByRole('button').filter((b) => b.textContent && !/close/i.test(b.getAttribute('aria-label') ?? '')).map((b) => b.textContent)).toEqual(['Continue on this device', 'Cancel']);   // no fetch/sync button, not even a disabled one
-    expect(talkOfferWords.main).toBe('Continue on this device');
+    expect(screen.getAllByRole('button').filter((b) => b.textContent && !/close/i.test(b.getAttribute('aria-label') ?? '')).map((b) => b.textContent)).toEqual(['Continue without project files', 'Cancel']);   // no fetch/sync button, not even a disabled one
+    expect(talkOfferWords.main).toBe('Continue without project files');
   });
   it('draws nothing while closed', () => {
     render(<TalkOnlyOffer open={false} busy={false} onContinue={() => {}} onCancel={() => {}} />);
-    expect(screen.queryByText('Continue on this device')).toBeNull();
+    expect(screen.queryByText('Continue without project files')).toBeNull();
   });
   it('a secondary button given by the caller sits between the main button and Cancel (the later fetch button)', () => {
     render(<TalkOnlyOffer open busy={false} onContinue={() => {}} onCancel={() => {}} secondary={<button>Later</button>} />);
-    expect(screen.getAllByRole('button').map((b) => b.textContent).filter((t) => ['Continue on this device', 'Later', 'Cancel'].includes(t ?? ''))).toEqual(['Continue on this device', 'Later', 'Cancel']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent).filter((t) => ['Continue without project files', 'Later', 'Cancel'].includes(t ?? ''))).toEqual(['Continue without project files', 'Later', 'Cancel']);
   });
   it('the main button continues the chat on this device (the engine is asked with talkOnly), and the caller is told it started', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
     install(continueHere);
     const onStarted = vi.fn(); const onClose = vi.fn(); const onFailed = vi.fn();
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={onClose} onStarted={onStarted} onFailed={onFailed} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue on this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:c1', talkOnly: true });
     expect(onFailed).not.toHaveBeenCalled(); expect(onClose).toHaveBeenCalled();
@@ -43,7 +43,7 @@ describe('the offer popup', () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
     install(continueHere);
     render(<TalkOnlyOfferFlow target={{ version: 'abcd' }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue on this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
     await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ version: 'abcd', talkOnly: true }));
   });
   it('Cancel changes nothing: the engine is never asked', () => {
@@ -57,7 +57,7 @@ describe('the offer popup', () => {
     install(async () => ({ ok: false, failure: { reason: 'signed-out' } }));
     const onFailed = vi.fn();
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue on this device' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
     await waitFor(() => expect(onFailed).toHaveBeenCalledWith({ reason: 'signed-out' }));
   });
   it('closed (no target) draws nothing', () => {

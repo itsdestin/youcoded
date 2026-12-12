@@ -72,6 +72,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes('chat/talk-offer#main', { watch: 'live', more: { project: 'missing' }, mark: 'chat/talk-offer', steps: [] }),
   // project copy (owner decks mesh-sync-project-copy and -2): the offer with its second button, the one-card confirmation, the strip above the message box in every state. `copy=` scripts the engine (dev/workbench/mesh-mock.ts).
   ...menuScenes('chat/talk-offer#off', { watch: 'live', more: { project: 'missing', copy: 'off' }, mark: 'chat/talk-offer', steps: [] }),
+  // the hover hint on the greyed second button: it must hang outside the button group and cover no label
+  ...menuScenes('chat/talk-offer#off-hint', { watch: 'live', more: { project: 'missing', copy: 'off' }, mark: 'chat/talk-offer', steps: [{ do: 'hover', target: { role: 'button', label: 'Enable sync for this project' } }] }).map((e) => ({ ...e, waitMs: 2500 })),
   ...menuScenes('chat/project-copy#confirm', { watch: 'live', more: { project: 'missing' }, mark: 'chat/project-copy', steps: [] }),
   ...menuScenes('chat/project-copy#confirm-nospace', { watch: 'live', more: { project: 'missing', copy: 'nospace' }, mark: 'chat/project-copy', steps: [] }),
   ...['copying', 'preparing', 'checking', 'placing', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {

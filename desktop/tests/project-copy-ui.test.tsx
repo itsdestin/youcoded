@@ -71,7 +71,7 @@ describe('the offer\'s second button', () => {
     fireEvent.pointerEnter(b, { pointerType: 'mouse' });
     expect(await screen.findByText('Phone is off. Turn it on to copy the project.', {}, { timeout: 3000 })).toBeInTheDocument();
   });
-  it('confirming starts the copy, then opens the chat exactly as "Continue on this device" does; the strip knows the copy at once', async () => {
+  it('confirming starts the copy, then opens the chat exactly as "Continue without project files" does; the strip knows the copy at once', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
     const fetchProject = vi.fn(async () => ({ ok: true, job: 'j1' }));
     install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject, continueHere });

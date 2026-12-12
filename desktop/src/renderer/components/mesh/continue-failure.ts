@@ -1,4 +1,4 @@
-// continue-failure.ts — what the app says when "Continue on this device" (or a copy that opened the chat) is refused AFTER the person pressed it (live two-copy test U6: a bare "Couldn't continue this chat on this device." with no reason).
+// continue-failure.ts — what the app says when "Continue without project files" (or a copy that opened the chat) is refused AFTER the person pressed it (live two-copy test U6: a bare "Couldn't continue this chat on this device." with no reason).
 // Only reasons the engine names get their own sentence (docs/error-message-standards.md); a signed-out refusal reuses the app's existing expired-sign-in sentence and its existing "Sign in again" action, nothing new is worded.
 import type { MeshFailure } from '../../../shared/mesh-devices-types';
 import { announce } from '../../utils/announce';
