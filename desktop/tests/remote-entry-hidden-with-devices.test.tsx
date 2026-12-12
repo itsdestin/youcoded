@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+// Settings' Remote access entry is replaced by Devices when the Mesh is on (DECISIONS §3: never show both), and untouched when it is off.
+import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { HideWhenDevicesOn, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
+
+let state: { on: boolean; startFailed?: boolean } = { on: false };
+beforeEach(() => { forgetMeshAnswer(); (window as unknown as { claude: unknown }).claude = { mesh: { state: async () => state } }; });
+afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
+
+const entry = () => render(<HideWhenDevicesOn><div>Remote access entry</div></HideWhenDevicesOn>);
+
+describe('the Remote access entry in Settings', () => {
+  it('goes away once Devices is on', async () => {
+    state = { on: true };
+    entry();
+    await waitFor(() => expect(screen.queryByText('Remote access entry')).toBeNull());
+  });
+  it('stays exactly as today while the Mesh is off', async () => {
+    state = { on: false };
+    entry();
+    await new Promise((r) => setTimeout(r, 30)); // settle: the answer has had time to come back and must still have changed nothing
+    expect(screen.getByText('Remote access entry')).toBeTruthy();
+  });
+  it('stays when the Mesh is on but could not start (Devices then only shows its own problem row)', async () => {
+    state = { on: true, startFailed: true };
+    entry();
+    await new Promise((r) => setTimeout(r, 30)); // settle: as above
+    expect(screen.getByText('Remote access entry')).toBeTruthy();
+  });
+  it('stays when this device has no Mesh bridge at all', async () => {
+    delete (window as unknown as { claude: { mesh?: unknown } }).claude.mesh;
+    entry();
+    await new Promise((r) => setTimeout(r, 30)); // settle: as above
+    expect(screen.getByText('Remote access entry')).toBeTruthy();
+  });
+  it('is the thing that wraps the real Remote access button in Settings', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsPanel.tsx'), 'utf8');
+    expect(src).toMatch(/<HideWhenDevicesOn>\s*<RemoteButton\b/);
+  });
+});

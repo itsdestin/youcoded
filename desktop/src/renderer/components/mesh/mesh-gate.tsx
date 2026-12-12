@@ -9,6 +9,8 @@ import { isRemoteMode } from '../../platform';
 /** 'failed' = switched on but the engine could not start (`startFailed`): only the Devices row says so (DevicesStartFailed); every other surface treats it as 'off'. */
 type Answer = 'on' | 'failed' | 'off';
 let asked: Promise<Answer> | null = null;
+/** WHY remembered once seen: Remote access is hidden while Devices is on (HideWhenDevicesOn); a later visit to Settings should start from the true answer instead of showing Remote access for a moment first. Only a 'yes' is kept: an "off" may still be wrong in the first minute. */
+let knownOn = false;
 /** Is the Mesh on? One call per session; any failure, refusal, missing bridge or empty answer is "off" (an answer with nothing in it must not throw: `s?.on`). */
 function meshAnswer(): Promise<Answer> {
   if (!asked) {
@@ -18,7 +20,7 @@ function meshAnswer(): Promise<Answer> {
   return asked;
 }
 /** Tests only: forget the remembered answer. */
-export function forgetMeshAnswer(): void { asked = null; }
+export function forgetMeshAnswer(): void { asked = null; knownOn = false; }
 
 const Failed = lazy(() => import('./DevicesStartFailed'));
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
@@ -33,7 +35,7 @@ const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshS
  *  and then never ask again, leaving the device chip missing for the whole run. A person with the Mesh really off pays one tiny question at each of these moments, and only in the first minute. */
 const RETRY_AT_MS = [4_000, 12_000, 30_000, 60_000];
 function useAnswer(wanted: boolean): Answer {
-  const [on, setOn] = useState<Answer>('off');
+  const [on, setOn] = useState<Answer>(knownOn ? 'on' : 'off');
   useEffect(() => {
     if (!wanted) return undefined;
     let live = true;
@@ -41,7 +43,7 @@ function useAnswer(wanted: boolean): Answer {
     const ask = (step: number): void => {
       void meshAnswer().then((v) => {
         if (!live) return;
-        if (v === 'on') { setOn('on'); return; }
+        if (v === 'on') { knownOn = true; setOn('on'); return; }
         // WHY it keeps asking while 'failed' (like 'off'): the engine may still come up in the first minute, and the row then turns into the normal one
         if (v === 'failed') setOn('failed');
         if (step < RETRY_AT_MS.length) {
@@ -98,4 +100,10 @@ export function MeshCopySwitchGate() {
   // WHY not in a remote browser or phone (review S3): the switch closes and opens tabs of a computer's chats; only a window that holds the chat runs it
   const on = useOn(!isRemoteMode());
   return on ? <Suspense fallback={null}><CopySwitcher /></Suspense> : null;
+}
+
+/** Settings' Remote access entry's place: draws its children unless Devices is on. WHY (DECISIONS §3, "the new system replaces today's remote access inside the apps ... do not show both"): once the Devices row is
+ *  there, a second way in beside it would be two answers to one question. With the Mesh off, or failed to start (the row then only says so), Remote access stays exactly as it was. The code behind it is untouched. */
+export function HideWhenDevicesOn({ children }: { children: React.ReactNode }) {
+  return useAnswer(true) === 'on' ? null : <>{children}</>;
 }
