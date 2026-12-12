@@ -56,12 +56,16 @@ function isSticky(label: string): boolean {
  * extractDescription), or null when the card isn't that dialog or the text no longer has that shape — then the card falls
  * back to showing Claude Code's own words, so a reworded dialog is never summarised wrongly.
  */
-function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
+export function trustSummary(prompt: InteractivePrompt): { name: string; path: string } | null {
   if (prompt.title !== TRUST_PROMPT_TITLE || prompt.buttons.length !== 2) return null;
   if (prompt.buttons.filter((b) => isExit(b.label)).length !== 1) return null;
-  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)/.exec(prompt.description ?? '');
+  const m = /Accessing workspace:\s*\n\s*(\S[^\n]*)((?:\n[^\s\n]+(?=\n|$))*)/.exec(prompt.description ?? '');
   if (!m) return null;
-  const path = m[1].trim();
+  // WHY the lines after the first are joined on (Destin's iPhone, 2026-12-12): Claude Code breaks a path longer than
+  // its window across lines, and a phone's window is 50 characters wide. The card showed only the first 50, so the
+  // folder being judged was named wrongly. A following line with no space in it is more of the path; Claude Code's
+  // own next sentence always has spaces. (A long path that itself contains a space still stops early at that line.)
+  const path = (m[1].trimEnd() + m[2].replace(/\n/g, '')).trim();
   const name = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
   return { name, path };
 }
