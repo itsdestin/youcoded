@@ -34,6 +34,7 @@ describe.each([['A', 'B'], ['B', 'A']])('%s grows a synced file past the limit; 
     await settle(w);
     expect(get(w, other, 'f.bin')!.equals(small2)).toBe(true);
     noAlarm(w);
+    for (const n of [grower, other]) expect((await (w.devs.get(n)!.project.status())).attention).toEqual([]);   // both entries clear on their own, including the one the OTHER device reported
   }, 180_000);
 
   it('the other device had edited it: its version is kept (an edit beats a removal), and nothing of it is lost', async () => {

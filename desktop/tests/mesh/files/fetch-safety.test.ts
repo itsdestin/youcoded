@@ -94,11 +94,12 @@ describe('the job refuses or takes care in each of those cases', () => {
 });
 
 describe('files that execute', () => {
-  it('held-files: a project with .claude / .vscode files is not copied, the reason says why and names them, and nothing is left or visible', async () => {
+  it('a project with .claude / .vscode files is copied like any other (the older sync carries them without a hold): the first copy is not refused as held-files', async () => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x'); r.world.write('A', '.claude/settings.json', '{}'); r.world.write('A', '.vscode/tasks.json', '{}');
     await r.fetcher.start(CHAT); await r.fetcher.idle();
-    const f = last(r.events, 'failed') as { failure: { reason: string; paths: string[] } };
-    expect(f.failure.reason).toBe('held-files'); expect(f.failure.paths.sort()).toEqual(['.claude/settings.json', '.vscode/tasks.json']);
-    expect(fs.existsSync(path.join(r.homeB, 'YouCoded Projects'))).toBe(false); expect(r.registered).toEqual([]);
+    expect(last(r.events, 'failed')).toBeUndefined(); expect(last(r.events, 'done')).toBeTruthy();
+    expect(r.registered).toHaveLength(1);
+    const dest = r.registered[0].folder;
+    expect(fs.readFileSync(path.join(dest, '.claude', 'settings.json'), 'utf8')).toBe('{}'); expect(fs.readFileSync(path.join(dest, '.vscode', 'tasks.json'), 'utf8')).toBe('{}');
   }, 30000);
 });

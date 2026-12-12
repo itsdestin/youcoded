@@ -113,8 +113,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
       pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);
     });
-    // WHY duck-typed (sync problems, owner deck project-copy-3 Q-1): the engine's `onProjectAttention(cb)` is built beside this; until it exists nothing is pushed and the windows read the list when they open and on the other pokes
-    (svc as unknown as { onProjectAttention?: (cb: () => void) => unknown }).onProjectAttention?.(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
+    // WHY (sync problems, owner deck project-copy-3 Q-1): the windows are poked when any project's list of problems changes, and read the list themselves
+    svc.onProjectAttention(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };

@@ -107,9 +107,12 @@ import { makeHostPort } from './watch/host-port';
 import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish } from './watch/app-bridge';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
+type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
 export interface MeshServiceOptions {
   /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
   homeFolder?: string;
+  /** Moves a file to the system trash (boot-hook.ts passes Electron's `shell.trashItem`; the headless build has its own). Files other devices delete here go through it; without it they go to the project's holding place. */
+  trashItem?: (absPath: string) => Promise<void>;
   /** The folders the older GitHub-based sync manages (boot-hook.ts passes them). A folder in it is never shared by the mesh: the two systems must not both run over one project. */
   syncSpacesRoots?: () => string[] | Promise<string[]>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
@@ -1386,7 +1389,7 @@ export class MeshService {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(),
+      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(), trash: this.o.trashItem,
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
@@ -1489,12 +1492,13 @@ export class MeshService {
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
-  readonly #absent = new Map<string, { folder: string; told: string }>();
+  readonly #absent = new Map<string, { folder: string; told: string; at?: number }>();
   #absentTimer: { cancel(): void } | null = null;
   private async noteAbsent(id: string, folder: string, because?: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone'): Promise<void> {
     const why = because ?? await fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' : 'missing'), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'unreadable') /* benign: the answer IS the reason */);
     if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
-    this.#absent.set(id, { folder, told: why }); this.heldAt(folder)?.project.noteAttention(`project-root-gone:${why}`); this.armAbsent();
+    { const prev = this.#absent.get(id); this.#absent.set(id, { folder, told: why, at: prev?.told === why ? prev.at : this.now() }); this.#tellAttention(); }
+    this.heldAt(folder)?.project.noteAttention(`project-root-gone:${why}`); this.armAbsent();
   }
   private armAbsent(): void {
     // WHY also while projects are running (fifth live run, R7a): a renamed-away root of a RUNNING project gave no file event and no peer traffic for 4.5 minutes, so nothing looked; one cheap look per project each minute does not depend on either
@@ -1541,12 +1545,12 @@ export class MeshService {
         if (!names || (a.told === 'empty' && names.every((n) => n === '.youcoded'))) continue;
       }
       if (r === 'ok') {
-        this.#absent.delete(id); this.heldAt(a.folder)?.project.clearAttention('project-root-gone');
+        this.#absent.delete(id); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.#tellAttention();
         // WHY a nudge: a project that stayed registered is picked up by a round now, not at the next safety poll
         this.#projectWatchers.get(this.foldKey(path.resolve(a.folder)))?.nudge();
         await this.registerProject({ id: `project:${id}`, kind: 'project', root: a.folder }, id).catch((cause) => { this.#absent.set(id, a); reportFailure({ what: 'share a project folder again after it came back', cause, where: 'mesh.files' }); });
       } else if (a.told !== r) {
-        this.#absent.set(id, { ...a, told: r }); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.heldAt(a.folder)?.project.noteAttention(`project-root-gone:${r}`);
+        this.#absent.set(id, { ...a, told: r, at: this.now() }); this.#tellAttention(); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.heldAt(a.folder)?.project.noteAttention(`project-root-gone:${r}`);
         reportFailure({ what: 'sync a project (a different folder is at its place now; it is never taken over)', cause: new Error(`project-root-gone:${r}`), where: 'mesh.files', scope: id });
       }
     }
@@ -1579,7 +1583,7 @@ export class MeshService {
     // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
     await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId });
+    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention() } });
     link.follow(`project:${projectId}`);
     try {
       await files.init(space);
@@ -1595,6 +1599,74 @@ export class MeshService {
       throw e;
     }
     return p;
+  }
+  /** Re-setup of a registered project whose hidden history was lost (it is listed with the reason `history-gone`). Called only when the person asks (a button), never by itself: a folder with no
+   *  mark cannot be told from a stranger's folder. Builds a new local history from the files that are there and joins the other devices with NO common base: files only here are added there, files only
+   *  there arrive here, a file on both with different bytes is kept as both versions (the usual conflict names), identical files stay identical. Nothing is ever deleted or overwritten on any device
+   *  (a file another device deleted while this one was gone, and that is still here, comes back there). Answers `{ok:true}` or `{ok:false, reason}`; reasons are a closed list:
+   *  'unknown-project' (not registered), 'not-needed' (the history is fine), 'folder-not-here' (missing or unreadable at the registered place), 'folder-is-another-project' (a different project's mark is there),
+   *  'not-running' (project files are off), 'failed'. */
+  async resetupProject(id: string): Promise<{ ok: true }> {
+    const r = await this.resetupResult(id);
+    // WHY it throws: the screen layer turns any throw into its one general message; the closed reason is in the error text for the log only
+    if (!r.ok) throw new Error(`resetup-refused:${r.reason}`);
+    return { ok: true };
+  }
+  private async resetupResult(id: string): Promise<ResetupResult> {
+    const ids = this.#projectIds;
+    if (!ids || !this.#files) return { ok: false, reason: 'not-running' };
+    const folder = (await ids.all()).find(([i]) => i === id)?.[1] ?? [...this.#sharedProjects.values()].find((h) => h.id === id)?.folder;
+    if (!folder) return { ok: false, reason: 'unknown-project' };
+    const flying = this.#resetups.get(id); if (flying) return flying;
+    const run = (async () => {
+      const r = await this.lookAt(id, folder);
+      if (r === 'missing' || r === 'unreadable') return { ok: false as const, reason: 'folder-not-here' as const };
+      if (r === 'other') return { ok: false as const, reason: 'folder-is-another-project' as const };
+      if (r === 'ok') return { ok: false as const, reason: 'not-needed' as const };
+      try {
+        // the mark is written by the project's own start (for THIS id only; a mark naming another project was refused above)
+        // WHY no watcher yet: the project must be told to join unrelated histories before any round can run and refuse a peer's tip as unrelated
+        // WHY the old running copy is dropped first: its picture of the lost history (caches, open files) must not be reused; the new start builds a fresh one from the files
+        if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
+        const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
+        await p.rejoinWithoutBase();
+        this.#absent.delete(id); p.clearAttention('project-root-gone'); this.#tellAttention();
+        this.startWatcher(folder);
+        this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
+        return { ok: true as const };
+      } catch (cause) {
+        reportFailure({ what: 'set a project up again after its history was lost', cause, where: 'mesh.service', scope: id });
+        return { ok: false as const, reason: 'failed' as const };
+      }
+    })().finally(() => { this.#resetups.delete(id); });
+    this.#resetups.set(id, run);
+    return run;
+  }
+  readonly #resetups = new Map<string, Promise<ResetupResult>>();
+  readonly #attentionCbs = new Set<() => void>(); #attentionQueued = false;
+  /** Run `cb` whenever any project's list of things needing a person changes (an entry appears or clears, a project goes absent or comes back). Returns the way to stop. Calls are batched: many changes in one moment are one call. */
+  onProjectAttention(cb: () => void): () => void { this.#attentionCbs.add(cb); return () => { this.#attentionCbs.delete(cb); }; }
+  #tellAttention(): void {
+    if (this.#attentionQueued || this.#attentionCbs.size === 0) return;
+    this.#attentionQueued = true;
+    queueMicrotask(() => { this.#attentionQueued = false; for (const cb of [...this.#attentionCbs]) { try { cb(); } catch (cause) { reportFailure({ what: 'tell a screen that the sync problems changed', cause, where: 'mesh.service' }); } } });
+  }
+  /** What needs a person, for EVERY registered project, running or absent (folder renamed away, history lost ...). Reason codes are a closed list: file-over-limit, project-root-gone:<missing|unreadable|empty|other|history-gone>,
+   *  update-never-arrived, transfer-stopped, large-deletion, file-kept-changing, trash-failed. Memory only; a restart starts empty and the next look refills what still applies. */
+  async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; at: number }> }>> {
+    const ids = this.#projectIds; if (!ids) return [];
+    // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; at: number }> }> = [];
+    for (const [id, folder] of known) {
+      const list = new Map<string, { reason: string; path?: string; at: number }>();
+      const running = [...this.#sharedProjects.values()].find((h) => h.id === id);
+      if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? ''}`, a);
+      const a = this.#absent.get(id);
+      if (a) list.set(`project-root-gone:${a.told}|`, { reason: `project-root-gone:${a.told}`, at: a.at ?? this.now() });
+      out.push({ id, folder: running?.folder ?? folder, attention: [...list.values()] });
+    }
+    return out;
   }
   /** Undo `registerProject` completely for one folder: no longer registered, no longer followed, not in the shared lists. (The hidden history already written stays: it is the person's files' record and is reused on a new try.) */
   async unshareFolder(folder: string, space?: SyncSpace): Promise<void> {

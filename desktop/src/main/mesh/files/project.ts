@@ -30,6 +30,7 @@ import type { PullResult, PushResult, SyncSpace } from '../../sync-spaces/types'
 import { conflictCopyName, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
 import { reportFailure } from '../../report-failure';
+import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
@@ -62,6 +63,10 @@ export interface ProjectOptions {
   projectId: string;
   /** A copy still being unpacked (the fetcher's temporary project): its folder is ours by construction, so the project-identity check is skipped and a retry under another id may rewrite the mark. */
   unpacking?: boolean;
+  /** Move a file to the system trash (Electron's `shell.trashItem`, or the headless equivalent). Without it, or when it fails, removed files go to the holding place (files/trash.ts). */
+  trash?: TrashFn;
+  /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
+  onAttention?: () => void;
   deviceName: string;
   /** This device's 32-hex id (names its bundle ref). */
   selfId: string;
@@ -100,6 +105,10 @@ interface State {
   approved: string[];
   diverged: Record<string, string>;
   noted: string[];
+  /** Set by rejoinWithoutBase(): this device made a fresh history from its folder (the old one was lost). Other devices' histories share nothing with it, and are joined with an EMPTY base: nothing is ever deleted. */
+  rejoin?: boolean;
+  /** The first other device's history has been taken in (our own is not sent before that: it would be refused as unrelated there). */
+  rejoined?: boolean;
 }
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, held: {}, approved: [], diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -257,23 +266,32 @@ export class MeshProject {
   private mayMerge(held: number | undefined, braked?: number): boolean {
     // WHY nothing is merged while a large deletion is held back: the folder is missing most of its files against the history, so a merge would see them as edits made here and raise a false "folder differs" alarm (and could bring back files the person just removed). It waits for the brake to let go (at most BRAKE_MAX_MS).
     if (braked) return false;
-    if (!held) { this.mergeBlockedSince = null; return true; }
+    if (!held) { this.mergeBlockedSince = null; this.clearAttention('file-kept-changing'); return true; }
     const now = this.now(); this.mergeBlockedSince ??= now;
+    if (now - this.mergeBlockedSince >= 60_000) this.noteAttention('file-kept-changing');   // WHY a minute: a file being saved for a moment is not a problem; one that keeps changing for a minute holds the merge back
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
   private readonly attention = new Map<string, { reason: string; path?: string; at: number }>();
-  noteAttention(reason: string, file?: string): void { this.attention.set(`${reason}|${file ?? ''}`, { reason, ...(file ? { path: file } : {}), at: Date.now() }); }
-  clearAttention(reasonPrefix: string, file?: string): void { for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) this.attention.delete(k); }
+  // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
+  noteAttention(reason: string, file?: string): void { const k = `${reason}|${file ?? ''}`; const had = this.attention.has(k); this.attention.set(k, { reason, ...(file ? { path: file } : {}), at: had ? this.attention.get(k)!.at : Date.now() }); if (!had) this.o.onAttention?.(); }
+  clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
+  /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
+  attentionNow(): Array<{ reason: string; path?: string; at: number }> { return [...this.attention.values()]; }
+  /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
+  private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
   private readonly overReported = new Set<string>();
   private readonly remoteOver = new Set<string>();
   /** Say once, by name, that a file stays on this device only because it is over the size limit (machine reason `file-over-limit:<path> <bytes>`, no content). Forgotten when the file is under the limit again, so a later growth is said again. */
   private async noteOverLimit(now: string[], sizes?: Map<string, number>): Promise<void> {
     // WHY the disk decides, not the list of this round (review S2): a round that stages nothing lists nothing, although the file is still over the limit. A file is forgotten only when it is under the limit again or gone (a later growth is then said again); one reported by ANOTHER device stays until a restart
     if (!sizes) for (const p of [...this.overReported]) {
-      if (this.remoteOver.has(p) || now.includes(p)) continue;
+      if (now.includes(p)) continue;
       const size = await fs.promises.stat(path.join(this.root, p)).then((st) => st.size, () => -1 /* benign: gone */);
-      if (size <= (this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES)) { this.overReported.delete(p); this.clearAttention('file-over-limit', p); }
+      const limit = this.o.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
+      // WHY a remote note ends differently: the author's big file is NOT here (we removed our copy), so "gone" is its normal state; it ends when a copy within the limit is here again (it synced back after shrinking)
+      if (this.remoteOver.has(p)) { if (size >= 0 && size <= limit) { this.remoteOver.delete(p); this.overReported.delete(p); this.clearAttention('file-over-limit', p); } continue; }
+      if (size <= limit) { this.overReported.delete(p); this.clearAttention('file-over-limit', p); }
     }
     for (const p of now) {
       if (this.overReported.has(p)) continue;
@@ -419,8 +437,20 @@ export class MeshProject {
     const full = path.join(this.root, rel);
     const st = await this.lstatOrNull(full);
     if (!st || !st.isFile() || (await this.blobIdOfFile(full)) !== oid) return false;
-    await fs.promises.rm(full);
-    return true;
+    return (await this.removeFile(rel)) !== 'left';
+  }
+
+  /** A file another device deleted leaves this folder through the trash (or the holding place), never by unlinking (owner decision Q-4). `left` = both failed: the file stays and is reported. */
+  private async removeFile(rel: string): Promise<'trashed' | 'held' | 'left'> {
+    const r = await removeToTrash(this.root, rel, { trash: this.o.trash });
+    if (r === 'left') { this.noteAttention('trash-failed', rel); reportFailure({ what: 'move a file that another device deleted to the trash (it stays where it is)', cause: new Error(`trash-failed:${rel}`), where: 'mesh.files', scope: this.o.projectId }); }
+    return r;
+  }
+  #lastHoldSweep = 0;
+  /** Once a day at most: clear what the holding place has kept for longer than 30 days. */
+  private async sweepHoldingDaily(): Promise<void> {
+    const t = Date.now(); if (t - this.#lastHoldSweep < 6 * 3_600_000) return; this.#lastHoldSweep = t;
+    await sweepHolding(this.root).catch((cause) => reportFailure({ what: 'clear the holding place for removed files', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
 
   /** Every existing component of the path must be a plain folder (a symlink in the way could send the write elsewhere). */
@@ -496,7 +526,7 @@ export class MeshProject {
       const full = path.join(this.root, c.path);
       const st = await this.lstatOrNull(full);
       // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
-      if (st?.isFile()) { if (c.base && (await this.blobIdOfFile(full)) === c.base) { await fs.promises.rm(full); await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
+      if (st?.isFile()) { if (c.base && (await this.blobIdOfFile(full)) === c.base) { if ((await this.removeFile(c.path)) === 'left') keptLocal.push(c.path); else await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
     }
     // pass 1 for the rest: nothing more is written until every path is known to be safe to write (a link in the way stops the apply, loudly)
     for (const c of changes) if (!skip.has(c.path) && c.next !== null) await this.assertPlainPath(c.path);
@@ -583,7 +613,7 @@ export class MeshProject {
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
       const t = this.out.get(sender);
-      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); await fs.promises.rm(t.file, { force: true }); }   // a hello after a stop: start from a fresh cut
+      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention(); }   // a hello after a stop: start from a fresh cut
       else if (t) t.lastMove = -Infinity;
       this.offlineNoted.delete(sender);
       // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
@@ -608,6 +638,12 @@ export class MeshProject {
 
   /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). At most WANT_TRIES asks per tip, spaced out. */
   private async askForMissing(): Promise<void> {
+    // WHY it clears here: `update-never-arrived` ends when that device's latest announced head is in our history (the update came another way, or a later one did)
+    for (const a of [...this.attention.values()]) if (a.reason === 'update-never-arrived' && a.path) {
+      const peer = Object.keys(this.state.peerHeads).find((k) => k.startsWith(a.path!)); const tip = peer ? this.state.peerHeads[peer] : undefined;
+      const head = await this.head();
+      if (!tip || /^0+$/.test(tip) || (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head)))) this.clearAttention('update-never-arrived', a.path);
+    }
     for (const [key, u] of [...this.unheldTips]) {
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip))
@@ -682,7 +718,7 @@ export class MeshProject {
         if (t.base !== null) { this.forceFull.add(sender); await this.dropTransfer(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); this.log(`${sender.slice(0, 8)} could not use a thin update: a full one follows`); return true; }   // true: a round now cuts the full update
         t.have.clear(); t.inflight.clear();
         if (++t.restarts > MAX_RESTARTS) {
-          t.stopped = true;
+          t.stopped = true; this.syncStoppedAttention();
           if (!this.stopReported.has(sender)) { this.stopReported.add(sender); reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files', scope: this.o.projectId }); }   // once per device until one of our updates is taken in
           this.log(`${sender.slice(0, 8)} keeps refusing the update (${t.restarts - 1} starts over): stopped; a fresh cut is tried later`);
         }
@@ -789,15 +825,18 @@ export class MeshProject {
       }
       if (!(await this.hist.has(tip))) await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}/${tip}:refs/remotes/mesh/${sender}/${tip}`]);
       if (!(await this.hist.has(tip))) continue;
-      // 4. unrelated history is never merged
+      // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
-      if (head && bases.length === 0) {
+      if (head && bases.length === 0 && this.state.rejoin) { if (!this.state.rejoined) { this.state.rejoined = true; await this.saveState(); } }
+      else if (head && bases.length === 0) {
         this.state.diverged[sender] = tip; await this.saveState();
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
         continue;
       }
       // 5. files that execute need the user's say-so
-      if (!this.state.approved.includes(tip)) {
+      // WHY not for a first copy (owner decision, Q-7/E-9): the older sync (sync-spaces) carries a project's .claude, .vscode and hook files like any other file, with no hold; copying a project to this device does the same.
+      // Continuous sync after the copy still holds a later CHANGE to such a file until it is approved (design 5.7); that stricter rule is the carrier's own and is unchanged.
+      if (!this.state.approved.includes(tip) && !this.firstCopy) {
         const paths = await this.execChanges(head, bases, tip, scan);
         if (paths.length) {
           this.state.held[tip] = { sender, paths }; await this.saveState();
@@ -811,7 +850,22 @@ export class MeshProject {
       }
       cands.push(tip);
     }
+    await this.endRejoinIfRelated(head);
     return cands;
+  }
+
+  /** WHY ended only when every peer's last known history is joined to ours: a peer that was away keeps its unrelated history until it is merged; ending earlier would refuse it as unrelated for good. */
+  private async endRejoinIfRelated(head: string | null): Promise<void> {
+    if (!this.state.rejoin || !this.state.rejoined || !head) return;
+    for (const tip of Object.values(this.state.peerHeads)) {
+      if (/^0+$/.test(tip)) continue;
+      if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
+    }
+    this.state.rejoin = false; this.state.rejoined = false; await this.saveState();
+  }
+  /** Re-setup after the hidden history was lost: from now on other devices' unrelated histories are joined with no common base (see State.rejoin). Our own history is not sent until one has been taken in. */
+  rejoinWithoutBase(): Promise<void> {
+    return this.serial(async () => { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {}; await this.saveState(); });
   }
 
   /** Paths that execute which the tip adds or changes against what we already have. Compared with every merge base (a path the tip changed
@@ -966,6 +1020,8 @@ export class MeshProject {
       // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
       // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
       if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
+      // WHY nothing but the hello above while a re-setup has not yet taken in another device's history: our new history shares nothing with theirs, so they would refuse it as unrelated. The merged history is sent instead.
+      if (this.state.rejoin && !this.state.rejoined) continue;
       const known = ph && (await this.hist.has(ph));
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -1019,7 +1075,7 @@ export class MeshProject {
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
   private async dropTransfer(peer: string): Promise<void> {
     const t = this.out.get(peer); if (!t) return;
-    this.out.delete(peer); await fs.promises.rm(t.file, { force: true });
+    this.out.delete(peer); await fs.promises.rm(t.file, { force: true }); this.syncStoppedAttention();
   }
 
   /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
@@ -1087,16 +1143,18 @@ export class MeshProject {
 
   /** The other half: a whole bundle that was downloaded from `sender` is brought in through the SAME checks an arriving update gets (the carrier repository, the whole-tree scan, the
    *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
+  private firstCopy = false;
   adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; held: string[]; refused: string | null; dirty: string[] }> {
     return this.serial(async () => {
       await this.loadState(); await this.checkMr();
       const seen: FilesEvent[] = [];
       const prev = this.o.onEvent; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = (e) => { seen.push(e); prev?.(e); };
+      this.firstCopy = true;
       try {
         const ok = await this.importBundle(sender, file, tip);
         if (!ok) { const r = seen.find((e) => e.type === 'bundle-rejected'); return { head: null, held: [], refused: r && 'why' in r ? r.why : 'the copy could not be read', dirty: [] }; }
         await this.integrateLocked();
-      } finally { (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = prev; }
+      } finally { this.firstCopy = false; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = prev; }
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const held = seen.flatMap((e) => (e.type === 'held' ? e.paths : []));
@@ -1112,12 +1170,14 @@ export class MeshProject {
     // WHY only the local work is queued and the wait for acknowledgements is not: see sendBundle. Receiving chunks, approvals and the next pump are
     // never held up by this device's own sends being waited on.
     const round = this.serial(async () => {
+      void this.sweepHoldingDaily();   // WHY not awaited: housekeeping must never delay a round
       await this.guardRootThere();   // before anything runs git inside the folder: a folder that is gone is named as such, not as a program failure
       await this.loadState();
       await this.recoverLocked();
       await this.leftoverBundles();
       await this.askForMissing();
       const snap = await this.snapshot();
+      if (snap.braked) this.noteAttention('large-deletion'); else this.clearAttention('large-deletion');
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
       const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked(snap.held ? this.heldPaths : undefined) : { updated: false, copies: [] as string[] };

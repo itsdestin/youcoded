@@ -37,6 +37,8 @@ export interface FilesTransportOptions {
   pumpOnFrame?: boolean;
   /** The clock the project uses for its own waits (the service passes its clock, a virtual one in the test world). Default: real time. */
   now?: () => number;
+  /** Moves a file to the system trash (see MeshProject's `trash`). */
+  trash?: (absPath: string) => Promise<void>;
 }
 
 export class MeshFilesTransport implements SyncTransport {
@@ -49,7 +51,7 @@ export class MeshFilesTransport implements SyncTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers, online: this.o.online,
-      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, trash: this.o.trash,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
