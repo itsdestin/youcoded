@@ -660,8 +660,7 @@ export class MeshService {
       const t = setTimeout(done, 15_000); t.unref?.();
       relay.on('ready', done);
     });
-    // WHY a named answer (review): this used to return as if open after its own 15 s, and the caller then failed with an unnamed "relay not connected"
-    if (this.inSet() && this.#relay === relay && (relay.state as string) !== 'ready') throw new Error('relay-not-reachable');
+    // (not thrown when still not ready: a device the relay refuses or has removed never becomes ready, and the join path must go on and learn that; the callers that need a ready relay say so themselves)
   }
   #relayAsked = false;
   #relayIdleTimer: { cancel(): void } | null = null;
