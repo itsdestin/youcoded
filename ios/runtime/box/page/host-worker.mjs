@@ -85,6 +85,41 @@ const terminals = new Map();
 const BOX_HOME = '/home/user';
 const PATH = `${BOX_HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/kw/bin`;
 
+// The same socket file's connections are also taken on a port inside the box, this many above the tunnel's own:
+// the box's small shell tools can dial a port but not a socket file (see FAST_NODE).
+const TUNNEL_TCP_OFFSET = 50;
+/** The port, inside the box, that carries the app's hook messages (the hooks tunnel is opened on 5100, ../register.ts). */
+const HOOK_TCP_PORT = 5100 + TUNNEL_TCP_OFFSET;
+
+// A stand-in for `node`, first on the box's PATH. Everything is handed straight to the real Node EXCEPT the app's
+// fire-and-forget hook script (desktop/hook-scripts/relay.js), whose whole job it does itself with shell tools.
+// WHY (measured on Destin's iPhone, 2026-12-12): starting Node costs 0.43 s in the box, and Claude Code runs that
+// script at every message, every tool call and every stop; a one-word answer spent 3.7 of its 11 seconds there.
+// The shell does the same in about a hundredth of that. It must stay in step with relay.js: add the app's session
+// id (and Claude Code's process id) to the message, send it with one newline, never fail, never print.
+// relay-blocking.js (permission prompts, where a person is the slow part) still runs in the real Node.
+const FAST_NODE = `#!/bin/sh
+case "$1" in
+  */relay.js)
+    if [ $# -eq 1 ]; then
+      [ -n "$CLAUDE_DESKTOP_PIPE" ] || exit 0
+      in=$(cat)
+      sid=$(printf %s "$CLAUDE_DESKTOP_SESSION_ID" | tr -cd 'A-Za-z0-9_.:-')
+      pid=$(printf %s "$CLAUDE_PID" | tr -cd '0-9')
+      add=""
+      if [ -n "$sid" ]; then add="\\"_desktop_session_id\\":\\"$sid\\""; [ -n "$pid" ] && add="$add,\\"_claude_pid\\":\\"$pid\\""; fi
+      if [ -n "$add" ]; then
+        printf '%s\\n' "$in" | sed -e "1s/^[[:space:]]*{[[:space:]]*}[[:space:]]*\$/{$add}/" -e t -e "1s/^[[:space:]]*{/{$add,/" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
+      else
+        printf '%s\\n' "$in" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
+      fi
+      exit 0
+    fi;;
+esac
+exec /usr/bin/node "$@"
+`;
+
+
 /** Puts the name SharedArrayBuffer back from a WebAssembly shared memory, only if a second thread can change a
  *  number in it that this thread then reads. Returns why not, or null when it worked. */
 async function lendSharedMemory() {
@@ -253,39 +288,6 @@ c.on('close',()=>{conns.delete(id);});c.on('error',()=>{});};
 net.createServer({allowHalfOpen:true},on).listen(sock);
 if(tcp)net.createServer({allowHalfOpen:true},on).listen(+tcp,'127.0.0.1');`;
 
-// The same socket file's connections are also taken on a port inside the box, this many above the tunnel's own:
-// the box's small shell tools can dial a port but not a socket file (see FAST_NODE).
-const TUNNEL_TCP_OFFSET = 50;
-/** The port, inside the box, that carries the app's hook messages (the hooks tunnel is opened on 5100, ../register.ts). */
-const HOOK_TCP_PORT = 5100 + TUNNEL_TCP_OFFSET;
-
-// A stand-in for `node`, first on the box's PATH. Everything is handed straight to the real Node EXCEPT the app's
-// fire-and-forget hook script (desktop/hook-scripts/relay.js), whose whole job it does itself with shell tools.
-// WHY (measured on Destin's iPhone, 2026-12-12): starting Node costs 0.43 s in the box, and Claude Code runs that
-// script at every message, every tool call and every stop; a one-word answer spent 3.7 of its 11 seconds there.
-// The shell does the same in about a hundredth of that. It must stay in step with relay.js: add the app's session
-// id (and Claude Code's process id) to the message, send it with one newline, never fail, never print.
-// relay-blocking.js (permission prompts, where a person is the slow part) still runs in the real Node.
-const FAST_NODE = `#!/bin/sh
-case "$1" in
-  */relay.js)
-    if [ $# -eq 1 ]; then
-      [ -n "$CLAUDE_DESKTOP_PIPE" ] || exit 0
-      in=$(cat)
-      sid=$(printf %s "$CLAUDE_DESKTOP_SESSION_ID" | tr -cd 'A-Za-z0-9_.:-')
-      pid=$(printf %s "$CLAUDE_PID" | tr -cd '0-9')
-      add=""
-      if [ -n "$sid" ]; then add="\\"_desktop_session_id\\":\\"$sid\\""; [ -n "$pid" ] && add="$add,\\"_claude_pid\\":\\"$pid\\""; fi
-      if [ -n "$add" ]; then
-        printf '%s\\n' "$in" | sed -e "1s/^[[:space:]]*{[[:space:]]*}[[:space:]]*\$/{$add}/" -e t -e "1s/^[[:space:]]*{/{$add,/" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
-      else
-        printf '%s\\n' "$in" | nc -w 5 127.0.0.1 ${HOOK_TCP_PORT} >/dev/null 2>&1
-      fi
-      exit 0
-    fi;;
-esac
-exec /usr/bin/node "$@"
-`;
 
 /** Connections programs in the box make to a socket file there, carried to the backend (../bridge.ts, `tunnel`). */
 async function tunnel(m) {
