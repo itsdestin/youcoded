@@ -116,7 +116,7 @@ export function runSerializedTranscriptDestination<T>(dest: string, op: () => Pr
 // Local → space. Copies only when the local file is STRICTLY LARGER than the
 // space copy (append-only growth) or when no space copy exists yet.
 export function mirrorIn(opts: { localJsonlPath: string; spaceTranscriptPath: string }): Promise<MirrorResult> {
-  if (isOldChatSyncOff()) return Promise.resolve({ copied: false });
+  // WHY not gated by the switch-over flag any more: after the switch the GitHub backup (push-only) must keep receiving new chats; only the copy OUT of the space (materializeOut) stays off.
   return runSerializedTranscriptDestination(opts.spaceTranscriptPath, async () => {
     const localSize = await sizeOf(opts.localJsonlPath);
     // Local gone (CC cleanup) — NEVER propagate deletion into the durable copy.

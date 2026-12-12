@@ -56,7 +56,7 @@ describe('stopping the old sync', () => {
     const stop = vi.spyOn(SpaceSyncEngine.prototype, 'stop').mockImplementation(async function () { log.push('engine-stopped'); });
     await start();
     const d = tmp('profile-'); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}');
-    await decideSwitchover({ userData: d, switchWithGithubOn: true });
+    await decideSwitchover({ userData: d });
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
     try {
       expect(h).not.toBeNull(); expect(activeMeshUi()).not.toBeNull();

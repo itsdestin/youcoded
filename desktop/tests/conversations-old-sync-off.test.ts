@@ -14,7 +14,7 @@ vi.mock('../src/main/sync-spaces/service', () => ({
 vi.mock('../src/main/saved-folders', () => ({ readFolders: () => [] }));
 
 describe('the conversation store after old chat sync is switched off', () => {
-  it('the reconciler still runs (it fills the store from this device\'s chats) but copies nothing into the Personal space', async () => {
+  it('the reconciler still runs, new chats keep being copied INTO the Personal space (the GitHub backup needs them), and nothing is copied back OUT', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-off-'));
     try {
       vi.resetModules();
@@ -25,8 +25,12 @@ describe('the conversation store after old chat sync is switched off', () => {
       const svc = await import('../src/main/conversations/service');
       await svc.startConversationStore({ conversationsRoot: path.join(tmp, 'C'), projectsDir: path.join(tmp, 'p'), topicsDir: path.join(tmp, 't'), device: 'd' });
       await vi.waitFor(() => expect(h.reconcile).toHaveBeenCalled());
-      expect(await mirror.mirrorIn({ localJsonlPath: local, spaceTranscriptPath: dest })).toEqual({ copied: false });
-      expect(fs.existsSync(dest)).toBe(false);
+      expect(await mirror.mirrorIn({ localJsonlPath: local, spaceTranscriptPath: dest })).toEqual({ copied: true });
+      expect(fs.readFileSync(dest, 'utf8')).toBe('{"type":"user"}\n');
+      // out of the space: refused while the old two-way sync is over
+      const back = path.join(tmp, 'back.jsonl');
+      expect(await mirror.materializeOut({ spaceTranscriptPath: dest, localJsonlPath: back })).toEqual({ copied: false });
+      expect(fs.existsSync(back)).toBe(false);
       await svc.stopConversationStore?.();
     } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); }
   });

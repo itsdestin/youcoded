@@ -44,7 +44,7 @@ export interface Device {
   name: string; home: string; dir: string;
   driver: SwitchDriver; backupId: string;
   /** What is really running now. */
-  oldPull: boolean; meshRunning: boolean; lane: boolean;
+  oldPull: boolean; meshRunning: boolean;
   svc: MeshService | null;
 }
 
@@ -138,8 +138,6 @@ export function rehearsal(names: string[]) {
           case 'run-last-sync': { const o = oldSyncPass(d, 'two-way'); return o; }
           case 'disable-old-pull': d.oldPull = false; break;
           case 'enable-old-pull': d.oldPull = true; break;
-          case 'start-backup-lane': d.lane = true; break;
-          case 'stop-backup-lane': d.lane = false; break;
           case 'start-mesh': {
             if (!d.svc) {
               d.svc = (await W.boot(d.name)).svc;
@@ -170,7 +168,7 @@ export function rehearsal(names: string[]) {
   function device(name: string): Device {
     if (devs[name]) return devs[name];
     const dir = W.dirs[name]; const home = path.join(dir, 'home');
-    const d = { name, home, dir, oldPull: true, meshRunning: false, lane: false, svc: null, backupId: newBackupId() } as unknown as Device;
+    const d = { name, home, dir, oldPull: true, meshRunning: false, svc: null, backupId: newBackupId() } as unknown as Device;
     d.driver = new SwitchDriver(new FileSwitchStorage(path.join(dir, 'switchover')), effectsFor(d) as never);
     devs[name] = d;
     return d;

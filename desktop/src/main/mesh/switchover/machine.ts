@@ -56,8 +56,6 @@ export type Action =
   | 'stop-mesh'
   | 'start-mesh'
   | 'run-import'             // the one-time import; reports import-done / import-failed
-  | 'start-backup-lane'      // the interim GitHub lane: pushes only its own branch, never pulls
-  | 'stop-backup-lane'
   | 'export-store-to-old';   // rollback: write the store back; reports export-done / export-failed
 
 export interface Flags {
@@ -65,8 +63,6 @@ export interface Flags {
   oldTwoWay: boolean;
   /** The Mesh may run. */
   mesh: boolean;
-  /** The one-way GitHub upload may run. */
-  backupLane: boolean;
 }
 
 /**
@@ -75,9 +71,9 @@ export interface Flags {
  */
 export function flagsFor(phase: Phase): Flags {
   switch (phase) {
-    case 'old': case 'finishing-old': case 'rolled-back': return { oldTwoWay: true, mesh: false, backupLane: false };
-    case 'old-stopped': case 'rolling-back': return { oldTwoWay: false, mesh: false, backupLane: false };
-    case 'importing': case 'mesh': return { oldTwoWay: false, mesh: true, backupLane: true };
+    case 'old': case 'finishing-old': case 'rolled-back': return { oldTwoWay: true, mesh: false };
+    case 'old-stopped': case 'rolling-back': return { oldTwoWay: false, mesh: false };
+    case 'importing': case 'mesh': return { oldTwoWay: false, mesh: true };
   }
 }
 
@@ -90,11 +86,11 @@ export function actionsFor(phase: Phase): Action[] {
     case 'finishing-old': return ['run-last-sync'];
     case 'old-stopped': return ['disable-old-pull'];
     // WHY disable-old-pull again here: a kill between "old-stopped saved" and its action must not leave old pulling while the Mesh starts
-    case 'importing': return ['disable-old-pull', 'start-mesh', 'start-backup-lane', 'run-import'];
-    case 'mesh': return ['disable-old-pull', 'start-mesh', 'start-backup-lane'];
+    case 'importing': return ['disable-old-pull', 'start-mesh', 'run-import'];
+    case 'mesh': return ['disable-old-pull', 'start-mesh'];
     // WHY stop-mesh before the write-back: the store must not change underneath the files being written from it
-    case 'rolling-back': return ['stop-mesh', 'stop-backup-lane', 'export-store-to-old'];
-    case 'rolled-back': return ['stop-mesh', 'stop-backup-lane', 'enable-old-pull'];
+    case 'rolling-back': return ['stop-mesh', 'export-store-to-old'];
+    case 'rolled-back': return ['stop-mesh', 'enable-old-pull'];
   }
 }
 

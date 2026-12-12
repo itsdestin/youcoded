@@ -53,18 +53,14 @@ describe('the switch-over start-up', () => {
     } finally { await h?.stop(); }
   });
 
-  it('a device with GitHub sync on stays on old sync: the Mesh does not start, and the state says why', async () => {
-    const d = tmp('profile-'); switchOn(d); githubSyncOn();
+  it('a device with GitHub sync on is no longer refused: it begins the switch, and when its last sync cannot finish it stays on old sync and says so', async () => {
+    const d = tmp('profile-'); switchOn(d); githubSyncOn();   // GitHub sync is on but its engine is not running here, so the last sync cannot reach GitHub
+    const dec = await decideSwitchover({ userData: d });
+    expect(dec.block).toBeNull(); expect(dec.oldTwoWay).toBe(true);
     expect(await boot(d)).toBeNull();
     expect(meshRuns()).toBe(false); expect(isOldChatSyncOff()).toBe(false);
-    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'github-sync-on' });
-    expect(await savedPhase(d)).toBeNull(); // nothing saved: the device is still plainly on old sync
-  });
-
-  it('the refusal is one constant: with it flipped, a device with GitHub sync on begins the switch', async () => {
-    const d = tmp('profile-'); switchOn(d); githubSyncOn();
-    const dec = await decideSwitchover({ userData: d, switchWithGithubOn: true });
-    expect(dec.block).toBeNull(); expect(dec.oldTwoWay).toBe(true); expect(dec.mesh).toBe(false); // old sync keeps running until the Mesh start saves the first step
+    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'last-sync-failed' });
+    expect(await savedPhase(d)).toBe('old');                    // back on old sync, with the failure kept for the next try
   });
 
   it('the trial start and the real start log no failure for the work a stop cuts short', async () => {

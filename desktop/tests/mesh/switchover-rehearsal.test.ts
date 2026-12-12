@@ -44,7 +44,6 @@ describe('switching one device at a time', () => {
       const d = R.devs[n];
       expect(d.driver.state().phase).toBe('mesh');
       expect(R.running(n)).toEqual({ oldPull: false, mesh: true });
-      expect(d.lane).toBe(true);
       // a chat reaches GitHub from someone else after this device switched: the devices not yet updated still pull it, this one and the ones switched before it never do
       const id = `late-${n}`; R.gh.main.set(id, { proj: 'proj', lines: [Buffer.from('{"type":"user"}\n')] }); late.push({ id, after: n });
       for (const m of NAMES.slice(switched)) { expect(R.running(m)).toEqual({ oldPull: true, mesh: false }); expect(R.oldSyncPass(m).ok).toBe(true); }
@@ -165,7 +164,6 @@ describe('rollback, rehearsed', () => {
       await R.rollbackDevice(n);
       expect(R.devs[n].driver.state().phase).toBe('rolled-back');
       expect(R.running(n)).toEqual({ oldPull: true, mesh: false });                  // exactly the old behaviour
-      expect(R.devs[n].lane).toBe(false);
     }
     // today's sync copy on every device now holds every chat, at least as long as before, and the chat that grew on the Mesh
     const after = await R.inventories(names);

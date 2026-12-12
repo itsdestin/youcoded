@@ -4,6 +4,7 @@
 // switch off nothing is ever set here, so every Devices call finds `null` and answers "off" without touching anything.
 import type { MeshDevicesUi } from './devices-ui';
 import type { MeshState } from '../../shared/mesh-devices-types';
+import { backupRunning, backupStatus } from '../sync-spaces/backup-lane';
 
 let current: MeshDevicesUi | null = null;
 export const setActiveMeshUi = (ui: MeshDevicesUi | null): void => { current = ui; };
@@ -16,6 +17,12 @@ export const setMeshStartFailed = (v: boolean): void => { startFailed = v; };
 let switchBlocked: NonNullable<MeshState['switchBlocked']> | null = null;
 export const setSwitchBlocked = (v: NonNullable<MeshState['switchBlocked']> | null): void => { switchBlocked = v; };
 export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true } : switchBlocked ? { on: true, switchBlocked } : { on: false });
+/** The GitHub backup's last upload and failures for `mesh:state` (undefined = no GitHub backup on this device, so nothing is added to the answer). */
+export function backupForState(): MeshState['backup'] {
+  if (!backupRunning()) return undefined;
+  const b = backupStatus();
+  return { lastOkMs: b.lastOkMs, failures: b.failures.map((f) => ({ spaceId: f.spaceId, code: f.code })) };
+}
 
 // WHY the push sink is learned from the first Devices call and not handed in at boot: the holder of "tell every window of this computer" is the channel table's
 // desktop door (ipc/mesh.ts reads it from its call), and main.ts / headless-boot.ts are at their line budgets. Until a window has asked once there is nothing to push to,

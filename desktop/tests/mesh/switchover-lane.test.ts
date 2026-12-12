@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AMBER_AFTER_MS, backupBranch, chatsOverUploadCap, laneStatus, mayPush, newBackupId, runRestore } from '../../src/main/mesh/switchover/lane';
-import { flagsFor, type Phase } from '../../src/main/mesh/switchover/machine';
 import { importSinkFromReplicator, mineByChatFromReplicator } from '../../src/main/mesh/switchover/import';
 import { ChatFeed } from '../../src/main/mesh/chat-feed';
 import { ccChat, homeIn, putCc, putMirror, snapshot } from './switchover-kit';
@@ -14,15 +13,10 @@ let W: Awaited<ReturnType<typeof repWorld>>;
 afterEach(async () => { await W?.stopAll?.(); });
 
 describe('policy', () => {
-  it('a push needs the lane running AND a repository known to be private; unknown is a refusal', () => {
-    const phases: Phase[] = ['old', 'finishing-old', 'old-stopped', 'importing', 'mesh', 'rolling-back', 'rolled-back'];
-    for (const p of phases) for (const v of ['private', 'public', 'unknown'] as const) {
-      const r = mayPush(flagsFor(p), v);
-      expect(r.allow, `${p}/${v}`).toBe(flagsFor(p).backupLane && v === 'private');
-    }
-    expect(mayPush(flagsFor('mesh'), 'public')).toEqual({ allow: false, why: 'repository-public' });
-    expect(mayPush(flagsFor('mesh'), 'unknown')).toEqual({ allow: false, why: 'repository-visibility-unknown' });
-    expect(mayPush(flagsFor('old'), 'private')).toEqual({ allow: false, why: 'lane-not-running' });
+  it('a push needs a repository known to be private; public and unknown are refusals', () => {
+    expect(mayPush('private')).toEqual({ allow: true });
+    expect(mayPush('public')).toEqual({ allow: false, why: 'repository-public' });
+    expect(mayPush('unknown')).toEqual({ allow: false, why: 'repository-visibility-unknown' });
   });
   it('the branch carries a random id (not a device id), and only a well-formed id is accepted', () => {
     const a = newBackupId(); const b = newBackupId();
