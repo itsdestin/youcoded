@@ -623,8 +623,17 @@ export class MeshService {
    *  The offline stand-in kept nothing (see `standIn` in link.ts): the heal protocols (heads, requests, the feed's own re-offer) bring a new device up to date once it is paired. Returns once the relay is ready, or after a bounded wait
    *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
   async openRelay(url?: string): Promise<void> {
+    // WHY counted for the whole call (review, found by a 1-in-10 failure): the idle look is started while the relay is still getting ready; on a slow start it fired inside that wait and closed the relay under the person who had just asked
+    this.#relayAsking++;
+    try { await this.openRelayNow(url); } finally { this.#relayAsking--; }
+  }
+  #relayAsking = 0;
+  private async openRelayNow(url?: string): Promise<void> {
     const changed = url !== undefined && this.o.relayUrl !== url;
     if (changed) (this.o as { relayUrl?: string }).relayUrl = url;
+    // WHY a restart in flight is waited for BEFORE the stopped check (found by a 1-in-10 failure): a restart (the idle close of the previous invitation) marks the service stopped while it runs, so an ask that arrived in that moment
+    // returned at once as if the relay were open, and "Add a device" then failed with "relay not connected". It now waits for the restart, then judges again whether to open (the loop below).
+    if (this.#relayOpening && !this.#halted) await this.#relayOpening.catch(() => undefined /* benign: the caller below starts its own attempt and reports its failure */);
     if (!this.o.relayUrl || this.#stopped) return;
     this.#relayAsked = true;
     // WHY one single-flight for opening AND for the idle close (review): the idle close used to call restartLive on its own, so a second Add/Join arriving during it ran a second restart and the two tore each other down (a wait of more than 30 s could be cut).
@@ -640,6 +649,9 @@ export class MeshService {
         await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; }));
       }
     } catch (cause) { this.#relayAsked = false; throw cause; }
+    // WHY the look is started over on every ask (review, full-check failure in set-of-one): an older look from the PREVIOUS invitation kept running and could fire right after this call returned, before the caller had
+    // opened its meeting, closing the relay under a person who had just pressed "Add a device" ("relay not connected"). A fresh ask now gets a whole idle window.
+    this.#relayIdleTimer?.cancel(); this.#relayIdleTimer = null;
     this.watchRelayIdle();   // after the restart above (it cancels the look)
     const relay = this.#relay;
     if (!relay || relay.state === 'ready') return;
@@ -648,6 +660,8 @@ export class MeshService {
       const t = setTimeout(done, 15_000); t.unref?.();
       relay.on('ready', done);
     });
+    // WHY a named answer (review): this used to return as if open after its own 15 s, and the caller then failed with an unnamed "relay not connected"
+    if (this.inSet() && this.#relay === relay && (relay.state as string) !== 'ready') throw new Error('relay-not-reachable');
   }
   #relayAsked = false;
   #relayIdleTimer: { cancel(): void } | null = null;
@@ -661,7 +675,7 @@ export class MeshService {
       if (this.#stopped || !this.#relayAsked) return;
       const joining = !!this.#joinMeeting && !this.#joinState.done && !this.#joinState.failed;
       // WHY looked at again right before closing (review): an opening in flight, a meeting, a joiner or a join in progress all mean somebody is using the relay now
-      if (!this.isSetOfOne() || this.#hostMeeting || this.#joiner || this.#merging || joining || this.#relayOpening) { this.watchRelayIdle(); return; }
+      if (!this.isSetOfOne() || this.#hostMeeting || this.#joiner || this.#merging || joining || this.#relayOpening || this.#pairingStarting > 0 || this.#relayAsking > 0) { this.watchRelayIdle(); return; }
       this.#relayAsked = false;
       if (this.wantsRelay()) return;                   // a roster change or pairing still waits for the relay: it stays open
       if (this.#relay && !this.#halted) this.bg('close the relay again for a device that is alone (it is opened again by Add a device or Join)', (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; })));
@@ -2301,6 +2315,12 @@ export class MeshService {
    * pairing host under its own connection name (`g<gen>`), so two strangers never share one exchange.
    */
   async openPairingViaRelay(): Promise<{ code: string; meeting: string }> {
+    // WHY counted (review): between the relay being open and the meeting being recorded there are awaits; the idle close must not fire inside them and close the relay under an invitation that is being made
+    this.#pairingStarting++;
+    try { return await this.openPairingViaRelayNow(); } finally { this.#pairingStarting--; }
+  }
+  #pairingStarting = 0;
+  private async openPairingViaRelayNow(): Promise<{ code: string; meeting: string }> {
     if (!this.inSet()) throw new Error('not in a set');
     await this.openRelay();   // a set of one has no relay connection until now
     if (!this.#relay || this.#relay.state !== 'ready') throw new Error('relay not connected');

@@ -249,6 +249,53 @@ describe('a set of one joins another set the ordinary way (no second question), 
   }, 240_000);
 });
 
+describe('Add a device just before the idle close', () => {
+  it('opening, cancelling and opening again at any moment around the idle close always ends with a ready relay and a code', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayIdleMs: 150 });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    // each round waits a different time after the cancel (well inside the window, and right at the instant the idle close would have fired), then asks again
+    for (const wait of [20, 90, 140, 148, 152, 160, 200]) {
+      await X.openRelay(); const first = await X.openPairingViaRelay(); X.closeInvite();
+      const t0 = performance.now(); await until(() => performance.now() - t0 >= wait, 'the wait after the cancel', 5_000);
+      await X.openRelay(); const again = await X.openPairingViaRelay();
+      expect(again.code, `wait ${wait}`).toBeTruthy(); expect(first.code).toBeTruthy();
+      expect(X.status().relay).toBe('ready'); X.closeInvite();
+    }
+  }, 120_000);
+  it('an invitation that takes longer to make than the idle time is not closed under the person', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayIdleMs: 100 });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    const real = (X as unknown as { refreshHoldings(): Promise<void> }).refreshHoldings;
+    vi.spyOn(X as unknown as { refreshHoldings(): Promise<void> }, 'refreshHoldings').mockImplementation(async function (this: unknown) { const t0 = performance.now(); await until(() => performance.now() - t0 > 450, 'a slow start of the invitation', 5_000); return real.call(this); });
+    await X.openRelay();
+    const made = await X.openPairingViaRelay();
+    expect(made.code).toBeTruthy(); expect(X.status().relay).toBe('ready');
+  }, 60_000);
+});
+
+describe('an ask while a restart is already running', () => {
+  it('waits for the restart and ends with a ready relay (the service is marked stopped while it runs, so a naive ask returned at once)', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayIdleMs: 100 });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    await X.openRelay(); expect(X.status().relay).toBe('ready');
+    let release: () => void = () => undefined; const hold = new Promise<void>((r) => { release = r; });
+    let slow = false;
+    const real = (X as unknown as { shutdownLive(): Promise<void> }).shutdownLive;
+    vi.spyOn(X as unknown as { shutdownLive(): Promise<void> }, 'shutdownLive').mockImplementation(async function (this: unknown) { if (slow) { slow = false; await hold; } return real.call(this); });
+    slow = true;                                                     // the idle close below stops the live parts slowly
+    await until(() => !slow && X.status().relay !== 'ready' || X.status().relay === 'none', 'the idle close is under way', 10_000).catch(() => undefined);
+    const ask = X.openRelay().then(() => X.openPairingViaRelay());
+    release();
+    expect((await ask).code).toBeTruthy(); expect(X.status().relay).toBe('ready');
+  }, 60_000);
+});
+
 describe('the idle close of the relay and a second ask', () => {
   it('an ask that arrives while the idle close is running waits for it and ends with the relay open, and two restarts never run at once', async () => {
     J = await new JoinWorld().init();

@@ -38,7 +38,7 @@ describe.each([['A', 'B'], ['B', 'A']] as Array<['A' | 'B', 'A' | 'B']>)('%s los
   it('set up again: nothing is deleted or overwritten anywhere; both versions of a clash are kept; a file the other device removed meanwhile comes back there', async () => {
     const s = await setup();
     const dev = { A: s.A, B: s.B } as const; const dir = { A: s.folderA, B: s.folderB } as const;
-    fs.rmSync(path.join(dir[lost], '.youcoded'), { recursive: true, force: true });                 // the history is gone; the files stay
+    fs.rmSync(path.join(dir[lost], '.youcoded'), { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });                 // the history is gone; the files stay
     await W.elapse(150_000, 10_000);
     expect(reported).toContain('project-root-gone:history-gone');
     const rows = await dev[lost].svc.projectAttention();
@@ -99,7 +99,8 @@ describe('which chats belong to a synced project', () => {
 describe('how fast a re-setup joins', () => {
   it('with the other device online, both hold every file within a minute of the project clock (it asks at once instead of waiting for a timer)', async () => {
     const s = await setup();
-    fs.rmSync(path.join(s.folderB, '.youcoded'), { recursive: true, force: true });
+    // WHY maxRetries: B's own history may still be finishing a write for the file it just received, and a delete that meets it says ENOTEMPTY; the product copes (a half-made folder has no marker, so it reads as "history gone" and the re-setup runs)
+    fs.rmSync(path.join(s.folderB, '.youcoded'), { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
     await W.elapse(150_000, 10_000);
     fs.writeFileSync(path.join(s.folderA, 'meanwhile.txt'), 'm\n'); fs.writeFileSync(path.join(s.folderB, 'mine.txt'), 'b\n');
     await s.B.svc.resetupProject(s.id);
