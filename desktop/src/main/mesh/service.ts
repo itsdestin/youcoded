@@ -568,8 +568,11 @@ export class MeshService {
   }
   /** WHY: a background step that fails (a full disk during a save) is reported, never left as an unhandled rejection, which Node can treat as a crash. Nothing is lost: each such step runs again by itself. */
   private bg(what: string, p: Promise<unknown>): void {
-    void p.catch((cause) => reportFailure({ what, cause, where: 'mesh.service' }));
+    // WHY nothing is reported once this service has stopped (live run 10: about 70 "closed" lines at every start): work that was still running when the service was stopped (the trial start of the switch-over stops its first copy within a moment) finds its store closed; that is the expected end of that work, and the next start does it again from what is saved
+    void p.catch((cause) => { if (this.#stopped) return; reportFailure({ what, cause, where: 'mesh.service' }); });
   }
+  /** The log the control and host steps get: a step that fails because this service has stopped is an expected end, not a failure line. */
+  private quietWhenStopped = (e: string, f?: Record<string, string | number | boolean>): void => { if (this.#stopped && (e === 'host-duty-failed' || e === 'control-step-failed')) return; this.o.log(e, f); };
 
   /**
    * A set switch finished on disk (join-sets.ts): forget every part of the old set and go live on the new one. The folders of the chat store, the replicator and the chat
@@ -873,7 +876,7 @@ export class MeshService {
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
     // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }));
+    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => { if (!this.#stopped) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
@@ -911,10 +914,10 @@ export class MeshService {
     const ctl = new ControlLog({
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
-      signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.o.log,
+      signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
       onChange: (chat) => { this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); },
     });
-    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.o.log });
+    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped });
     this.#ctl = ctl;
     await ctl.start();
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be

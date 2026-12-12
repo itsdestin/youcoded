@@ -190,6 +190,10 @@ export class FetchHolder {
     const refusal = await this.surveyRefusal(u.folder, signal);
     if (refusal.reason) { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: refusal.reason })); return; }
     const look = refusal.look!;
+    // WHY the same two checks as the real start (live run 10: "Enable sync for this project" was offered and pressing it did nothing): a project the start would refuse for room on this disk, or for size, is refused here, so the confirmation never says "fine" for it
+    if (look.bytes > FETCH_MAX_BYTES) { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'too-large' })); return; }
+    const free = await (this.#o.freeBytes ?? freeBytesNear)(u.folder).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the start's own check decides */);
+    if (free < Math.ceil(look.bytes * 1.1) + 1_000_000) { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-room' })); return; }
     // what stays behind: secrets and generated folders by the cheap walk, over-size files from the look
     const walk = await findStays(u.folder, { oversize: [], signal, ...this.#o.survey });
     const over = look.stays.filter((s) => s.why === 'over-cap');
@@ -245,7 +249,7 @@ export class FetchHolder {
       if ([...this.#transfers.values()].some((t) => t.project === held.project)) return refuse('busy');
       file = path.join(held.project.outDir, `fetch-${b.id}.bundle`);
       await fs.promises.mkdir(held.project.outDir, { recursive: true, mode: 0o700 });
-      await this.sweepLeftovers(held.project.outDir);
+      await this.sweepLeftovers(held.project.outDir, held.project.liveOutFiles());
       // the same checks as the probe, again: the project may have changed since it was asked about
       const offer = await held.project.offer(ctl.signal);
       if (!offer.head) return refuse('no-project');
@@ -301,13 +305,21 @@ export class FetchHolder {
   }
 
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */
-  private async sweepLeftovers(dir: string): Promise<void> {
+  private async sweepLeftovers(dir: string, live: string[] = []): Promise<void> {
     const mine = new Set([...this.#transfers.values()].map((t) => t.file));
     const kept = await readKept(dir);
     // WHY expired or unreadable kept copies go here: the index is the only thing that makes a leftover file wanted
     if (kept && (this.now() - kept.at < (this.#o.retainMs ?? 12 * 3600_000))) mine.add(path.join(dir, `fetch-${kept.id}.bundle`)); else if (kept) await dropKept(dir, kept);
     // WHY plain files only: this folder is ours, but a link or a folder that happens to be named like a prepared copy is never touched
     for (const n of await fs.promises.readdir(dir)) if (/^fetch-[A-Za-z0-9]+\.bundle$/.test(n) && !mine.has(path.join(dir, n))) await removeIfPlainFile(path.join(dir, n));
+    // WHY also the cuts nobody uses (live run 10: the disk line kept saying "prepared 270 MB" for files two days old): a cut made for a device (`<device>-….bundle`, `self-….bundle`) that no transfer is using, and git's half-written `….bundle.lock` of a cut that was killed. A quarter of an hour of age keeps one that was just started by another part of the app.
+    const inUse = new Set([...live, ...mine]);
+    for (const n of await fs.promises.readdir(dir)) {
+      if (!/\.bundle(\.lock)?$/.test(n)) continue;
+      const f = path.join(dir, n); if (inUse.has(f) || inUse.has(f.replace(/\.lock$/, ''))) continue;
+      const st = await fs.promises.lstat(f).catch(() => null /* benign: gone already */);
+      if (st?.isFile() && this.now() - st.mtimeMs > 15 * 60_000) await removeIfPlainFile(f);
+    }
   }
   private touch(k: string): void {
     const t = this.#transfers.get(k); if (!t) return;
@@ -334,7 +346,7 @@ export class FetchHolder {
       const dir = p.project.outDir;
       try {
         if (!(await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: nothing was ever prepared here */))) continue;
-        await this.sweepLeftovers(dir);
+        await this.sweepLeftovers(dir, p.project.liveOutFiles());
         const k = await readKept(dir);
         // WHY dropped as soon as the device that asked has the project (live run 8: a prepared copy of a whole project sat next to the history for up to 12 hours when the asker's "done" message was lost): it is a second copy of everything and nobody can still need it
         if (k && ![...this.#transfers.values()].some((t) => t.file.endsWith(`fetch-${k.id}.bundle`)) && (await p.project.peerHolds(k.sender, k.tip))) { await dropKept(dir, k); continue; }

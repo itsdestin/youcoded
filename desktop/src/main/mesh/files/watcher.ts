@@ -45,6 +45,8 @@ export interface ProjectWatcherOptions {
   safetyMs?: number;
   /** how long after a missing/other project folder the next look comes (default 1 minute) */
   rootRecheckMs?: number;
+  /** First wait before a failed round is tried again by itself (default 2 s, doubling to a minute). */
+  retryBaseMs?: number;
   /** Told when a round finds the project folder gone (so the owner reports it once, in one place); without it the watcher reports it itself. */
   rootGone?: (why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') => void;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
@@ -203,7 +205,7 @@ export class ProjectWatcher {
 
   /** What a finished round says about whether changes are really getting out. */
   private judge(r: RoundResult | undefined | void): void {
-    this.ok('round'); this.ok('root');
+    this.ok('round'); this.ok('root'); this.#failStreak = 0;
     const res = r ?? {}; this.#braked = (res.braked ?? 0) > 0;
     if ((res.sendFailures ?? 0) > 0) this.bad('send', 'send this project\'s changes to another device (it is tried again at the next round)', new Error(`${res.sendFailures} send(s) failed`));
     else this.ok('send');
@@ -212,8 +214,11 @@ export class ProjectWatcher {
     if ((res.held ?? 0) > 0) this.recheckSoon(this.#o.settleMs ?? 1000); else this.ok('held');
     if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
   }
+  #failStreak = 0;
   private failed(cause: unknown): void {
     this.#braked = false;
+    // WHY a round again by itself, soon (live run 10): a round that failed once (a lock another git command held) used to wait for the NEXT CHANGE, so one edit reached the other device two minutes late. Now 2 s, 4 s, 8 s ... up to a minute, and the first good round starts over.
+    if (!(cause instanceof ProjectRootGone) && !this.#stopped) { this.#failStreak = Math.min(this.#failStreak + 1, 10); this.recheckSoon(Math.min((this.#o.retryBaseMs ?? 2_000) * 2 ** (this.#failStreak - 1), 60_000)); }
     // WHY a round again in a minute (fourth live run, E2): the folder may be back (renamed back, a drive plugged in) without one change event the watch can see; the 5-minute safety poll was too slow and, after a restart, never came
     if (cause instanceof ProjectRootGone && !this.#stopped) this.recheckSoon(this.#o.rootRecheckMs ?? 60_000);
     if (cause instanceof ProjectRootGone && this.#o.rootGone) this.#o.rootGone(cause.why);

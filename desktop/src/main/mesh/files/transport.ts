@@ -73,7 +73,7 @@ export class MeshFilesTransport implements SyncTransport {
   async push(space: SyncSpace): Promise<PushResult> { return MeshProject.toPushResult(await this.project(space).pump()); }
   pull(space: SyncSpace): Promise<PullResult> { return this.project(space).integrate(); }
   history(space: SyncSpace, limit?: number): Promise<SpaceVersion[]> { return this.project(space).inner.history(space, limit); }
-  maybeGc(space: SyncSpace): Promise<void> { return this.project(space).inner.maybeGc(space); }
+  maybeGc(space: SyncSpace): Promise<void> { return this.project(space).gcLocked(); }
   gitDirSizeBytes(space: SyncSpace): Promise<number> { return this.project(space).inner.gitDirSizeBytes(space); }
   ignoredDirs(space: SyncSpace): Promise<string[] | null> { return this.project(space).inner.ignoredDirs(space); }
   async repair(space: SyncSpace): Promise<RepairOutcome | void> {

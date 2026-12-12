@@ -67,6 +67,19 @@ describe('the switch-over start-up', () => {
     expect(dec.block).toBeNull(); expect(dec.oldTwoWay).toBe(true); expect(dec.mesh).toBe(false); // old sync keeps running until the Mesh start saves the first step
   });
 
+  it('the trial start and the real start log no failure for the work a stop cuts short', async () => {
+    const reported = vi.spyOn(await import('../../src/main/report-failure'), 'reportFailure');
+    const logged = vi.spyOn(await import('../../src/main/logger'), 'log');
+    const d = tmp('profile-'); switchOn(d);
+    const projects = path.join(home, '.claude', 'projects', '-p'); fs.mkdirSync(projects, { recursive: true });
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(projects, `0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b${String(i).padStart(4, '0')}.jsonl`), '{"type":"user","message":{"role":"user","content":"hi"},"sessionId":"s","cwd":"/x","uuid":"u","timestamp":"2026-01-01T00:00:00Z"}\n');   // a profile that already has chats
+    const h = await boot(d);
+    try { expect(h).not.toBeNull(); await new Promise<void>((r) => setImmediate(r)); } finally { await h?.stop(); }
+    const lines = logged.mock.calls.map((c) => String(c[2]));
+    expect(lines.filter((l) => l === 'host-duty-failed' || l === 'control-step-failed')).toEqual([]);
+    expect(reported.mock.calls.filter(([r]) => ['mesh.service', 'mesh.roster'].includes(String((r as { where?: string }).where)))).toEqual([]);
+  });
+
   it('a Mesh that cannot start on a device still on old sync saves nothing and leaves old sync running', async () => {
     const d = tmp('profile-'); switchOn(d);
     vi.spyOn(MeshService.prototype, 'start').mockRejectedValue(new Error('no'));

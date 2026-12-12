@@ -43,6 +43,13 @@ describe('a local save starts a round', () => {
     await vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(3); });   // the poll keeps asking
   });
 
+  it('a round that failed once is tried again by itself soon, without waiting for the next change', async () => {
+    let calls = 0; const root = fs.realpathSync(tmp('pw-'));
+    const pump = async (): Promise<void> => { calls++; if (calls === 1) throw new Error('fatal: cannot lock ref'); };
+    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 80 });
+    await vi.waitFor(() => { expect(calls).toBeGreaterThanOrEqual(2); }, { timeout: 5_000 });   // no file was changed after the failure
+  });
+
   it('stop ends everything: no round after it', async () => {
     const { root, rounds } = rig(); await ready(rounds); await w!.stop(); const n = rounds.n;
     fs.writeFileSync(path.join(root, 'late.txt'), 'x');

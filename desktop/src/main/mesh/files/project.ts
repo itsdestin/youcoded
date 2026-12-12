@@ -997,6 +997,10 @@ export class MeshProject {
   private mrSig = '';
   private lastTidy = -Infinity; private tidyToldOnce = false;
   /** One tidy now (a project just started: an older layout shrinks without waiting for the next change). */
+  /** The older sync's `git gc --auto` for this history, run INSIDE the queue (live run 10: it ran beside a snapshot, and gc's packing of the references made the snapshot's commit fail with "cannot lock ref 'HEAD': is at ... but expected ..."). */
+  /** The files in `out` that a transfer to another device is using right now. */
+  liveOutFiles(): string[] { return [...this.out.values()].map((t) => t.file); }
+  gcLocked(): Promise<void> { return this.serial(() => this.inner.maybeGc(this.o.space)); }
   tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
   /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
   peerHolds(device: string, tip: string): Promise<boolean> {

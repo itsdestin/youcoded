@@ -159,6 +159,10 @@ export interface ImportReport {
   /** Chats whose copy disagreed with what the store already held for the chat, so it was kept as a separate version (never merged, never dropped). */
   keptAsVersion: string[];
   conflicts: string[]; waiting: string[];
+  /** Chats with a second file whose rows the chat feed did not copy (the chat itself is in the store); named once, never blocking. */
+  withheld: string[];
+  /** Chats still not copied after `abandonAfterMs`: named once, no longer blocking (they stay as local files and the chat feed keeps trying). */
+  abandoned: string[];
   /** Chats whose copy in the store is complete (planned items finished; nothing waiting; no conflict). */
   complete: boolean;
 }
@@ -193,13 +197,16 @@ async function importOne(sink: ImportSink, it: ImportItem, batchBytes: number): 
 }
 
 /** The progress note: a speed-up and a report, never the truth (the store is). */
-interface Marker { v: 1; done: Record<string, number>; complete: boolean }
+interface Marker { v: 1; done: Record<string, number>; complete: boolean; /** when each still-uncopied chat was first seen so (ms) */ since?: Record<string, number>; /** chats already named as a problem (named once) */ told?: string[] }
 const markerFile = (dir: string): string => path.join(dir, 'import.json');
 async function loadMarker(dir: string): Promise<Marker> {
   const raw = await readFileIfExists(markerFile(dir));
   if (raw) { try { const m = JSON.parse(raw.toString('utf8')) as Marker; if (m?.v === 1 && m.done && typeof m.done === 'object') return m; } catch (cause) { reportFailure({ what: 'read the import progress note (the import checks every chat again; nothing is lost)', cause, where: 'mesh.switchover.import' }); } }
   return { v: 1, done: {}, complete: false };
 }
+
+/** How long a chat may stay uncopied before the import stops waiting for it (it is named once and the switch finishes). */
+const ABANDON_AFTER_MS = 30 * 60_000;
 
 export interface ImportOptions {
   sink: ImportSink;
@@ -214,13 +221,15 @@ export interface ImportOptions {
   drainFeed?: () => Promise<void>;
   /** The Mesh's own view of this device's chats, to prove every original file's chat is in the store. */
   mineByChat?: () => Promise<Map<string, Array<{ lines: number; hash: string }>>>;
+  /** A phase that never completes must not be possible: a chat still not copied after this long is named (reportFailure) and stops blocking. Unset = it blocks for ever (the restore lane). */
+  abandonAfterMs?: number;
 }
 
 /** Run (or finish) the one-time import. Safe to run again at any point. */
 export async function runImport(o: ImportOptions): Promise<ImportReport> {
   const marker = await loadMarker(o.markerDir);
   const plan = await planImport(o.roots);
-  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, keptAsVersion: [], conflicts: [], waiting: [], complete: false };
+  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, keptAsVersion: [], conflicts: [], waiting: [], withheld: [], abandoned: [], complete: false };
   for (const planned of plan.items) {
     // WHY a disagreement becomes a second version instead of a stuck import: "different: keep both as versions" (design 7.3). The store's history stays as it is, the other copy is kept
     // beside it under its own derived id, and nothing is merged or dropped. Only a copy that cannot be kept even that way is a conflict.
@@ -246,8 +255,25 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
       const fp = await scanChain(f.file, f.chatId);
       const heads = mine.get(f.chatId) ?? [];
       // a chat with no whole line yet has nothing to copy; otherwise some version of mine must hold exactly these lines, or more (the import extended it from today's sync copy)
-      if (fp.lines > 0 && !heads.some((h) => (h.lines === fp.lines && h.hash === fp.hash) || h.lines > fp.lines)) rep.waiting.push(f.chatId);
+      if (fp.lines > 0 && !heads.some((h) => (h.lines === fp.lines && h.hash === fp.hash) || h.lines > fp.lines)) {
+        // WHY (live run 10: a phase stuck at importing for ever): a chat that exists as TWO files is in the store through one of them; the other file's rows are what the chat feed already named as withheld. That is a named
+        // problem for that file, not a reason to hold the whole switch.
+        if (o.abandonAfterMs !== undefined && heads.length > 0) { if (!rep.withheld.includes(f.chatId)) rep.withheld.push(f.chatId); } else rep.waiting.push(f.chatId);
+      }
     }
+  }
+  // WHY a limit on waiting (same run): a chat that cannot be copied at all (unreadable, over the size cap) must not keep the phase from ever finishing. After `abandonAfter` runs it is named once and let go; the chat file stays where it is, nothing is deleted, and the chat feed keeps trying on its own.
+  marker.since ??= {}; marker.told ??= [];
+  const unfinished = [...new Set([...rep.waiting, ...rep.conflicts])];
+  const nowMs = Date.now();
+  for (const id of Object.keys(marker.since)) if (!unfinished.includes(id)) delete marker.since[id];
+  for (const id of unfinished) marker.since[id] ??= nowMs;
+  if (o.abandonAfterMs !== undefined) {
+    for (const id of unfinished.filter((i) => nowMs - (marker.since![i] ?? nowMs) >= o.abandonAfterMs!)) rep.abandoned.push(id);
+    rep.waiting = rep.waiting.filter((i) => !rep.abandoned.includes(i)); rep.conflicts = rep.conflicts.filter((i) => !rep.abandoned.includes(i));
+    // named once per chat, in ONE report for all that are new (a big first copy must not raise one note per chat)
+    const fresh = [...rep.abandoned, ...rep.withheld].filter((id) => !marker.told!.includes(id));
+    if (fresh.length > 0) { marker.told.push(...fresh); reportFailure({ what: 'copy some chats into the Mesh (they stay on this device only; the chat feed keeps trying, and a chat file that exists twice has only one copy sent)', where: 'mesh.switchover.import' }); }
   }
   rep.complete = rep.conflicts.length === 0 && rep.waiting.length === 0;
   marker.complete = rep.complete;
@@ -257,7 +283,7 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
 
 /** The action for `SwitchEffects.run('run-import')`. A conflict or an unfinished chat is NAMED (never silent) and keeps the device in the `importing` phase until it is settled or retried. */
 export async function importOutcome(o: ImportOptions): Promise<Outcome> {
-  const r = await runImport(o);
+  const r = await runImport({ abandonAfterMs: ABANDON_AFTER_MS, ...o });
   if (r.complete) return { ok: true };
   // a conflict here means a copy that could not even be kept as a second version: named, and the import is not called finished
   return { ok: false, reason: `${r.conflicts.length} chats differ from today's sync copy and ${r.waiting.length} are not copied yet` };

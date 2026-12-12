@@ -11,10 +11,10 @@ type Rig = Awaited<ReturnType<typeof jobRig>>;
 const last = (es: Array<{ type: string }>, t: string): Record<string, unknown> | undefined => [...es].reverse().find((e) => e.type === t) as never;
 
 /** A holder on which the chat's project exists but is NOT shared: sharing is a call we count, and it is only "shared" afterwards. */
-async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number }; onShare: () => void; ids: string[] }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[]; held: HeldProject }> {
+async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number }; freeBytes: () => Promise<number>; onShare: () => void; ids: string[] }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[]; held: HeldProject }> {
   const shares: string[] = []; const kept: string[] = []; const undone: string[] = []; let held: HeldProject | null = null; let r!: Rig;
   r = await jobRig({
-    holderOpts: { workDir: path.join(os.tmpdir(), 'yc-survey-test'), ...(extra.survey ? { survey: extra.survey } : {}) },
+    holderOpts: { workDir: path.join(os.tmpdir(), 'yc-survey-test'), ...(extra.survey ? { survey: extra.survey } : {}), ...(extra.freeBytes ? { freeBytes: extra.freeBytes } : {}) },
     holderPort: {
       unsharedOfChat: async () => (extra.verdict ? (extra.verdict as never) : { id: extra.ids ? (extra.ids.length > 1 ? extra.ids.shift()! : extra.ids[0]) : (extra.id ?? 'p1'), folder: r.folderA, name: path.basename(r.folderA) }),
       share: async (folder) => { shares.push(folder); r.chats.set(CHAT, held!); extra.onShare?.(); return held!; },
@@ -64,6 +64,14 @@ describe('the holder shares the project when the other device turns sync on', ()
   it('a project too big to look at within the limits is refused as too-large, nothing shared', async () => {
     const { r, shares } = await unshared({ survey: { maxVisited: 1 } });
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'too-large' } }); expect(shares).toEqual([]);
+  }, 30000);
+
+  it('a project the holder has no room to prepare is refused at the confirmation, as the start would refuse it, and nothing is shared', async () => {
+    const { r, shares } = await unshared({ freeBytes: async () => 100 });
+    const f = await r.fetcher.facts(CHAT);
+    expect(f).toMatchObject({ ok: false, failure: { reason: 'holder-no-space' } });
+    expect(await r.fetcher.start(CHAT)).toMatchObject({ ok: false, failure: { reason: 'holder-no-space' } });
+    expect(shares).toEqual([]);
   }, 30000);
 
   it('a copy stopped before it published leaves the holder shared (its own choice) and the downloader with nothing', async () => {

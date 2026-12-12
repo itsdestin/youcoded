@@ -142,6 +142,7 @@ export class ProjectFetcher {
       return { ok: true, holder: pick.h, info: pick.r.info };
     }
     // WHY a named holder refusal beats "off": a device that IS on and says "this project holds a secret" is the answer the person needs
+    if (answers.some((a) => !a.r.ok && a.r.reason === 'no-room')) return fail('holder-no-space');
     const named = answers.map((a) => (a.r.ok ? null : a.r.reason)).find((r) => r === 'secret-in-history' || r === 'unsafe-files' || r === 'too-large' || r === 'busy');
     if (named) return fail(named);
     // WHY "off" wins over "cannot share": a device that is off may be the one that has the project (and shares it)

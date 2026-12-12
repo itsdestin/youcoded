@@ -1,7 +1,8 @@
 // The one-time import, against the REAL replicator and store and the REAL chat feed (so "exactly once" is proved against the thing that would otherwise make a duplicate).
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as reportModule from '../../src/main/report-failure';
 import { ChatFeed } from '../../src/main/mesh/chat-feed';
 import { feedNonce0, importOutcome, importSinkFromReplicator, mineByChatFromReplicator, planImport, runImport, type ImportOptions, type ImportSink } from '../../src/main/mesh/switchover/import';
 import { scanChain } from '../../src/main/mesh/switchover/chainscan';
@@ -159,6 +160,27 @@ describe('finishing: every chat that has an original file is in the store', () =
     const late = await runImport(s.opts({ drainFeed: () => s.feed.poke() }));
     expect(late.complete).toBe(true);
     expect((await s.versionsOf('claude-code:orig-only'))).toEqual([{ lines: a.length, hash: (await fp(path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'orig-only.jsonl'), 'claude-code:orig-only')).hash }]);
+  });
+
+  it('a chat that can never be copied does not keep the phase from finishing: after the limit it is named once and let go, and nothing is deleted', async () => {
+    const s = await setup(); putCc(s.h, 'never', ccChat('n', 2));
+    const spy = vi.spyOn(reportModule, 'reportFailure');
+    const first = await runImport(s.opts({ abandonAfterMs: 60_000 }));            // the feed never copies it (no drainFeed): waiting, not yet let go
+    expect(first.complete).toBe(false); expect(first.waiting).toEqual(['claude-code:never']);
+    const later = await runImport(s.opts({ abandonAfterMs: 0 }));                  // past the limit
+    expect(later).toMatchObject({ complete: true, waiting: [], abandoned: ['claude-code:never'] });
+    await runImport(s.opts({ abandonAfterMs: 0 }));
+    expect(spy.mock.calls.filter(([r]) => String((r as { where?: string }).where) === 'mesh.switchover.import' && String((r as { what: string }).what).includes('some chats'))).toHaveLength(1);
+    expect(fs.existsSync(path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'never.jsonl'))).toBe(true);
+  });
+
+  it('a chat that exists as two files, one of them copied, is named and does not block', async () => {
+    const s = await setup(); const a = ccChat('t', 2);
+    putCc(s.h, 'twice', a);
+    await s.feed.poke();                                                          // one file is in the store
+    write(path.join(s.h.folders.claudeProjectsDir!, '-other-project', 'twice.jsonl'), ccChat('u', 3));   // a second file with other rows
+    const r = await runImport(s.opts({ abandonAfterMs: 60_000 }));
+    expect(r).toMatchObject({ complete: true, waiting: [], withheld: ['claude-code:twice'] });
   });
 
   it('never writes to, creates in, or changes anything in the chat folders or today\'s sync folders', async () => {

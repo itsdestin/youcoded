@@ -175,4 +175,16 @@ describe('an older project in a bloated state returns to about two copies after 
     await r.holder.sweepHeld([held]);
     expect(fs.existsSync(path.join(out, 'fetch-abc123.bundle'))).toBe(false); expect(fs.existsSync(path.join(out, 'fetch-kept.json'))).toBe(false);
   }, 60_000);
+
+  it('cuts that no transfer uses and half-written cuts left by a kill are let go once they are old, and nothing recent or in use is touched', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x\n');
+    const a = r.world.devs.get('A')!; await a.project.pump();
+    const out = a.project.outDir; fs.mkdirSync(out, { recursive: true });
+    const old = path.join(out, 'self-aaa111.bundle.lock'); const oldCut = path.join(out, `${B_HEX}-bbb222.bundle`); const fresh = path.join(out, 'self-ccc333.bundle.lock');
+    for (const f of [old, oldCut, fresh]) fs.writeFileSync(f, Buffer.alloc(100_000, 2));
+    const t = new Date(Date.now() - 20 * 60_000); fs.utimesSync(old, t, t); fs.utimesSync(oldCut, t, t);
+    await r.holder.sweepHeld([r.chats.get(CHAT) as never]);
+    expect(fs.existsSync(old)).toBe(false); expect(fs.existsSync(oldCut)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+  }, 60_000);
 });
