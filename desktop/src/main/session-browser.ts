@@ -24,7 +24,7 @@ const CONVERSATION_INDEX_PATH = path.join(CLAUDE_DIR, 'conversation-index.json')
 // Mirrors NativeHome's sessionFilePath() convention (~/.youcoded/sessions/
 // <slug>/<id>.jsonl) — captured at module load like CLAUDE_DIR above, which is
 // why tests reset modules + re-stub os.homedir() before each listPastSessions
-// call (see session-browser.test.ts).
+// call (see past-chats-list.test.ts).
 const NATIVE_SESSIONS_DIR = path.join(os.homedir(), '.youcoded', 'sessions');
 
 // WHY: fs.existsSync blocks the main thread; access() answers the same question off it.
@@ -511,7 +511,7 @@ export function __clearTranscriptMetaCacheForTests() {
 export async function listPastSessions(
   activeSessionIds?: Set<string>,
   nativeEntries?: (NativeSessionListEntry & { provider: 'native' })[],
-  // Injectable ONLY so subagent-exclusion.test.ts can point the scan at a temp
+  // Injectable ONLY so past-chats-list.test.ts can point the scan at a temp
   // tree. Production callers pass nothing and get the real projects folder.
   projectsDir: string = PROJECTS_DIR,
 ): Promise<PastSession[]> {
@@ -633,7 +633,7 @@ export async function listPastSessions(
   }
 
   // Only prune against a real production scan of PROJECTS_DIR — a test scan of
-  // a temp tree (subagent-exclusion.test.ts, this file's own cache tests) must
+  // a temp tree (past-chats-list.test.ts, this file's own cache tests) must
   // never wipe cache entries a concurrent production scan is relying on.
   if (projectsDir === PROJECTS_DIR) { pruneTranscriptMetaCache(seenPaths); r1Answers.prune(new Set(slugs)); }
   perfMark('bg:browse:transcripts-done', { scanId, transcripts: seenPaths.size });

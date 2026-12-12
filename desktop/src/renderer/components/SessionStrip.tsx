@@ -2321,7 +2321,7 @@ export default function SessionStrip({
                   batch, guide: no spaced capitals — decisions H-3/L-1…L-4).
                   Margin, not padding (px-3 pt-1.5) — SectionLabel owns only
                   margin/layout (design lint no-restyle), and margin keeps
-                  this a flat sibling of the list below (SessionStrip.test.tsx
+                  this a flat sibling of the list below (chat-tab-strip.test.tsx
                   finds it via `heading.nextElementSibling`). */}
               <SectionLabel className="mx-3 mt-1.5">{viewer ? 'All sessions' : 'Sessions in this window'}</SectionLabel>
             </>

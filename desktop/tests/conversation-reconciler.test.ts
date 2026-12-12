@@ -3,7 +3,7 @@
 // event path, so on startup + a slow periodic tick we scan ~/.claude/projects
 // and upsert records for whatever we find. REAL temp dirs (fs.mkdtempSync) — no
 // fs mocking — because the whole point is real transcript reads + the real store
-// (locked read-modify-write on disk). Fixture style mirrors session-browser.test.ts.
+// (locked read-modify-write on disk). Fixture style mirrors past-chats-list.test.ts.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

@@ -1,7 +1,7 @@
 // desktop/tests/sync-spaces-repair.test.ts
 // Real-git INTEGRATION tests for the two-tier corruption repair (2026-07-30
 // spec §2), plus unit tests for the pure fs helpers. Same conventions as
-// sync-spaces-git-transport.test.ts (real subprocesses → generous ceiling).
+// sync-transport.test.ts (real subprocesses → generous ceiling).
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 // vi.setConfig above — omitting an explicit timeout would silently cap the
 // wait at 1s while this file's real-git ops (and the healed rerun below) can
 // legitimately take longer. One named knob, not an inline literal (see
-// sync-spaces-engine.test.ts's WAIT_MS for the same convention): reuse the
+// sync-engine.test.ts's WAIT_MS for the same convention): reuse the
 // file's own testTimeout ceiling rather than inventing a second, tighter
 // budget that could starve the end-to-end case before the config ceiling would.
 const E2E_WAIT_MS = 120_000;

@@ -1,7 +1,7 @@
 // desktop/tests/sync-spaces-project-discovery.test.ts
 // Real-git integration for cross-device project discovery/rename/stop (spec
 // 2026-07-12). Two ManagedRoots + real bare remotes, mirroring
-// the two-device case in sync-spaces-engine.test.ts. Exercises the registry + planner + transport
+// the two-device case in sync-engine.test.ts. Exercises the registry + planner + transport
 // directly (no service/Electron layer) so convergence is provable against git.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
@@ -42,7 +42,7 @@ it('device B discovers, materializes, and (after a stop) detaches a project', as
   const lT = new GitTransport({ deviceName: 'Laptop' });
   const dT = new GitTransport({ deviceName: 'Desktop' });
   // debounceMs is deliberately longer than this test's lifetime (the
-  // sync-spaces-engine.test.ts:76 idiom), NOT the 200ms copied from
+  // sync-engine.test.ts:76 idiom), NOT the 200ms copied from
   // the two-device case in sync-spaces-engine — that test wants background syncs (pollMs: 300),
   // this one drives every sync explicitly below (pollMs: 0).
   //
