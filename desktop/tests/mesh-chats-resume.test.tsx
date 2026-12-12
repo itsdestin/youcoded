@@ -34,7 +34,7 @@ function mount(rows: any[], mesh: Record<string, any> = {}) {
     session: { browse: vi.fn().mockResolvedValue(rows), setFlag: vi.fn().mockResolvedValue({ ok: true }), setTag: vi.fn(), setNote: vi.fn() },
     tags: { list: vi.fn().mockResolvedValue([]) },
     providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) },
-    mesh: { chats: vi.fn().mockResolvedValue([]), openChat: vi.fn().mockResolvedValue({ ok: true, sessionId: 'watched' }), continueHere: vi.fn().mockResolvedValue({ ok: true, sessionId: 'moved' }), ...mesh },
+    mesh: { onNoticesChanged: (cb: () => void) => { (window as any).claude.mesh.poke = cb; return () => undefined; }, chats: vi.fn().mockResolvedValue([]), openChat: vi.fn().mockResolvedValue({ ok: true, sessionId: 'watched' }), continueHere: vi.fn().mockResolvedValue({ ok: true, sessionId: 'moved' }), ...mesh },
     on: {},
   };
   render(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
@@ -44,6 +44,37 @@ const open = async (name: string) => fireEvent.click((await screen.findAllByText
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
 
 describe('the list', () => {
+  it('a chat that arrives while the list is open appears without closing and reopening, and the rows already shown stay', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    expect(browse).toHaveBeenCalledTimes(1);
+    // the other device starts a new chat: the engine now knows it, and the next browse lists it
+    browse.mockResolvedValue([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]);
+    m.mesh.chats.mockResolvedValue([fact('a', { title: 'first chat' }), fact('n', { title: 'brand new chat' })]);
+    await act(async () => { (window as any).claude.mesh.poke?.(); });
+    expect(await screen.findByText('brand new chat')).toBeInTheDocument();
+    expect(screen.getByText('first chat')).toBeInTheDocument();
+    expect(screen.queryByText(/Loading|Looking/i)).toBeNull();     // a quiet re-read: no loading state replaced the list
+    expect(browse).toHaveBeenCalledTimes(2);
+    // a chat the list leaves out on purpose is asked about once, not at every poke
+    m.mesh.chats.mockResolvedValue([fact('a'), fact('n'), fact('z', { title: 'left out' })]);
+    await act(async () => { (window as any).claude.mesh.poke?.(); });
+    await waitFor(() => expect(browse).toHaveBeenCalledTimes(3));
+    await act(async () => { (window as any).claude.mesh.poke?.(); });
+    expect(browse).toHaveBeenCalledTimes(3);
+  });
+  it('a row built from the mesh alone goes when its chat is gone from the facts, but never on an empty answer', async () => {
+    const m = mount([row('a', 'kept chat', { deviceName: 'Phone' }), row('g', 'gone chat', { deviceName: 'Phone', transcriptHere: false })]);
+    await screen.findByText('gone chat');
+    m.mesh.chats.mockResolvedValue([]);
+    await act(async () => { (window as any).claude.mesh.poke?.(); });
+    expect(screen.getByText('gone chat')).toBeInTheDocument();       // an empty answer is a hiccup, not "everything is gone"
+    m.mesh.chats.mockResolvedValue([fact('a', { title: 'kept chat' })]);
+    await act(async () => { (window as any).claude.mesh.poke?.(); });
+    await waitFor(() => expect(screen.queryByText('gone chat')).toBeNull());
+    expect(screen.getByText('kept chat')).toBeInTheDocument();
+  });
   it('a chat on another device shows a monitor and the device name where the model was; the model is not on the row', async () => {
     mount([row('a', 'on a phone', { deviceName: 'Phone' })]);
     const r = (await screen.findByText('on a phone')).closest('[data-session-id], div')!.parentElement!;

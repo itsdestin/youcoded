@@ -1287,18 +1287,40 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
   };
 
+  // A quiet re-read of the list: no loading state, no spinner, no new load number, so the list stays mounted and the reader keeps their place (the chunked reveal's reset key holds query/filter/sort only, never the rows).
+  // WHY one at a time: the poke can come in bursts; a read already running answers them all.
+  const quietReloading = useRef(false);
+  const triedMissing = useRef(new Set<string>());
+  const reloadQuietly = useCallback(() => {
+    if (quietReloading.current) return;
+    quietReloading.current = true;
+    (window as any).claude.session.browse()
+      .then((list: PastSession[]) => setSessions(list))
+      .catch(() => undefined /* benign: the next poke asks again; the rows already shown stay */)
+      .finally(() => { quietReloading.current = false; });
+  }, []);
   // Re-ask the engine for the facts of the rows that came from the mesh and put them in place (where a chat runs, whether it is here, how much has arrived).
   const refreshMeshFacts = useCallback(() => {
     void (window as any).claude.mesh?.chats().then((facts: Array<import('../../shared/mesh-devices-types').MeshChatFact>) => {
       const byId = new Map(facts.map((f) => [f.sessionId, f]));
-      setSessions((prev) => prev.map((r) => {
+      // WHY (live run: a brand-new chat from the other device did not appear in an open list until it was closed and opened again): a chat with no row was never added here. A fact of ANOTHER device's chat that no row
+      // carries (under its own id, its mesh id or the file it was placed as) means the list is out of date, so it is read again. This device's own chats are left out of the test: the list hides the ones open right now.
+      const known = new Set<string>();
+      for (const r of sessionsRef.current) { known.add(r.sessionId); if (r.mesh) known.add(r.mesh.sessionId); }
+      const missing = facts.filter((f) => !f.isThisDevice && !known.has(f.sessionId) && !(f.placedAs && known.has(f.placedAs))).map((f) => f.sessionId);
+      // WHY each missing chat is tried once: the list may leave a chat out on purpose, and asking again at every poke for a chat that stays out would read the whole list for nothing
+      if (missing.some((id) => !triedMissing.current.has(id))) { for (const id of missing) triedMissing.current.add(id); reloadQuietly(); }
+      setSessions((prev) => prev.filter((r) => {
+        // WHY a row built from the mesh alone goes when its chat is gone from the facts (deleted everywhere): it has no file of its own, so nothing would be lost. Never on an empty answer (an engine hiccup must not empty the list).
+        return !(facts.length > 0 && r.mesh && r.mesh.transcriptHere === false && !byId.has(r.mesh.sessionId));
+      }).map((r) => {
         const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
         if (!r.mesh || !f) return r;
         // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
         return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
       }));
     }, () => undefined /* benign: the next tick or poke asks again */);
-  }, []);
+  }, [reloadQuietly]);
   // WHY (a chat moved while this list was open still said "Mesh A" on the old row until the list was reopened): the app pokes every window when a device list or a chat's host may have changed (boot-hook.ts), and the open list asks again then.
   useEffect(() => {
     if (!open) return;
