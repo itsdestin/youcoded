@@ -20,30 +20,41 @@ export function isRealUserPrompt(runtime: RuntimeKind, line: Uint8Array): boolea
   return true;
 }
 
-/** The number of lines to keep so the copy ends with its last real user prompt (0: it holds none). Reads from the end in batches. Throws when lines are not on this device (evicted). */
-export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind): Promise<number> {
-  const total = (await store.head(local)).lines; const BATCH = 256;
-  for (let to = total; to > 0; to -= BATCH) {
-    const from = Math.max(0, to - BATCH);
-    const got = await store.read(local, 0, from, to);
-    if (got === 'evicted') throw new Error('checking');
-    for (let i = got.length - 1; i >= 0; i--) {
-      if (!isRealUserPrompt(runtime, got[i])) continue;
-      // WHY a prompt straight after an open tool call is skipped (review S3): a cut after it would carry a tool call whose result is not there. (A message typed while a reply runs is recorded as a queued attachment, never as a user line, so it is not a candidate at all.)
-      const prev = from + i > 0 ? (i > 0 ? got[i - 1] : await store.read(local, 0, from + i - 1, from + i).then((r) => (r === 'evicted' ? null : r[0] ?? null))) : null;
-      if (prev && endsInOpenToolUse(runtime, prev)) continue;
-      return from + i + 1;
+/** The tool-call ids a line opens and the ones it answers (Claude Code: `tool_use` / `tool_result` blocks of any assistant / user line; native: `tool-use` / `tool-result` lines carrying `data.toolUseId`). */
+function toolIds(runtime: RuntimeKind, line: Uint8Array): { opens: string[]; answers: string[] } | null {
+  const text = Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8');
+  // WHY a cheap look first: most lines have no tool block, and this walk reads a whole chat on the main process
+  if (!text.includes('tool_use') && !text.includes('tool_result') && !text.includes('tool-use') && !text.includes('tool-result')) return null;
+  let o: { type?: unknown; data?: { toolUseId?: unknown }; message?: { content?: unknown } };
+  try { o = JSON.parse(text); } catch { return null; /* benign: a line that is not JSON carries no tool ids */ }
+  const opens: string[] = []; const answers: string[] = [];
+  if (runtime === 'native') {
+    const id = o.data?.toolUseId;
+    if (typeof id === 'string') { if (o.type === 'tool-use') opens.push(id); else if (o.type === 'tool-result') answers.push(id); }
+  } else if (Array.isArray(o.message?.content)) {
+    for (const b of o.message!.content as Array<{ type?: unknown; id?: unknown; tool_use_id?: unknown }>) {
+      if (b?.type === 'tool_use' && typeof b.id === 'string') opens.push(b.id);
+      else if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string') answers.push(b.tool_use_id);
     }
   }
-  return 0;
+  return { opens, answers };
 }
 
-/** An assistant line whose last block is a tool call (Claude Code `tool_use`): the call has no result yet when the next line is not a result. */
-function endsInOpenToolUse(runtime: RuntimeKind, line: Uint8Array): boolean {
-  if (runtime === 'native') return false;
-  try {
-    const o = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')) as { type?: unknown; message?: { content?: unknown } };
-    const c = o.message?.content;
-    return o.type === 'assistant' && Array.isArray(c) && c.length > 0 && (c[c.length - 1] as { type?: unknown })?.type === 'tool_use';
-  } catch { return false; /* benign: a line that is not JSON ends nothing */ }
+/** The number of lines to keep so the copy ends with its last real user prompt that comes after every tool call has its result (0: none). One forward walk in batches; throws 'checking' when lines are evicted.
+ *  WHY every call needs its result, with no adjacency (review): the line before a prompt is usually bookkeeping (a snapshot, a queue line), assistant content is one block per line, and calls can run in parallel, so "the previous line
+ *  is an open call" almost never fires. A cut after a prompt that still has an unanswered call anywhere before it would carry a call with no result. */
+export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'head'>, local: Buffer, runtime: RuntimeKind): Promise<number> {
+  const total = (await store.head(local)).lines; const BATCH = 256;
+  const open = new Set<string>(); let best = 0;
+  for (let from = 0; from < total; from += BATCH) {
+    const got = await store.read(local, 0, from, Math.min(total, from + BATCH));
+    if (got === 'evicted') throw new Error('checking');
+    for (let i = 0; i < got.length; i++) {
+      const ids = toolIds(runtime, got[i]);
+      if (ids) { for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id); }
+      // a prompt counts only when nothing before it is still waiting for its result (checked before this line's own ids, which are none for a prompt)
+      if (open.size === 0 && isRealUserPrompt(runtime, got[i])) best = from + i + 1;
+    }
+  }
+  return best;
 }

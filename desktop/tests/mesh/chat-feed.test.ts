@@ -241,6 +241,35 @@ describe('chat feed: what is and is not a chat', () => {
     await A.svc.chatFeedPoke();
     await vi.waitFor(async () => { expect(kept().includes(true)).toBe(true); }, { timeout: 20_000 });
   }, 120_000);
+  it('a change in the middle of the first file that keeps its size AND its modified time is still noticed (small samples across the compared part)', async () => {
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const turns: Buffer[] = []; for (let i = 1; i <= 700; i++) turns.push(...turnLines(i));
+    const extra = turnLines(701);
+    write(f1, [...turns, ...extra]); write(f2, turns);
+    setAge(f1, 5); setAge(f2, 600);
+    await A.svc.chatFeedPoke();
+    const kept = (): boolean[] => W.logs.filter((l) => l.includes('chat-in-two-places {')).map((l) => (JSON.parse(l.slice(l.indexOf('{'))) as { kept: boolean }).kept);
+    expect(kept()).toEqual([false]);
+    const before = fs.statSync(f1); const upTo = fs.statSync(f2).size;
+    const off = Math.floor(upTo * 4 / 8) + 10;                         // inside the 4th sample
+    const fd = fs.openSync(f1, 'r+'); const one1 = Buffer.alloc(1); fs.readSync(fd, one1, 0, 1, off); fs.writeSync(fd, Buffer.from(one1[0] === 0x7a ? 'y' : 'z'), 0, 1, off); fs.closeSync(fd);
+    fs.utimesSync(f1, before.atime, before.mtime);                     // the modified time is put back
+    append(f2, extra);
+    await W.elapse(3_000, 500);
+    await A.svc.chatFeedPoke();
+    await vi.waitFor(async () => { expect(kept().includes(true)).toBe(true); }, { timeout: 20_000 });
+  }, 120_000);
+  it('hasChatFile: true for a chat with a file, false for one the feed has not seen once it has looked, and a device with no set has no feed and answers false', async () => {
+    const A = await one();
+    write(file(A.claudeDir, ID, '-one'), turnLines(1));
+    await A.svc.chatFeedPoke();
+    expect(A.svc.hasChatFile(`claude-code:${ID}`)).toBe(true);
+    expect(A.svc.hasChatFile('claude-code:00000000-0000-4000-8000-000000000000')).toBe(false);
+    const lone = serviceWorld(['Z']); const Z = await lone.boot('Z');
+    expect(Z.svc.hasChatFile('claude-code:whatever')).toBe(false);
+    await lone.stop('Z');
+  }, 120_000);
   it('one chat id in two files of the same size and time but different rows: both are copied, never taken as the same copy', async () => {
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');

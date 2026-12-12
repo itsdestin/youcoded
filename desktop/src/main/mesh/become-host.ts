@@ -102,12 +102,13 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   if (!parts) return { outcome: 'waiting', why: 'the chat id is not a name the app can store as a file' };
   const dec = await d.hostChange.decision(chat);
   const mv = dec.versions[dec.main];
-  if (!mv || mv.deleted || mv.host !== self || !mv.hostEntry) { await dropPoints(d, chat, null); return { outcome: 'not-host-by-takeover' }; }
+  // WHY a saved point is dropped only on a SETTLED answer that names someone else (review M2): a decision that is pending (a restart, a roster reload) or a chat marked deleted must never cost the saved point, or the next pass could choose another one
+  if (!mv || mv.deleted || mv.host !== self || !mv.hostEntry) { if (mv && !mv.deleted && !mv.pending && mv.host !== self && mv.host !== null) await dropPoints(d, chat, null); return { outcome: 'not-host-by-takeover' }; }
   const T = (await d.ctl.entries(chat)).find((e) => e.idHex === mv.hostEntry);
   if (!T || T.body?.kind !== 'takeover' || (T.body as TakeoverBody).to !== self) return { outcome: 'not-host-by-takeover' };
   let { atLines, atHash } = T.body as TakeoverBody;
   const token = `${self}:${T.idHex}`;
-  await dropPoints(d, chat, `${hash16(chat)}-${hash16(T.idHex)}.point`);
+  if (!mv.pending) await dropPoints(d, chat, `${hash16(chat)}-${hash16(T.idHex)}.point`);
 
   // the copies of this chat this device holds, and which of them carry the takeover point
   const copies: Array<{ wire: Buffer; local: Buffer; writer: string; parent: Buffer | null; token: string | null; lines: number }> = [];
@@ -123,6 +124,12 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   // failure right after the version was made) reuses it and never makes a second child for one takeover.
   // WHY the saved point is read even when this device already holds a copy of its own (review S2): after a failure between making the version and swapping the file, the next pass has a copy of its own but atLines is still 0, which would
   // judge an older, shorter file as already "reaching" the point and never extend it. A point saved for THIS takeover always wins; a new one is chosen only while this device holds nothing of its own.
+  // WHY the child's own signed fork point wins once it exists (review M2): the saved file only bridges the time before the child was made; a lost or damaged file must not matter after that
+  if (atLines === 0) {
+    const mine = copies.find((c) => c.writer === self && c.token === token);
+    const desc = mine ? d.rep.describe(mine.wire) : null;
+    if (desc && typeof desc.forkLine === 'number' && desc.forkLine > 0 && desc.forkHash) { atLines = desc.forkLine; atHash = toHex(desc.forkHash); }
+  }
   if (atLines === 0 && d.aliasDir) {
     const pointFile = nodePath.join(d.aliasDir, `${hash16(chat)}-${hash16(T.idHex)}.point`);
     let saved: { atLines: number; atHash: string } | null = null;

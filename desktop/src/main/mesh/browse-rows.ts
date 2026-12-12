@@ -33,8 +33,13 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
     // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
     // WHY the title too (live run 14): this device's own list names a chat from its own leftover file (the first message it holds), while the device that runs it showed the title the mesh keeps (the chat's name or the title Claude gave it). One title: the mesh's, when it has one.
-    const figures = !f.isThisDevice ? { ...(f.title ? { name: f.title } : {}), size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};
-    return { ...s, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
+    // WHY a chat that runs HERE also takes the shared title when its own name is only the first message it holds (live run 15): the device that runs a chat listed it by its first prompt while every other device showed the shared title,
+    // two names for one chat. A saved topic or rename on this device still wins (nameIsFallback is absent then).
+    const named = f.isThisDevice && s.nameIsFallback && f.title ? { name: f.title } : {};
+    // WHY the message time too when the chat runs here (live run 15): the device that runs a chat shows the same last-message time it publishes, not a second figure from its own file's reading
+    const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};
+    const figures = !f.isThisDevice ? { ...(f.title ? { name: f.title } : {}), size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? f.lastUsedMs ?? s.lastModified } : {};
+    return { ...s, ...named, ...when, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {

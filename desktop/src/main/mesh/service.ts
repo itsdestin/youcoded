@@ -967,7 +967,7 @@ export class MeshService {
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
       const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
-      this.#feed = feed;
+      this.#feed = feed; this.#feedAt = this.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
       // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
@@ -1966,7 +1966,14 @@ export class MeshService {
   /** The session id of this device's own file for a chat taken over onto it under a fresh name (see ChatFeedOptions.binding), or null when the chat's file has the chat's own id. WHY: the Resume list must show one row per chat (mergeMeshRows). */
   /** Does this device have a transcript file for the chat that the chat feed follows (or a placed one)? Memory only: no folder is read. */
   // WHY "has one" until the feed's first full look is done (review): before it, "no file seen" only means "not looked yet", and the Resume list would show a chat that has a file as an unopenable "not synced yet" row
-  hasChatFile(chat: string): boolean { return this.#boundFile.has(chat) || !this.#feed || !this.#feed.settled() || this.#feed.hasFile(chat); }
+  hasChatFile(chat: string): boolean {
+    if (this.#boundFile.has(chat)) return true;
+    // WHY no feed means "unknown: show the row" (review S5): with nothing following the folders the list cannot tell, and hiding the safety-net row for ever is the worse mistake. A first look that never finishes counts as done after 30 s.
+    if (!this.#feed) return false;
+    if (!this.#feed.settled() && this.now() - this.#feedAt < 30_000) return true;
+    return this.#feed.hasFile(chat);
+  }
+  #feedAt = 0;
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */

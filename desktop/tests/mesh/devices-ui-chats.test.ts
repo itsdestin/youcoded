@@ -62,6 +62,14 @@ describe('opening a chat that runs on a device that is on', () => {
     expect(watchChat).toHaveBeenCalledWith(PHONE, 'v-phone');
     expect(show).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ windowId: 7, name: 'Plan' }));
   });
+  it('no copy by the named host is held: the chat is not opened from another device\'s copy', async () => {
+    bindMeshWatcher({ show: vi.fn(async () => ({ ok: true as const, sessionId: 'host-session' })), close: () => undefined });
+    const base = row();
+    const other = { ...base.versions[0], version: 'v-other', writer: 'cc'.repeat(16), writerName: 'Tablet' };
+    const { ui, watchChat } = fake({ chats: [{ ...base, versions: [other] } as ChatRow] });
+    expect(await ui.openChat('claude-code:c1', 7)).toEqual({ ok: false, reason: 'not-available' });
+    expect(watchChat).not.toHaveBeenCalled();
+  });
   it('a host that holds two copies of the chat: the copy the control log names as running is the one opened', async () => {
     bindMeshWatcher({ show: vi.fn(async () => ({ ok: true as const, sessionId: 'host-session' })), close: () => undefined });
     const base = row(); const old = { ...base.versions[0], version: 'v-phone-old', lines: 3 };

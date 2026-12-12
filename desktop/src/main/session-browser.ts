@@ -606,6 +606,7 @@ export async function listPastSessions(
         return {
           sessionId,
           name,
+          ...(topicName === 'Untitled' && meta.fallbackTitle ? { nameIsFallback: true as const } : {}),
           projectSlug: slug,
           projectPath,
           lastModified: meta.lastTimestampMs ?? stat.mtimeMs,

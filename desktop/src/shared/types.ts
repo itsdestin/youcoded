@@ -1510,6 +1510,8 @@ export interface SessionMetaResult {
 }
 
 export interface PastSession {
+  /** True when `name` is only the first message the transcript holds (no saved topic or rename). The shared (Mesh) title may take its place on chats the Mesh carries. */
+  nameIsFallback?: true;
   /** Claude Code's internal session ID (JSONL filename without extension) */
   sessionId: string;
   /** Human-readable name from topic file, or 'Untitled' */

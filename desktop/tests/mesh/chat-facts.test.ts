@@ -115,6 +115,14 @@ describe('the Resume list merge', () => {
     const own = chatFacts([chat('t3', SELF, { writer: SELF, mine: true }, { title: 'mesh name' })], on());
     expect(mergeMeshRows([{ ...past('t3'), name: 'local name' }], own)[0].name).toBe('local name');
   });
+  it('a chat that runs here and is named only by its first message takes the shared title, and a chat on another device with no message time falls back to the arrival time, never this device\'s old file', () => {
+    const own = chatFacts([chat('t4', SELF, { writer: SELF, mine: true }, { title: 'shared name', lastMessageMs: 7 })], on());
+    const row = mergeMeshRows([{ ...past('t4'), name: 'first message', nameIsFallback: true as const }], own)[0];
+    expect(row.name).toBe('shared name'); expect(row.lastModified).toBe(7);
+    expect(mergeMeshRows([{ ...past('t4'), name: 'my topic' }], own)[0].name).toBe('my topic');
+    const away = chatFacts([chat('t5', PHONE, { writer: PHONE }, { lastUsedMs: 9, lastMessageMs: null })], on(PHONE));
+    expect(mergeMeshRows([{ ...past('t5'), lastModified: 1 }], away)[0].lastModified).toBe(9);
+  });
   it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));
     const closed = mergeMeshRows([], facts, new Set<string>());

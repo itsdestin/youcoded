@@ -940,7 +940,7 @@ export class ChatStore {
     if (st.replyEndsCache) st.replyEndsCache.push(...confirmedNow);
     const changed = sum.title !== st.summary.title || sum.model !== st.summary.model || sum.cwd !== st.summary.cwd;
     // WHY the line's own time is kept next to the arrival time (review S4): arrival is when the lines reached THIS device, so a freshly paired device would show every chat as just used
-    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: lastLineTime(fresh) ?? st.summary.lastLineMs ?? null, lines: st.count };
+    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: newestTime(lastLineTime(fresh, this.now()), st.summary.lastLineMs), lines: st.count };
     st.summaryDirty = true;
     // From here the lines ARE durable. A full disk for the small side files is not a failed append (they are rebuilt on load).
     try {
@@ -1091,7 +1091,7 @@ export class ChatStore {
     }   // absent or damaged: everything is recomputed below
     if (from === 0) st.summary = { title: null, model: null, cwd: null, lastAppendMs: st.summary.lastAppendMs, lines: 0 };
     st.summarySavedAt = from;
-    if (from >= st.count) { st.summary.lines = st.count; return; }
+    if (from >= st.count) { st.summary.lines = st.count; await this.fillLineTime(st); return; }
     // Catch up: only lines flagged as having changed a fact are re-read, so this costs one pass over the
     // index records after `from`, not over the chat's bodies (a cold head() on 300 MB stays milliseconds).
     const sum = { ...st.summary };
@@ -1115,6 +1115,16 @@ export class ChatStore {
       }
     } finally { await f.close(); }
     st.summary = { ...sum, lines: st.count };
+    await this.fillLineTime(st);
+  }
+  /** WHY (review S3): a chat stored before the line time existed has none until its next append, and would fall back to the arrival time ("just now" for every old chat). Found once, from the last few held lines, when the summary is loaded. */
+  private async fillLineTime(st: VState): Promise<void> {
+    if (st.summary.lastLineMs != null || st.count === 0) return;
+    const got: Buffer[] = [];
+    for (let n = st.count - 1; n >= Math.max(st.evictedLines, st.count - 3); n--) {
+      try { got.unshift((await this.readRange(st, n, n + 1, false))[0]); } catch (e) { if (e instanceof StoreError && e.code === 'corrupt') continue; throw e; }
+    }
+    st.summary.lastLineMs = lastLineTime(got, this.now());
   }
 
   // ---- versions ------------------------------------------------------------------------------------
@@ -1506,10 +1516,20 @@ export class ChatStore {
   }
 }
 
-/** The recorded time of the newest of these lines that has a `timestamp` (looks at the last few only), or null. */
-function lastLineTime(lines: Buffer[]): number | null {
-  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) {
-    try { const t = Date.parse((JSON.parse(lines[i].toString('utf8')) as { timestamp?: unknown }).timestamp as string); if (Number.isFinite(t) && t > 0) return t; } catch { /* benign: a line that is not JSON has no time */ }
+const YEAR_2000 = 946_684_800_000;
+const newestTime = (a: number | null, b: number | null | undefined): number | null => (a === null ? (b ?? null) : b == null ? a : Math.max(a, b));
+const TIME_RE = /"timestamp":(?:"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"|(\d{12,14}))/g;
+/** The recorded time of the newest of these lines that has a `timestamp` (the last 3 lines at most), or null. WHY no full parse (review S4): a line can be megabytes and this runs on every append on the main process; the time sits near an end
+ *  of a line (Claude Code writes it after the message; native lines put it early), so only the first 1 KiB and last 4 KiB are looked at, with a narrow match. Times before 2000 or more than a day after `now` are not believed (a damaged or hostile line must not pin a chat as just used). */
+function lastLineTime(lines: Buffer[], now: number): number | null {
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 3; i--) {
+    const b = lines[i];
+    const windows = [b.subarray(Math.max(0, b.length - 4096)).toString('latin1'), b.length > 4096 ? b.subarray(0, 1024).toString('latin1') : ''];
+    for (const w of windows) {
+      let found: number | null = null;
+      for (const m of w.matchAll(TIME_RE)) { const t = m[1] ? Date.parse(m[1]) : Number(m[2]); if (Number.isFinite(t) && t >= YEAR_2000 && t <= now + 86_400_000) found = t; }
+      if (found !== null) return found;
+    }
   }
   return null;
 }

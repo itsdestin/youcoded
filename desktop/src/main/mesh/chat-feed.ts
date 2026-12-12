@@ -357,7 +357,10 @@ export class ChatFeed {
         // WHY the modified times too (review): a rewrite in place keeps the file identity and, if it keeps the size, the edges; the second file must be untouched, and the winner may only have changed by growing
         && (sa.size !== known.sizeSecond || known.mtimeSecond === sa.mtimeMs) && (sb.size !== known.sizeWinner || sb.mtimeMs === known.mtimeWinner)) {
         const edge = 64 * 1024;
-        if (await this.startsWith(inFile, from, Math.min(known.upTo, edge), 0) && await this.startsWith(inFile, from, known.upTo, Math.max(0, known.upTo - edge))) start = known.upTo;
+        // WHY a few small samples across the whole compared part too (review): the two ends alone miss a change in the middle that keeps the size and, if someone restored it, the modified time
+        let same = await this.startsWith(inFile, from, Math.min(known.upTo, edge), 0) && await this.startsWith(inFile, from, known.upTo, Math.max(0, known.upTo - edge));
+        for (let k = 1; same && k < 8; k++) { const off = Math.floor(known.upTo * k / 8); same = await this.startsWith(inFile, from, Math.min(known.upTo, off + 4096), off); }
+        if (same) start = known.upTo;
       }
       this.#compared = 0;   // (the bytes read by the checks above are not counted: the figure says how much NEW tail was read)
       if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size, start)) { this.#twinPrefix.set(from, { upTo: sa.size, winner: inFile, inoSecond: sa.ino, inoWinner: sb.ino, mtimeSecond: sa.mtimeMs, sizeSecond: sa.size, sizeWinner: sb.size, mtimeWinner: sb.mtimeMs }); return 0; }

@@ -489,25 +489,29 @@ describe('a chat with no finished reply', () => {
     const fb = chatFacts(await B3.svc.chats(), { self: hexOf(A), online: new Set<string>(), names: new Map() }).filter((f) => f.chatId === CHAT);
     expect(fa.length).toBe(1); expect(fb.length).toBe(1); expect(fb[0].device).toBe(fa[0].device);
   }, 240_000);
-  it('a failure after the new version was made but before the file was swapped, with an older shorter file in place: the next pass extends it to the saved point', async () => {
+  // The takeover is signed at 0 (an old build), B's new version was made, and the file swap did not finish: only an older, shorter file of the chat is in place.
+  const shortFileCase = async (loseThePoint: boolean): Promise<void> => {
     const hist = [...first(5)];
     const { A, B } = await three(hist);
     A.carrier.setOnline(false);
-    const known = new Set(((await rowOf(B))?.versions ?? []).map((v) => v.version));
-    const orig = Replicator.prototype.localId; let block = true;
-    vi.spyOn(Replicator.prototype, 'localId').mockImplementation(async function (this: Replicator, v: Buffer) { if (block && !known.has(v.toString('hex'))) throw new Error('not ready'); return orig.call(this, v); });
     const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
+    await W.until(() => (B.svc.hostStatus(CHAT) as { outcome?: string } | null)?.outcome === 'placed', 'placed the first time', 60_000);
+    expect(await ownVersions(B)).toBe(1);
     await W.stop('B');
-    await W.boot('B');
-    await W.until(() => fs.readdirSync(path.join(W.dirs.B, 'mesh', 'placed')).some((n) => n.endsWith('.point')), 'the point was chosen and kept', 60_000);
-    await W.stop('B');
-    fs.writeFileSync(fileOf(B), cat(hist.slice(0, 2)));              // an older, shorter file of the same chat is in place
-    block = false; vi.mocked(Replicator.prototype.localId).mockRestore();
-    const B3 = await W.boot('B');
+    const placed = path.join(W.dirs.B, 'mesh', 'placed');
+    if (loseThePoint) for (const n of fs.readdirSync(placed)) if (n.endsWith('.point')) fs.unlinkSync(path.join(placed, n));
+    fs.writeFileSync(fileOf(B), cat(hist.slice(0, 2)));              // the swap never happened: an older, shorter file is in place
+    const seen: string[] = [];
+    const B3 = await W.boot('B', { onHostReady: (c) => seen.push(c.outcome) });
     await W.until(() => fs.existsSync(fileOf(B3)) && fs.readFileSync(fileOf(B3)).length >= cat(hist).length, 'the older file is extended to the point', 60_000);
+    expect(seen, 'never left as it was').not.toContain('kept-own-file');
+    expect(seen.length, `a pass ran after the restart (${seen.join(',')})`).toBeGreaterThan(0);
     expect(fs.readFileSync(fileOf(B3)).equals(cat(hist))).toBe(true);
+    expect(['placed', 'already-placed']).toContain((B3.svc.hostStatus(CHAT) as { outcome: string }).outcome);
     expect(await ownVersions(B3)).toBe(1);
-  }, 240_000);
+  };
+  it('a restart with an older shorter file in place and the saved point still there: the file is extended, one version of B', async () => { await shortFileCase(false); }, 240_000);
+  it('the same with the saved point lost after the version exists: the version\'s own signed point is used', async () => { await shortFileCase(true); }, 240_000);
   it('with finished replies and a partial reply is cut at the last finished reply as before', async () => {
     const hist = [...done(1), ...unfinished(2)];
     const { A, B } = await three(hist);

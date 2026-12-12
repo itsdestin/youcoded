@@ -158,14 +158,17 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     // WHY the copy the decision names (review T7): the copy of the host's device that the control log's host entry made, not "any copy by that writer" (a device that was host, moved away and came back holds an old copy too). A takeover's copy carries the token `<device>:<entry>`; otherwise the host's longest copy.
     const hostCopies = list.filter((x) => x.v.writer === hostId);
     const mainCopy = (mv?.hostEntry && hostCopies.find((x) => x.token === `${hostId}:${mv.hostEntry}`)) || [...hostCopies].sort((a, b) => b.v.lines - a.v.lines)[0];
+    // WHY the facts below describe the copy the chat runs as (review S6/S2), not whichever copy is longest: after a move, an old longer copy of the previous host is listed too
+    const shown = mainCopy ?? main;
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
     const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
     const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
     out.push({
-      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, project: main?.cwd ?? null, model: main?.model ?? null,
-      lastMessageMs: list.reduce<number | null>((m, x) => (x.lineMs === null ? m : m === null ? x.lineMs : Math.max(m, x.lineMs)), null),
+      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, project: shown?.cwd ?? main?.cwd ?? null, model: shown?.model ?? main?.model ?? null,
+      // the running copy's own message time only (an old copy of an earlier host must not make the chat look newer); none known = the list falls back to its own file's time
+      lastMessageMs: shown?.lineMs ?? null,
       lastUsedMs: list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null),
-      hostDevice: hostId, hostDeviceName: hostName, behindBy: main?.v.behindBy ?? 0, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
+      hostDevice: hostId, hostDeviceName: hostName, behindBy: shown?.v.behindBy ?? 0, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
       versions: list.map((x) => x.v),
       ...(mainCopy ? { mainVersion: mainCopy.v.version } : {}),
       state: checking ? 'checking' : 'ok',
@@ -176,7 +179,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         id: v.id, stableId: v.stableId ?? null, main: v.id === dec.main, host: v.host === 'pending' ? null : v.host, hostName: typeof v.host === 'string' && v.host !== 'pending' ? names.get(v.host) ?? null : null,
         tail: v.tail === true, deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending,
       })).sort((a, b) => (a.main === b.main ? (a.id < b.id ? -1 : 1) : a.main ? -1 : 1)) : [],
-      notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: main ? main.v.lines : null }) : [],
+      notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: shown ? shown.v.lines : null }) : [],
     });
   }
   return out.sort((a, b) => (b.lastUsedMs ?? 0) - (a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));

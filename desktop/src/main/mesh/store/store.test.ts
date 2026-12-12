@@ -182,6 +182,30 @@ describe('reply ends, summary, conversation reads', () => {
     expect(sum.lastLineMs).toBe(Date.parse('2026-01-02T03:04:05.000Z')); expect(sum.lastAppendMs).toBe(5_000_000_000_000);
     await s.close();
   });
+  const stamped = (ts: string | number, text = 'hi'): Buffer => Buffer.from(JSON.stringify({ type: 'user', message: { role: 'user', content: text }, timestamp: ts, sessionId: 'x' }) + '\n');
+  it('a far-future or garbage line time is not believed, and an older line never moves the kept time back', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [stamped('2999-01-01T00:00:00.000Z')]);
+    expect((await s.summary(V(1))).lastLineMs).toBeNull();
+    await s.append(V(1), 0, 1, [stamped('garbage')]);
+    expect((await s.summary(V(1))).lastLineMs).toBeNull();
+    await s.close();
+    const s2 = await openWith(t.dir, V(2), { now: () => 1_800_000_000_000 });
+    await s2.append(V(2), 0, 0, [stamped('2026-03-01T00:00:00.000Z')]);
+    await s2.append(V(2), 0, 1, [stamped('2026-02-01T00:00:00.000Z')]);
+    expect((await s2.summary(V(2))).lastLineMs).toBe(Date.parse('2026-03-01T00:00:00.000Z'));
+    await s2.close();
+  });
+  it('a chat stored before the line time existed gets it from its last held lines when it is opened', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [stamped('2026-02-03T04:05:06.000Z')]);
+    await s.close();
+    const dir = path.join(t.dir, 'versions'); const sub = fs.readdirSync(dir)[0]; const sp = path.join(dir, sub, 'summary.json');
+    fs.rmSync(sp);                                                   // as a store from before the field: the summary is rebuilt
+    const s2 = await ChatStore.open(t.dir);
+    expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-02-03T04:05:06.000Z'));
+    await s2.close();
+  });
   it('summary: title, model, folder, counts, arrival time from the injected clock', async () => {
     let now = 1000;
     const lines = [cc.user('hi'), cc.block('m1', 'end_turn', 'text'), cc.title('Synthetic name'), cc.bookkeeping()];
