@@ -18,6 +18,7 @@ import WebKit
 ///       {"shot": true}     the screen as a picture       -> Logs/dev-screen.png
 ///       {"js": "..."}      run in the page                -> Logs/dev-result.txt (the value, or the error)
 ///       {"reload": true}   load the page again
+///       {"log": 200}       the last 200 KB of the backend's log -> Logs/dev-backend-tail.log
 ///     Each request is removed when done and answered in `Logs/dev-done.json`.
 /// Nothing here runs unless such a file is put there.
 final class DevCable {
@@ -73,6 +74,17 @@ final class DevCable {
                 did["shot"] = true
             }
             finish()
+        }
+        // {"log": 200}: the last 200 KB of the backend's log, as a real file. WHY: Logs/backend.log is a link into a
+        // folder the cable cannot reach, and the cable does not follow links.
+        if let kb = ask["log"] as? Int, let handle = try? FileHandle(forReadingFrom: AppPaths.backendLog) {
+            let size = (try? handle.seekToEnd()) ?? 0
+            let want = UInt64(max(1, min(kb, 4096)) * 1024)
+            try? handle.seek(toOffset: size > want ? size - want : 0)
+            let tail = (try? handle.readToEnd()) ?? Data()
+            try? handle.close()
+            try? tail.write(to: Self.logs.appendingPathComponent("dev-backend-tail.log"), options: .atomic)
+            did["log"] = tail.count
         }
         // A request may ask for both: the script runs first, the picture is taken a moment after it.
         let wait = (ask["wait"] as? Double) ?? 0.6
