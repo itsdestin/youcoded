@@ -107,10 +107,13 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     await vi.waitFor(async () => { const s = await st(world, 'A', V); if (!/self-fork-in-progress/.test(s)) throw new Error(`not moving yet: ${s}`); }, { timeout: 60_000, interval: 25 });
     for (let i = 0; i < 4; i++) { try { const ls = lineSet(1, `LATE${i}`, 5 + i); await world.append('A', V, ls); saved++; told.push(ls[0].toString()); } catch (e) { if (/self-fork-in-progress/.test(String(e))) refused++; else if (!/recopy-not-confirmed|refilling|waiting-for-peers/.test(String(e))) throw e; /* (after the move the chat refills from the peers; also a loud refusal) */ } }
     // a second conflicting batch arrives WHILE the move runs (B's history, signed by A again): it waits behind the move and finds nothing to move afterwards
+    // WHY a count of the frames that have reached A's replicator (not a fixed 200 ms sleep, which on a loaded machine ended before the batch had been read and verified, so the move was released first and the batch started a second move): the wait below is for this batch itself.
+    const repA = world.devs.A.rep; const realOnFrame = repA.onFrame.bind(repA); let linesAtA = 0;
+    repA.onFrame = ((f: Parameters<typeof realOnFrame>[0]) => { if (f.header.kind === KIND_LINES) linesAtA++; return realOnFrame(f); }) as typeof realOnFrame;
     await world.devs.B.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.A.deviceId, body: linesBody({ version: V, from: 0, lines: y, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) }); void world.devs.A.link.sync(chatGroup(world.setId, CHAT)); // (not awaited: reading it waits behind the move)
     // the step ceiling (100 ms of real time) has fired on the held move, and the second batch has had time to arrive and queue behind it (the latch holds the move meanwhile, so waiting longer than needed is harmless)
     await vi.waitFor(() => expect(world.devs.A.rep.counters()['store-call-blocked'] ?? 0).toBeGreaterThanOrEqual(1), { timeout: 60_000, interval: 25 });
-    await vi.waitFor(() => expect(world.hub.inflight).toBe(0), { timeout: 60_000, interval: 5 }); await new Promise((r) => setTimeout(r, 200));
+    await vi.waitFor(() => expect(linesAtA).toBeGreaterThanOrEqual(1), { timeout: 60_000, interval: 5 }); await vi.waitFor(() => expect(world.hub.inflight).toBe(0), { timeout: 60_000, interval: 5 }); await new Promise((r) => setTimeout(r, 50)); /* settle: the batch has entered the replicator; let it queue behind the held move (the latch keeps the move held meanwhile) */
     release(); world.setStepLimit(undefined); // (the held step has been given up; every later step gets the normal ceiling again)
     await world.elapse(200_000, 10_000, true); store.read = realRead; // (reads stay slow while the second batch waits behind the move)
     expect(refused).toBeGreaterThanOrEqual(1);

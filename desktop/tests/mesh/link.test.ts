@@ -298,17 +298,18 @@ describe('link: a frame can never freeze a group', () => {
     const lb = await mk2(B, rB, dirB, handler);
     await la.sendDurable({ group: 'g', kind: 'note', body: noteBody('early') });
     await la.sendDurable({ group: 'g', kind: 'note', body: noteBody('next') });
-    await settle();
-    expect(got).toEqual(['next']); // the waiting frame did not hold 'next' back
-    expect(lb.waitingCount).toBe(1);
-    lb.stop();
+    // WHY waitFor on the state itself, not the fixed 30 ms settle: both frames are read, one parked and one delivered, only once
+    // the carrier has run; under heavy load 30 ms ended before that (failed in a loaded run 2026-12-12, passes alone).
+    await vi.waitFor(() => { expect(got).toEqual(['next']); expect(lb.waitingCount).toBe(1); }); // the waiting frame did not hold 'next' back
+    // WHY syncAll before stop: the waiting list is saved when the read round ends; stopping mid-round would drop that save and the restart below would find nothing waiting (shown with a slowed carrier).
+    await lb.syncAll();
+    await lb.stop();
     const lb2 = await mk2(B, rB, dirB, handler); // restart: the waiting frame was saved with the read position
     expect(lb2.waitingCount).toBe(1);
     ready = true;
     lb2.retryPending();
-    await settle();
-    expect(got).toEqual(['next', 'early']);
-    expect(lb2.waitingCount).toBe(0);
+    // WHY waitFor: retryPending finishes asynchronously; wait for the delivery itself.
+    await vi.waitFor(() => { expect(got).toEqual(['next', 'early']); expect(lb2.waitingCount).toBe(0); });
   });
 
   it('a handler that keeps failing with a plain error is given up on after a few tries instead of freezing the group', async () => {
