@@ -389,6 +389,12 @@ describe('what counts as busy (S4) and where a kept text goes (M4)', () => {
     expect(tabBusy(base({ timeline: [trust] }))).toBe(false);
     expect(tabBusy(base({ timeline: [trust], isThinking: true }))).toBe(true);
     expect(tabBusy(base({ timeline: [{ kind: 'prompt', prompt: { completed: undefined, promptId: 'q', title: 'Usage Limit Reached' } }] }))).toBe(true);
+    // H1: a message of the person's on its way is never cut by closing the tab, whatever question is up
+    const mine = (o: Record<string, unknown>) => ({ kind: 'user', message: { content: 'hi' }, ...o });
+    expect(tabBusy(base({ timeline: [mine({ pending: true }), trust] }))).toBe(true);                        // admitted, not echoed yet
+    expect(tabBusy(base({ timeline: [{ kind: 'assistant-turn', turnId: 't0' }, mine({ pending: false }), trust] }))).toBe(true);   // newer than the last reply
+    expect(tabBusy(base({ timeline: [mine({ pending: true }), { kind: 'assistant-turn', turnId: 't0' }, trust] }))).toBe(false);  // an older exchange that was answered
+    expect(tabBusy(base({ timeline: [mine({ pending: true, sendRefused: true }), trust] }))).toBe(false);    // refused: its text is back in the box and is stashed as the draft
   });
   it('the text goes only into the new tab of that chat, and the screen goes back to where the person was', () => {
     const stash = new Map([[CHAT, { text: 'typed', attachments: [], oldId: 't1', restoreTo: 'other' }]]);

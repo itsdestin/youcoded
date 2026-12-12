@@ -29,7 +29,10 @@ export default function ProjectCopySwitcher() {
     watch: (id, cb) => store.subscribeSession(id, cb),
     continueInfo: (chat) => window.claude.mesh!.continueHere({ chatId: chat }),
     swap: swapInApp,
-    noteSwitched: () => { void window.claude.mesh?.noteSwitched?.(); },
+    noteSwitched: () => {
+      // benign: a visiting browser's shim refuses this call, and the log line is only a proof aid; nothing to report
+      void Promise.resolve(window.claude.mesh?.noteSwitched?.()).catch(() => undefined);
+    },
   }), [store]);
   useEffect(() => { installSwitchDeps(deps); return () => installSwitchDeps(null); }, [deps]);
   const v = useCopyVersion();

@@ -17,11 +17,23 @@ import { HISTORY_EXPAND_PROMPT_ID } from '../../state/chat-types';
 /** Is anything in progress in this tab that closing it would cut? (review S4: the real state fields) */
 // WHY these questions do not count (Z1, live run 18: the switch sat 126 s behind the restricted chat's own "Trust this folder?"): Claude Code asks them only BEFORE a session starts, so while one is unanswered nothing
 // is running and closing the tab cuts nothing. The real chat that replaces it asks its own question for the project's folder.
+// WHY NOT when a message of the person's is on its way (H1): a message the app has admitted (a bubble not yet echoed by the transcript, or any bubble after the last reply) has not reached Claude Code and exists nowhere else;
+// closing the tab would lose it. (A send is refused while such a question is up, so this is a safety net: a refused one stays in the message box and is kept as the draft.)
 const STARTUP_ONLY_QUESTIONS = new Set(['Trust This Folder?', 'Security notes', 'Allow External Imports?', 'New MCP Server Found']);
+function messageOnItsWay(s: SessionChatState): boolean {
+  let afterReply = false;
+  for (let i = s.timeline.length - 1; i >= 0; i--) {
+    const e = s.timeline[i];
+    if (e.kind === 'assistant-turn') return afterReply;
+    if (e.kind === 'user' && !e.sendRefused) { if (e.pending) return true; afterReply = true; }   // a refused bubble's text is back in the message box (the draft), so it is not "on its way"
+  }
+  return afterReply;
+}
 export function tabBusy(s: SessionChatState | undefined): boolean {
   if (!s) return false;
+  const onlyStartupQuestions = !messageOnItsWay(s);
   return !!s.isThinking || s.queuedMessages.length > 0 || !!s.currentTurnId || s.activeTurnToolIds.size > 0 || !!s.compactionPending
-    || s.timeline.some((e) => e.kind === 'prompt' && !e.prompt.completed && e.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID && !STARTUP_ONLY_QUESTIONS.has(e.prompt.title));
+    || s.timeline.some((e) => e.kind === 'prompt' && !e.prompt.completed && e.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID && !(onlyStartupQuestions && STARTUP_ONLY_QUESTIONS.has(e.prompt.title)));
 }
 
 export interface Draft { text: string; attachments: string[] }
