@@ -1281,10 +1281,10 @@ export class MeshService {
     // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.
     this.#unsubStatus = onHostStatus((data) => {
       const router = this.#watching?.router; const host = meshHost(); if (!router || !host) return;
-      const ids = new Set([...Object.keys(data.contextMap ?? {}), ...Object.keys(data.gitBranchMap ?? {}), ...Object.keys(data.sessionStatsMap ?? {})]);
+      const ids = new Set([...Object.keys(data.contextMap ?? {}), ...Object.keys(data.gitBranchMap ?? {}), ...Object.keys(data.sessionStatsMap ?? {}), ...Object.keys(data.permissionModeMap ?? {})]);
       for (const id of ids) {
         const chat = host.chatIdForSession(id);
-        for (const v of chat ? this.watchVersionsOf(chat) : []) router.pushStatus(v, { metaRev: this.#metaRev.get(v) ?? 0, contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
+        for (const v of chat ? this.watchVersionsOf(chat) : []) router.pushStatus(v, { metaRev: this.#metaRev.get(v) ?? 0, contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, ...(data.permissionModeMap?.[id] ? { permissionMode: data.permissionModeMap[id] } : {}), usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
       }
     });
     // WHY (Mesh live check): pin, complete and tags changed on this device must reach a device watching the chat. The change is a counter inside the status push (the watcher reads the values again when it moves).

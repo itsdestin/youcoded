@@ -93,7 +93,7 @@ export function notifyPublish(sessionId: string, seq: number | null, push: { typ
 
 // Destin, watching deck W-13: full parity. The status numbers (context %, usage windows, git branch, session stats) of every chat this device runs, as the 10-second status push builds them. The service reads the
 // chats that someone is watching out of it and forwards just those (router.pushStatus). With nobody listening this is an empty loop.
-export interface HostStatusData { contextMap?: Record<string, number | null>; gitBranchMap?: Record<string, string | null>; sessionStatsMap?: Record<string, unknown>; usage?: unknown; chatgptUsage?: unknown }
+export interface HostStatusData { contextMap?: Record<string, number | null>; gitBranchMap?: Record<string, string | null>; sessionStatsMap?: Record<string, unknown>; permissionModeMap?: Record<string, string>; usage?: unknown; chatgptUsage?: unknown }
 export type StatusListener = (data: HostStatusData) => void;
 const statusListeners = new Set<StatusListener>();
 export function onHostStatus(cb: StatusListener): () => void { statusListeners.add(cb); return () => { statusListeners.delete(cb); }; }

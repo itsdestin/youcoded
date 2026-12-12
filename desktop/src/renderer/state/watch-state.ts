@@ -30,7 +30,7 @@ export interface WatchState {
   status?: WatchStatus;
 }
 /** What the status bar draws for a chat, from the device running it (same fields the bar reads for a local chat). */
-interface WatchStatus { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown }
+interface WatchStatus { /** The mode the running device holds for the chat (its own record); the watcher's footer shows this one. */ permissionMode?: string; contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown }
 
 type LateListener = (sessionId: string, sendIds: string[]) => void;
 type RefusedListener = (sessionId: string, refused: { what: string; reason: string }) => void;
@@ -69,6 +69,10 @@ export function onLateDelivered(cb: LateListener): () => void { attach(); lateSu
 /** Told when a stop / retry / continue / end-command did not reach the host. Returns its unsubscribe. */
 export function onWatchRefused(cb: RefusedListener): () => void { attach(); refusedSubs.add(cb); return () => { refusedSubs.delete(cb); }; }
 
+/** The mode the footer shows for a chat: while another device runs it, THAT device's own mode (when it has said), else this window's record. `valid` = the modes the footer knows. */
+export function modeToShow<M extends string>(watched: string | undefined, own: M | 'unknown', valid: readonly M[]): M | 'unknown' {
+  return watched && (valid as readonly string[]).includes(watched) ? (watched as M) : own;
+}
 export function getWatchState(sessionId: string): WatchState | undefined { return by.get(sessionId); }
 /**
  * Is this chat one that another device RUNS (this window only shows it)? THE one question every screen that reads this device's files, folders, git, terminal or browser asks before it does:

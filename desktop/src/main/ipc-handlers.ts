@@ -1299,6 +1299,11 @@ export function registerIpcHandlers(
       if (state) attentionMap[desktopId] = state;
     }
 
+    // WHY (two-computer test: a watching device kept showing "AUTO MODE" while the chat's own device was in normal mode): the mode a chat is in is told to watchers only when a footer is read, and plain mode draws no
+    // footer, so a watcher never heard "normal". The device's own record of each session's mode rides the status push, and a watcher shows that one.
+    const permissionModeMap: Record<string, string> = {};
+    for (const [desktopId] of sessionIdMap) { const m = sessionManager.getSession(desktopId)?.permissionMode; if (m) permissionModeMap[desktopId] = m; }
+
     // (The background bulk-conversations pull + its restore-progress chip were
     // removed in sync-legacy-demolition — the pull path no longer exists.)
 
@@ -1309,7 +1314,7 @@ export function registerIpcHandlers(
     // null when signed out, never polled, or under the kill switch.
     const chatgptUsage = chatgptForUi?.usageForStatus() ?? null;
 
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage };
+    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, permissionModeMap };
   }
 
   // Single-flight: an attention change that lands while the 10 s build is in

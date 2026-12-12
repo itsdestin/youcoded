@@ -52,7 +52,7 @@ import { buildSessionCreateArgs } from '../shared/session-create-args';
 import BrowserPanel from './components/browser/BrowserPanel';
 import { useBrowserRightPane } from './hooks/use-browser-right-pane';
 import TerminalRightSlot from './components/TerminalRightSlot';
-import { getWatchState, isWatchedChat, useWatchedNotice, useWatchState } from './state/watch-state';
+import { getWatchState, isWatchedChat, modeToShow, useWatchedNotice, useWatchState } from './state/watch-state';
 import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
 import { installTranscriptBatcher, flushTranscriptActions, routeTranscriptShrink } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
@@ -3392,7 +3392,9 @@ function AppInner() {
   // A session with no map entry at all (a gap in the seeding paths above) reads
   // as 'unknown', not 'normal' — 'normal' would claim a specific, possibly wrong
   // permission posture instead of admitting YouCoded hasn't determined it yet.
-  const currentPermissionMode: PermissionMode | 'unknown' = sessionId ? (permissionModes.get(sessionId) ?? 'unknown') : 'normal';
+  // WHY a watched chat shows the RUNNING device's mode, not this window's own record (two-computer test: the watcher said AUTO MODE while the chat's device was in normal mode): the running device reports it with its status numbers.
+  const watchedMode = sessionId ? getWatchState(sessionId)?.status?.permissionMode : undefined;
+  const currentPermissionMode: PermissionMode | 'unknown' = sessionId ? modeToShow(watchedMode, permissionModes.get(sessionId) ?? 'unknown', VALID_PERMISSION_MODES) : 'normal';
   // WHY no "unconfirmed" grace any more (2026-11-09 final review F-7): the host now TELLS Claude Code which mode to
   // start in (main/claude-start-mode.ts), so the seeded mode is a fact and the badge shows from the first moment.
   // It used to be a guess ('normal'), hidden for six seconds until the terminal confirmed or corrected it.
