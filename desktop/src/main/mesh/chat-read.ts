@@ -77,20 +77,22 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc) continue;
     const writer = toHex(desc.writer);
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null };
+    let announcedLines = 0;
     let local: Buffer | null = null; let held: { local: Buffer; hash: string; evicted: boolean } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
-    if (!local) row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, stored: 'here', bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) };
+    if (!local) { announcedLines = d.rep.peerView(wire).reduce((m, p) => Math.max(m, p.lines), 0); row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, stored: 'here', bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) }; }
     else {
       const [sum, head, st] = await Promise.all([d.store.summary(local), d.store.head(local), d.rep.status(wire)]);
       const peers = d.rep.peerView(wire);
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
+      announcedLines = Math.max(sum.lines, best);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);
       const evicted = head.evictedLines > 0;
       row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, stored: evicted ? 'evicted' : 'here', bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
@@ -98,7 +100,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs };
     }
     const list = byChat.get(desc.chatId) ?? [];
-    list.push({ v: row, runtime: desc.runtime, ...meta, held });
+    list.push({ v: row, runtime: desc.runtime, ...meta, held, announced: announcedLines });
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
@@ -142,7 +144,8 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         if (hidden.size > 0) list = list.filter((x) => !hidden.has(x.v.version));
       }
     }
-    list.sort((a, b) => b.v.lines - a.v.lines || (a.v.version < b.v.version ? -1 : 1));
+    // WHY the announced size (review S5): the lines a device HOLDS depend on how far its copy has got, so two devices could pick different copies as "the" chat; lines held plus lines still to come is the same on every device once they have heard the same announcements
+    list.sort((a, b) => b.announced - a.announced || b.v.lines - a.v.lines || (a.v.version < b.v.version ? -1 : 1));
     const main = list[0];
     const dec = d.control ? await d.control.decision(chatId) : null;
     const mv = dec ? dec.versions[dec.main] : null;

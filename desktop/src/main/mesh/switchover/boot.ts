@@ -13,6 +13,7 @@
 import * as path from 'node:path';
 import { meshSwitch } from '../config';
 import { reportFailure } from '../../report-failure';
+import { log } from '../../logger';
 import { FileSwitchStorage, SwitchDriver, type Outcome, type SwitchEffects } from './driver';
 import { oldSyncEffects, type OldSyncPort } from './old-effects';
 import { setSwitchBlocked } from '../active';
@@ -89,7 +90,7 @@ export function decideSwitchover(i: SwitchBootInput): Promise<SwitchDecision> {
 }
 
 /** Called by the Mesh start (boot-hook.ts) when the switch is on: runs the saved phase's actions and returns the running Mesh, or null when the phase does not let it run (or it could not start). */
-export async function runSwitchover(i: SwitchBootInput, start: () => Promise<MeshHandle | null>): Promise<MeshHandle | null> {
+export async function runSwitchover(i: SwitchBootInput, start: (dry?: boolean) => Promise<MeshHandle | null>): Promise<MeshHandle | null> {
   await decideSwitchover(i);
   const ctx = await decided.get(i.userData)!;
   const driver = ctx.driver;
@@ -107,7 +108,8 @@ export async function runSwitchover(i: SwitchBootInput, start: () => Promise<Mes
   try {
     if (ctx.begin) { ctx.begin = false; if (ctx.refuse?.()) { setSwitchBlocked('github-sync-on'); return null; } 
       // WHY a trial start first (review): no phase that turns old sync off is saved until the new sync has really started once. If it cannot start, nothing is saved, old sync keeps running and the state says startFailed.
-      const trial = await start();
+      // WHY a DRY start (review S4): old sync is still running here, and the two must never run side by side, not even briefly. The trial opens the key store and reads the device list and nothing else: no chat feed, no relay connection, no project files, no placement.
+      const trial = await start(true);
       if (!trial) return null;
       await trial.stop();
       await driver.begin({ type: 'update-arrived' });
@@ -121,11 +123,16 @@ export async function runSwitchover(i: SwitchBootInput, start: () => Promise<Mes
   // WHY retried by itself while importing (live run 10): an import that is waiting on a chat was only looked at again at the next start. Every ten minutes it runs again, until the phase is `mesh` or the Mesh stops.
   if (phaseNow !== 'importing') return h;
   let stopped = false; let timer: ReturnType<typeof setTimeout> | null = null;
+  // WHY a growing wait (review M1): a chat that failed once is tried again after a minute, then 2, 4 ... up to the ten-minute ceiling; a chat the import must bring over is never let go, so it must not wait ten minutes for its first retry
+  const ceiling = ctx.retryMs ?? IMPORT_RETRY_MS; let wait = Math.min(60_000, ceiling);
   const again = (): void => {
     timer = setTimeout(() => { void (async () => {
       try { await driver.resume(); } catch (cause) { reportFailure({ what: 'run the switch-over steps again (the saved phase is kept)', cause, where: 'mesh.switchover.boot' }); }
+      // WHY one quiet line per run (live run 11: twenty minutes passed and nothing showed the retry was running): the phase and the stuck text after this run, never chat text
+      const st = driver.state(); log('INFO', 'Mesh', 'switchover-import-retry', { phase: st.phase, stuck: typeof st.stuck === 'string' ? st.stuck.slice(0, 120) : '' });
       if (!stopped && driver.state().phase === 'importing') again();
-    })(); }, ctx.retryMs ?? IMPORT_RETRY_MS);
+    })(); }, wait);
+    wait = Math.min(wait * 2, ceiling);
     timer.unref?.();
   };
   again();

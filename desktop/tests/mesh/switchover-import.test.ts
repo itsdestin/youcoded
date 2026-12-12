@@ -174,13 +174,38 @@ describe('finishing: every chat that has an original file is in the store', () =
     expect(fs.existsSync(path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'never.jsonl'))).toBe(true);
   });
 
-  it('a chat that exists as two files, one of them copied, is named and does not block', async () => {
+  it('a chat that exists as two files is copied whole by the feed (its second file as its own copy) and the import finishes with nothing let go', async () => {
     const s = await setup(); const a = ccChat('t', 2);
     putCc(s.h, 'twice', a);
     await s.feed.poke();                                                          // one file is in the store
     write(path.join(s.h.folders.claudeProjectsDir!, '-other-project', 'twice.jsonl'), ccChat('u', 3));   // a second file with other rows
+    const r = await runImport(s.opts({ abandonAfterMs: 60_000, drainFeed: () => s.feed.poke() }));
+    expect(r).toMatchObject({ complete: true, waiting: [], abandoned: [] });
+    expect((await s.versionsOf('claude-code:twice')).map((v) => v.lines).sort((x, y) => x - y)).toEqual([a.length, ccChat('u', 3).length].sort((x, y) => x - y));
+  });
+
+  it('a chat only today\'s sync holds that fails to copy again and again is never let go: the phase stays open, each change of the count is named, and nothing is called finished', async () => {
+    const s = await setup(); putMirror(s.h, 'stuck', ccChat('s', 2));
+    const spy = vi.spyOn(reportModule, 'reportFailure');
+    const failing = { ...s.sink, append: async () => { throw new Error('disk said no'); } } as typeof s.sink;
+    for (let i = 0; i < 3; i++) {
+      const r = await runImport(s.opts({ sink: failing, abandonAfterMs: 0 }));       // a limit of zero would let a feed chat go at once; this one is not the feed's
+      expect(r).toMatchObject({ complete: false, abandoned: [] });
+      expect(r.waiting).toEqual(['claude-code:stuck']);
+    }
+    const named = spy.mock.calls.filter(([r]) => String((r as { what: string }).what).startsWith("copy 1 chat from today's sync"));
+    expect(named, 'named once for the count of 1, not once per retry').toHaveLength(1);
+    const ok = await runImport(s.opts({ abandonAfterMs: 0 }));                       // when the copy works it finishes
+    expect(ok).toMatchObject({ complete: true, imported: 1 });
+  });
+
+  it('time the app was closed does not count towards the limit: only running time does', async () => {
+    const s = await setup(); putCc(s.h, 'slow', ccChat('w', 2));
+    await runImport(s.opts({ abandonAfterMs: 60_000 }));                              // seen uncopied now
+    // a saved note from before a long closed period (the old way kept a wall-clock time here) must not let the chat go
+    const note = path.join(s.markerDir, 'import.json'); const m = JSON.parse(fs.readFileSync(note, 'utf8')); m.since = { 'claude-code:slow': Date.now() - 3 * 3_600_000 }; fs.writeFileSync(note, JSON.stringify(m));
     const r = await runImport(s.opts({ abandonAfterMs: 60_000 }));
-    expect(r).toMatchObject({ complete: true, waiting: [], withheld: ['claude-code:twice'] });
+    expect(r).toMatchObject({ complete: false, abandoned: [] });
   });
 
   it('never writes to, creates in, or changes anything in the chat folders or today\'s sync folders', async () => {
@@ -189,5 +214,27 @@ describe('finishing: every chat that has an original file is in the store', () =
     const before = snapshot(s.h.home);
     await runImport(s.opts({ drainFeed: () => s.feed.poke() }));
     expect(snapshot(s.h.home)).toBe(before);
+  });
+});
+
+describe('chat files the feed names differently or never reads', () => {
+  // The live-run-11 shape: a profile that never used GitHub sync (nothing in today's sync copy), whose chat folder holds transcripts that a takeover placed with a fresh session id, plus a chat set aside by "Continue in a new chat".
+  it('a placed transcript is found under the chat the feed copied it as, and a frozen chat is not waited for: the phase finishes at once, with no plan items', async () => {
+    const s = await setup();
+    const placed = ccChat('p', 3); const frozen = ccChat('f', 2); const older = ccChat('o', 1);
+    putCc(s.h, 'fresh-session-id', placed); putCc(s.h, 'frozen-chat', frozen); putCc(s.h, 'orig-chat', older);
+    const placedFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'fresh-session-id.jsonl');
+    const origFile = path.join(s.h.folders.claudeProjectsDir!, '-synthetic-project', 'orig-chat.jsonl');
+    // the feed's own view: the placed file belongs to chat "orig-chat", whose bound file it is; "frozen-chat" is set aside
+    const view = { chatOf: (f: string) => (f === placedFile ? 'claude-code:orig-chat' : null), fileFor: (c: string) => (c === 'claude-code:orig-chat' ? placedFile : null), isFrozen: (c: string) => c === 'claude-code:frozen-chat' };
+    const feed = new ChatFeed({ dir: path.join(tmp('imp-feed3-'), 'feed'), roots: s.roots.chatRoots, setId: W.setId, self: s.A.id.deviceId, rep: s.A.rep as never, store: s.A.store, watch: false, binding: { chatOf: view.chatOf, fileFor: view.fileFor }, isFrozen: view.isFrozen });
+    await feed.poke();
+    expect(await s.versionsOf('claude-code:orig-chat')).toHaveLength(1);                 // copied under the ORIGINAL chat's id
+    expect(await s.versionsOf('claude-code:fresh-session-id')).toHaveLength(0);          // nothing under the file's own name
+    expect(fs.existsSync(origFile)).toBe(true);
+    const without = await runImport(s.opts());                                           // looking by file name only: the old, stuck behaviour
+    expect(without.complete).toBe(false);
+    const withView = await runImport(s.opts({ feedView: view }));
+    expect(withView).toMatchObject({ planned: 0, waiting: [], complete: true });
   });
 });

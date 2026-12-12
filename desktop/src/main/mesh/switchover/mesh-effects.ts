@@ -21,7 +21,7 @@ export function meshSwitchEffects(svc: MeshService, p: MeshEffectPaths) {
     async runImport(): Promise<Outcome> {
       if (!svc.inSet()) return { ok: false, reason: 'this device is not paired yet, so it has no set to import into' };
       const pcs = svc.switchoverPieces();
-      const o = await importOutcome({ sink: pcs.sink, roots: { chatRoots: p.chatRoots, oldSyncConversationsDir: p.oldSyncConversationsDir }, markerDir: p.folder, drainFeed: () => svc.chatFeedPoke(), mineByChat: pcs.mineByChat, onChatImported: pcs.onChatImported });
+      const o = await importOutcome({ sink: pcs.sink, roots: { chatRoots: p.chatRoots, oldSyncConversationsDir: p.oldSyncConversationsDir }, markerDir: p.folder, drainFeed: () => svc.chatFeedPoke(), mineByChat: pcs.mineByChat, feedView: pcs.feedView, onChatImported: pcs.onChatImported });
       if (o.ok) await pcs.settleClaims();
       return o;
     },

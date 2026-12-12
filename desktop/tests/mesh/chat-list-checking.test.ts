@@ -50,4 +50,20 @@ describe('the chat list never hides what a device holds', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ chatId: CHAT, state: 'ok', lines: 0, hostDevice: hex(A.deviceId), hostDeviceName: 'A' });
   });
+
+  it('of two copies the one announced as longer is the main row on every device, whatever each device holds so far', async () => {
+    const claim = parse(makeEntry(A, CHAT, { kind: 'claim', host: A.deviceId, ranHere: A.deviceId, head: { segment: 0, lines: 6, hash: 'ab'.repeat(32) } }, [], 1));
+    const roster: DecideRoster = { devices: () => [hex(A.deviceId)], isKnown: () => true, isRemoved: () => false, removalsOf: () => [] };
+    const dec = decide(CHAT, [claim], roster);
+    const w1 = Buffer.alloc(16, 1); const w2 = Buffer.alloc(16, 2);
+    // this device holds 4 lines of copy 1 (announced 4) and 3 lines of copy 2, which a peer announces as 20: copy 2 is the longer one even though fewer lines are held here
+    const held: Record<string, number> = { [hex(w1)]: 4, [hex(w2)]: 3 }; const peer: Record<string, number> = { [hex(w1)]: 4, [hex(w2)]: 20 };
+    const rep = {
+      versions: () => [w1, w2], describe: () => ({ chatId: CHAT, runtime: 'claude-code', writer: A.deviceId }),
+      localId: async (w: Buffer) => w, status: async () => ({ state: 'in-sync' }), peerView: (w: Buffer) => [{ peer: 'p', lines: peer[hex(w)] }], peerAcks: () => [],
+    };
+    const store = { summary: async (l: Buffer) => ({ lines: held[hex(l)], conversationLines: held[hex(l)], replyEnds: 1, title: null, cwd: null, model: null, lastAppendMs: 5 }), head: async () => ({ lines: 1, hash: 'ab'.repeat(32), evictedLines: 0 }) };
+    const rows = await listChats({ control: { decision: async () => dec, chats: async () => [CHAT] }, rep: rep as never, store: store as never, roster: { activeDevices: () => [{ deviceId: A.deviceId, name: 'A' }] } as never, self: A.deviceId });
+    expect(rows[0].versions.map((v) => v.version)).toEqual([hex(w2), hex(w1)]);
+  });
 });

@@ -205,7 +205,7 @@ export class ProjectWatcher {
 
   /** What a finished round says about whether changes are really getting out. */
   private judge(r: RoundResult | undefined | void): void {
-    this.ok('round'); this.ok('root'); this.#failStreak = 0;
+    this.ok('round'); this.ok('root'); this.#failStreak = 0; this.#rounds = 0;
     const res = r ?? {}; this.#braked = (res.braked ?? 0) > 0;
     if ((res.sendFailures ?? 0) > 0) this.bad('send', 'send this project\'s changes to another device (it is tried again at the next round)', new Error(`${res.sendFailures} send(s) failed`));
     else this.ok('send');
@@ -215,6 +215,8 @@ export class ProjectWatcher {
     if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
   }
   #failStreak = 0;
+  /** Rounds that failed one after another (not capped, unlike the wait): the 10th is reported again. */
+  #rounds = 0;
   private failed(cause: unknown): void {
     this.#braked = false;
     // WHY a round again by itself, soon (live run 10): a round that failed once (a lock another git command held) used to wait for the NEXT CHANGE, so one edit reached the other device two minutes late. Now 2 s, 4 s, 8 s ... up to a minute, and the first good round starts over.
@@ -223,7 +225,11 @@ export class ProjectWatcher {
     if (cause instanceof ProjectRootGone && !this.#stopped) this.recheckSoon(this.#o.rootRecheckMs ?? 60_000);
     if (cause instanceof ProjectRootGone && this.#o.rootGone) this.#o.rootGone(cause.why);
     else if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', new Error(`project-root-gone:${cause.why}`));   // WHY the machine reason: a screen can later say which of the three it is
-    else this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
+    else {
+      this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
+      // WHY said again at the 10th failure in a row (review note): the first report says "tried again", and it is, by itself and about once a minute, but nothing ever said that it kept failing. The detail (not a new sentence) names what really happens.
+      if (!(cause instanceof ProjectRootGone) && ++this.#rounds === 10) reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause: new Error(`still failing after 10 rounds in a row; tried again about every minute, not only at the next change (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})`), where: 'mesh.files', scope: this.#o.root });
+    }
   }
 
   async stop(): Promise<void> {

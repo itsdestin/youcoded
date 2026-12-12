@@ -54,6 +54,21 @@ describe('sweepHeld only ever removes its own files', () => {
     expect(fs.lstatSync(path.join(dir, 'fetch-link1.bundle')).isSymbolicLink()).toBe(true); expect(fs.readFileSync(outside, 'utf8')).toBe('precious');
     expect(fs.readFileSync(path.join(dir, 'fetch-dir1.bundle', 'inner'), 'utf8')).toBe('i');
   });
+  it('does not remove a bundle file (or its .lock) that is being cut right now, even an old-looking one, and does once the cut is over', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
+    const held = r.chats.get(CHAT) as HeldProject; const dir = held.project.outDir; fs.mkdirSync(dir, { recursive: true });
+    const cutting = (held.project as unknown as { cutting: Set<string> }).cutting;
+    const cut = path.join(dir, 'peer-aaaa.bundle'); const lock = `${cut}.lock`; const whole = path.join(dir, 'fetch-midcut.bundle');
+    const old = new Date(Date.now() - 3 * 3600_000);
+    for (const f of [cut, lock, whole]) { fs.writeFileSync(f, 'half'); fs.utimesSync(f, old, old); }
+    cutting.add(cut);
+    await r.holder.sweepHeld([held]);
+    expect(fs.existsSync(cut)).toBe(true); expect(fs.existsSync(lock)).toBe(true);
+    expect(fs.existsSync(whole), 'a copy nobody is making is a leftover').toBe(false);
+    cutting.delete(cut);
+    await r.holder.sweepHeld([held]);
+    expect(fs.existsSync(cut)).toBe(false); expect(fs.existsSync(lock)).toBe(false);
+  });
 });
 
 describe('sweepHeld and a copy that is being served', () => {

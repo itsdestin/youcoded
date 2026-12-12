@@ -25,4 +25,17 @@ describe('garbage collection and snapshots of one project', () => {
     }
     expect(overlap).toBe(false);
   }, 120_000);
+
+  it('is skipped when a round is already waiting behind it, and runs when the project is quiet', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const A = await W.boot('A'); await A.svc.createSet();
+    const root = path.join(tmp('files-A-'), 'work'); fs.mkdirSync(root, { recursive: true });
+    const p = await A.svc.registerProject({ id: 'project:p1', kind: 'project', root }, 'p1');
+    const gc = vi.spyOn(p.inner, 'maybeGc');
+    await p.gcLocked();
+    expect(gc).toHaveBeenCalledTimes(1);                         // quiet: it runs
+    fs.writeFileSync(path.join(root, 'a.txt'), 'one\n');
+    await Promise.all([p.gcLocked(), p.pump()]);                 // a round is queued right behind it
+    expect(gc).toHaveBeenCalledTimes(1);                         // so it stepped aside
+  }, 120_000);
 });

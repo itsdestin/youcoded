@@ -394,11 +394,12 @@ export class SetSwitch {
     // between preparing and committing the old set can change its secret (a removal made while this device was away makes a new one, and this device may make one itself). The gateway then
     // could not read a single answer of its companions (every frame "auth-failed") and the join waited for ever. At this moment the old set's key file is complete: the old Link is stopped and its book is saved.
     // Only while the folder is still prepared (the next key file exists): after the rename below the live key file is the NEW set's.
-    if (await readFileIfExists(path.join(this.next, 'keys.bin')) && (await this.loadPlan()).gateway) {
-      const live = await readFileIfExists(path.join(this.o.dir, 'keys.bin'));
+    const refresh = !!(await readFileIfExists(path.join(this.next, 'keys.bin'))) && !!(await this.loadPlan()).gateway;
+    // (S6) the copy is taken inside the key store's own queue, just before the swap, so no queued key update can fall between the read and the rename
+    await this.o.keys.adoptFile(path.join(this.next, 'keys.bin'), refresh ? async (liveFile) => {
+      const live = await readFileIfExists(liveFile);
       if (live) await writeFileDurable(path.join(this.next, 'old-keys.bin'), live, 0o600);
-    }
-    await this.o.keys.adoptFile(path.join(this.next, 'keys.bin'));
+    } : undefined);
     this.step('keys-committed');
     await this.finish();
   }

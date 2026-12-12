@@ -43,6 +43,25 @@ describe('one gate turns the product on', () => {
       expect(meshOffState()).toEqual({ on: false });
     } finally { await h?.stop(); }
   });
+  it('the trial start of the switch-over is a dry start: no chat store, no chat feed, no folder watched or read, no project files, no connection (old sync is still running then)', async () => {
+    const d = tmp('profile-'); switchOn(d);
+    const readdirs = vi.spyOn(fs.promises, 'readdir'); const connects = vi.spyOn(net.Socket.prototype, 'connect'); const watches = vi.spyOn(fs, 'watch');
+    const underHome = (): number => readdirs.mock.calls.filter(([p]) => String(p).startsWith(fakeHome)).length;
+    const atTrialEnd: { dirs: string[]; reads: number; watched: number; connected: number; o: { replicator?: boolean; chatRoots?: unknown; files?: unknown; relayUrl?: string } }[] = [];
+    const orig = MeshService.prototype.start; let n = 0;
+    vi.spyOn(MeshService.prototype, 'start').mockImplementation(async function (this: MeshService) {
+      const r = await orig.call(this);
+      if (++n === 1) atTrialEnd.push({ dirs: dirs(d), reads: underHome(), watched: watches.mock.calls.length, connected: connects.mock.calls.length, o: (this as unknown as { o: (typeof atTrialEnd)[number]['o'] }).o });
+      return r;
+    });
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      const t = atTrialEnd[0];
+      expect(t.dirs).not.toContain('store'); expect(t.dirs).not.toContain('feed');
+      expect(t.o).toMatchObject({ replicator: false, relayUrl: undefined }); expect(t.o.chatRoots).toBeUndefined(); expect(t.o.files).toBeUndefined();
+      expect(t.reads, 'no chat folder was read during the trial').toBe(0); expect(t.watched).toBe(0); expect(t.connected).toBe(0);
+    } finally { await h?.stop(); }
+  });
   it('a rig can switch one feature off with its variable set to 0, but only in test mode (a shipped build ignores it)', async () => {
     process.env.YOUCODED_MESH_REPLICATOR = '0'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH = '1';
     const d = tmp('profile-');
@@ -84,7 +103,8 @@ describe('one gate turns the product on', () => {
     vi.spyOn(devicesUi, 'MeshDevicesUi').mockImplementation(() => { throw new Error('late failure'); });
     const d = tmp('profile-'); switchOn(d);
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
-    expect(seen).toHaveLength(1); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(1);
+    // a dry trial start (stopped at once), then the real start, which fails at the screen layer and is stopped too
+    expect(seen).toHaveLength(2); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(2);
     expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toEqual({ on: true, startFailed: true });
   });
   it('a control socket that throws on close does not keep the service from being stopped', async () => {

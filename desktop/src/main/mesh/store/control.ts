@@ -264,7 +264,7 @@ export class ControlStore {
 
   /** A log reported `damaged`: move log.bin aside (kept) and start empty. Returns the kept file's name. */
   async quarantine(chat: string): Promise<string> {
-    this.cache.delete(chat); this.#chatIndex = null;
+    this.cache.delete(chat); this.dropIndex();
     const dir = this.dirOf(chat);
     let n = 1; while (await this.fs.exists(nodePath.join(dir, `quarantine-${n}.bin`))) n++;
     const name = `quarantine-${n}.bin`;
@@ -284,32 +284,46 @@ export class ControlStore {
    * A chat whose log and parked folder hold no readable entry is not listed (it has nothing to share).
    */
   async chats(): Promise<string[]> {
-    // WHY an index kept in memory (review; measured): this used to read every chat's whole log file on every call, and it is called every 30 s and on every control change, so the cost grew with the number of chats already recorded (the long block of a big first copy). The folder is now read once; after that every append adds its chat here, and a quarantine drops the index so it is read again.
+    // WHY an index kept in memory (review; measured): this used to read every chat's whole log file on every call, and it is called every 30 s and on every control change, so the cost grew with the number of chats already recorded (the long block of a big first copy). The folder is read once, then kept up to date by appends.
+    // WHY one scan at a time, shared (review S2): two overlapping first calls used to swap one shared "added meanwhile" set, and the slower one could install an index that lacked a chat appended in between: that chat was then never announced to other devices.
     if (this.#chatIndex) return [...this.#chatIndex].sort();
-    const out = new Set<string>(); const adds = (this.#scanAdds = new Set<string>());   // an append that lands while the folder is being read is kept too
-    for (const d of await this.fs.readdir(this.root)) {
-      const dir = nodePath.join(this.root, d);
-      const buf = await this.fs.readFile(nodePath.join(dir, 'log.bin'));
-      let found = false;
-      for (let pos = 0; buf && pos < buf.length && !found;) {
-        const r = readRecord(buf, pos);
-        if (r.kind === 'ok') { out.add(r.entry.chat); found = true; }
-        else if (r.kind === 'torn') break;
-        else pos = r.end !== null ? r.end : resync(buf, pos + 1) === -1 ? buf.length : resync(buf, pos + 1);
-      }
-      if (found) continue;
-      for (const n of await this.fs.readdir(nodePath.join(dir, 'parked'))) {
-        if (!n.endsWith('.ent')) continue;
-        const e = await this.readParked(nodePath.join(dir, 'parked', n));
-        if (e) { out.add(e.chat); break; }
-      }
-    }
-    for (const c of adds) out.add(c);
-    this.#scanAdds = null; this.#chatIndex = out;
-    return [...out].sort();
+    this.#scanning ??= this.scanChats().finally(() => { this.#scanning = null; });
+    return [...(await this.#scanning)].sort();
   }
+  private async scanChats(): Promise<Set<string>> {
+    // WHY the epoch (review S2): a quarantine or a failed append while the folder is read makes what was read doubtful (a chat the scan saw may just have been set aside, one it passed may just have been written); the read starts again, at most three times, and the last answer is then returned without being kept
+    for (let round = 0; ; round++) {
+      const epoch = this.#epoch;
+      const out = new Set<string>(); const adds = (this.#scanAdds = new Set<string>());   // an append that lands while the folder is being read is kept too
+      try {
+        for (const d of await this.fs.readdir(this.root)) {
+          const dir = nodePath.join(this.root, d);
+          const buf = await this.fs.readFile(nodePath.join(dir, 'log.bin'));
+          let found = false;
+          for (let pos = 0; buf && pos < buf.length && !found;) {
+            const r = readRecord(buf, pos);
+            if (r.kind === 'ok') { out.add(r.entry.chat); found = true; }
+            else if (r.kind === 'torn') break;
+            else pos = r.end !== null ? r.end : resync(buf, pos + 1) === -1 ? buf.length : resync(buf, pos + 1);
+          }
+          if (found) continue;
+          for (const n of await this.fs.readdir(nodePath.join(dir, 'parked'))) {
+            if (!n.endsWith('.ent')) continue;
+            const e = await this.readParked(nodePath.join(dir, 'parked', n));
+            if (e) { out.add(e.chat); break; }
+          }
+        }
+      } finally { this.#scanAdds = null; }
+      if (this.#epoch === epoch) { for (const c of adds) out.add(c); this.#chatIndex = out; return out; }
+      if (round >= 2) { for (const c of adds) out.add(c); return out; }
+    }
+  }
+  /** The kept list may be wrong (a log was set aside, an append failed half way): forget it, and make a scan in progress start again. */
+  private dropIndex(): void { this.#chatIndex = null; this.#epoch++; }
   #chatIndex: Set<string> | null = null;
   #scanAdds: Set<string> | null = null;
+  #scanning: Promise<Set<string>> | null = null;
+  #epoch = 0;
   #noteChat(chat: string): void { this.#chatIndex?.add(chat); this.#scanAdds?.add(chat); }
 
   /** Byte ranges of this chat's log that could not be read and were skipped (empty when the log is clean). They stay in log.bin. */
@@ -352,7 +366,7 @@ export class ControlStore {
       this.#noteChat(e.chat);
       await this.drain(e.chat, log);
       return 'ok';
-    } catch (err) { this.cache.delete(e.chat); throw err; }
+    } catch (err) { this.cache.delete(e.chat); this.dropIndex(); throw err; }   // (bytes may have reached the disk before the failure: the list is read again, so the chat is not left out)
   }
 
   private async copiesAgree(dir: string, chat: string, a: { count: number; acc: bigint }): Promise<boolean> {

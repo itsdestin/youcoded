@@ -83,7 +83,9 @@ const DEBOUNCE_MS = 40;
 const RETRY_MS = 1_000;
 /** WHY these numbers (measured, tests/mesh/feed-main-thread.test.ts): at 8 MiB a batch held the one thread for about 95 ms (600 MB, 40 chats); work grows with the batch, so about 512 KiB keeps one slice near 6 ms, under a frame. */
 /** More lines than this in a pair of files that exist twice: not compared, reported as unknown. */
-const UNIQUE_ROWS_MAX_LINES = 2_000_000;
+const UNIQUE_ROWS_MAX_LINES = 250_000;
+/** A second file that changed is compared again no sooner than this (a live second file would otherwise be compared at every append). */
+const TWIN_RECHECK_MS = 2_000;
 const BATCH_BYTES = 512 * 1024;
 /** After a batch of the history (not a live chat) the loop rests about as long as the batch took (at most this long), so the app keeps about half the thread while the history is copied. */
 const BACKFILL_PAUSE_MAX_MS = 20;
@@ -126,6 +128,14 @@ export class ChatFeed {
   readonly #byPath = new Map<string, string>();        // file path -> key of the file followed here (chat id, or lane key of a second file)
   /** Second files already compared with the chat's first file, by size and time at the time: not compared again until they change. */
   readonly #twinSig = new Map<string, string>();
+  /** How many leading bytes of a second file are known to be the first part of the chat's first file (so a file that only grew is compared from there), and the first file they were compared with. */
+  readonly #twinPrefix = new Map<string, { upTo: number; winner: string }>();
+  /** One comparison per second file at a time, and when each last ran (clock ms). */
+  readonly #twinLock = new Map<string, Promise<void>>();
+  readonly #twinAt = new Map<string, number>();
+  readonly #twinTimer = new Set<string>();
+  /** Bytes of the last second-file comparison that were read (for the log and the tests). */
+  #compared = 0;
   readonly #watchers = new Map<string, fs.FSWatcher>();
   readonly #dirty = new Set<string>();                 // chat ids a watcher or a poke named
   readonly #backlog: string[] = [];                    // chat ids found by a scan, not yet read
@@ -271,15 +281,27 @@ export class ChatFeed {
       // it is followed as its own copy (a second version of the SAME chat, the way a rewritten or diverged file is), so every row reaches the other devices and nothing is merged or reordered.
       const sig = `${st.size}:${st.mtimeMs}`;
       if (this.#twinSig.get(file) === sig) return;       // judged at this size and time already
+      // WHY waited and one at a time (review S3): a second file that is still being written changes at every append; comparing it at every change read up to 256 MiB each time, overlapping. A change is compared at most once per TWIN_RECHECK_MS (the scan or this timer comes back), and never two at once for one file.
+      const last = this.#twinAt.get(file);
+      if (last !== undefined && this.#clock.now() - last < TWIN_RECHECK_MS) {
+        if (!this.#twinTimer.has(file) && !this.#stopped) { this.#twinTimer.add(file); this.#clock.setTimeout(() => { this.#twinTimer.delete(file); if (!this.#stopped) void this.note(root, file, false).then(() => this.kick()).catch((cause) => reportFailure({ what: 'look at a second copy of a chat again (the next scan does too)', cause, where: 'mesh.chat-feed' })); }, TWIN_RECHECK_MS); }
+        return;
+      }
+      const running = this.#twinLock.get(file); if (running) { await running; if (this.#twinSig.get(file) === sig) return; }
+      let release: () => void = () => undefined; this.#twinLock.set(file, new Promise<void>((r) => { release = r; }));
+      let unique = 0; let swapped = false; let loser = file;
+      try {
+      this.#twinAt.set(file, this.#clock.now());
       this.#twinSig.set(file, sig);
       // WHY the NEWEST file is the first copy, never the biggest (reviewer round 5: size is not a safe proxy; an old file can be bigger): a file this device's session is bound to always wins (the early return above for a bound chat);
       // otherwise the file written most recently. Once copying began the chat stays on its file. The listing order alone used to decide, which is arbitrary.
       const mine = await fsp.stat(c.path).then((x) => x.mtimeMs, () => -1 /* benign: file gone = the new one is newer */);
-      const swapped = !c.pinned && st.mtimeMs > mine && c.state.lines === 0 && c.version === null;
-      const loser = swapped ? c.path : file;
-      if (swapped) { this.#byPath.delete(c.path); c.path = file; c.seen = null; this.#byPath.set(file, chatId); }
-      const unique = await this.uniqueRows(loser, c.path);
-      this.#o.log?.('chat-in-two-places', { runtime: root.runtime, unique, kept: unique !== 0 });
+      swapped = !c.pinned && st.mtimeMs > mine && c.state.lines === 0 && c.version === null;
+      loser = swapped ? c.path : file;
+      if (swapped) { this.#byPath.delete(c.path); c.path = file; c.seen = null; this.#byPath.set(file, chatId); this.#twinPrefix.delete(loser); }
+      unique = await this.uniqueRows(loser, c.path);
+      } finally { release(); this.#twinLock.delete(file); }
+      this.#o.log?.('chat-in-two-places', { runtime: root.runtime, unique, kept: unique !== 0, compared: this.#compared });
       // WHY unknown (-1: too big to compare, or unreadable) also keeps the file: a copy that cannot be proven to add nothing is never dropped
       if (unique !== 0) await this.followSecond(root, chatId, loser);
       if (!swapped) return;
@@ -320,9 +342,13 @@ export class ChatFeed {
       const [sa, sb] = await Promise.all([fsp.stat(from), fsp.stat(inFile)]);
       // WHY compared byte by byte first, in pieces (any size, a few MB of memory): two files of one size with the same first and last 64 KiB used to be called the same copy, and a middle line that differs was lost. Identical bytes,
       // or `from` being the first part of `inFile`, mean no row is lost by not copying `from`; this is the cheap and exact answer for the common pairs, including the very big ones.
-      if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size)) return 0;
+      // WHY only the new tail when the file only grew (review S3): the part already known to be the first part of the other file is not read again
+      this.#compared = 0;
+      const known = this.#twinPrefix.get(from); const start = known && known.winner === inFile && known.upTo <= sa.size ? known.upTo : 0;
+      if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size, start)) { this.#twinPrefix.set(from, { upTo: sa.size, winner: inFile }); return 0; }
+      this.#twinPrefix.delete(from);
       // WHY these limits stay (review): the line-by-line comparison runs on the main thread. An enormous pair, or one with more lines than UNIQUE_ROWS_MAX_LINES, is not compared (-1: the file is kept as its own copy instead);
-      // anything else is read in streamed pieces and compared by an 8-byte digest of each line, so memory stays near 16 bytes a line.
+      // anything else is read in streamed pieces and compared by an 8-byte digest of each line, kept in a Set of bigints (about 60 bytes a line in memory: the 250,000 line limit is about 15 MB).
       const maxBytes = this.#o.compareMaxBytes ?? UNIQUE_ROWS_MAX_BYTES; const maxLines = this.#o.compareMaxLines ?? UNIQUE_ROWS_MAX_LINES;
       if (sa.size > maxBytes || sb.size > maxBytes) return -1;
       let lines = 0;
@@ -336,14 +362,15 @@ export class ChatFeed {
       return n;
     } catch (cause) { this.#o.log?.('chat-in-two-places-unreadable', { cause: String(cause).slice(0, 80) }); return -1; }
   }
-  /** The first `n` bytes of `big` are exactly `small` (read in 1 MiB pieces, one after the other). */
-  private async startsWith(big: string, small: string, n: number): Promise<boolean> {
+  /** The bytes from `from` up to `n` of `big` and `small` are equal, `small` being the first part of `big` when `from` is where an earlier check ended (read in 1 MiB pieces, one after the other). */
+  private async startsWith(big: string, small: string, n: number, from = 0): Promise<boolean> {
     const [fa, fb] = [await fsp.open(big, 'r'), await fsp.open(small, 'r')];
     try {
       const PIECE = 1024 * 1024; const a = Buffer.allocUnsafe(Math.min(PIECE, Math.max(n, 1))); const b = Buffer.allocUnsafe(a.length);
-      for (let at = 0; at < n; at += PIECE) {
+      for (let at = from; at < n; at += PIECE) {
         const len = Math.min(PIECE, n - at);
         const [ra, rb] = await Promise.all([fa.read(a, 0, len, at), fb.read(b, 0, len, at)]);
+        this.#compared += len;
         if (ra.bytesRead !== len || rb.bytesRead !== len || !a.subarray(0, len).equals(b.subarray(0, len))) return false;
         await new Promise<void>((r) => setImmediate(r));   // the main process has one thread: give it back between pieces
       }

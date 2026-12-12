@@ -106,3 +106,22 @@ describe('MeshKeyStore', () => {
     expect(String(k.identity)).not.toContain(k.identity.signSeed.toString('hex'));
   });
 });
+
+describe('swapping in another key file', () => {
+  it('the copy taken just before the swap holds every update that was queued before it', async () => {
+    const d = tmp(); const side = tmp();
+    const sealer = insecureTestSealer({ testMode: true });
+    const live = new MeshKeyStore(d, sealer); const next = new MeshKeyStore(side, sealer);
+    await live.update((x) => { x.secrets.set(1, Buffer.alloc(32, 1)); });
+    await next.update((x) => { x.secrets.set(9, Buffer.alloc(32, 9)); });
+    let copied: Buffer | null = null;
+    const queued = live.update((x) => { x.secrets.set(2, Buffer.alloc(32, 2)); });   // queued, not yet finished
+    await live.adoptFile(path.join(side, 'keys.bin'), async (file) => { copied = fs.readFileSync(file); });
+    await queued;
+    // the copy was taken after the queued update was written, so a store opened on it sees both secrets
+    const keep = tmp(); fs.writeFileSync(path.join(keep, 'keys.bin'), copied!);
+    const seen = await new MeshKeyStore(keep, sealer).load();
+    expect([...seen!.secrets.keys()].sort()).toEqual([1, 2]);
+    expect([...(await live.load())!.secrets.keys()]).toEqual([9]);
+  });
+});

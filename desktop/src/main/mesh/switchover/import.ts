@@ -159,9 +159,7 @@ export interface ImportReport {
   /** Chats whose copy disagreed with what the store already held for the chat, so it was kept as a separate version (never merged, never dropped). */
   keptAsVersion: string[];
   conflicts: string[]; waiting: string[];
-  /** Chats with a second file whose rows the chat feed did not copy (the chat itself is in the store); named once, never blocking. */
-  withheld: string[];
-  /** Chats still not copied after `abandonAfterMs`: named once, no longer blocking (they stay as local files and the chat feed keeps trying). */
+  /** Chats that have an ORIGINAL file here, still not copied by the chat feed after `abandonAfterMs` of running time: named once, no longer blocking (the file stays and the chat feed keeps trying). Never a chat the import itself must bring over from today's sync copy. */
   abandoned: string[];
   /** Chats whose copy in the store is complete (planned items finished; nothing waiting; no conflict). */
   complete: boolean;
@@ -197,7 +195,7 @@ async function importOne(sink: ImportSink, it: ImportItem, batchBytes: number): 
 }
 
 /** The progress note: a speed-up and a report, never the truth (the store is). */
-interface Marker { v: 1; done: Record<string, number>; complete: boolean; /** when each still-uncopied chat was first seen so (ms) */ since?: Record<string, number>; /** chats already named as a problem (named once) */ told?: string[] }
+interface Marker { v: 1; done: Record<string, number>; complete: boolean; /** chats already named as a problem (named once) */ told?: string[] }
 const markerFile = (dir: string): string => path.join(dir, 'import.json');
 async function loadMarker(dir: string): Promise<Marker> {
   const raw = await readFileIfExists(markerFile(dir));
@@ -205,7 +203,11 @@ async function loadMarker(dir: string): Promise<Marker> {
   return { v: 1, done: {}, complete: false };
 }
 
-/** How long a chat may stay uncopied before the import stops waiting for it (it is named once and the switch finishes). */
+/** In-memory (never saved) first-seen times of the feed's uncopied chats, per progress folder, on the monotonic clock: closed-app time must not count. */
+const seenSince = new Map<string, Map<string, number>>();
+/** The count of the import's own uncopied chats last named, per progress folder (named again only when it changes). */
+const lastOwn = new Map<string, number>();
+/** How long (running time) a chat the feed copies may stay uncopied before the import stops waiting for it. */
 const ABANDON_AFTER_MS = 30 * 60_000;
 
 export interface ImportOptions {
@@ -221,6 +223,9 @@ export interface ImportOptions {
   drainFeed?: () => Promise<void>;
   /** The Mesh's own view of this device's chats, to prove every original file's chat is in the store. */
   mineByChat?: () => Promise<Map<string, Array<{ lines: number; hash: string }>>>;
+  /** How the chat feed names and reads the chat files of this device (service: the same binding it is given). WHY (live run 11): a transcript placed beside an older file by a takeover has a fresh session id in its file name, and the feed copies it
+   *  under the ORIGINAL chat's id; looking for it by file name never found it, so the phase waited for ever. The older file of such a chat and a chat set aside by "Continue in a new chat" are never read by the feed at all. */
+  feedView?: { chatOf(file: string): string | null; fileFor(chat: string): string | null; isFrozen(chat: string): boolean };
   /** A phase that never completes must not be possible: a chat still not copied after this long is named (reportFailure) and stops blocking. Unset = it blocks for ever (the restore lane). */
   abandonAfterMs?: number;
 }
@@ -229,7 +234,8 @@ export interface ImportOptions {
 export async function runImport(o: ImportOptions): Promise<ImportReport> {
   const marker = await loadMarker(o.markerDir);
   const plan = await planImport(o.roots);
-  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, keptAsVersion: [], conflicts: [], waiting: [], withheld: [], abandoned: [], complete: false };
+  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, keptAsVersion: [], conflicts: [], waiting: [], abandoned: [], complete: false };
+  const feedWaiting: string[] = []; const planWaiting: string[] = [];
   for (const planned of plan.items) {
     // WHY a disagreement becomes a second version instead of a stuck import: "different: keep both as versions" (design 7.3). The store's history stays as it is, the other copy is kept
     // beside it under its own derived id, and nothing is merged or dropped. Only a copy that cannot be kept even that way is a conflict.
@@ -237,11 +243,11 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
     if (r === 'conflict' && it.kind !== 'differs') { it = { ...planned, kind: 'differs' }; fell = true; r = await importOne(o.sink, it, o.batchBytes ?? BATCH_BYTES); }
     const key = `${planned.chatId}|${planned.kind}|${planned.mirrorRel}`;
     if (fell && (r === 'imported' || r === 'already-there')) rep.keptAsVersion.push(it.chatId);
-    if (r === 'imported') rep.imported++; else if (r === 'already-there') rep.alreadyThere++; else if (r === 'conflict') rep.conflicts.push(it.chatId); else rep.waiting.push(it.chatId);
+    if (r === 'imported') rep.imported++; else if (r === 'already-there') rep.alreadyThere++; else if (r === 'conflict') rep.conflicts.push(it.chatId); else { rep.waiting.push(it.chatId); planWaiting.push(it.chatId); }
     if (r === 'imported' || r === 'already-there') {
       if (o.onChatImported && marker.done[key] !== it.lines) {
         try { const head = await o.sink.head(await o.sink.ensure(it.chatId, it.runtime, it.kind === 'differs' ? importNonce(it.chatId, it.mirrorRel) : feedNonce0(it.chatId))); await o.onChatImported({ chatId: it.chatId, runtime: it.runtime, path: it.mirrorFile, head }); }
-        catch (cause) { reportFailure({ what: 'record an imported chat in the control log (the import is tried again)', cause, where: 'mesh.switchover.import' }); rep.waiting.push(it.chatId); continue; }
+        catch (cause) { reportFailure({ what: 'record an imported chat in the control log (the import is tried again)', cause, where: 'mesh.switchover.import' }); rep.waiting.push(it.chatId); planWaiting.push(it.chatId); continue; }
       }
       marker.done[key] = it.lines;
       await writeFileDurable(markerFile(o.markerDir), Buffer.from(JSON.stringify(marker)));
@@ -252,29 +258,39 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
   if (o.mineByChat) {
     const mine = await o.mineByChat();
     for (const root of o.roots.chatRoots) for (const f of await listJsonl(root.dir, root.runtime, [])) {
-      const fp = await scanChain(f.file, f.chatId);
-      const heads = mine.get(f.chatId) ?? [];
+      // the name the feed gives this file, and whether the feed reads it at all (see feedView)
+      const chat = o.feedView?.chatOf(f.file) ?? f.chatId;
+      if (o.feedView?.isFrozen(chat)) continue;
+      const bound = o.feedView?.fileFor(chat); if (bound && bound !== f.file) continue;
+      const fp = await scanChain(f.file, chat);
+      const heads = mine.get(chat) ?? [];
       // a chat with no whole line yet has nothing to copy; otherwise some version of mine must hold exactly these lines, or more (the import extended it from today's sync copy)
       if (fp.lines > 0 && !heads.some((h) => (h.lines === fp.lines && h.hash === fp.hash) || h.lines > fp.lines)) {
-        // WHY (live run 10: a phase stuck at importing for ever): a chat that exists as TWO files is in the store through one of them; the other file's rows are what the chat feed already named as withheld. That is a named
-        // problem for that file, not a reason to hold the whole switch.
-        if (o.abandonAfterMs !== undefined && heads.length > 0) { if (!rep.withheld.includes(f.chatId)) rep.withheld.push(f.chatId); } else rep.waiting.push(f.chatId);
+        // WHY kept apart from `waiting` (review M1): these are original files the chat FEED copies and keeps retrying; only they may be let go after a limit. A chat the import itself brings over from today's sync copy
+        // (`waiting`/`conflicts` above) is never let go: once old sync is off nothing else would ever copy it. A chat that exists as two files has its second file followed as its own copy now, so it is simply copied or waiting like any other.
+        feedWaiting.push(chat);
       }
     }
   }
-  // WHY a limit on waiting (same run): a chat that cannot be copied at all (unreadable, over the size cap) must not keep the phase from ever finishing. After `abandonAfter` runs it is named once and let go; the chat file stays where it is, nothing is deleted, and the chat feed keeps trying on its own.
-  marker.since ??= {}; marker.told ??= [];
-  const unfinished = [...new Set([...rep.waiting, ...rep.conflicts])];
-  const nowMs = Date.now();
-  for (const id of Object.keys(marker.since)) if (!unfinished.includes(id)) delete marker.since[id];
-  for (const id of unfinished) marker.since[id] ??= nowMs;
-  if (o.abandonAfterMs !== undefined) {
-    for (const id of unfinished.filter((i) => nowMs - (marker.since![i] ?? nowMs) >= o.abandonAfterMs!)) rep.abandoned.push(id);
-    rep.waiting = rep.waiting.filter((i) => !rep.abandoned.includes(i)); rep.conflicts = rep.conflicts.filter((i) => !rep.abandoned.includes(i));
-    // named once per chat, in ONE report for all that are new (a big first copy must not raise one note per chat)
-    const fresh = [...rep.abandoned, ...rep.withheld].filter((id) => !marker.told!.includes(id));
-    if (fresh.length > 0) { marker.told.push(...fresh); reportFailure({ what: 'copy some chats into the Mesh (they stay on this device only; the chat feed keeps trying, and a chat file that exists twice has only one copy sent)', where: 'mesh.switchover.import' }); }
+  // WHY a limit on waiting for the FEED's chats only (live run 10, review M1): a chat file that cannot be copied at all (unreadable, over the size cap) must not keep the phase from ever finishing. After `abandonAfterMs` of time THIS APP HAS BEEN
+  // RUNNING it is named once and let go; the file stays where it is, nothing is deleted, and the chat feed keeps trying. Time the app was closed does not count (the clock is in memory and starts again at every start).
+  // Chats the import copies from today's sync copy always keep the phase open: they are named (once per change of the count) and retried by the caller's timer.
+  const nowMs = performance.now();
+  const seen = (seenSince.get(o.markerDir) ?? new Map<string, number>()); seenSince.set(o.markerDir, seen);
+  for (const id of [...seen.keys()]) if (!feedWaiting.includes(id)) seen.delete(id);
+  for (const id of feedWaiting) if (!seen.has(id)) seen.set(id, nowMs);
+  marker.told ??= [];
+  for (const id of feedWaiting) {
+    if (o.abandonAfterMs !== undefined && nowMs - (seen.get(id) ?? nowMs) >= o.abandonAfterMs) rep.abandoned.push(id); else rep.waiting.push(id);
   }
+  if (rep.abandoned.length > 0) {
+    // named once per chat, in ONE report for all that are new (a big first copy must not raise one note per chat)
+    const fresh = rep.abandoned.filter((id) => !marker.told!.includes(id));
+    if (fresh.length > 0) { marker.told.push(...fresh); reportFailure({ what: 'copy some chats into the Mesh (they stay on this device only; the chat feed keeps trying, and a chat file that exists twice is followed as a second copy)', where: 'mesh.switchover.import' }); }
+  }
+  // the chats the import itself must bring over: named whenever the count changes, never let go
+  const own = new Set([...rep.conflicts, ...planWaiting]);
+  if (own.size !== lastOwn.get(o.markerDir)) { lastOwn.set(o.markerDir, own.size); if (own.size > 0) reportFailure({ what: `copy ${own.size} chat${own.size === 1 ? '' : 's'} from today's sync into the Mesh (the switch waits and the copy is tried again; nothing is turned off until they are in)`, where: 'mesh.switchover.import' }); }
   rep.complete = rep.conflicts.length === 0 && rep.waiting.length === 0;
   marker.complete = rep.complete;
   await writeFileDurable(markerFile(o.markerDir), Buffer.from(JSON.stringify(marker)));

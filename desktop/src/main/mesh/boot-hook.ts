@@ -62,10 +62,10 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     catch (e) { if (e instanceof MeshKeyStoreRefused) { log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true); return null; } throw e; }
   } catch { /* benign: any other failure is met again, and reported, by the start itself */ }
   const { runSwitchover } = await import('./switchover/boot');
-  return runSwitchover({ userData: i.userData, packaged: i.packaged }, () => startMeshNow(i));
+  return runSwitchover({ userData: i.userData, packaged: i.packaged }, (dry) => startMeshNow(i, dry === true));
 }
 
-async function startMeshNow(i: MeshBootInput): Promise<MeshHandle | null> {
+async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
   // WHY: a product default that a rig can still turn off. Only test mode honours "0", so a stray variable in a user's shell changes nothing.
@@ -100,6 +100,13 @@ async function startMeshNow(i: MeshBootInput): Promise<MeshHandle | null> {
     } catch (e) {
       if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); return null; }
       throw e;
+    }
+    if (dry) {
+      // WHY (review S4): the trial start of the switch-over proves the new sync CAN start (the key store opens, the device list reads) without doing any of its work: nothing reads a chat folder, opens a connection, watches a project or places a file.
+      const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
+      started = trial;
+      await trial.start();
+      return { stop: async () => { await trial.stop(); } };
     }
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
     const svc = new MeshService({

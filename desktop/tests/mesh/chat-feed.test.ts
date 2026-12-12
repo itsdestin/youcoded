@@ -187,6 +187,25 @@ describe('chat feed: what is and is not a chat', () => {
       expect(await linesOf(A.svc)).toEqual(newerIsShort ? [3, 6] : [6]);
     }, 120_000);
   }
+  it('a second file that is only the first part of the first file, and grows, is compared again from where it was, not from the start, and no more often than every two seconds', async () => {
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const t1 = turnLines(1); const t2 = turnLines(2); const t3 = turnLines(3);
+    write(f1, [...t1, ...t2, ...t3]); write(f2, [...t1]);
+    setAge(f1, 5); setAge(f2, 600);
+    await A.svc.chatFeedPoke();
+    const compared = (): number[] => W.logs.filter((l) => l.includes('chat-in-two-places {')).map((l) => (JSON.parse(l.slice(l.indexOf('{'))) as { compared: number }).compared);
+    expect(compared().length).toBe(1);
+    const first = compared()[0]; expect(first).toBeGreaterThan(0);
+    append(f2, t2);                                           // still the first part of the other file; changed again at once
+    await A.svc.chatFeedPoke();
+    expect(compared().length, 'not compared again within two seconds').toBe(1);
+    await W.elapse(3_000, 500);
+    await A.svc.chatFeedPoke();
+    expect(compared().length).toBe(2);
+    expect(compared()[1], 'only the new tail was read').toBe(fs.statSync(f2).size - first);
+    expect(await linesOf(A.svc), 'a first part adds nothing: one copy').toEqual([9]);
+  }, 120_000);
   it('one chat id in two files of the same size and time but different rows: both are copied, never taken as the same copy', async () => {
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');

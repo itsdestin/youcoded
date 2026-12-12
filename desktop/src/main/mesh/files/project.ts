@@ -205,8 +205,12 @@ export class MeshProject {
   }
 
   /** Run `fn` after everything queued before it: one operation at a time per project (a pump, a received chunk, an approval). */
+  /** Operations queued or running (this one included while it runs). */
+  #pending = 0;
   private serial<T>(fn: () => Promise<T>): Promise<T> {
+    this.#pending++;
     const run = this.chain.then(fn, fn);
+    void run.then(() => { this.#pending--; }, () => { this.#pending--; });
     // benign: the failure reaches the caller through `run`; this copy only keeps the queue moving for the next operation
     this.chain = run.catch(() => {});
     return run;
@@ -981,6 +985,7 @@ export class MeshProject {
     } else {
       const dir = path.join(this.meshDir, 'out'); await this.rootStill(); await this.gone(() => ensureDirOne(dir));
       const file = path.join(dir, `self-${randomBytes(6).toString('hex')}.bundle`);
+      this.cutting.add(file);
       try {
         await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main', ...(pub && (await this.hist.has(pub)) ? [`^${pub}`] : [])]);
         const f = await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main'], { ok: true });
@@ -989,7 +994,7 @@ export class MeshProject {
           await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main']);
           await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main']);
         } else if (f.code !== 0) throw new CarrierGitError(['fetch'], f.code, f.err);
-      } finally { await fs.promises.rm(file, { force: true }); }
+      } finally { await fs.promises.rm(file, { force: true }); this.cutting.delete(file); }
     }
     this.published = head;
   }
@@ -999,8 +1004,13 @@ export class MeshProject {
   /** One tidy now (a project just started: an older layout shrinks without waiting for the next change). */
   /** The older sync's `git gc --auto` for this history, run INSIDE the queue (live run 10: it ran beside a snapshot, and gc's packing of the references made the snapshot's commit fail with "cannot lock ref 'HEAD': is at ... but expected ..."). */
   /** The files in `out` that a transfer to another device is using right now. */
-  liveOutFiles(): string[] { return [...this.out.values()].map((t) => t.file); }
-  gcLocked(): Promise<void> { return this.serial(() => this.inner.maybeGc(this.o.space)); }
+  liveOutFiles(): string[] { return [...[...this.out.values()].map((t) => t.file), ...this.cutting]; }
+  /** Bundle files being cut right now (named BEFORE git creates them). WHY (review note): the sweep of leftover files deletes anything in `out` that no transfer uses; a cut that takes minutes had no transfer yet, so its half-written file or its `.lock` could be deleted under git. */
+  private readonly cutting = new Set<string>();
+  private async cutting_<T>(file: string, run: () => Promise<T>): Promise<T> { this.cutting.add(file); try { return await run(); } finally { this.cutting.delete(file); } }
+  // WHY skipped when anything else is waiting (review note): the tidy-up holds this project's queue for as long as git takes to repack, which on a big history is minutes, and a save or a received update waits behind it the whole time.
+  // The tidy-up is a "once every N rounds" job, so skipping one under load only moves it to a quieter round; the alternative (letting it run beside a snapshot) is what made a snapshot fail with "cannot lock ref" (live run 10).
+  gcLocked(): Promise<void> { return this.serial(async () => { if (this.#pending > 1) return; await this.inner.maybeGc(this.o.space); }); }
   tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
   /** Does that device already hold this commit (its last reported head is the commit or builds on it)? Used to let go of a prepared copy of the whole project once the device that asked for it has the project. */
   peerHolds(device: string, tip: string): Promise<boolean> {
@@ -1171,6 +1181,7 @@ export class MeshProject {
     const outDir = path.join(this.meshDir, 'out'); await this.rootStill(); await this.gone(() => ensureDirOne(outDir));
     const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
+    this.cutting.add(file);
     try {
       await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
       const total = (await fs.promises.stat(file)).size;
@@ -1178,9 +1189,9 @@ export class MeshProject {
       // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is no longer read into memory whole
       const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
       const t: Transfer = { best: 0, id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head, count, base, have: new Set(), inflight: new Set(), lastMove: this.now(), restarts: 0 };
-      this.out.set(peer, t);
+      this.out.set(peer, t); this.cutting.delete(file);   // from here the transfer names the file
       await this.sendPieces(peer, t);
-    } catch (e) { await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
+    } catch (e) { this.cutting.delete(file); await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
   }
 
   /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
@@ -1279,7 +1290,7 @@ export class MeshProject {
       // WHY no search for look-alike files in a young history: with one or two versions there is almost nothing to share between files, and the search made packing 270 MB of an ordinary project take
       // minutes (measured on 300 MB: 138 s -> 5 s for text, 30 s -> 5 s for random data, the same size on the wire). A long history keeps the search (its versions of one file are close to each other).
       const young = count <= 3 ? ['-c', 'pack.window=0', '-c', 'pack.depth=0'] : [];
-      await this.sgit.run([...young, 'bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`], { signal, timeoutMs: 6 * 60 * 60 * 1000 });
+      await this.cutting_(file, () => this.sgit.run([...young, 'bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`], { signal, timeoutMs: 6 * 60 * 60 * 1000 }));
       return { tip: head, count };
     });
   }

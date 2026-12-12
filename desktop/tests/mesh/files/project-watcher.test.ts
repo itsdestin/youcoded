@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectWatcher } from '../../../src/main/mesh/files/watcher';
+import * as reportModule from '../../../src/main/report-failure';
 import { tmp } from '../helpers';
 
 let w: ProjectWatcher | null = null;
@@ -49,6 +50,15 @@ describe('a local save starts a round', () => {
     w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 80 });
     await vi.waitFor(() => { expect(calls).toBeGreaterThanOrEqual(2); }, { timeout: 5_000 });   // no file was changed after the failure
   });
+
+  it('a round that keeps failing is reported once at first and again at the 10th failure in a row, saying it is retried by itself', async () => {
+    const spy = vi.spyOn(reportModule, 'reportFailure'); let calls = 0; const root = fs.realpathSync(tmp('pw-'));
+    const pump = async (): Promise<void> => { calls++; throw new Error('fatal: cannot lock ref'); };
+    w = ProjectWatcher.start({ root, pump, ...T, retryBaseMs: 1 });
+    await vi.waitFor(() => { expect(spy.mock.calls.filter(([r]) => String((r as { cause: unknown }).cause).includes('still failing after 10')).length).toBe(1); }, { timeout: 60_000 });
+    expect(spy.mock.calls.filter(([r]) => String((r as { what: string }).what).startsWith('send this project')).length).toBe(2);   // the first report and the 10th
+    spy.mockRestore();
+  }, 90_000);
 
   it('stop ends everything: no round after it', async () => {
     const { root, rounds } = rig(); await ready(rounds); await w!.stop(); const n = rounds.n;

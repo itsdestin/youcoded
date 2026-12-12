@@ -70,7 +70,7 @@ import { becomeHost, loadAliases, type BecomeHostResult, type BesideInfo } from 
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
-import type { ImportSink } from './switchover/import';
+import type { ImportSink, ImportOptions } from './switchover/import';
 import type { RollbackSource } from './switchover/rollback';
 import { StoragePolicy, defaultMode, GROUP_STORAGE, type StorageMode, type FetchResult } from './storage-policy';
 import { readSessionTranscriptMeta } from '../session-browser';
@@ -307,6 +307,8 @@ async function transcriptCwds(dir: string): Promise<string[]> {
 }
 
 /** A pairing was asked for while no relay address is set (a typed error, so callers never match on its words). */
+/** The failures a service that is finishing for good is expected to see (a store or link that was closed under it): not the others, which stay reported. */
+const endOfService = (cause: unknown): boolean => /\b(closed|stopped|not connected)\b/i.test(cause instanceof Error ? cause.message : String(cause ?? ''));
 export class NoRelayConfiguredError extends Error { constructor() { super('no relay configured'); this.name = 'NoRelayConfiguredError'; } }
 
 export class MeshService {
@@ -379,6 +381,10 @@ export class MeshService {
   /** Pairs of chat copies this device confirmed by content (kept after bodies are let go; chat-read.ts). */
   #confirmed: ConfirmedPairs | null = null;
   #stopped = false;
+  /** Set ONLY by stop() (never by a live restart, a quiesce or a set switch, which also set #stopped for a moment): this service is finished for good. */
+  #closedForGood = false;
+  /** Chats whose summary was owed while the live parts were being restarted: written again once the restart is up. */
+  #summaryOwed = new Set<string>();
   /** A set switch is committing: nothing may write the old set's secrets into the key file any more. */
   #switching = false;
   /** Who removed this device (hex device id), once it holds a checked statement of its removal (from the relay's refusal); null when unknown. */
@@ -535,7 +541,7 @@ export class MeshService {
     }
   }
   async stop(): Promise<void> {
-    this.#stopped = true;
+    this.#stopped = true; this.#closedForGood = true;
     // WHY: once stopped for good, a retry that a set switch scheduled before must not run (a stopped service is a dead process: it writes nothing more)
     this.#halted = true;
     await this.shutdownLive();
@@ -571,10 +577,10 @@ export class MeshService {
   /** WHY: a background step that fails (a full disk during a save) is reported, never left as an unhandled rejection, which Node can treat as a crash. Nothing is lost: each such step runs again by itself. */
   private bg(what: string, p: Promise<unknown>): void {
     // WHY nothing is reported once this service has stopped (live run 10: about 70 "closed" lines at every start): work that was still running when the service was stopped (the trial start of the switch-over stops its first copy within a moment) finds its store closed; that is the expected end of that work, and the next start does it again from what is saved
-    void p.catch((cause) => { if (this.#stopped) return; reportFailure({ what, cause, where: 'mesh.service' }); });
+    void p.catch((cause) => { if (this.#closedForGood && endOfService(cause)) return; reportFailure({ what, cause, where: 'mesh.service' }); });
   }
   /** The log the control and host steps get: a step that fails because this service has stopped is an expected end, not a failure line. */
-  private quietWhenStopped = (e: string, f?: Record<string, string | number | boolean>): void => { if (this.#stopped && (e === 'host-duty-failed' || e === 'control-step-failed')) return; this.o.log(e, f); };
+  private quietWhenStopped = (e: string, f?: Record<string, string | number | boolean>): void => { if (this.#closedForGood && (e === 'host-duty-failed' || e === 'control-step-failed') && endOfService(f?.reason)) return; this.o.log(e, f); };
 
   /**
    * A set switch finished on disk (join-sets.ts): forget every part of the old set and go live on the new one. The folders of the chat store, the replicator and the chat
@@ -878,7 +884,7 @@ export class MeshService {
   #lastWaitingHeads = 0;
   private emit(out: Out[]): void {
     // optional: a frame that needs the current secret when none is held yet is dropped, not queued (it would block the bundle that creates that secret); heads and requests repeat
-    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => { if (!this.#stopped) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
+    for (const o of out) void this.#link?.sendDurable({ group: GROUP_ROSTER, kind: o.kind, body: o.body, to: o.to, wide: o.wide === true, optional: o.wide !== true }).catch((cause) => { if (!(this.#closedForGood && endOfService(cause))) reportFailure({ what: 'send a device-list frame (heads and requests repeat)', cause, where: 'mesh.roster' }); });
   }
   private async persistBook(): Promise<void> {
     // WHY: while a set switch commits, the key file is being replaced; the old set's secrets (same generation numbers as the new set's) must never be merged into it
@@ -936,6 +942,7 @@ export class MeshService {
       });
       this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
     }
+    for (const c of this.#summaryOwed) { this.#summaryOwed.delete(c); this.bg('write the chat summary that was owed during a restart (written again after the next reply)', this.summaryIfHost(c)); }
     this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
     await this.loadSettings();
     this.startStorageNow(link, store);
@@ -1033,7 +1040,9 @@ export class MeshService {
   /** The host says where its chat stands (design 5.4 "Summary"): once per FINISHED reply, only the host, only when the count of finished replies went up since its last summary. Called after lines were saved. */
   private async summaryIfHost(chat: string): Promise<void> {
     const hc = this.#hostChange; const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
-    if (!hc || !ctl || !rep || !store || this.#stopped || !this.#hostEntries.get(chat)) return;
+    if (!hc || !ctl || !rep || !store || !this.#hostEntries.get(chat)) return;
+    // WHY remembered (review S1): during a live restart the summary of a finished reply was skipped and nothing else would write it until the next reply; the restart writes it again once it is up
+    if (this.#stopped) { this.#summaryOwed.add(chat); return; }
     const ver = this.#feed?.versionOf(chat); if (!ver) return;
     const sum = await store.summary(await rep.localId(Buffer.from(ver, 'hex')));
     if (sum.replyEnds === 0) return;
@@ -1994,11 +2003,12 @@ export class MeshService {
   /** The real pieces the one-time switch-over (switchover/) works with: the import's way into the store (the same derived version ids as the chat feed, so a feed started later finds one version),
    *  the Mesh's own list of this device's chats, the write-back source of a rollback, and `onChatImported`, which says "I hold this chat" with a claim carrying its combine head (the same call the chat feed
    *  makes). Needs the replicator and a set. Nothing here runs by itself. */
-  switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; rollbackSource: RollbackSource; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void> } {
+  switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; rollbackSource: RollbackSource; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void>; feedView: NonNullable<ImportOptions['feedView']> } {
     const rep = this.rep; const store = this.#repStore as import('./store').ChatStore; const setId = this.#k.setId as Buffer;
     return {
       sink: importSinkFromReplicator({ rep, store, setId, self: this.id.deviceId }),
       mineByChat: mineByChatFromReplicator({ rep, store, self: this.id.deviceId }),
+      feedView: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null, isFrozen: (c) => this.#continued.has(c) },
       rollbackSource: {
         chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines, stored: v.stored })) })),
         lines: (v, a, b) => this.chatLines(v, a, b),

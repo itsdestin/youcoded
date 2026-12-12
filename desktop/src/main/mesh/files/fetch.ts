@@ -247,7 +247,7 @@ export class FetchHolder {
       for (const [ok2, t] of [...this.#transfers]) if (t.project === held.project && t.sender === sender) await this.drop(ok2, true);
       // WHY one copy per project at a time: each is a whole copy of the history on this disk
       if ([...this.#transfers.values()].some((t) => t.project === held.project)) return refuse('busy');
-      file = path.join(held.project.outDir, `fetch-${b.id}.bundle`);
+      file = path.join(held.project.outDir, `fetch-${b.id}.bundle`); this.#beingMade.add(file);   // named before it exists, kept until this request is over
       await fs.promises.mkdir(held.project.outDir, { recursive: true, mode: 0o700 });
       await this.sweepLeftovers(held.project.outDir, held.project.liveOutFiles());
       // the same checks as the probe, again: the project may have changed since it was asked about
@@ -291,6 +291,7 @@ export class FetchHolder {
       if (file) await fs.promises.rm(file, { force: true });
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-begin-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
     } finally {
+      if (file) this.#beingMade.delete(file);
       this.#running.delete(k);
       if (claimed) { const n = (this.#claims.get(claimed) ?? 1) - 1; if (n > 0) this.#claims.set(claimed, n); else this.#claims.delete(claimed); }
       // WHY undone completely: a sharing that was started for this request and never became real (refused, failed, the asker left) must not be registered again at the next start
@@ -305,8 +306,11 @@ export class FetchHolder {
   }
 
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */
+  /** Prepared-copy files this device is making right now (from the moment they are named, before they exist, to the end of the request). */
+  readonly #beingMade = new Set<string>();
   private async sweepLeftovers(dir: string, live: string[] = []): Promise<void> {
-    const mine = new Set([...this.#transfers.values()].map((t) => t.file));
+    // WHY the files being cut right now count as in use too (review note): a cut of a whole project takes minutes and has no transfer yet; its half-written file must not be removed under it
+    const mine = new Set([...this.#transfers.values()].map((t) => t.file).concat(live, [...this.#beingMade]));
     const kept = await readKept(dir);
     // WHY expired or unreadable kept copies go here: the index is the only thing that makes a leftover file wanted
     if (kept && (this.now() - kept.at < (this.#o.retainMs ?? 12 * 3600_000))) mine.add(path.join(dir, `fetch-${kept.id}.bundle`)); else if (kept) await dropKept(dir, kept);

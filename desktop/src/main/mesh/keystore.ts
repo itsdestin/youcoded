@@ -169,8 +169,10 @@ export class MeshKeyStore {
 
   /** Replace the key file by another file (an atomic rename) INSIDE this store's own write queue, then forget the cache. WHY (a set switch, join-sets.ts): a write that was already
    *  queued against the old keys finishes first and is then replaced, and every later update reads the NEW file, so an old set's secrets can never be written over the new set's. */
-  adoptFile(source: string): Promise<void> {
+  adoptFile(source: string, beforeRename?: (liveFile: string) => Promise<void>): Promise<void> {
     const run = async (): Promise<void> => {
+      // WHY inside the queue (review S6): a copy of the live key file taken outside it could miss an update that was queued meanwhile; here every earlier update has finished and none can start until the rename is done
+      if (beforeRename) await beforeRename(this.file);
       await fs.promises.rename(source, this.file);
       await syncDir(path.dirname(this.file));
       this.#cache = null;
