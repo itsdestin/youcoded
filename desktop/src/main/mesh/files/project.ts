@@ -35,6 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { formatMbWhole } from '../../../shared/format-bytes';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
@@ -1008,7 +1009,7 @@ export class MeshProject {
   private lastParts = -Infinity;
   private async logStoreParts(): Promise<void> {
     const t = this.now(); if (t - this.lastParts < 60_000) return; this.lastParts = t;
-    const hid = path.join(this.root, '.youcoded'); const mb = (b: number): string => `${Math.round(b / 1_048_576)}MB`;
+    const hid = path.join(this.root, '.youcoded'); const mb = (b: number): string => formatMbWhole(b);
     const [hist, quar, held] = await Promise.all([dirBytes(path.join(hid, 'sync.git')), dirBytes(path.join(hid, 'mesh-remote.git')), dirBytes(path.join(hid, 'deleted'))]);
     const mf = path.join(hid, 'mesh-files'); const prepared = await dirBytes(path.join(mf, 'out')); const rest = await dirBytes(mf) - prepared;
     this.log(`disk hist ${mb(hist)}, check ${mb(quar)}, prepared ${mb(prepared)}, held ${mb(held)}, other ${mb(Math.max(0, rest))}`);
