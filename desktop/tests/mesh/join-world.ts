@@ -59,6 +59,7 @@ export class JoinWorld {
   async makeSet(...names: string[]): Promise<void> {
     const [first, ...rest] = names;
     await this.get(first).createSet();
+    await this.get(first).openRelay();   // a set of one has no relay connection until it is asked for ("Add a device")
     await this.ready(first);
     for (const n of rest) await this.pair(first, n);
     await this.settle(names);
@@ -70,6 +71,7 @@ export class JoinWorld {
   /** Pair `joiner` to `host` through the relay's meeting point; both people say yes (for a device in a set, that is the two prompts of a join). */
   async pair(host: string, joiner: string, o: { hostYes?: boolean; joinYes?: boolean; waitDone?: boolean; onJoinPrompt?: (p: NonNullable<ReturnType<MeshService['joinPrompt']>>) => void } = {}): Promise<{ hostPrompt: ReturnType<MeshService['pairingPrompt']> }> {
     const H = this.get(host); const J = this.get(joiner);
+    await H.openRelay();                 // what "Add a device" does first
     await this.ready(host);
     const { code } = await H.openPairingViaRelay();
     await J.joinWithCode(code);

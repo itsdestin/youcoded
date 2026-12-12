@@ -57,7 +57,7 @@ async function pair(host: MeshService, joiner: MeshService, approve = true): Pro
 async function trio(extraA: Partial<MeshServiceOptions> = {}) {
   relay = await new FakeRelay().ready();
   const A = await mk('A', extraA);
-  await A.createSet();
+  await A.createSet(); await A.openRelay();
   await until(() => A.status().relay === 'ready', 'A on the relay');
   const B = await mk('B');
   await pair(A, B);
@@ -87,7 +87,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
   it('after a rename the relay still takes a 3rd device and a removal (the relay saw the rename as a statement, never the name)', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const B = await mk('B');
     await pair(A, B);
@@ -111,7 +111,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
   it('entries the relay never heard of (renames written while it was unreachable) do not block a later pairing or removal', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const B = await mk('B');
     await pair(A, B);
@@ -166,7 +166,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
   it('a pairing the relay refuses leaves the host exactly as it was (no phantom member) and the joiner starts over cleanly', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const B = await mk('B');
     relay.rosterPutRefusal = 'too-many-devices';
@@ -185,7 +185,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
   it('a pairing whose new device is slow to connect is NEVER undone by a timer: it stays listed as pending, and finishes when the device shows up', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A', { pairConfirmMs: 100 });
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const ghost = await mk('G');
     ghost.setOffline(true); // finishes the pairing, does not reach the relay yet
@@ -205,7 +205,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     relay = await new FakeRelay().ready();
     const dirA = tmp('rv-A-');
     const A = await mk('A', {}, dirA);
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const keys = (await new MeshKeyStore(path.join(dirA, 'mesh'), insecureTestSealer({ testMode: true })).load())!;
     const ghost = generateIdentity();
@@ -345,7 +345,7 @@ describe('roster headroom', () => {
   it('reports how many entries still fit', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     expect(A.status().rosterHeadroom).toBe(8192 - 1);
     void makeRemoveEntry; void makeRenameEntry; void deviceIdFor; void setIdFor; void RosterStore; void fs;
   });

@@ -50,7 +50,7 @@ describe('device layer, end to end in one process', () => {
     const B = await mk('B');
     const C = await mk('C');
     expect(A.status().inSet).toBe(false);
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
 
     const p1 = await pair(A, B);
@@ -112,7 +112,7 @@ describe('device layer, end to end in one process', () => {
     relay = await new FakeRelay().ready();
     const dirA = tmp('svc-A-');
     const A = await mk('A', dirA);
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     const B = await mk('B');
     await pair(A, B);
     await until(() => B.status().relay === 'ready', 'B ready');

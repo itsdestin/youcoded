@@ -115,7 +115,7 @@ describe('a set of one joins another set the ordinary way (no second question), 
   it('a set of one that HOSTS and is joined by a two-device set: the joining set is asked (a real set keeps its confirmation)', async () => {
     J = await new JoinWorld().init();
     await J.boot('X', { setOfOne: true }); await J.boot('B'); await J.boot('C');
-    await J.makeSet('B', 'C'); await J.ready('X');
+    await J.makeSet('B', 'C');
     await until(() => J!.get('B').status().pendingDevices.length === 0, 'B and C paired');
     let asked = false;
     await J.pair('X', 'B', { onJoinPrompt: () => { asked = true; } });
@@ -131,7 +131,7 @@ describe('a set of one joins another set the ordinary way (no second question), 
     fs.writeFileSync(f1, Buffer.concat(exchange(1, IDS[0]))); fs.writeFileSync(f2, Buffer.concat(exchange(2, IDS[1])));
     await X.chatFeedPoke();                                                          // BEFORE: written while only the stand-in exists
     const grow = (f: string, id: string, n: number): void => fs.appendFileSync(f, Buffer.concat(exchange(n, id)));
-    const handOver = X.useRelay(J.relay.url);                                        // the real carrier replaces the stand-in ...
+    const handOver = X.openRelay(J.relay.url);                                        // the real carrier replaces the stand-in ...
     grow(f1, IDS[0], 3);                                                             // DURING: while the live parts restart
     await handOver;
     await J.ready('X');
@@ -150,5 +150,52 @@ describe('a set of one joins another set the ordinary way (no second question), 
         expect(bytes.equals(fs.readFileSync(file)), `${n} ${r.chatId}: the lines are exactly the file's: none lost, none doubled`).toBe(true);
       }
     }
+  }, 240_000);
+
+  it('a set of one opens no relay connection even when a relay address is known; asking for the relay connects it once, and asking again changes nothing', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });                                           // the address is known, nobody is paired
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    await X.chatFeedPoke();
+    expect(X.isSetOfOne()).toBe(true); expect(X.status().relay).toBe('none'); expect(J.relay.connects).toBe(0);
+    await Promise.all([X.openRelay(), X.openRelay()]);                                 // two asks at once share one restart
+    expect(X.status().relay).toBe('ready');
+    const connects = J.relay.connects; await X.openRelay(); expect(J.relay.connects).toBe(connects);
+  }, 120_000);
+
+  it('a set of one with chats that asks for the relay and then pairs hands every chat to the other device exactly once', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });
+    const x = J.devs.get('X')!; const X = J.get('X');
+    const f1 = chatPath(x.claudeDir, IDS[0]); const f2 = chatPath(x.claudeDir, IDS[1]);
+    fs.writeFileSync(f1, Buffer.concat([...exchange(1, IDS[0]), ...exchange(2, IDS[0])])); fs.writeFileSync(f2, Buffer.concat(exchange(3, IDS[1])));
+    await X.chatFeedPoke();
+    expect(J.relay.connects).toBe(0);
+    await J.boot('Y');
+    await J.pair('X', 'Y');                                                          // "Add a device" asks for the relay first
+    await until(async () => { const s = await summarize(J!.get('Y')); return Object.keys(s).length === 2 && s[`claude-code:${IDS[0]}`].lines === 6 && s[`claude-code:${IDS[1]}`].lines === 3; }, 'Y holds both chats with every line', 60_000);
+    for (const n of ['X', 'Y']) { const rows = await J.get(n).chats(); expect(rows.length, `${n}: two chats, none twice`).toBe(2); for (const r of rows) expect(r.versions.length, `${n}: one version`).toBe(1); }
+  }, 240_000);
+
+  it('a kill between asking for the relay and pairing leaves a set of one that starts without the relay again, and pairing afterwards still delivers every chat once', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true });
+    const x = J.devs.get('X')!;
+    fs.writeFileSync(chatPath(x.claudeDir, IDS[0]), Buffer.concat([...exchange(1, IDS[0]), ...exchange(2, IDS[0])]));
+    await J.get('X').chatFeedPoke();
+    await J.get('X').openRelay(); await J.ready('X');
+    await J.stop('X');                                                               // the app is closed before anyone paired
+    const before = J.relay.connects;
+    await J.boot('X', { setOfOne: true });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X is back in its set');
+    expect(X.isSetOfOne()).toBe(true); expect(X.status().relay).toBe('none'); expect(J.relay.connects).toBe(before);
+    fs.appendFileSync(chatPath(x.claudeDir, IDS[0]), Buffer.concat(exchange(4, IDS[0])));
+    await X.chatFeedPoke();
+    await J.boot('Y');
+    await J.pair('X', 'Y');
+    await until(async () => { const s = await summarize(J!.get('Y')); return Object.keys(s).length === 1 && s[`claude-code:${IDS[0]}`].lines === 9; }, 'Y holds the chat with every line', 60_000);
+    for (const n of ['X', 'Y']) { const rows = await J.get(n).chats(); expect(rows.length).toBe(1); expect(rows[0].versions.length).toBe(1); }
   }, 240_000);
 });

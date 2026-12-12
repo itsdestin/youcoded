@@ -72,7 +72,7 @@ describe('t3: retiring the joining laptop later hides nobody else\'s chats', () 
   it('B joins A\'s set with companion C (which holds a chat from the old set); A removes B and restarts: C\'s chat still lists with its version, and a chat C starts afterwards still reaches A', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B'); await W.boot('C');
-    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.ready('A');
+    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
     fs.writeFileSync(chatPath(W.devs.get('A')!.claudeDir, S1), Buffer.concat(exchange(1, S1)));
     fs.writeFileSync(chatPath(W.devs.get('C')!.claudeDir, S3), Buffer.concat(exchange(1, S3)));
     await W.get('A').chatFeedPoke(); await W.get('C').chatFeedPoke();
@@ -97,7 +97,7 @@ describe('t10: crossing joins', () => {
   it('two devices that each opened an invitation for the other cannot both start joining: each says so by name, nothing is added anywhere, and closing one invitation lets the join go through', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B');
-    await W.get('A').createSet(); await W.get('B').createSet(); await W.ready('A'); await W.ready('B');
+    await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay(); await W.ready('A'); await W.ready('B');
     const setA = await W.setIdOf('A'); const setB = await W.setIdOf('B');
     const A = W.get('A'); const B = W.get('B');
     const [ia, ib] = await Promise.all([A.openPairingViaRelay(), B.openPairingViaRelay()]);
@@ -114,7 +114,7 @@ describe('t10: crossing joins', () => {
   it('a device that is joining does not take in a join at the same time', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B'); await W.boot('C');
-    await W.get('A').createSet(); await W.get('B').createSet(); await W.get('C').createSet(); await W.ready('A'); await W.ready('B'); await W.ready('C');
+    await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay(); await W.get('C').createSet(); await W.get('C').openRelay(); await W.ready('A'); await W.ready('B'); await W.ready('C');
     const { code } = await W.get('A').openPairingViaRelay();
     await W.get('B').joinWithCode(code);
     await expect(W.get('B').openPairingViaRelay()).rejects.toBeInstanceOf(JoinRefused);

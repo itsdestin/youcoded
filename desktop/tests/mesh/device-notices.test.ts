@@ -34,7 +34,7 @@ const idOf = (d: D): string => d.svc.status().deviceId;
 const first = async (name = 'Alpha'): Promise<D> => {
   relay = await new FakeRelay().ready();
   const A = await mk(name);
-  await A.svc.createSet();
+  await A.svc.createSet(); await A.svc.openRelay();
   await until(() => A.svc.status().relay === 'ready', 'relay');
   return A;
 };
@@ -214,7 +214,7 @@ describe('the removed device', () => {
     const W = serviceWorld(['A', 'B']);
     try {
       const A = await W.boot('A'); const B = await W.boot('B');
-      await A.svc.createSet();
+      await A.svc.createSet(); await A.svc.openRelay();
       await W.pair('A', 'B');
       await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
       const id = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b7f10';

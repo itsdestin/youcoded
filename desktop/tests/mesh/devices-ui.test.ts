@@ -31,7 +31,7 @@ const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 
 const first = async () => {
   relay = await new FakeRelay().ready();
   const A = await mk('Alpha');
-  await A.svc.createSet();
+  await A.svc.createSet(); await A.svc.openRelay();
   await until(() => A.svc.status().relay === 'ready', 'Alpha on the relay');
   return A;
 };
@@ -125,7 +125,7 @@ describe('adding a device', () => {
     let t = Date.now();
     relay = await new FakeRelay().ready();
     const A = await mk('Alpha', () => t);
-    await A.svc.createSet();
+    await A.svc.createSet(); await A.svc.openRelay();
     await until(() => A.svc.status().relay === 'ready', 'relay');
     await A.ui.addOpen();
     t += 6 * 60_000;
@@ -136,7 +136,7 @@ describe('adding a device', () => {
     let t = Date.now();
     relay = await new FakeRelay().ready();
     const A = await mk('Alpha', () => t);
-    await A.svc.createSet();
+    await A.svc.createSet(); await A.svc.openRelay();
     await until(() => A.svc.status().relay === 'ready', 'relay');
     await A.ui.addOpen();
     const oldCode = (await A.ui.state()).hosting!.code;
@@ -193,7 +193,7 @@ describe('joining', () => {
   it('two sets joining: the host sees what each side holds BEFORE saying yes, the joiner is asked too, and No on the joiner changes nothing', async () => {
     const A = await first();
     const B = await mk('Bravo');
-    await B.svc.createSet();
+    await B.svc.createSet(); await B.svc.openRelay();
     const C = await mk('Charlie');
     await pair(B, C); // Bravo's set is two devices, so a real person is asked (a set of one is not asked)
     await until(async () => (await B.ui.state()).devices!.length === 2, 'Bravo has two devices');
@@ -326,7 +326,7 @@ describe('the invitation code', () => {
     let t = Date.now();
     relay = await new FakeRelay().ready();
     const A = await mk('Alpha', () => t);
-    await A.svc.createSet();
+    await A.svc.createSet(); await A.svc.openRelay();
     await until(() => A.svc.status().relay === 'ready', 'relay');
     await A.ui.addOpen();
     t += 6 * 60_000;
@@ -338,7 +338,7 @@ describe('the 30-day offer', () => {
   const away = async (t: () => number, uiOpts = { graceMs: 0 }) => {
     relay = await new FakeRelay().ready();
     const A = await mk('Alpha', t, uiOpts);
-    await A.svc.createSet();
+    await A.svc.createSet(); await A.svc.openRelay();
     await until(() => A.svc.status().relay === 'ready', 'relay');
     const B = await mk('Bravo');
     await pair(A, B);
@@ -532,7 +532,7 @@ describe('one tap each: no device unlock anywhere', () => {
   it('joining with companions: ONE decide call, for the number shown; a different number is question-changed and changes nothing', async () => {
     const A = await first();
     const B = await mk('Bravo');
-    await B.svc.createSet();
+    await B.svc.createSet(); await B.svc.openRelay();
     const C = await mk('Charlie');
     await pair(B, C);
     await until(async () => (await B.ui.state()).devices!.length === 2, 'Bravo has two devices');

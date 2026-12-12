@@ -52,7 +52,7 @@ describe('pairing through the meeting point', () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
     const B = await mk('B');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
     const { code, meeting } = await A.openPairingViaRelay();
     expect(meeting).toMatch(/^[0-9a-f]{64}$/);
@@ -77,7 +77,7 @@ describe('pairing through the meeting point', () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
     const B = await mk('B');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
     const { code } = await A.openPairingViaRelay();
     // same meeting part, wrong secret (an attacker who learned the meeting id but not the code)

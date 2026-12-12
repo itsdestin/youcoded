@@ -41,7 +41,7 @@ describe('F2 (r04 w3): a yes that was saved but never written to the log is aske
   it('C is killed after saving its yes and before the entry reached its log; after the restart it is asked again (not skipped as answered), and a yes then gets it welcomed', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C']) await W.boot(n, { moveConsent: 'ask' });
-    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.ready('A');
+    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
     const X = await W.setIdOf('A');
     await W.pair('A', 'B', { waitDone: false });
     await until(() => !!W.get('C').pendingMove(), 'C asked', 40_000);
@@ -104,7 +104,7 @@ describe('r06: the joining device is removed from the old set while a companion 
   it('C\'s question is withdrawn and the existing left-in-old-set notice appears; the gateway stops and says why; a later yes changes nothing', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'M']) await W.boot(n, { moveConsent: n === 'C' ? 'ask' : 'auto' });
-    await W.makeSet('B', 'C', 'M'); await W.get('A').createSet(); await W.ready('A');
+    await W.makeSet('B', 'C', 'M'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
     const X = await W.setIdOf('A'); const Y = await W.setIdOf('C');
     await W.pair('A', 'B', { waitDone: false });
     await until(() => !!W.get('C').pendingMove(), 'C asked', 40_000);
@@ -126,7 +126,7 @@ describe('the gateway has an end: 400 days (injected clock)', () => {
     const off = { ms: 0 };
     const now = (): number => Date.now() + off.ms;
     await W.boot('A'); await W.boot('B', { moveConsent: 'auto', now }); await W.boot('C', { moveConsent: 'ask', now });
-    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.ready('A');
+    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
     await W.pair('A', 'B', { waitDone: false });
     await until(() => !!W.get('C').pendingMove(), 'C asked', 40_000);
     await until(() => W.get('B').joinStatus().done, 'B finished', 40_000);

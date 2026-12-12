@@ -123,7 +123,7 @@ describe('pairing a box with no screen', () => {
   it('the box types the code, shows the matching number, the screen device sees the same number and approves; the box is then a keeper in the set', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi', true);
-    await screen.createSet(); await until(() => screen.status().relay === 'ready', 'screen on relay');
+    await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
     const paired = pairWithoutScreen(serviceTarget(box), typist(['not a code', code], out), patient);
@@ -143,7 +143,7 @@ describe('pairing a box with no screen', () => {
   it('a declined pairing ends as failed with a fixed phrase; already in a set and cancelled are told apart', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi');
-    await screen.createSet(); await until(() => screen.status().relay === 'ready', 'screen on relay');
+    await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
     const r = pairWithoutScreen(serviceTarget(box), typist([code], out), patient);
@@ -157,7 +157,7 @@ describe('pairing a box with no screen', () => {
   it('the local socket answers only status / join / join-status, is private to the owner, and carries a pairing end to end', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi', true);
-    await screen.createSet(); await until(() => screen.status().relay === 'ready', 'screen on relay');
+    await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const sock = path.join(tmp('sock-'), 'superhost', 'control.sock');
     socks.push(await startControlSocket(box, sock));
     expect(fs.statSync(sock).mode & 0o777).toBe(0o600);

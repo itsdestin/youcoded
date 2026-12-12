@@ -430,6 +430,8 @@ export class MeshDevicesUi {
   async addOpen(): Promise<MeshAck> {
     const svc = this.#svc;
     if (!svc.inSet()) return fail('not-in-set');
+    // WHY first: a set of one has no relay connection; "Add a device" opens it and waits for ready (or the bounded wait ends)
+    await svc.openRelay().catch((cause) => reportFailure({ what: 'open the relay for adding a device (the not-ready answer follows)', cause, where: 'mesh.devices-ui' }));
     if (svc.status().relay !== 'ready') return fail('relay-not-ready');
     try {
       const { code } = await svc.openPairingViaRelay();

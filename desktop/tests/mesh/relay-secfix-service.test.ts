@@ -24,7 +24,7 @@ describe('relay refuses a device the roster lists', () => {
   it('is named in status(), keeps retrying, never marks the device removed, and clears when the relay lets it back in', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
     expect(A.status().relayRefusesListedDevice).toBe(false);
     const room = [...relay.rooms.values()][0];
@@ -43,7 +43,7 @@ describe('relay refuses a device the roster lists', () => {
   it('a device the relay really removed, whose own roster has not heard yet, shows the named refusal (never quiet, never "removed" on the relay\'s word alone)', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A'); const B = await mk('B');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
     const { code } = await A.openPairingViaRelay();
     await B.joinWithCode(code);
@@ -63,7 +63,7 @@ describe('the service sends only its own roster statements over its own connecti
     reset();
     relay = await new FakeRelay().ready();
     const A = await mk('A'); const B = await mk('B');
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A on the relay');
     const { code } = await A.openPairingViaRelay();
     await B.joinWithCode(code);

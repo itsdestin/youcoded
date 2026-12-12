@@ -121,7 +121,7 @@ describe('the chat store and the replicator create their folders only on request
       const mk = async (extra: { replicator?: boolean }): Promise<{ s: MeshService; d: string }> => {
         const d = tmp('profile-');
         const s = new MeshService({ userData: d, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'X', platform: 'linux', log: () => {}, relayBaseDelayMs: 20, ...extra });
-        await s.start(); made.push(s); await s.createSet();
+        await s.start(); made.push(s); await s.createSet(); await s.openRelay();
         const t0 = performance.now(); while (s.status().relay !== 'ready') { if (performance.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
         return { s, d };
       };
@@ -177,7 +177,7 @@ describe('what Phase 3 to 5 added still creates and opens nothing unless asked (
       const mk = async (extra: Partial<ConstructorParameters<typeof MeshService>[0]>): Promise<{ s: MeshService; d: string }> => {
         const d = tmp('profile-');
         const s = new MeshService({ userData: d, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'X', platform: 'linux', log: () => {}, relayBaseDelayMs: 20, replicator: true, ...extra });
-        await s.start(); made.push(s); await s.createSet();
+        await s.start(); made.push(s); await s.createSet(); await s.openRelay();
         const t0 = performance.now(); while (s.status().relay !== 'ready') { if (performance.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
         return { s, d };
       };

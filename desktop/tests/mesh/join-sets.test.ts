@@ -16,7 +16,7 @@ describe('two sets of one join', () => {
   it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person is NOT asked a second question (design 2.4), and they end as ONE set with A\'s identity', async () => {
     W = await new JoinWorld().init();
     await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) });
-    await W.get('A').createSet(); await W.get('B').createSet();
+    await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay();
     await W.ready('A'); await W.ready('B');
     const aSet = await W.setIdOf('A'); const bSet = await W.setIdOf('B');
     expect(aSet).not.toBe(bSet);
@@ -69,7 +69,7 @@ describe('data across a join', () => {
   it('chats held on BOTH sides stay as they are (same version id, same bytes, one version each), copy to the other side, and a chat started after the join copies too', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B');
-    await W.get('A').createSet(); await W.get('B').createSet();
+    await W.get('A').createSet(); await W.get('A').openRelay(); await W.get('B').createSet(); await W.get('B').openRelay();
     await W.ready('A'); await W.ready('B');
     const fa = chatPath(W.devs.get('A')!.claudeDir, S1); const fb = chatPath(W.devs.get('B')!.claudeDir, S2);
     fs.writeFileSync(fa, Buffer.concat([...exchange(1, S1), ...exchange(2, S1)]));
@@ -403,7 +403,7 @@ describe('a set of one that stops being one before the offer arrives is asked af
   it('the answer is decided when the offer arrives, not when the join began', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B');
-    await W.makeSet('A'); await W.get('B').createSet(); await W.ready('B');
+    await W.makeSet('A'); await W.get('B').createSet(); await W.get('B').openRelay(); await W.ready('B');
     const spy = vi.spyOn(W.get('B'), 'isSetOfOne');
     spy.mockReturnValueOnce(true).mockReturnValue(false);                     // a set of one when the join begins; a companion has joined it by the time the offer comes
     let asked = false;
@@ -417,7 +417,7 @@ describe('a late companion is told, by name, that it was left behind (review t6/
   it('D is admitted to the old set after A\'s person saw the list: D stays in the old set, A\'s set never lists it, and D reports it', async () => {
     W = await new JoinWorld().init();
     await W.boot('A'); await W.boot('B'); await W.boot('C'); await W.boot('D');
-    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.ready('A');
+    await W.makeSet('B', 'C'); await W.get('A').createSet(); await W.get('A').openRelay(); await W.ready('A');
     const A = W.get('A'); const B = W.get('B');
     const { code } = await A.openPairingViaRelay();
     await B.joinWithCode(code);

@@ -231,7 +231,7 @@ describe('a removed device is paired again (more cases)', () => {
 
   it('into a DIFFERENT set: it joins as a new member there, its companions of the old set are not dragged along, and the old set still lists it as removed', async () => {
     const { oldId } = await removedWorld();
-    await W.get('Z').createSet(); await W.ready('Z');
+    await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
     await W.pair('Z', 'C');
     await W.settle(['Z', 'C']);
     expect(W.deviceId('C')).not.toBe(oldId);
@@ -260,7 +260,7 @@ describe('a removed device is paired again (more cases)', () => {
   it('it was removed but cannot confirm it (the relay withholds the statement): the person\'s Join still works, as a fresh pairing with a new identity, and the group still has to confirm', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
-    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
+    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
     W.relay.removalMode = 'withhold';
     const oldId = W.deviceId('C');
     await W.get('A').removeDevice(oldId);
@@ -275,7 +275,7 @@ describe('a removed device is paired again (more cases)', () => {
   it('the group was erased (or retired): the device is refused outright, says so by name, keeps asking, and its Join works', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
-    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
+    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
     const room = await W.setIdOf('C'); const oldId = W.deviceId('C');
     await W.stop('C');
     W.relay.idleErase(room); // the room is gone from the relay
@@ -290,7 +290,7 @@ describe('a removed device is paired again (more cases)', () => {
   it('a device that was NOT removed is not affected: a member of a set still joins another set the two-sets way (its companions come along)', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'Z']) await W.boot(n);
-    await W.makeSet('A', 'B'); await W.get('Z').createSet(); await W.ready('Z');
+    await W.makeSet('A', 'B'); await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
     const idA = W.deviceId('A');
     await W.pair('Z', 'A');
     expect(W.deviceId('A')).toBe(idA); // identity kept: it IS a member, not a removed device
@@ -364,7 +364,7 @@ describe('a believed removal never destroys anything and heals when the relay ac
   it('only the person\'s Join leaves the set: the old identity and device list are then PUT AWAY as public parts only (no secret of the old set is kept)', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
-    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
+    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.get('Z').openRelay(); await W.ready('Z');
     const idC = (await W.get('C').keys.load())!.identity; const secret = (await W.get('A').keys.load())!.secrets.get(1)!;
     const oldId = W.deviceId('C'); const oldSet = await W.setIdOf('C');
     await W.get('A').removeDevice(oldId);

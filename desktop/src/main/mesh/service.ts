@@ -594,13 +594,30 @@ export class MeshService {
     this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
   }
 
-  /** A set of one that started with no relay (its stand-in carrier keeps nothing and holds every frame in its own outbox) is given the relay address once it is known: the live parts restart on the real carrier, and what the outbox held
-   *  (chat lines and control entries written before) is offered to it, while lines written after are fed by the same feed. Safe when no set exists yet (the address is only remembered). */
-  async useRelay(url: string): Promise<void> {
-    if (this.o.relayUrl === url) return;
-    (this.o as { relayUrl?: string }).relayUrl = url;
-    if (this.inSet() && !this.#halted) await this.restartLive();
+  /** A set of one opens NO relay connection (owner rule: a one-device person costs the relay nothing). It is asked for here, by "Add a device" and "Join" (and by an address learned late): the live parts restart on the real carrier,
+   *  what the offline stand-in's outbox held (chat lines and control entries written before) is offered to it, and lines written after are fed by the same feed. Returns once the relay is ready, or after a bounded wait
+   *  (the caller then sees the ordinary not-ready state). With no relay address at all it does nothing: there is nothing to open, and nothing throws. Safe to call again and from two places at once. */
+  async openRelay(url?: string): Promise<void> {
+    const changed = url !== undefined && this.o.relayUrl !== url;
+    if (changed) (this.o as { relayUrl?: string }).relayUrl = url;
+    if (!this.o.relayUrl || this.#stopped) return;
+    if (!this.#relayAsked || changed) {
+      this.#relayAsked = true;
+      // WHY one shared restart: "Add a device" and the pairing call can both ask in the same moment; two restarts would tear down each other's connection
+      if (this.inSet() && !this.#halted && (changed || !this.#relay)) await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; }));
+    } else if (this.#relayOpening) await this.#relayOpening;
+    const relay = this.#relay;
+    if (!relay || relay.state === 'ready') return;
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(t); relay.off('ready', done); resolve(); };
+      const t = setTimeout(done, 15_000); t.unref?.();
+      relay.on('ready', done);
+    });
   }
+  #relayAsked = false;
+  #relayOpening: Promise<void> | null = null;
+  /** The relay connection exists only for a device that is not alone: more than one device, one that asked for it (see openRelay), or one with a roster change or a pairing still waiting to be finished with the relay (a kill in the middle of a pairing). */
+  private wantsRelay(): boolean { return !!this.o.relayUrl && (this.#relayAsked || !this.isSetOfOne() || this.#sync.pending.length > 0 || this.#sync.joins.length > 0); }
   /** True when this device's set has only ever had this device in it. Decided from the signed roster history, never from a claim: a companion that was added and later removed still counts (it may hold the set's secret), so a set that ever had one is NOT a set of one. */
   isSetOfOne(): boolean {
     return this.inSet() && !this.#removed && this.roster.activeDevices().length + this.roster.removedIds().size === 1 && this.roster.activeDevices().every((d) => d.deviceId.equals(this.id.deviceId));
@@ -621,7 +638,7 @@ export class MeshService {
     // WHY a regular look at who is on (review F3): "last heard" must keep up while connected, not only on someone connecting or the screen opening. Every five minutes, and it does nothing while the relay is not ready.
     if (!this.#presenceTimer) { this.#presenceTimer = setInterval(() => { if (!this.#halted) this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); }, this.o.presenceEveryMs ?? 300_000); this.#presenceTimer.unref?.(); }
     const setId = this.#k.setId as Buffer;
-    if (this.o.relayUrl) {
+    if (this.o.relayUrl && this.wantsRelay()) {
       const isGenesis = this.roster.entries[0] && this.roster.entries[0].device.equals(this.id.deviceId);
       this.#relay = new RelayClient({
         url: this.o.relayUrl, setId, identity: this.id, createSet: !!isGenesis, log: this.o.log,
@@ -679,7 +696,7 @@ export class MeshService {
     const carrier0 = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
     // WHY an offline stand-in for a set of one with no relay: the chat store, the control log and the feed are built on the link, which needs a carrier; this one is never connected and keeps nothing, so the link
     // holds every frame in its own outbox (relay-off is "not an error: offered again later") until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
-    const carrier = carrier0 ?? (this.o.setOfOne === true && this.o.replicator ? offlineCarrier() : null);
+    const carrier = carrier0 ?? (this.o.replicator && (this.o.setOfOne === true || (!!this.o.relayUrl && this.isSetOfOne())) ? offlineCarrier() : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
@@ -2225,6 +2242,7 @@ export class MeshService {
    */
   async openPairingViaRelay(): Promise<{ code: string; meeting: string }> {
     if (!this.inSet()) throw new Error('not in a set');
+    await this.openRelay();   // a set of one has no relay connection until now
     if (!this.#relay || this.#relay.state !== 'ready') throw new Error('relay not connected');
     // WHY (crossing joins, security review finding 5): a device that is joining another set does not also take in a join; the two would each add the other and neither could ever finish
     if (this.#joiner || this.#merging) throw new JoinRefused('joining-another');
@@ -2422,6 +2440,7 @@ export class MeshService {
    */
   async joinWithCode(typed: string): Promise<void> {
     if (!this.o.relayUrl) throw new Error('no relay configured');
+    await this.openRelay();   // a set of one has no relay connection until now (a device in no set only remembers the ask)
     // WHY (crossing joins): a device that holds an open invitation for another device does not also join one (see openPairingViaRelay); the person closes one of the two
     if (this.inSet() && this.#hostMeeting) throw new JoinRefused('hosting-invite');
     const { meetingPart, secret } = parseTypedCode(typed);

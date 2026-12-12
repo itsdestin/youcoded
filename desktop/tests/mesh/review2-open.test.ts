@@ -55,7 +55,7 @@ async function pair(host: MeshService, joiner: MeshService): Promise<void> {
 async function group(n: number, extra: Partial<MeshServiceOptions> = {}): Promise<MeshService[]> {
   relay = await new FakeRelay().ready();
   const A = await mk('A', extra);
-  await A.createSet();
+  await A.createSet(); await A.openRelay();
   await until(() => A.status().relay === 'ready', 'A on the relay');
   const all = [A];
   for (let i = 1; i < n; i++) {
@@ -149,7 +149,7 @@ describe('N8: a correctly paired device is never removed by a timer', () => {
   it('N8: the host\'s link is down when the new device connects and stays down past the wait; the new device is still a member afterwards', async () => {
     relay = await new FakeRelay().ready();
     const A = await mk('A', { pairConfirmMs: 300 });
-    await A.createSet();
+    await A.createSet(); await A.openRelay();
     await until(() => A.status().relay === 'ready', 'A ready');
     const D = await mk('D');
     D.setOffline(true); // D finishes the pairing but connects only after A's link is down
