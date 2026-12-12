@@ -180,7 +180,8 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
       // Skipped when a newer download already owns the same path.
       job.writeStream.once('close', () => {
         if (active?.partialPath === job.partialPath) return;
-        try { fs.unlinkSync(job.partialPath); } catch { /* ignore */ }
+        // Non-blocking, and an error here only means the file is already gone.
+        fs.unlink(job.partialPath, () => {});
       });
     }
     if (active?.jobId === job.jobId) active = null;
