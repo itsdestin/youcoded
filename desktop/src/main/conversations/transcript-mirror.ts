@@ -109,9 +109,16 @@ export function runSerializedTranscriptDestination<T>(dest: string, op: () => Pr
   return settled;
 }
 
+// WHY (switch-over): once the phase leaves old sync, nothing may copy chats between the app's folders and the Personal space any more (old and new sync never run together). Set by
+// mesh/switchover/old-effects through sync-spaces; false (the default) changes nothing.
+let oldChatSyncOff = false;
+export const setOldChatSyncOff = (off: boolean): void => { oldChatSyncOff = off; };
+export const isOldChatSyncOff = (): boolean => oldChatSyncOff;
+
 // Local → space. Copies only when the local file is STRICTLY LARGER than the
 // space copy (append-only growth) or when no space copy exists yet.
 export function mirrorIn(opts: { localJsonlPath: string; spaceTranscriptPath: string }): Promise<MirrorResult> {
+  if (oldChatSyncOff) return Promise.resolve({ copied: false });
   return runSerializedTranscriptDestination(opts.spaceTranscriptPath, async () => {
     const localSize = await sizeOf(opts.localJsonlPath);
     // Local gone (CC cleanup) — NEVER propagate deletion into the durable copy.
@@ -144,6 +151,7 @@ export function mirrorIn(opts: { localJsonlPath: string; spaceTranscriptPath: st
 // re-checks liveness right before the rename, as late as possible, so a
 // session that started mid-copy still aborts the commit.
 export function materializeOut(opts: { spaceTranscriptPath: string; localJsonlPath: string; shouldCommit?: () => boolean }): Promise<MirrorResult> {
+  if (oldChatSyncOff) return Promise.resolve({ copied: false });
   return runSerializedTranscriptDestination(opts.localJsonlPath, async () => {
     const spaceSize = await sizeOf(opts.spaceTranscriptPath);
     // No space copy — nothing to materialize (and we never delete the local one).

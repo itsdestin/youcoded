@@ -43,7 +43,23 @@ export async function stopMeshForQuit(ms: number): Promise<void> {
   await Promise.race([h.stop(), new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); })]);
 }
 
+/** The running service and the folders the one-time import reads (set while the Mesh runs). WHY here: the switch-over (switchover/boot.ts) starts the Mesh through this file and then imports into it. */
+let runningSvc: import('./service').MeshService | null = null;
+export const runningMeshForImport = async (): Promise<{ svc: import('./service').MeshService; chatRoots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>; oldSyncConversationsDir?: string } | null> => {
+  if (!runningSvc) return null;
+  const personal = (await import('../sync-spaces/service')).getManagedRoots()?.personalRoot;
+  return { svc: runningSvc, chatRoots: [{ runtime: 'claude-code', dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native', dir: path.join(new NativeHome().root, 'sessions') }], oldSyncConversationsDir: personal ? path.join(personal, 'Conversations') : undefined };
+};
+
+/** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+  const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
+  if (!sw.on) return null;
+  const { runSwitchover } = await import('./switchover/boot');
+  return runSwitchover({ userData: i.userData, packaged: i.packaged }, () => startMeshNow(i));
+}
+
+async function startMeshNow(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
   // WHY: a product default that a rig can still turn off. Only test mode honours "0", so a stray variable in a user's shell changes nothing.
@@ -155,8 +171,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     if (sw.testMode && sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
-    const handle: MeshHandle = { stop: async () => { if (running === handle) running = null; await teardown(); } };
-    running = handle;
+    const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
+    running = handle; runningSvc = svc;
     return handle;
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).

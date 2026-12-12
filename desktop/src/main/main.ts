@@ -1859,6 +1859,7 @@ void app.whenReady().then(async () => {
       leaseClient?.handleTakeoverRequest(ev.sessionId, ev.from, ev.transferNonce, ev.senderDeviceId);
     }
   });
+  await (await import('./mesh/switchover/boot')).decideSwitchover({ userData: app.getPath('userData') }); // WHY: the saved switch-over phase says whether old sync may start (never both)
   startSyncSpaces(
     async () => {
       // Daily dated backup targets come from the SAME backend config the legacy

@@ -1,0 +1,40 @@
+// The OLD sync's side of the switch-over (machine.ts actions `run-last-sync`, `disable-old-pull`, `enable-old-pull`), built on a narrow port so the rules can be tested without GitHub.
+//
+// STAGE A (no GitHub backup lane): once the phase leaves `old`, today's sync never pulls or pushes again on this device. A device that NEVER set up GitHub sync has nothing to finish:
+// every action here is then a no-op, which is what makes the switch trivially safe for the early-access devices.
+//
+// WHAT "old sync" IS in the app (found with `rg -n "syncSpaces|reconciler|lease|handoff" src/main`), and what the port stops:
+//   STOPPED   the sync engine of sync-spaces/service.ts (git pull/push, folder watchers, the polling timers) and its hub socket
+//   STOPPED   the lease and takeover wiring: it rides the hub socket (hubLeaseRequest answers null without it) and the Claude Code SessionStart lease gate asks isSyncSpacesEnabled() (now false)
+//   STOPPED   the conversation store's reconcile timer and sweeps (conversations/service.ts runReconcile / materializeSweep) and the transcript mirror in and out of the Personal space (transcript-mirror.ts)
+//   STOPPED   project discovery / materialize (they run on engine events; there are none) and the Settings switch that turns sync on (it is refused while the pull is off)
+//   NOT STOPPED  the daily dated backup to Drive / iCloud (a backup, not a sync), the legacy SyncService backends, the tag registry and naming store (local files; nothing pulls them)
+import type { Outcome } from './driver';
+
+interface SpaceOutcome { spaceId: string; ok: boolean; /** a plain name, never text of a chat */ reason: string | null }
+/** The narrow surface of the app's old sync that the switch-over needs. */
+export interface OldSyncPort {
+  /** True when GitHub sync is set up on this device (the person turned it on). False = never used. */
+  githubSyncOn(): boolean;
+  /** Run ONE real sync of every space and report each honestly (a cycle that never reached GitHub is a failure, not a success). */
+  lastSync(): Promise<SpaceOutcome[]>;
+  /** Persisted by the phase itself (the saved phase is what both start-ups read); this makes the running app obey it now and, when `off` is false, put old sync back as it was. */
+  setPullOff(off: boolean): Promise<void>;
+}
+
+export function oldSyncEffects(port: OldSyncPort) {
+  return {
+    /** `run-last-sync`: one real sync per space. A failure keeps the phase at old (the machine does that) and its reason is recorded. Never-used GitHub sync: nothing to do. */
+    async runLastSync(): Promise<Outcome> {
+      if (!port.githubSyncOn()) return { ok: true };
+      let results: SpaceOutcome[];
+      try { results = await port.lastSync(); } catch (cause) { return { ok: false, reason: `the last sync could not run (${cause instanceof Error ? cause.message.slice(0, 60) : 'unknown'})` }; }
+      const bad = results.filter((r) => !r.ok);
+      if (bad.length === 0) return { ok: true };
+      return { ok: false, reason: `${bad.length} of ${results.length} spaces did not finish syncing (${bad[0].spaceId}: ${bad[0].reason ?? 'no answer'})` };
+    },
+    disableOldPull: (): Promise<void> => port.setPullOff(true),
+    enableOldPull: (): Promise<void> => port.setPullOff(false),
+    githubSyncOn: (): boolean => port.githubSyncOn(),
+  };
+}

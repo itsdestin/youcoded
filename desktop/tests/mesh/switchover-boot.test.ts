@@ -1,0 +1,115 @@
+// OLD AND NEW SYNC NEVER RUN SIDE BY SIDE: the real start-up (decideSwitchover, then startMeshIfEnabled) is walked through every saved phase, killed at every save, and run on a device
+// that never used GitHub sync, one that does, and one with the Mesh switch off.
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
+import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
+import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
+import { FileSwitchStorage, SwitchDriver } from '../../src/main/mesh/switchover/driver';
+import { flagsFor, type Phase, type SwitchEvent } from '../../src/main/mesh/switchover/machine';
+import { isOldChatSyncOff, setOldChatSyncOff } from '../../src/main/conversations/transcript-mirror';
+import { setOldSyncPullOff } from '../../src/main/sync-spaces/service';
+import { fakeSafeStorage, tmp } from './helpers';
+
+const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+let home = '';
+beforeEach(() => { home = tmp('home-'); process.env.HOME = home; process.env.USERPROFILE = home; expect(os.homedir()).toBe(home); forgetSwitchoverDecisions(); });
+afterEach(async () => {
+  vi.restoreAllMocks(); setMeshStartFailed(false); setSwitchBlocked(null); setOldChatSyncOff(false); await setOldSyncPullOff(false);
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+});
+const switchOn = (d: string): void => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}'); };
+const phaseDir = (d: string): string => path.join(d, 'mesh', 'switchover');
+const githubSyncOn = (): void => { const f = path.join(home, '.claude', 'toolkit-state', 'sync-spaces.json'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ enabled: true, remotes: {} })); };
+const savedPhase = async (d: string): Promise<Phase | null> => (await new FileSwitchStorage(phaseDir(d)).load()).state?.phase ?? null;
+/** Put the device in a saved phase by walking the real machine with do-nothing effects. */
+async function seed(d: string, events: SwitchEvent[]): Promise<void> {
+  const drv = new SwitchDriver(new FileSwitchStorage(phaseDir(d)), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' || a === 'export-store-to-old' ? { ok: true as const } : undefined) });
+  await drv.load(); for (const e of events) await drv.begin(e);
+}
+const boot = (d: string) => startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+const meshRuns = (): boolean => activeMeshUi() !== null;
+
+describe('the switch-over start-up', () => {
+  it('with the Mesh switch off, nothing is read but the one file, nothing is written, and old sync is left exactly as it was', async () => {
+    const d = tmp('profile-');
+    const before = fs.readdirSync(d);
+    expect(await decideSwitchover({ userData: d })).toMatchObject({ gate: false, oldTwoWay: true, mesh: false, block: null });
+    expect(await boot(d)).toBeNull();
+    expect(fs.readdirSync(d)).toEqual(before);
+    expect(isOldChatSyncOff()).toBe(false); expect(meshOffState()).toEqual({ on: false });
+  });
+
+  it('a device that never used GitHub sync goes old to Mesh with no step in the way, and old sync is off once the Mesh runs', async () => {
+    const d = tmp('profile-'); switchOn(d);
+    const h = await boot(d);
+    try {
+      expect(h).not.toBeNull(); expect(meshRuns()).toBe(true); expect(isOldChatSyncOff()).toBe(true);
+      expect(['importing', 'mesh']).toContain(await savedPhase(d));
+      expect(meshOffState()).toEqual({ on: false });
+    } finally { await h?.stop(); }
+  });
+
+  it('a device with GitHub sync on stays on old sync: the Mesh does not start, and the state says why', async () => {
+    const d = tmp('profile-'); switchOn(d); githubSyncOn();
+    expect(await boot(d)).toBeNull();
+    expect(meshRuns()).toBe(false); expect(isOldChatSyncOff()).toBe(false);
+    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'github-sync-on' });
+    expect(await savedPhase(d)).toBeNull(); // nothing saved: the device is still plainly on old sync
+  });
+
+  it('the refusal is one constant: with it flipped, a device with GitHub sync on begins the switch', async () => {
+    const d = tmp('profile-'); switchOn(d); githubSyncOn();
+    const dec = await decideSwitchover({ userData: d, switchWithGithubOn: true });
+    expect(dec.block).toBeNull(); expect(dec.phase).toBe('finishing-old');
+  });
+
+  it('an unreadable saved phase starts neither sync and says so', async () => {
+    const d = tmp('profile-'); switchOn(d);
+    fs.mkdirSync(phaseDir(d), { recursive: true });
+    fs.writeFileSync(path.join(phaseDir(d), 'state.json'), 'garbage'); fs.writeFileSync(path.join(phaseDir(d), 'state.copy.json'), 'garbage');
+    expect(await boot(d)).toBeNull();
+    expect(meshRuns()).toBe(false); expect(isOldChatSyncOff()).toBe(true);
+    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'phase-unreadable' });
+  });
+
+  const WALK: Array<[string, SwitchEvent[]]> = [
+    ['old', []], ['finishing-old', [{ type: 'update-arrived' }]], ['old-stopped', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }]],
+    ['importing', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }]],
+    ['mesh', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }]],
+    ['rolling-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }]],
+    ['rolled-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }, { type: 'export-done' }]],
+  ];
+  for (const [name, events] of WALK) {
+    it(`started from the saved phase ${name}, at most one side runs and it is the side the phase allows`, async () => {
+      const d = tmp('profile-'); switchOn(d); await seed(d, events);
+      const before = await savedPhase(d); expect(before ?? 'old').toBe(name);
+      const h = await boot(d);
+      try {
+        const oldRuns = !isOldChatSyncOff();
+        expect(oldRuns && meshRuns()).toBe(false);
+        const after = await savedPhase(d) as Phase;
+        const f = flagsFor(after);
+        expect(meshRuns()).toBe(f.mesh); expect(oldRuns).toBe(f.oldTwoWay);
+      } finally { await h?.stop(); }
+    });
+  }
+
+  it('killed at every save of the walk from a fresh device, the next start-up never runs both and ends in the Mesh', async () => {
+    for (let kill = 1; kill <= 6; kill++) {
+      forgetSwitchoverDecisions(); setOldChatSyncOff(false);
+      const d = tmp('profile-'); switchOn(d);
+      let n = 0; const real = FileSwitchStorage.prototype.save;
+      const spy = vi.spyOn(FileSwitchStorage.prototype, 'save').mockImplementation(async function (this: FileSwitchStorage, s) { if (++n === kill) throw new Error('killed'); return real.call(this, s); });
+      const h1 = await boot(d).catch(() => null); await h1?.stop();
+      spy.mockRestore(); forgetSwitchoverDecisions(); setSwitchBlocked(null); setMeshStartFailed(false);
+      const h2 = await boot(d);
+      try {
+        expect(!isOldChatSyncOff() && meshRuns()).toBe(false);
+        expect(await savedPhase(d)).toMatch(/^(importing|mesh)$/); expect(meshRuns()).toBe(true);
+      } finally { await h2?.stop(); }
+    }
+  }, 120_000);
+});

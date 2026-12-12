@@ -315,7 +315,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // --- main.ts's post-window services ---
   const syncService = new SyncService();
   setSyncService(syncService);
-  syncService.start().catch((e) => log('ERROR', 'Headless', 'SyncService start failed', { error: String(e) }));
+  // WHY gated: the saved switch-over phase says whether old sync may run (never both); with the Mesh switch off this is true and nothing changes
+  if ((await (await import('../mesh/switchover/boot')).decideSwitchover({ userData })).oldTwoWay) syncService.start().catch((e) => log('ERROR', 'Headless', 'SyncService start failed', { error: String(e) }));
   setGithubClient(createGithubClient({ storageDir: userData, safeStorage, log: (m) => log('INFO', 'GithubClient', m) }));
   setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
   setSyncSpacesAuthStore(marketplaceAuthStore);

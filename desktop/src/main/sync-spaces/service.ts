@@ -21,6 +21,7 @@ import { readProjectRegistry, ensureProjectEntry, setProjectDisplayName, setProj
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
+import { setOldChatSyncOff } from '../conversations/transcript-mirror';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -255,7 +256,49 @@ function broadcast(e: SpaceSyncEvent): void {
  *  needs them); the engine only starts when the user enabled sync.
  *  getBackupTargets is async because the backend config read (getSyncConfig)
  *  is async — the daily backup timer awaits it fresh each cycle. */
-export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
+// ---- switch-over (mesh/switchover/old-effects.ts): the old sync can be told to stand down and to come back. false = today's behaviour exactly.
+let oldPullOff = false;
+let started: Promise<void> = Promise.resolve();
+/** True when GitHub sync has been turned on on this device (the saved setting; the engine need not be running). */
+export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
+/** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
+export async function setOldSyncPullOff(off: boolean): Promise<void> {
+  oldPullOff = off;
+  setOldChatSyncOff(off);
+  if (off) {
+    teardownHub();
+    const e = engine; engine = null;
+    await e?.stop();
+    await manager?.flush().catch(() => { /* benign: the next flush or quit writes it again */ });
+  } else {
+    await started;
+    if (manager?.isEnabled() && !engine && roots) await startEngine(logFn);
+  }
+}
+/** ONE real sync of every space, each reported on its own: only a cycle that reached GitHub counts as done. Waits for the start-up to finish first. */
+export async function syncSpacesLastSync(): Promise<Array<{ spaceId: string; ok: boolean; reason: string | null }>> {
+  await started;
+  const eng = engine; const r = roots;
+  if (!eng || !r) return [{ spaceId: 'all', ok: false, reason: 'the sync engine is not running' }];
+  return Promise.all(r.spaces().map(async (s) => {
+    let result: { ok: boolean; reason: string | null } = { ok: false, reason: 'no answer' };
+    const off = onSyncSpacesEvent((e) => {
+      if (e.spaceId !== s.id) return;
+      if (e.type === 'synced') result = e.contacted === false ? { ok: false, reason: 'could not reach GitHub' } : { ok: true, reason: null };
+      else if (e.type === 'error') result = { ok: false, reason: e.errorCode ?? 'error' };
+      else if (e.type === 'conflict') result = { ok: false, reason: 'conflict' };
+    });
+    try { await eng.syncSpace(s); } finally { off(); }
+    return { spaceId: s.id, ...result };
+  }));
+}
+
+export function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
+  // WHY the wrapper: the last sync of the switch-over must wait for this start-up; the body below is unchanged and its first lines still run synchronously (main.ts reads getManagedRoots() right after).
+  started = startSyncSpacesBody(getBackupTargets, log, machineIdArg);
+  return started;
+}
+async function startSyncSpacesBody(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null): Promise<void> {
   logFn = log;
   // Stash the durable machineId so startEngine (here AND on a later enable toggle)
   // can hand it to the hub socket for per-device recency keying.
@@ -264,7 +307,7 @@ export async function startSyncSpaces(getBackupTargets: () => Promise<BackupTarg
   roots.ensure();
   void refreshRemoved();
   manager = new SpaceManager();
-  if (manager.isEnabled()) await startEngine(logFn);
+  if (manager.isEnabled() && !oldPullOff) await startEngine(logFn);
   backup = new DailyBackup();
   // runIfDue never throws by contract, but resolving the targets (async config
   // read) can — guard so the hourly timer can never become an unhandled reject.
@@ -521,7 +564,7 @@ export async function stopSyncSpaces(): Promise<void> {
 // enabled sync — leases only coordinate CROSS-DEVICE writers, which only exist
 // once a conversation is actually synced.
 export function isSyncSpacesEnabled(): boolean {
-  return manager?.isEnabled() ?? false;
+  return !oldPullOff && (manager?.isEnabled() ?? false);
 }
 
 // ---- IPC-facing functions (also used by remote-server cases) ----
@@ -692,7 +735,7 @@ export async function syncSpacesEnable(enabled: boolean) {
   // The .catch() keeps a failed earlier transition from poisoning every later
   // toggle — its error was already reported to the caller who triggered it.
   const run = transition.catch(() => { /* previous transition already surfaced its error */ }).then(async () => {
-    if (enabled && !engine) await startEngine(logFn);
+    if (enabled && !engine && !oldPullOff) await startEngine(logFn);
     if (!enabled && engine) {
       // Null BEFORE stopping so any still-in-flight start (the app-boot one
       // isn't chained through `transition`) sees the supersession immediately

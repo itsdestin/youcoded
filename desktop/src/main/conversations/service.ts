@@ -13,7 +13,7 @@ import { NamingRecord, effectiveName, isManuallyNamed, normalizeManualName } fro
 import { log } from '../logger';
 import { NativeHome } from '../native-home';
 import type { ConversationRecord, PortableModelRef } from './store-core';
-import { mirrorIn, materializeOut } from './transcript-mirror';
+import { mirrorIn, materializeOut, isOldChatSyncOff } from './transcript-mirror';
 import { publishHandoffTranscript, importHandoffTranscript, type Publication, type FreshnessCheck } from './handoff-transcript';
 import type { TransferContext } from './handoff-receipt';
 import { reconcile } from './reconciler';
@@ -669,6 +669,7 @@ async function listAllProviders(s: ConversationStore): Promise<ConversationRecor
 }
 
 async function materializeSweep(): Promise<void> {
+  if (isOldChatSyncOff()) return; // switch-over: see runReconcile
   // Fix: quiesced for the slug repair — see pauseSweeps' WHY. Return before
   // any I/O; resumeSweeps() re-fires this exact call once the pause lifts.
   if (pauseDepth > 0) { materializePending = true; return; }
@@ -991,6 +992,7 @@ export async function flushSessionToSpace(claudeSessionId: string): Promise<void
 let reconcileMirrorTail: Promise<unknown> = Promise.resolve();
 
 function runReconcile(): void {
+  if (isOldChatSyncOff()) return; // switch-over: old sync is off, nothing reconciles the Personal space any more
   // Fix: quiesced for the slug repair — see pauseSweeps' WHY. resumeSweeps()
   // re-fires this exact call once the pause lifts.
   if (pauseDepth > 0) { reconcilePending = true; return; }

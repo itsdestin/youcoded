@@ -6,7 +6,9 @@ import path from 'path';
 import os from 'os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
-import { activeMeshUi, meshOffState, setMeshStartFailed } from '../../src/main/mesh/active';
+import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
+import { setOldChatSyncOff } from '../../src/main/conversations/transcript-mirror';
+import { setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { MeshService } from '../../src/main/mesh/service';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
 
@@ -15,7 +17,7 @@ const VARS = ['YOUCODED_MESH_KEEPER', 'YOUCODED_MESH_KEEPER_PATH', 'YOUCODED_SUP
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 let fakeHome = '';
 beforeEach(() => { fakeHome = tmp('home-'); process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; expect(os.homedir()).toBe(fakeHome); });
-afterEach(() => { vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); for (const [k, v] of Object.entries(savedHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+afterEach(async () => { vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); setSwitchBlocked(null); setOldChatSyncOff(false); await setOldSyncPullOff(false); for (const [k, v] of Object.entries(savedHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 const seen: MeshService[] = [];
 const watchStarts = (): void => { seen.length = 0; const orig = MeshService.prototype.start; vi.spyOn(MeshService.prototype, 'start').mockImplementation(function (this: MeshService) { seen.push(this); return orig.call(this); }); };
 const switchOn = (d: string): void => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}'); };
@@ -59,10 +61,10 @@ describe('one gate turns the product on', () => {
     expect(h).toBeNull();
     expect(meshOffState()).toEqual({ on: true, startFailed: true });
   });
-  it('an engine that fails while starting (its folder cannot be made) answers the same way and throws nothing', async () => {
+  it('a saved phase that cannot be read starts neither sync, says so by name and throws nothing', async () => {
     const d = tmp('profile-'); switchOn(d); fs.writeFileSync(path.join(d, 'mesh'), 'in the way');
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
-    expect(meshOffState()).toEqual({ on: true, startFailed: true });
+    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'phase-unreadable' });
   });
   it('a shipped build with the keeper and control-socket variables in its environment is no keeper and opens no socket', async () => {
     watchStarts();

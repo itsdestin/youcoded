@@ -105,6 +105,10 @@ export class SwitchDriver {
   /** The same as `resume` for a phase that said it was stuck (a named reason): try again now. */
   retry(): Promise<SwitchState> { return this.resume(); }
 
+  /** Deliver one event and SAVE the new phase, but do not run its actions yet. WHY: the boot decides which side may start from the saved phase, starts exactly that side, and only then calls `resume()`
+   *  (the last sync needs the old sync running; the import needs the Mesh running). */
+  begin(e: SwitchEvent): Promise<SwitchState> { return this.#serial(async () => { if (!this.#loaded) await this.load(); if (this.#unreadable) throw new Error(this.#unreadable); await this.#apply(e); return this.#state; }); }
+
   /** Deliver one event: save the new phase first, then run its actions. */
   dispatch(e: SwitchEvent): Promise<SwitchState> { return this.#serial(async () => { if (!this.#loaded) await this.load(); if (this.#unreadable) throw new Error(this.#unreadable); await this.#apply(e); await this.#settle(); return this.#state; }); }
 

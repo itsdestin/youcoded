@@ -114,6 +114,8 @@ export interface MeshState {
   on: boolean;
   /** The switch is on but the engine could not start (`on` is true, nothing else is filled in). */
   startFailed?: boolean;
+  /** The switch is on but the move from GitHub sync to the Mesh is not happening, by name (`phase-unreadable`: neither runs; `github-sync-on`: this device keeps GitHub sync for now; `last-sync-failed`: the final GitHub sync did not finish, so it stays on GitHub sync). A code for the screens, not a sentence. */
+  switchBlocked?: 'phase-unreadable' | 'github-sync-on' | 'last-sync-failed';
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */

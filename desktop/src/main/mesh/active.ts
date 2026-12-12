@@ -13,7 +13,9 @@ export const activeMeshUi = (): MeshDevicesUi | null => current;
 let startFailed = false;
 export const setMeshStartFailed = (v: boolean): void => { startFailed = v; };
 /** What `mesh:state` answers while no engine is running. */
-export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true } : { on: false });
+let switchBlocked: NonNullable<MeshState['switchBlocked']> | null = null;
+export const setSwitchBlocked = (v: NonNullable<MeshState['switchBlocked']> | null): void => { switchBlocked = v; };
+export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true } : switchBlocked ? { on: true, switchBlocked } : { on: false });
 
 // WHY the push sink is learned from the first Devices call and not handed in at boot: the holder of "tell every window of this computer" is the channel table's
 // desktop door (ipc/mesh.ts reads it from its call), and main.ts / headless-boot.ts are at their line budgets. Until a window has asked once there is nothing to push to,
