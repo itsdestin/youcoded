@@ -106,8 +106,16 @@ describe('the mark and the list', () => {
   });
   it('the mark shows on this device\'s own rows too (the engine\'s list is per device): it depends only on the project, not on where the chat runs', async () => {
     install([proj('a', 'notes', 'project-root-gone:missing')]);
-    render(<SyncProblemMark projectPath="/home/me/notes" />);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
+  });
+  it('two projects with the same name: only the one with the problem is marked (the whole location is compared, slashes and a drive letter\'s case aside)', async () => {
+    install([proj('a', 'notes', 'file-over-limit')]); // its folder is /home/x/notes
+    render(<><div data-testid="same"><SyncProblemMark projectPath="/home/x/notes/" /></div><div data-testid="other"><SyncProblemMark projectPath="/home/y/notes" /></div></>);
+    await screen.findByText('Sync problem');
+    expect(screen.getAllByText('Sync problem')).toHaveLength(1);
+    expect(screen.getByTestId('same')).toHaveTextContent('Sync problem');
+    expect(screen.getByTestId('other')).not.toHaveTextContent('Sync problem');
   });
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });

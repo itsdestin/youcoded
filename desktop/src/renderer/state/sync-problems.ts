@@ -4,17 +4,18 @@
 import { useSyncExternalStore } from 'react';
 import type { MeshSyncProblemProject } from '../../shared/mesh-devices-types';
 
-// `names` is built once per answer (not per render) so a thousand rows share one Set
-interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; names: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
-const EMPTY: Snapshot = { projects: [], canResetup: false, names: new Set(), deviceNames: new Map() };
+// `folders` (normalised full locations) is built once per answer (not per render) so a thousand rows share one Set
+interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; folders: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
+const EMPTY: Snapshot = { projects: [], canResetup: false, folders: new Set(), deviceNames: new Map() };
 let snap: Snapshot = EMPTY;
 const subs = new Set<() => void>();
 let started = false;
 let unsub: (() => void) | null = null;
 const subscribe = (cb: () => void): (() => void) => { subs.add(cb); start(); return () => { subs.delete(cb); }; };
 
-/** The last path segment, slashes of either kind: how a Resume row names its project. */
-export const folderName = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? '';
+/** A project's full location, compared by value: slashes of either kind, no trailing slash, and a Windows drive letter in one case.
+ *  WHY the whole path and not the last segment: two different projects can share a name, and a mark on the wrong one is a quiet wrong answer. A row from another device whose path is that device's own simply does not match, so it shows no mark. */
+export const pathKey = (p: string): string => { const q = p.replace(/\\/g, '/').replace(/\/+$/, ''); return /^[A-Za-z]:/.test(q) ? q[0].toLowerCase() + q.slice(1) : q; };
 
 function set(next: Snapshot): void { snap = next; for (const s of subs) s(); }
 
@@ -30,7 +31,7 @@ export async function refreshSyncProblems(): Promise<void> {
     if (r.projects.some((p) => p.items.some((i) => i.device))) {
       try { for (const d of (await mesh.state())?.devices ?? []) deviceNames.set(d.id.slice(0, 8), d.name); } catch (cause) { console.warn('[sync-problems] could not read the device names', cause); }
     }
-    set({ projects: r.projects, canResetup: r.canResetup, names: new Set(r.projects.map((p) => folderName(p.folder))), deviceNames });
+    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(r.projects.map((p) => pathKey(p.folder))), deviceNames });
   } catch (cause) { console.warn('[sync-problems] could not read the list', cause); set(EMPTY); }
 }
 

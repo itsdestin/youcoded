@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useScreenOpen } from '../../shoot-mode';
 import { Button, CARD_LEVEL_1, Dialog, ErrorState } from '../ui';
 import { problemLine, problemWords as W } from './mesh-words';
-import { folderName, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
+import { pathKey, refreshSyncProblems, useSyncProblems } from '../../state/sync-problems';
 import type { MeshSyncProblemProject } from '../../../shared/mesh-devices-types';
 
 /** A list of the user's own things is drawn one chunk at a time (renderer-lists rule): 50, then a button for more. */
@@ -41,7 +41,7 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
   const [confirm, setConfirm] = useState<MeshSyncProblemProject | null>(() => (startConfirm ? projects.find((p) => p.items.some((i) => i.reason === STOPPED)) ?? null : null));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const rows = useMemo(() => (only ? projects.filter((p) => folderName(p.folder) === only) : projects), [projects, only]);
+  const rows = useMemo(() => (only ? projects.filter((p) => pathKey(p.folder) === only) : projects), [projects, only]);
   const go = useCallback(async () => {
     if (!confirm) return;
     setBusy(true); setFailed(false);
@@ -73,12 +73,12 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
 
 /** The quiet mark: a small amber dot and two words under the project, pressed to open the list. Draws nothing unless this project has a problem. */
 export function SyncProblemMark({ projectPath }: { projectPath: string }) {
-  const { names } = useSyncProblems();
-  const name = folderName(projectPath);
+  const { folders } = useSyncProblems();
+  const name = pathKey(projectPath);
   const [open, setOpen] = useState<false | 'list' | 'confirm'>(false);
   // WHY two screen openers (photo-only build, no-ops otherwise): `shoot` opens the list and its set-up-again question by name
   // (only the rows that draw a mark register, or the last row in the list would take the name and draw nothing)
-  const has = names.has(name);
+  const has = folders.has(name);
   useScreenOpen('chat/resume/sync-problems', () => setOpen('list'), undefined, has);
   useScreenOpen('chat/resume/sync-problems-confirm', () => setOpen('confirm'), undefined, has);
   if (!has) return null;
