@@ -48,6 +48,10 @@ function joinNames(names: string[]): string {
 
 export const W = {
   rowTitle: 'Devices',
+  // DRAFT (the owner approves wording later): the engine could not start; its cause is not known, so none is named
+  rowStartFailed: "Couldn't start",
+  startFailedTitle: "Devices couldn't start",
+  startFailedExplainer: 'Something stopped Devices from starting, and no reason came back. Reporting it sends the app\'s logs along.',
   rowNone: 'Not paired with other devices yet',
   rowOnly: 'This device only',
   rowSome: (others: number) => (others === 1 ? 'This device and 1 other' : `This device and ${others} others`),

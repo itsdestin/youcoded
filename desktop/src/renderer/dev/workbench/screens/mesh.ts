@@ -90,6 +90,8 @@ export const MESH: readonly ScreenEntry[] = [
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },
   { name: 'settings#devices-row', tags: ['settings', 'drawer', 'mesh'], ...params('list') },
   { name: 'settings#devices-row-phone', tags: ['settings', 'drawer', 'mesh'], ...params('list'), viewport: PHONE, mark: 'settings' },
+  // the Mesh is switched on but could not start: the Devices row says so (general error, no invented cause)
+  ...dlg('start-failed', params('start-failed')),
   // C-1: the list
   ...dlg('list', params('list')),
   ...dlg('list-several', params('several')),

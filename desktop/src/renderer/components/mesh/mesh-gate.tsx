@@ -6,18 +6,21 @@
 import { lazy, memo, Suspense, useEffect, useState } from 'react';
 import { isRemoteMode } from '../../platform';
 
-let asked: Promise<boolean> | null = null;
+/** 'failed' = switched on but the engine could not start (`startFailed`): only the Devices row says so (DevicesStartFailed); every other surface treats it as 'off'. */
+type Answer = 'on' | 'failed' | 'off';
+let asked: Promise<Answer> | null = null;
 /** Is the Mesh on? One call per session; any failure, refusal, missing bridge or empty answer is "off" (an answer with nothing in it must not throw: `s?.on`). */
-function meshIsOn(): Promise<boolean> {
+function meshAnswer(): Promise<Answer> {
   if (!asked) {
     const mesh = typeof window === 'undefined' ? undefined : window.claude?.mesh;
-    asked = mesh ? mesh.state().then((s) => s?.on === true, () => false) : Promise.resolve(false);
+    asked = mesh ? mesh.state().then((s): Answer => (s?.on === true ? (s.startFailed ? 'failed' : 'on') : 'off'), (): Answer => 'off') : Promise.resolve<Answer>('off');
   }
   return asked;
 }
 /** Tests only: forget the remembered answer. */
 export function forgetMeshAnswer(): void { asked = null; }
 
+const Failed = lazy(() => import('./DevicesStartFailed'));
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
 const Notices = lazy(() => import('./DeviceNotices'));
 const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceChip })));
@@ -29,16 +32,18 @@ const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshS
 /** How long after the page loaded a "the Mesh is off" answer may still be wrong, and how soon to ask again. WHY: the Mesh starts a little after the window does, so a window that asked in its first moments could be told "off"
  *  and then never ask again, leaving the device chip missing for the whole run. A person with the Mesh really off pays one tiny question at each of these moments, and only in the first minute. */
 const RETRY_AT_MS = [4_000, 12_000, 30_000, 60_000];
-function useOn(wanted: boolean): boolean {
-  const [on, setOn] = useState(false);
+function useAnswer(wanted: boolean): Answer {
+  const [on, setOn] = useState<Answer>('off');
   useEffect(() => {
     if (!wanted) return undefined;
     let live = true;
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     const ask = (step: number): void => {
-      void meshIsOn().then((v) => {
+      void meshAnswer().then((v) => {
         if (!live) return;
-        if (v) { setOn(true); return; }
+        if (v === 'on') { setOn('on'); return; }
+        // WHY it keeps asking while 'failed' (like 'off'): the engine may still come up in the first minute, and the row then turns into the normal one
+        if (v === 'failed') setOn('failed');
         if (step < RETRY_AT_MS.length) {
           asked = null; // forget the "off" so the next look really asks
           timers.push(setTimeout(() => ask(step + 1), RETRY_AT_MS[step] - (step > 0 ? RETRY_AT_MS[step - 1] : 0)));
@@ -50,11 +55,12 @@ function useOn(wanted: boolean): boolean {
   }, [wanted]);
   return on;
 }
+function useOn(wanted: boolean): boolean { return useAnswer(wanted) === 'on'; }
 
 /** The Settings row's place: draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshRowGate() {
-  const on = useOn(true);
-  return on ? <Suspense fallback={null}><Row /></Suspense> : null;
+  const a = useAnswer(true);
+  return a === 'on' ? <Suspense fallback={null}><Row /></Suspense> : a === 'failed' ? <Suspense fallback={null}><Failed /></Suspense> : null;
 }
 
 /** The 30-day popup's place. `active` = Settings is open: the popup is only ever shown there (review F13), never over whatever the person is doing at launch. */

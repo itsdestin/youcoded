@@ -33,6 +33,8 @@ function meshVariant(v: string | null): MeshState {
   switch (v) {
     case 'list': case 'chats': case 'chats-flow': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'chats-solo': return base([DESKTOP]);
+    // switched on but the engine could not start: `mesh:state` says so and nothing else is filled in
+    case 'start-failed': return { on: true, startFailed: true };
     case 'several': return base([DESKTOP, PHONE, LAPTOP, HOME, TABLET]);
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
