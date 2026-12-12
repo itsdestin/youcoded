@@ -313,6 +313,10 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_APPEND_VERSION, kind: 'handle', remoteAllowed: false,
     handler: async ({ projectRoot, sessionId, args }, ctx) => {
+      // WHY (two-computer test, 2026-12-12): watching a chat that runs on ANOTHER computer replays its file writes here with THAT computer's folder path.
+      // Recording one made this computer create the missing folder (plus a hidden .youcoded inside), and an empty folder at that path counts as "the project is here":
+      // "Continue here" then skipped the "Enable sync and download" offer and the project never arrived. A folder that is not on this computer is never created for a record.
+      if (!(await fs.promises.stat(projectRoot).then((st) => st.isDirectory(), () => false /* benign: no such folder = not this computer's project */))) return { ok: false, project: undefined as never };
       const { project } = await ensureProjectCoalesced(CLAUDE_DIR, projectRoot, sessionId);
       await applyGitTreatmentCoalesced(projectRoot);
       // WHY (sidecar cleanup, 2026-10-22): a project in use gets one idle-time pass a day that ARCHIVES records of

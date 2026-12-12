@@ -308,26 +308,36 @@ describe('append-version', () => {
     m.ensureProjectCoalesced.mockResolvedValue({ project: { id: 'pid', name: 'Proj' } });
   });
   it('records, invalidates caches after the append, and announces a real edit with the real artifact id', async () => {
+    const root = mkTemp('append-root-');
     m.appendVersion.mockResolvedValue({ committed: true, deduped: false, artifactId: 'art-1' });
     const order: string[] = [];
     m.appendVersion.mockImplementation(async () => { order.push('append'); return { committed: true, deduped: false, artifactId: 'art-1' }; });
     m.invalidateSidecarIdCache.mockImplementation(() => order.push('invalidate'));
     const ctx = desktopCtx();
     ctx.runtime.sessionState.sessionIdMap.set('s', 'conv');
-    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args }, ctx);
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: root, sessionId: 's', args }, ctx);
     expect(r).toEqual({ ok: true, project: { id: 'pid', name: 'Proj' } });
-    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'pid', 'Proj', expect.objectContaining({ sessionId: 's', conversationId: 'conv', toolUseId: 'tu1' }));
+    expect(m.appendVersion).toHaveBeenCalledWith(root, 'pid', 'Proj', expect.objectContaining({ sessionId: 's', conversationId: 'conv', toolUseId: 'tu1' }));
     // The stale-map invalidate must come AFTER the queued append resolves.
     expect(order.lastIndexOf('invalidate')).toBeGreaterThan(order.indexOf('append'));
-    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith('/p');
-    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'art-1', kind: 'create', by: 'claude' });
+    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith(root);
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'art-1', kind: 'create', by: 'claude' });
   });
   it('a deduped (replayed) append announces nothing, and a blank toolUseId is dropped', async () => {
     m.appendVersion.mockResolvedValue({ committed: false, deduped: true, artifactId: 'art-1' });
-    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: mkTemp('append-root-'), sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());
     expect(r.ok).toBe(false);
     expect(sendToWindows).not.toHaveBeenCalled();
     expect(m.appendVersion.mock.calls[0][3].toolUseId).toBeUndefined();
+  });
+  // WHY: a chat watched from another computer replays its writes with that computer's folder path; recording one used to create the folder here, which made "Continue here" think the project was present.
+  it('never creates a folder that is not on this computer', async () => {
+    const missing = path.join(mkTemp('append-root-'), 'other-computers-project');
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: missing, sessionId: 's', args }, desktopCtx());
+    expect(r).toEqual({ ok: false, project: undefined });
+    expect(fs.existsSync(missing)).toBe(false);
+    expect(m.ensureProjectCoalesced).not.toHaveBeenCalled();
+    expect(m.appendVersion).not.toHaveBeenCalled();
   });
 });
 
