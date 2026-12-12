@@ -215,4 +215,26 @@ describe('a set of one joins another set the ordinary way (no second question), 
     await until(async () => JSON.stringify(await lines('X')) === JSON.stringify(before), 'the same chats with the same lines after a restart', 30_000);
     expect(J.logs.filter((l) => l.includes('rolled-back'))).toEqual([]);
   }, 240_000);
+
+  it('a set of one closes the relay again after an invitation that is closed without anyone joining, and after a join that fails; a real pairing keeps it open', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayIdleMs: 150 });
+    const X = J.get('X');
+    await until(() => X.inSet(), 'X made its own set');
+    await X.openRelay(); expect(X.status().relay).toBe('ready');
+    await X.openPairingViaRelay(); X.closeInvite();                                  // "Add a device" opened and cancelled
+    await until(() => X.status().relay === 'none', 'the relay closed again for a device that is alone', 30_000);
+    expect(X.isSetOfOne()).toBe(true);
+    // a failed join: a code that matches no meeting
+    await X.openRelay(); await expect(X.joinWithCode('AAAAAAAAAAAAAAAA-AAAAAAAAAAAAAAAA')).rejects.toBeDefined().catch(() => undefined);
+    await until(() => X.status().relay === 'none', 'the relay closed again after the failed join', 30_000);
+    // the control: while an invitation is open the relay stays up well past the idle time
+    await X.openRelay(); await X.openPairingViaRelay();
+    const t0 = performance.now(); await until(() => performance.now() - t0 > 600, 'longer than the idle time', 5_000);
+    expect(X.status().relay).toBe('ready');
+    X.closeInvite();
+    // and a real pairing keeps working through it
+    await J.boot('Y'); await J.pair('X', 'Y');
+    expect(J.get('X').status().relay).toBe('ready');
+  }, 240_000);
 });

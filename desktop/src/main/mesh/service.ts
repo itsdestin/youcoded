@@ -192,6 +192,8 @@ export interface MeshServiceOptions {
   joinCrash?: (step: SwitchStep) => void;
   /** How often this device looks at who is on (ms). Default five minutes; tests shorten it. */
   presenceEveryMs?: number;
+  /** How long a set of one that asked for the relay waits, with no pairing under way, before it closes the connection again (default 30 s; a rig shrinks it). */
+  relayIdleMs?: number;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -536,6 +538,7 @@ export class MeshService {
   /** Everything stop() does after setting the flag; also the first half of a set switch (restartLive). */
   private async shutdownLive(): Promise<void> {
     if (this.#presenceTimer) { clearInterval(this.#presenceTimer); this.#presenceTimer = null; }
+    this.#relayIdleTimer?.cancel(); this.#relayIdleTimer = null;
     this.#presenceOkSince = null;
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#planTimer?.cancel();
@@ -605,6 +608,7 @@ export class MeshService {
       // WHY one shared restart: "Add a device" and the pairing call can both ask in the same moment; two restarts would tear down each other's connection
       if (this.inSet() && !this.#halted && (changed || !this.#relay)) await (this.#relayOpening ??= this.restartLive().finally(() => { this.#relayOpening = null; }));
     } else if (this.#relayOpening) await this.#relayOpening;
+    this.watchRelayIdle();   // after the restart above (it cancels the look)
     const relay = this.#relay;
     if (!relay || relay.state === 'ready') return;
     await new Promise<void>((resolve) => {
@@ -614,6 +618,22 @@ export class MeshService {
     });
   }
   #relayAsked = false;
+  #relayIdleTimer: { cancel(): void } | null = null;
+  /** WHY (owner rule: a one-device person costs the relay nothing): a set of one that opened the relay for "Add a device" or "Join" closes it again once nothing is being paired
+   *  (the invitation was closed or ran out, the join failed or ended without a second device). Looked at again every `relayIdleMs` while the relay is held open; a pairing under way,
+   *  a second device, or a roster change still waiting for the relay keeps it open. */
+  private watchRelayIdle(): void {
+    if (this.#relayIdleTimer || !this.#relayAsked || this.#stopped) return;
+    this.#relayIdleTimer = this.#clock.setTimeout(() => {
+      this.#relayIdleTimer = null;
+      if (this.#stopped || !this.#relayAsked) return;
+      const joining = !!this.#joinMeeting && !this.#joinState.done && !this.#joinState.failed;
+      if (!this.isSetOfOne() || this.#hostMeeting || this.#joiner || this.#merging || joining) { this.watchRelayIdle(); return; }
+      this.#relayAsked = false;
+      if (this.wantsRelay()) return;                   // a roster change or pairing still waits for the relay: it stays open
+      if (this.#relay && !this.#halted) this.bg('close the relay again for a device that is alone (it is opened again by Add a device or Join)', this.restartLive());
+    }, this.o.relayIdleMs ?? 30_000);
+  }
   #relayOpening: Promise<void> | null = null;
   /** The relay connection exists only for a device that is not alone: more than one device, one that asked for it (see openRelay), or one with a roster change or a pairing still waiting to be finished with the relay (a kill in the middle of a pairing). */
   private wantsRelay(): boolean { return !!this.o.relayUrl && (this.#relayAsked || !this.isSetOfOne() || this.#sync.pending.length > 0 || this.#sync.joins.length > 0); }
