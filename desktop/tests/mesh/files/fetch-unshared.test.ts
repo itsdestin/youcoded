@@ -151,6 +151,24 @@ describe('the holder shares the project when the other device turns sync on', ()
     ctl.abort(); await p;
     await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
   }, 120_000);
+  it('a cancel that arrives while the real packing step is taking its snapshot undoes a sharing made only for that request', async () => {
+    const { r, kept, undone, held } = await unshared();
+    // the real offer, the real snapshot and the real bundle step; the only addition is that the asker cancels INSIDE the snapshot and the snapshot waits until the holder has heard it (its own signal, handed to the packing step)
+    const project = held.project as unknown as { cutWholeBundle: (f: string, s: AbortSignal) => Promise<unknown>; snapshot: () => Promise<unknown> };
+    const realCut = project.cutWholeBundle.bind(project); const realSnapshot = project.snapshot.bind(project);
+    let cutSignal: AbortSignal | null = null; let inCut = false; let cancelledInside = false;
+    const ctl = new AbortController();
+    project.cutWholeBundle = (f, sig) => { cutSignal = sig; inCut = true; return realCut(f, sig); };
+    project.snapshot = async () => {
+      if (inCut && !cancelledInside) { cancelledInside = true; ctl.abort(); await until(() => cutSignal?.aborted === true); }
+      return realSnapshot();
+    };
+    const p = r.client.begin(A_HEX, 'p1', CHAT, ctl.signal);
+    await p;
+    await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
+    expect(cancelledInside).toBe(true); expect(kept.length).toBe(1);
+    await r.fetcher.idle();
+  }, 120_000);
   it('a cancel does not undo a sharing that another request is using at that moment (claims are counted per folder)', async () => {
     const { r, kept, undone, held } = await unshared();
     (held.project as unknown as { offer: () => Promise<unknown> }).offer = async () => ({ head: 'a'.repeat(40), issues: [], files: 1, bytes: 1, historyBytes: 1, oversize: [] });

@@ -299,6 +299,23 @@ describe('reply ends, summary, conversation reads', () => {
     expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:03:00.000Z'));
     await s2.close();
   });
+  it('one chat whose time cannot be worked out is skipped and the others still get theirs', async () => {
+    const CHATS = 5;
+    const lines = [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.000Z')];
+    for (let c = 1; c <= CHATS; c++) { const w = await openWith(t.dir, V(c), { now: () => 1_800_000_000_000 }, 'claude-code', `synthetic:chat-${c}`); await w.append(V(c), 0, 0, lines); await w.close(); }
+    for (const key of fs.readdirSync(path.join(t.dir, 'versions'))) {
+      const old = { ...(await sideOf(key)) }; delete old.lineRule; delete old.lastLineMs;
+      await writeSideFor(realFs, path.join(t.dir, 'versions', key, 'summary.json'), { role: 'summary', key }, old);
+    }
+    let armed = false; let thrown = 0;
+    // the clock is read only when a time is being worked out: the first chat looked at fails, the rest do not
+    const s = await ChatStore.open(t.dir, { now: () => { if (armed && thrown === 0) { thrown++; throw new Error('clock broke'); } return 1_800_000_000_000; } });
+    armed = true;
+    await Promise.all(Array.from({ length: CHATS }, (_, i) => s.summary(V(i + 1))));
+    await vi.waitFor(async () => { const times = await Promise.all(Array.from({ length: CHATS }, async (_, i) => (await s.summary(V(i + 1))).lastLineMs ?? null)); expect(times.filter((x) => x !== null).length).toBe(CHATS - 1); }, { timeout: 10_000 });
+    expect(thrown).toBe(1);
+    await s.close();
+  });
   it('many chats saved under an older rule cost a few file operations each, and are answered before the times arrive', async () => {
     const CHATS = 60; const LINES = 40;
     const lines = Array.from({ length: LINES }, (_, i) => (i % 2 ? assistantReal : userReal)(`2026-04-05T06:${String(i).padStart(2, '0')}:00.000Z`));

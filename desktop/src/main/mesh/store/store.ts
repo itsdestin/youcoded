@@ -1134,7 +1134,7 @@ export class ChatStore {
     if (this.lineTimeRunning) return;
     this.lineTimeRunning = true;
     void (async () => {
-      let found = false;
+      let found = false; let told = false;
       try {
         for (;;) {
           const key = this.lineTimeWanted.values().next().value as string | undefined;
@@ -1142,10 +1142,13 @@ export class ChatStore {
           this.lineTimeWanted.delete(key);
           await new Promise<void>((r) => setImmediate(r));
           if (this.closed) break;
-          await this.exclusive(async () => { const v = this.versions.get(key); if (v && v.summary.lastLineMs == null) { await this.fillLineTime(v); if (v.summary.lastLineMs != null) found = true; } });
+          // WHY one chat's failure only skips that chat (review G1): ending the loop dropped every chat still waiting, and they kept showing the arrival time until the store was opened again. Told once, log only.
+          try { await this.exclusive(async () => { const v = this.versions.get(key); if (v && v.summary.lastLineMs == null) { await this.fillLineTime(v); if (v.summary.lastLineMs != null) found = true; } }); }
+          catch (e) {
+            if (e instanceof StoreError && e.code === 'closed') break;
+            if (!told) { told = true; reportFailure({ what: 'work out the last message time of a saved chat', cause: e, where: 'mesh.store' }); }
+          }
         }
-      } catch (e) {
-        if (!(e instanceof StoreError && e.code === 'closed')) reportFailure({ what: 'work out the last message time of saved chats', cause: e, where: 'mesh.store' });
       } finally { this.lineTimeRunning = false; this.lineTimeWanted.clear(); }
       if (found && !this.closed) { try { this.onLineTime?.(); } catch (cause) { reportFailure({ what: 'tell the chat list the last message times arrived', cause, where: 'mesh.store' }); } }
     })();

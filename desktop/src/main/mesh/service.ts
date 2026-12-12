@@ -1068,19 +1068,22 @@ export class MeshService {
     this.#summarizedReplies.set(chat, sum.replyEnds);
     // WHY the first-message name as the last resort (review): a chat with no generated title shows its first message on the device that holds the file (session-browser), but "Untitled" everywhere else, because only the first summary carried that name and a chat whose first line was not there yet published none.
     // The name is read once per chat (from the file the feed follows, the same reader the local list uses) and kept; a chat that still has none is looked at again at the next finished reply only. A real title replaces it through the first two terms. The name is chat text: never logged.
-    const title = sum.title ?? last?.title ?? await this.fallbackTitleOf(chat);
+    const title = sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
     await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
   /** The first-message name of a chat, as this device's own list shows it, remembered per chat once found. Null when the file has no usable first message yet. */
-  private async fallbackTitleOf(chat: string): Promise<string | null> {
+  private async fallbackTitleOf(chat: string, lines: number): Promise<string | null> {
     const known = this.#fallbackTitles.get(chat); if (known) return known;
+    // WHY looked at again only after 64 more lines (review G2): a chat that stays unnamed (every prompt starts with `<`, or a first line over 256 KiB) would otherwise read and parse its head at every finished reply
+    const missed = this.#fallbackMissedAt.get(chat); if (missed !== undefined && lines - missed < 64) return null;
     const file = this.#feed?.pathOf(chat); if (!file) return null;
     let title: string | null = null;
     try { title = (await readSessionTranscriptMeta(file, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
-    if (title) this.#fallbackTitles.set(chat, title);
+    if (title) this.#fallbackTitles.set(chat, title); else this.#fallbackMissedAt.set(chat, lines);
     return title;
   }
   readonly #fallbackTitles = new Map<string, string>();
+  readonly #fallbackMissedAt = new Map<string, number>();
   /** Is a session of this chat open on this device? FAILS CLOSED: when the app has not told the mesh how to ask (no app bridge bound), the answer is "yes, in use", so a transcript file is never replaced on a guess. */
   private chatInUse(chat: string): boolean {
     if (this.o.chatInUse) return this.o.chatInUse(chat);
