@@ -84,7 +84,7 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     // checksum pass) makes the server answer 416. Throwing it away would re-download tens
     // of GB; keep it and let the checksum decide instead.
     const total = Number(/\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? o.keepCompleteOn416.expectedBytes);
-    if (total === start) { await res.body?.cancel().catch(() => {}); return { bytes: start }; }
+    if (total === start) { await res.body?.cancel().catch(() => {}); return { bytes: start }; } // benign: releasing an empty 416 body; nothing to report if it is already closed
   }
   if (res.status === 416) {
     // The partial file is already the whole file (or longer). Start clean — ONCE: a
