@@ -92,15 +92,14 @@ async function lendSharedMemory() {
     const buf = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer;
     const SAB = buf.constructor;
     if (SAB.name !== 'SharedArrayBuffer') return 'WebAssembly gave no shared memory';
-    const url = URL.createObjectURL(new Blob(['onmessage=(e)=>{Atomics.store(new Int32Array(e.data),0,7);postMessage(1)}'], { type: 'text/javascript' }));
-    const w = new Worker(url);
+    const w = new Worker(new URL('shared-probe.js', self.location.href));
     const seen = await new Promise((done) => {
       const t = setTimeout(() => done('a second thread did not answer'), 4000);
       w.onmessage = () => { clearTimeout(t); done(null); };
       w.onerror = (e) => { clearTimeout(t); done('a second thread failed: ' + (e.message || 'no detail')); };
       try { w.postMessage(buf); } catch (e) { clearTimeout(t); done('memory could not be handed to a second thread: ' + e); }
     });
-    w.terminate(); URL.revokeObjectURL(url);
+    w.terminate();
     if (seen) return seen;
     if (Atomics.load(new Int32Array(buf), 0) !== 7) return 'the second thread got a copy, not the same memory';
     self.SharedArrayBuffer = SAB;
