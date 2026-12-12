@@ -319,6 +319,10 @@ export const moveWords = {
   cancel: 'Cancel',
   ok: 'OK',
   cannot: (name: string) => `${name} can't take this chat`,
+  /** DRAFT (not yet approved by Destin): shown when this device has no working Claude sign-in for the chat it is about to take over. */
+  signedOutHere: 'This device is not signed in to Claude, so it cannot take over this chat yet.',
+  /** DRAFT: the button beside it. */
+  signIn: 'Sign in',
 } as const;
 
 /** What is true now about a move, in the terms the lines need. `from` = the device the chat runs on now ("this device" when it is here); `to` = where it goes. */

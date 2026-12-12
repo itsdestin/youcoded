@@ -7,14 +7,15 @@ import { setActiveMeshUi } from '../../src/main/mesh/active';
 const SELF = 'aa'.repeat(16); const DESK = 'bb'.repeat(16); const PHONE = 'cc'.repeat(16);
 const id = (h: string) => Buffer.from(h, 'hex');
 type Out = { ok: true; notes: string[] } | { ok: false; reason: string; notes: string[] };
-function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null } = {}) {
+function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null; host?: string; preflight?: string | null } = {}) {
   const moveChatTo = vi.fn(async (_to: string, _chat: string, _check?: boolean, _model?: string): Promise<Out> => o.out ?? { ok: true, notes: [] });
   const svc = {
     inSet: () => true, removedHere: () => false, status: () => ({ deviceId: SELF }),
     roster: { activeDevices: () => [[SELF, 'Laptop'], [DESK, 'Desktop'], [PHONE, 'Phone']].map(([d, n]) => ({ deviceId: id(d), name: n, platform: 'linux' })), confirmedIds: () => new Set([SELF, DESK, PHONE]), entries: () => [] },
     keepers: () => [], seen: { firstSeen: () => 0, get: () => null },
     devicesOnline: async () => o.online ?? [DESK], chatOfVersion: (v: string) => (v === 'ab12' ? 'claude-code:abc' : null),
-    chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project }],
+    chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project, hostDevice: o.host ?? DESK }],
+    talkOnlyPreflight: async () => o.preflight ?? null,
     projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
   };
   return { ui: new MeshDevicesUi(svc as never), moveChatTo };
@@ -40,6 +41,12 @@ describe('moveFacts', () => {
   });
   it('claims nothing when the other device does not answer', async () => {
     expect(await ui({ out: { ok: false, reason: 'no-answer', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: null, replyRunning: false } });
+  });
+  it('bringing a chat HERE to a device with no working sign-in is refused by name, so the screen can offer signing in', async () => {
+    expect(await ui({ online: [DESK], preflight: 'signed-out' }).ui.moveFacts({ chatId: 'claude-code:abc', to: SELF })).toMatchObject({ facts: { targetRefuses: 'signed-out' } });
+    expect(await ui({ online: [DESK], preflight: null }).ui.moveFacts({ chatId: 'claude-code:abc', to: SELF })).toMatchObject({ facts: { targetRefuses: null } });
+    // a move to ANOTHER device is that device's own answer, never this device's sign-in
+    expect(await ui({ preflight: 'signed-out' }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: null } });
   });
   it('only asks the other device to CHECK (never to move)', async () => {
     const t = ui(); await t.ui.moveFacts({ chatId: 'claude-code:abc', to: DESK });

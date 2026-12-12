@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import '@testing-library/jest-dom/vitest';
 import StatusBar from '../src/renderer/components/StatusBar';
@@ -25,6 +25,7 @@ const on = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState 
 
 let mesh: MeshState;
 let continueHere: (v: string) => Promise<MeshContinueResult>;
+let moveFacts: () => Promise<unknown> = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: null, replyRunning: false, runtime: 'claude-code' } });
 const asked: string[] = [];
 const TARGET = { projectSlug: '-home-me-proj', projectPath: '/home/me/proj', provider: 'claude' as const, model: 'claude-opus-4-5' };
 const placed: MeshContinueResult = { ok: true, sessionId: 'resumed-id', resume: TARGET };
@@ -40,11 +41,12 @@ const watch = (state: string, hostDevice = 'phone') => act(() => { applyWatchSta
 beforeEach(() => {
   forgetMeshAnswer(); resetWatchStates(); resetNotSent(); asked.length = 0; resumeRequests.length = 0; resumeStarts = true; window.addEventListener('youcoded:resume-here', onResumeRequest);
   mesh = on([DESKTOP, PHONE, LAPTOP]);
+  moveFacts = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: null, replyRunning: false, runtime: 'claude-code' } });
   continueHere = async (v) => { asked.push(v); return placed; };
   (window as any).localStorage = { _s: {} as Record<string, string>, getItem(k: string) { return this._s[k] ?? null; }, setItem(k: string, v: string) { this._s[k] = v; }, removeItem(k: string) { delete this._s[k]; } };
   (window as any).claude = {
     tags: { list: async () => [] }, session: { getMeta: async () => ({}) }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} },
-    mesh: { state: async () => mesh, continueHere: (r: { version?: string }) => continueHere(r.version ?? '') },
+    mesh: { state: async () => mesh, continueHere: (r: { version?: string }) => continueHere(r.version ?? ''), moveFacts: () => moveFacts() },
   };
 });
 afterEach(() => { window.removeEventListener('youcoded:resume-here', onResumeRequest); cleanup(); vi.useRealTimers(); });
@@ -186,69 +188,40 @@ describe('the strip above the message box', () => {
   });
 
   describe('Continue here', () => {
-    it('asks the engine to take the chat over, naming the version this window shows', async () => {
+    // WHY the confirmation first (DECISIONS §4, found in the two-computer test: the strip took the chat over at once): the same popup the device chip opens
+    // WHY wait for enabled: the button stays off until this device's own row has loaded
+    const press = async () => { const b = await screen.findByRole('button', { name: 'Continue here' }); await waitFor(() => expect(b).not.toBeDisabled()); fireEvent.click(b); };
+    const confirm = async () => { const d = await screen.findByRole('dialog'); await waitFor(() => expect(within(d).getByRole('button', { name: 'Continue here' })).not.toBeDisabled()); fireEvent.click(within(d).getByRole('button', { name: 'Continue here' })); };
+    it('pressing it takes nothing over: it asks first, with Continue here and Cancel, and Cancel changes nothing', async () => {
       watch('host-offline', 'laptop');
       strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      await screen.findByText('Now continuing on this device.');
-      expect(asked).toEqual(['ab12']);
-    });
-    it('then switches this window to the chat now running here: resumed locally under the returned id with the chat\'s own model, closing the watched copy', async () => {
-      watch('host-offline', 'laptop');
-      strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      await screen.findByText('Now continuing on this device.');
-      expect(resumeRequests).toHaveLength(1);
-      expect(resumeRequests[0]).toMatchObject({ claudeSessionId: 'resumed-id', projectSlug: '-home-me-proj', projectPath: '/home/me/proj', provider: 'claude', model: 'opus[1m]', replaceSessionId: SID });
-    });
-    it('does not claim the switch when the local resume did not start: back to Continue here', async () => {
-      resumeStarts = false;
-      watch('host-offline', 'laptop');
-      strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      await waitFor(() => expect(resumeRequests).toHaveLength(1));
-      expect(screen.queryByText('Now continuing on this device.')).toBeNull();
-      expect(await screen.findByRole('button', { name: 'Continue here' })).toBeInTheDocument();
-    });
-    it('a chat that names no project folder is a plain failure, not a claimed switch', async () => {
-      continueHere = async () => ({ ok: true, sessionId: 'x' });
-      watch('host-offline', 'laptop');
-      strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
+      await press();
+      const d = await screen.findByRole('dialog');
+      expect(within(d).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+      expect(asked).toEqual([]);
+      fireEvent.click(within(d).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(asked).toEqual([]);
       expect(resumeRequests).toHaveLength(0);
     });
-    it('shows the standard busy strip while it runs, with no button to press twice', async () => {
-      let done!: (a: MeshContinueResult) => void;
-      continueHere = (v) => { asked.push(v); return new Promise<MeshContinueResult>((r) => { done = r; }); };
+    it('confirming asks the engine to take the chat over (naming the version) and resumes it here under the returned id, closing the watched copy', async () => {
       watch('host-offline', 'laptop');
       strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('Opening this chat on this device…')).toBeInTheDocument();
-      expect(screen.queryByRole('button')).toBeNull();
-      await act(async () => { done(placed); });
-      expect(await screen.findByText('Now continuing on this device.')).toBeInTheDocument();
+      await press(); await confirm();
+      await waitFor(() => expect(resumeRequests).toHaveLength(1));
+      expect(asked).toEqual(['ab12']);
+      expect(resumeRequests[0]).toMatchObject({ claudeSessionId: 'resumed-id', projectSlug: '-home-me-proj', projectPath: '/home/me/proj', provider: 'claude', model: 'opus[1m]', replaceSessionId: SID });
     });
-    it('a refusal turns the strip into the standard error with Try again, in words that name only what is known', async () => {
-      continueHere = async (v) => { asked.push(v); return { ok: false, failure: { reason: 'chat-unreachable' } }; };
+    it('a device with no working sign-in is told so and offered signing in; the chat is not taken over', async () => {
+      moveFacts = async () => ({ ok: true, facts: { chatId: 'c1', targetName: 'Desktop', chatIsHere: false, projectNotShared: false, targetRefuses: 'signed-out', replyRunning: false, runtime: 'claude-code' } });
       watch('host-offline', 'laptop');
       strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('This chat is stored on Laptop, which is offline. It will open when Laptop is on.')).toBeInTheDocument();
-      // Try again asks again, and a second answer of yes ends well
-      continueHere = async (v) => { asked.push(v); return placed; };
-      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-      await screen.findByText('Now continuing on this device.');
-      expect(asked).toEqual(['ab12', 'ab12']);
-    });
-    it('an unknown failure never invents a cause', async () => {
-      continueHere = async () => { throw new Error('boom: secret detail'); };
-      watch('host-offline', 'laptop');
-      const { container } = strip();
-      fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
-      expect(container.textContent).not.toContain('boom');
-      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+      await press();
+      await screen.findByText('This device is not signed in to Claude, so it cannot take over this chat yet.'); // (the popup is swapped once the facts arrive, so look the dialog up afterwards)
+      const d = screen.getByRole('dialog');
+      expect(within(d).queryByRole('button', { name: 'Continue here' })).toBeNull();
+      expect(within(d).getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+      expect(asked).toEqual([]);
     });
   });
 });

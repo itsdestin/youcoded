@@ -417,7 +417,9 @@ export class MeshDevicesUi {
     if (t.target.isThis) { const h = await this.#svc.holdForContinue(t.chat, true); asked = h.refused && !h.refused.ok ? h.refused : { ok: true, notes: h.notes }; }
     else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
-    const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
+    let refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
+    // WHY a sign-in check when the chat would come HERE (DECISIONS §4: missing sign-in is one of the two stop-and-ask cases): taking the chat over without a working sign-in left it stuck at Claude's theme chooser (two-computer test, step 7). The engine's own start check already knows; only its "signed-out" answer is used here (the project and model cases have their own screens).
+    if (!refuses && !replyRunning && t.target.isThis && row?.hostDevice !== this.#svc.status().deviceId && (await this.#svc.talkOnlyPreflight(t.chat).catch(() => null)) === 'signed-out') refuses = 'signed-out';
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */

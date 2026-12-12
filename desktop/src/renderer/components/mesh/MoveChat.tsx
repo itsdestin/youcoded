@@ -10,6 +10,7 @@
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
+import { startSignIn } from '../../state/provider-sign-in-store';
 import { reportFailure } from '../../utils/report-failure';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Dialog, FieldError, OneJobCard, OneJobText } from '../ui';
@@ -34,7 +35,7 @@ const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?
  * Resume a chat that is this device's now, through the app's own resume (App.tsx handleResumeSession, the call the Resume list makes), under the id the engine gave,
  * with the chat's own last model. `replace` is the watched copy; App closes it once the local chat is up. Resolves to whether the local chat started.
  */
-export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace: string): Promise<boolean> {
+function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace: string): Promise<boolean> {
   return new Promise((resolve) => {
     window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
       claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,
@@ -237,7 +238,11 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   };
 
   const title = toHere ? M.here : M.to(target.name);
-  const refuses = step.kind === 'ask' && step.facts?.targetRefuses ? step.facts.targetRefuses : null;
+  const asked = step.kind === 'ask' && step.facts?.targetRefuses ? step.facts.targetRefuses : null;
+  // WHY a sign-in stop here only for a chat coming to THIS device (DECISIONS §4: missing sign-in is a stop-and-ask case): the person is offered signing in instead of a takeover that would stall
+  const signInHere = toHere && asked === 'signed-out';
+  // WHY the sign-in case is taken out of `refuses`: it has its own words and its own buttons below, so the plain refusal branches never see it
+  const refuses = signInHere ? null : asked;
   // WHY only a Claude Code chat: its models are the same four names on every device, so a pick made here means the same there. An assistant chat's models belong to providers set up on one device (their ids differ per device), so a pick made here could not be honoured there.
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && step.facts?.runtime !== 'native';
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
@@ -248,6 +253,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
       onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }
+  if (signInHere) return <SignInHere onClose={onClose} />;
   return (
     <Dialog open onClose={onClose} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
@@ -286,6 +292,21 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
             )}
           </OneJobText>
         )}
+      </OneJobCard>
+    </Dialog>
+  );
+}
+
+/** The stop-and-ask for a chat that would come to a device with no working Claude sign-in (DECISIONS §4): offers signing in instead of a takeover that would stall. */
+function SignInHere({ onClose }: { onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} size="panel" title={M.here} screen="chat/mesh-move-confirm">
+      <OneJobCard actions={<>
+        {/* WHY the app's own sign-in (the one the expired-sign-in card uses), then this popup closes so the sign-in screen is what shows */}
+        <Button variant="primary" onClick={() => { void startSignIn('claude'); onClose(); }}>{M.signIn}</Button>
+        <Button variant="secondary" onClick={onClose}>{M.cancel}</Button>
+      </>}>
+        <OneJobText><p>{M.signedOutHere}</p></OneJobText>
       </OneJobCard>
     </Dialog>
   );

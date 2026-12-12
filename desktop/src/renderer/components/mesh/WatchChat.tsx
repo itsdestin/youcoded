@@ -2,18 +2,16 @@
 // Two pieces, both built only from the app's own shared parts (nothing here is a look-alike):
 //   * DeviceChip: the status-bar chip naming the device the chat runs on, drawn exactly like the bar's other chips.
 //   * WatchStrip: the thin StatusStrip above the message box (dot, one short line, button at the right) the way "isn't downloaded yet · Resume download" is drawn;
-//     "Continue here" runs the engine's takeover and shows the standard busy strip, then the standard error box with Try again if it fails.
+//     "Continue here" opens the same confirmation the device chip uses (MoveDialog).
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
-import { BugReportPopup } from '../development/BugReportPopup';
 import { useWatchState, type WatchState } from '../../state/watch-state';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
-import { FailureNotice } from './DevicesViews';
 import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
-import { MoveDialog, resumeHere } from './MoveChat';
+import { MoveDialog } from './MoveChat';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
@@ -106,7 +104,6 @@ function useDelayed(on: boolean, ms: number): boolean {
   return on && shown;
 }
 
-type Doing = { kind: 'busy' } | { kind: 'failed'; ack: Extract<MeshContinueResult, { ok: false }> } | { kind: 'done' } | null;
 
 /** The band above the message box for a watched chat. Draws nothing when everything is normal (live, or not a watched chat). */
 export function WatchStrip({ sessionId }: { sessionId: string | null }) {
@@ -118,60 +115,27 @@ export function WatchStrip({ sessionId }: { sessionId: string | null }) {
 function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchState }) {
   const notSent = useNotSent(sessionId);
   const rows = useDevices(watch?.state);
-  const [doing, setDoing] = useState<Doing>(null);
+  // WHY the same confirmation as the chip menu and the Resume list (DECISIONS §4: nothing takes a chat over without the explanation of what differs, with Continue here / Cancel)
+  const [moving, setMoving] = useState(false);
   const [offer, setOffer] = useState<OfferTarget | null>(null);
   const [atConfirm, setAtConfirm] = useState(false);
-  const [report, setReport] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // A chat that came back live (or a different chat) leaves nothing to say; the note about an unsent message goes with it.
   useEffect(() => { if (watch?.state === 'live' && sessionId) clearNotSent(sessionId); }, [watch?.state, sessionId]);
   const connectingShown = useDelayed(watch?.state === 'connecting', CONNECTING_SHOWS_AFTER_MS);
-  // WHY a short wait shows no bar (Destin: a bar for a blink is noise): the takeover is normally quick, so the busy line appears only if it lasts past 300 ms; until then the strip stays as it was with its button off.
-  const busyShown = useDelayed(doing?.kind === 'busy', BUSY_SHOWS_AFTER_MS);
 
   const version = watch?.version;
-  const continueHere = useCallback(async () => {
-    const b = bridge();
-    if (!b || !version) return;
-    setDoing({ kind: 'busy' });
-    let ack: MeshContinueResult;
-    // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    try { ack = await b.continueHere({ version }); } catch { ack = { ok: false, failure: { reason: 'error' } }; }
-    if (!alive.current) return;
-    // WHY the offer instead of a failure (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the person is asked, and Cancel changes nothing
-    if (!ack.ok && ack.failure.reason === 'project-missing') { setDoing(null); setOffer({ version }); return; }
-    if (!ack.ok) { setDoing({ kind: 'failed', ack }); return; }
-    if (sessionId) clearNotSent(sessionId);
-    // WHY the window switches here (not just a sentence): the chat now runs on this device, so it is resumed locally exactly like a chat picked in Resume, and the watched copy is closed in its place.
-    // With no project folder named there is nothing to resume in: say so plainly rather than claim a switch that did not happen.
-    if (!ack.resume || !sessionId) { setDoing({ kind: 'failed', ack: { ok: false, failure: { reason: 'error' } } }); return; }
-    const switched = await resumeHere(ack.sessionId, ack.resume, sessionId);
-    if (!alive.current) return;
-    // A resume that did not start has already raised the app's own "Couldn't resume" notice with Try again; the strip goes back to offering Continue here (a second press just resumes, the chat is already this device's).
-    setDoing(switched ? { kind: 'done' } : null);
-  }, [version, sessionId]);
-
+  const thisDevice = rows?.find((d) => d.isThis);
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
   // the engine started the chat here itself: the watched copy is closed in its place (a plain close of the watch; nothing is told to the other devices), and the new chat appears as any started chat does
-  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } setDoing({ kind: 'done' }); }, [sessionId]);
-  // WHY signed-out goes to the app's own expired-sign-in notice (U6): the engine's sentence for it is about the OTHER device, and here it is this one
-  const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => { if (failure.reason === 'signed-out') { reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'); return; } setDoing({ kind: 'failed', ack: { ok: false, failure } }); }, []);
+  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } }, [sessionId]);
+  // WHY every refusal goes to the app's own notice, signed-out with its Sign in again action (U6): the engine's sentence for it is about the OTHER device, and here it is this one
+  const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'), []);
   const closeOffer = useCallback(() => setOffer(null), []);
   // photo-only: the offer, opened by its name
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
-  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} /></>;
-  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={doing?.kind === 'busy'} onClick={() => void continueHere()}>{T.continueHere}</Button>;
-
-  if (doing?.kind === 'busy' && busyShown) return wrap(<StatusStrip tone="busy">{T.continuing}</StatusStrip>);
-  if (doing?.kind === 'failed') {
-    return wrap(<>
-      <FailureNotice failure={doing.ack.failure} deviceName={host} onRetry={() => void continueHere()} onReport={() => setReport(true)} />
-      <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Chat on another device' }} />
-    </>);
-  }
-  if (doing?.kind === 'done') return wrap(<StatusStrip tone="ok">{T.continued}</StatusStrip>);
+  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
+  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
   // A message that did not go because the device dropped is the most specific thing to say, so it speaks before the general "is offline".
