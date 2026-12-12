@@ -234,6 +234,20 @@ describe('the switch to full abilities', () => {
     expect(d.swap).toHaveBeenCalledWith({ chat: CHAT, claudeSessionId: 'c1', target, oldId: 't1' });
     expect(getCopy(CHAT)?.switching).toBeUndefined();
   });
+  it('Y4: a successful switch leaves one quiet log line, with no chat text or name in it; a failed one leaves none', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      rememberAndDone();
+      await runSwitch(CHAT, mk());
+      const lines = info.mock.calls.map((c) => String(c[0]));
+      expect(lines.filter((l) => l.includes('project-copy.switch'))).toHaveLength(1);
+      expect(lines.join(' ')).not.toContain('Budget');
+      info.mockClear();
+      rememberAndDone();
+      await runSwitch(CHAT, mk({ swap: vi.fn(async () => 'failed-restored' as const) }));
+      expect(info.mock.calls.filter((c) => String(c[0]).includes('project-copy.switch'))).toHaveLength(0);
+    } finally { info.mockRestore(); }
+  });
   it('a reply in progress is never interrupted: the switch waits until it ends', async () => {
     rememberAndDone();
     let busy = true; let wake: () => void = () => {};

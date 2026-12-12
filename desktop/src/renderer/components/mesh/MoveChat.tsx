@@ -77,7 +77,8 @@ export interface FollowMoveDeps {
 const followTokens = new Map<string, number>();
 function cancelFollow(key: string): void { followTokens.set(key, (followTokens.get(key) ?? 0) + 1); }
 function newFollow(key: string): () => boolean { cancelFollow(key); const mine = followTokens.get(key); return () => followTokens.get(key) !== mine; }
-const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed']);
+// WHY copy-not-here-yet too (Y3): the other device's copy can be announced a moment after the move; giving up on that first answer lost the person's only view of the chat
+const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed', 'copy-not-here-yet']);
 async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs' | 'cancelled'>, chatId: string): Promise<boolean | 'cancelled'> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
     if (d.cancelled?.()) return 'cancelled';   // WHY checked before every try (review): up to 18 s of retries must not open a tab the person no longer wants

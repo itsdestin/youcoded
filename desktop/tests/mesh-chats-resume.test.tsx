@@ -37,8 +37,9 @@ function mount(rows: any[], mesh: Record<string, any> = {}) {
     mesh: { onNoticesChanged: (cb: () => void) => { (window as any).claude.mesh.poke = cb; return () => undefined; }, chats: vi.fn().mockResolvedValue([]), openChat: vi.fn().mockResolvedValue({ ok: true, sessionId: 'watched' }), continueHere: vi.fn().mockResolvedValue({ ok: true, sessionId: 'moved' }), ...mesh },
     on: {},
   };
-  render(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
-  return { onResume, onClose, mesh: (window as any).claude.mesh };
+  const view = render(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
+  const setOpen = (o: boolean) => view.rerender(<ResumeBrowser open={o} onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
+  return { onResume, onClose, setOpen, mesh: (window as any).claude.mesh };
 }
 const open = async (name: string) => fireEvent.click((await screen.findAllByText(name))[0]);
 const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
@@ -92,6 +93,58 @@ describe('the list', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mark first chat complete/i }));          // the person's own change, while the read is in flight
     await act(async () => { release([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]); });
     await waitFor(() => expect(browse).toHaveBeenCalledTimes(3));                                 // the stale answer was dropped and read again
+  });
+  it('Y2: a retry that was blocked (window hidden when it fired) does not leave the chat marked as tried: the next poke asks again', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      m.mesh.chats.mockResolvedValue([fact('a'), fact('n', { title: 'brand new chat' })]);
+      browse.mockResolvedValue([row('a', 'first chat', { deviceName: 'Phone' })]);              // answers without the new chat
+      await act(async () => { (window as any).claude.mesh.poke(); await vi.advanceTimersByTimeAsync(0); });
+      expect(browse).toHaveBeenCalledTimes(2);
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100); });                       // the retry fires while nobody is looking: it is blocked
+      expect(browse).toHaveBeenCalledTimes(2);
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      browse.mockResolvedValue([row('a', 'first chat', { deviceName: 'Phone' }), row('n', 'brand new chat', { deviceName: 'Phone' })]);
+      await act(async () => { (window as any).claude.mesh.poke(); await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText('brand new chat')).toBeInTheDocument();
+    } finally { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); vi.useRealTimers(); }
+  });
+  it('Y2: a quiet read that finishes after the list was closed starts no retry and no second read', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let release!: (v: unknown) => void;
+      browse.mockImplementationOnce(() => new Promise((res) => { release = res; }));
+      m.mesh.chats.mockResolvedValue([fact('a'), fact('n', { title: 'brand new chat' })]);
+      await act(async () => { (window as any).claude.mesh.poke(); await vi.advanceTimersByTimeAsync(0); });
+      expect(browse).toHaveBeenCalledTimes(2);
+      m.setOpen(false);
+      await act(async () => { release([row('a', 'first chat', { deviceName: 'Phone' })]); await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+      expect(browse).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it('Y2: the read-again after the person edited a row is not started once the list was closed', async () => {
+    const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
+    await screen.findByText('first chat');
+    const browse = (window as any).claude.session.browse as ReturnType<typeof vi.fn>;
+    let release!: (v: unknown) => void;
+    browse.mockImplementationOnce(() => new Promise((res) => { release = res; }));
+    m.mesh.chats.mockResolvedValue([fact('a'), fact('n', { title: 'brand new chat' })]);
+    await act(async () => { (window as any).claude.mesh.poke(); });
+    await waitFor(() => expect(browse).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: /Mark first chat complete/i }));
+    m.setOpen(false);
+    await act(async () => { release([row('a', 'first chat', { deviceName: 'Phone' })]); });
+    // settle: a negative assertion (no read-again was started after the close)
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(browse).toHaveBeenCalledTimes(2);
   });
   it('R3: while the window is hidden a poke reads nothing; it is answered when the window shows again', async () => {
     const m = mount([row('a', 'first chat', { deviceName: 'Phone' })]);
@@ -175,6 +228,22 @@ describe('Resume for a chat whose device is on', () => {
     fireEvent.click(await resumeButton());
     expect(await screen.findByRole('dialog', { name: 'Phone is offline' })).toBeInTheDocument();
   });
+  it('Y1: a chat that runs on a device that is on opens to watch even when its project is not on this device (no copy offer)', async () => {
+    const { onResume, onClose, mesh } = mount([row('a', 'live one', {}, { missingProject: true })]);
+    await open('live one');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(mesh.openChat).toHaveBeenCalledWith('claude-code:a'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.queryByText('Continue on this device')).toBeNull();
+    expect(onResume).not.toHaveBeenCalled();
+  });
+  it('Y1: a chat this device runs whose project is missing still gets the copy offer', async () => {
+    const { mesh } = mount([row('a', 'mine', { isThisDevice: true, deviceName: 'Laptop' }, { missingProject: true })]);
+    await open('mine');
+    fireEvent.click(await resumeButton());
+    expect(await screen.findByText('Continue on this device')).toBeInTheDocument();
+    expect(mesh.openChat).not.toHaveBeenCalled();
+  });
   it('a chat this device runs resumes the ordinary way', async () => {
     const { onResume, mesh } = mount([row('a', 'mine', { isThisDevice: true, deviceName: 'Laptop' })]);
     await open('mine');
@@ -202,6 +271,16 @@ describe('Resume for a chat whose device is off', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Phone is offline' })).toBeNull());
     expect(mesh.continueHere).not.toHaveBeenCalled();
     expect(onResume).not.toHaveBeenCalled();
+  });
+  it('Y1: an off device whose project is missing here shows the offline popup first, then the copy offer after Continue here', async () => {
+    const { mesh } = mount([row('a', 'off one', { deviceOnline: false }, { missingProject: true })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'project-missing' } }) });
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    expect(await screen.findByRole('dialog', { name: 'Phone is offline' })).toBeInTheDocument();
+    expect(screen.queryByText('Continue on this device')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalled());
+    expect(await screen.findByText('Continue on this device')).toBeInTheDocument();
   });
   it('Continue here takes the chat over, then resumes it here under the id the engine answers', async () => {
     const { onResume, onClose, mesh } = mount([row('a', 'off one', { deviceOnline: false })]);

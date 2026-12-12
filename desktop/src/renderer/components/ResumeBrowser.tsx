@@ -1306,19 +1306,35 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // chats a quiet read was started for and that STILL had no row when its answer arrived (so they are not asked about again at every poke); cleared each time the list opens
   const triedMissing = useRef(new Set<string>());
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // chats waiting for the one retry; the timer drains the whole set (Y2: a second chat found missing within the 3 s used to be marked tried and never retried)
+  const pendingRetry = useRef(new Set<string>());
+  // WHY a ref (Y2): the quiet read's answer and its timers can arrive after the list was closed; they must then do nothing at all
+  const openNow = useRef(open); openNow.current = open;
   const reloadQuietly = useCallback((wanted: string[], isRetry = false, again = true) => {
+    // closed means nothing is read and no timer is armed (Y2)
+    if (!openNow.current) return;
     // hidden means idle (R3): nothing is read and nothing is marked; the list asks again when it is visible
-    if (document.hidden || quietReloading.current || loadingNow.current) return;
+    if (document.hidden || quietReloading.current || loadingNow.current) {
+      // WHY un-marked (Y2): a retry that could not run must not leave its chats marked as tried, or no poke would ever ask for them again
+      if (isRetry) for (const id of wanted) triedMissing.current.delete(id);
+      return;
+    }
     quietReloading.current = true;
     const mine = ++readNo.current; const edits = editGen.current;
     const retryOnce = (ids: string[]): void => {
-      if (isRetry || ids.length === 0 || retryTimer.current) return;
-      retryTimer.current = setTimeout(() => { retryTimer.current = null; reloadQuietly(ids, true); }, 3000);
+      if (isRetry || ids.length === 0 || !openNow.current) return;
+      for (const id of ids) pendingRetry.current.add(id);
+      if (retryTimer.current) return;                         // the timer already armed will drain the set, this chat included
+      retryTimer.current = setTimeout(() => {
+        retryTimer.current = null;
+        const ids2 = [...pendingRetry.current]; pendingRetry.current.clear();
+        reloadQuietly(ids2, true);
+      }, 3000);
     };
     (window as any).claude.session.browse()
       .then((list: PastSession[]) => {
-        if (mine !== readNo.current) return;                     // an older answer never lands over a newer one (R2)
-        if (edits !== editGen.current) { if (again) setTimeout(() => reloadQuietly(wanted, isRetry, false), 0); return; }   // the person changed a row meanwhile: this answer would flip it back, so read once more
+        if (mine !== readNo.current || !openNow.current) return; // an older answer never lands over a newer one (R2); a closed list takes no answer (Y2)
+        if (edits !== editGen.current) { if (again) setTimeout(() => reloadQuietly(wanted, isRetry, false), 0); return; }   // the person changed a row meanwhile: this answer would flip it back, so read once more (reloadQuietly itself stops if the list was closed)
         setSessions(list);
         const have = new Set<string>();
         for (const r of list) { have.add(r.sessionId); if (r.mesh) have.add(r.mesh.sessionId); }
@@ -1360,7 +1376,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const off = (window as any).claude.mesh?.onNoticesChanged?.(() => { if (document.hidden) { pending = true; return; } refreshMeshFacts(); });
     const shown = (): void => { if (!document.hidden && pending) { pending = false; refreshMeshFacts(); } };
     document.addEventListener('visibilitychange', shown);
-    return () => { off?.(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } };
+    return () => { off?.(); document.removeEventListener('visibilitychange', shown); if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; } pendingRetry.current.clear(); };
   }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
@@ -1380,7 +1396,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
 
   const handleConfirmResume = async (s: PastSession) => {
     // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
-    if (s.mesh && s.missingProject) { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
+    // WHY only the 'normal' route (Y1, live run 17): a chat that RUNS ON AN ONLINE DEVICE opens to watch and type like any other (approved design "looks and works like any other"); the offer used to come first and hid that.
+    // The offline / away routes reach the same offer through handleMeshContinue when Continue here answers project-missing.
+    if (s.mesh && s.missingProject && resumeRoute(s.mesh) === 'normal') { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
     if (s.mesh && await handleMeshResume(s)) return;
     // Close ONLY when it actually launched. A create that never acked returns
     // false — keep the browser open (App has toasted the honest reason) so the

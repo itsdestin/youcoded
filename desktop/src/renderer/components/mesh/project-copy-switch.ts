@@ -133,7 +133,8 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     setSwitching(chat, 'switching');
     const out = await d.swap({ chat, claudeSessionId: tab.resumeSessionId, target: r.resume, oldId: tab.id });
     if (out === 'busy') return 'again';
-    if (out === 'switched') setSwitching(chat, undefined); else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
+    // WHY one quiet line on success (Y4): a live run could only see the switch happen; the log now proves it (no chat text, no chat name)
+    if (out === 'switched') { console.info('[app] project-copy.switch: chat switched to its project files'); setSwitching(chat, undefined); } else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
     return 'done';
   };
   try {

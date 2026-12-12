@@ -43,6 +43,14 @@ describe('following a move', () => {
     expect(d.destroyOld).toHaveBeenCalledTimes(1);
     expect(d.onOpenFailed).not.toHaveBeenCalled();
   });
+  it('Y3: keeps asking while the other device has not yet announced its copy (copy-not-here-yet), then opens', async () => {
+    let n = 0;
+    const d = deps({ openChat: vi.fn(async () => (++n < 3 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const })) });
+    await followMove(d);
+    expect(d.openChat).toHaveBeenCalledTimes(3);
+    expect(d.destroyOld).toHaveBeenCalledTimes(1);
+    expect(d.onOpenFailed).not.toHaveBeenCalled();
+  });
   it('stops asking, and opens and closes nothing, once the move was cancelled (popup dropped or a newer move started)', async () => {
     let stop = false;
     const d = deps({ cancelled: () => stop, openChat: vi.fn(async () => { stop = true; return { ok: false as const, reason: 'host-offline' }; }) });
