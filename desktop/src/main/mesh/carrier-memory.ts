@@ -17,12 +17,12 @@ export class MemoryHub {
   inflight = 0;
   /** Test hook (tests/mesh/replicator-world.ts): what the relay does with a held frame. 'drop' = it says stored and loses it; 'dup' = it stores it twice. Default: store. */
   holdFilter: ((dev: string, group: string, frame: Buffer) => 'store' | 'drop' | 'dup') | null = null;
-  /** The real relay's storage share for a group that is not a chat line (relay-room.ts OTHER_GROUP_MAX_BYTES, 32 MiB): when set, a hold past it is refused with `group` and a held frame is
+  /** The real relay's storage share for a group that is not a chat line (wecoded-marketplace/worker/src/mesh/relay-room.ts OTHER_GROUP_MAX_BYTES, 32 MiB): when set, a hold past it is refused with `group` and a held frame is
    *  freed only once EVERY member has acknowledged it, exactly as the Worker does. null = unlimited (most tests). */
   groupQuotaBytes: number | null = null;
   /** Test hook: refuse a hold with this error (the relay said no) instead of storing it; null = store. */
   refuseHold: ((dev: string, group: string) => Error | null) | null = null;
-  /** The relay's per-set holding switch (relay-room.ts `holding`): false = it refuses NEW holds with `relay-off`. Live pass-through is unaffected. */
+  /** The relay's per-set holding switch (wecoded-marketplace/worker/src/mesh/relay-room.ts `holding`): false = it refuses NEW holds with `relay-off`. Live pass-through is unaffected. */
   holdingOn = true;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
   readonly floor = new Map<string, number>();
@@ -120,7 +120,7 @@ export class MemoryCarrier implements Carrier {
   async received(group: string, seq: number): Promise<void> {
     if (!this.online) return; if (this.count(false, 'received') === 'closed') return;
     this.receivedThrough.set(group, seq);
-    // like the Worker (relay-room.ts received/dropReceived): a frame goes once every member has acknowledged it
+    // like the Worker (wecoded-marketplace/worker/src/mesh/relay-room.ts received/dropReceived): a frame goes once every member has acknowledged it
     if (this.hub.groupQuotaBytes !== null) {
       const through = Math.min(...[...this.hub.members.values()].map((c) => c.receivedThrough.get(group) ?? 0));
       this.hub.floor.set(group, Math.max(this.hub.floor.get(group) ?? 0, through)); // (numbers are never reused)

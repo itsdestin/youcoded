@@ -72,7 +72,7 @@ export class RelayAuthVerifier {
   }
 }
 
-// ---- Signed roster statement for the relay (review finding 8). The Worker (src/mesh/auth.ts rosterStatementMessage) builds the
+// ---- Signed roster statement for the relay (review finding 8). The Worker (wecoded-marketplace/worker/src/mesh/auth.ts rosterStatementMessage) builds the
 // same bytes with its own tiny encoder; tests/mesh/mesh-roster-vectors.json (byte-identical to the Worker's copy, pinned by a
 // drift test) holds known answers both sides must reproduce.
 // WHY a statement and not the roster entry: an `add` entry carries the new device's NAME, which the relay must never see;

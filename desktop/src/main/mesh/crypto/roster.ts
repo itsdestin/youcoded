@@ -261,7 +261,7 @@ export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
  *  So a hostile member that floods can only lose its own entries; no honest device's entry is ever displaced by it. The caps: entries per
  *  signer (MAX_ENTRIES_PER_DEVICE), `add`s per signer (MAX_ADMISSIONS_PER_SIGNER), removals per signer taken into the ranking
  *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
- *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/cap-invariant.test.ts. */
+ *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 export const MAX_REMOVALS_PER_SIGNER = 8;
 const GATED = new Set(['add', 'remove', 'rename', 'keeper']);
 

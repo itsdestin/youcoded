@@ -220,7 +220,7 @@ function broadcast(e: SpaceSyncEvent): void {
     if (stamped.type === 'synced' && stamped.at && stamped.contacted !== false) manager?.recordSyncSuccess(stamped.spaceId, stamped.at);
   } catch { /* a failed marker write must never block event delivery */ }
   // The GitHub backup's own record (push-only mode): the last upload that landed, and every refusal by code. A failure is also written to the log, once per change, so it is never quiet.
-  try { if (backupMode) noteBackupEvent(stamped); } catch { /* the record is best-effort; the event itself is still delivered below */ }
+  try { if (backupMode) noteBackupEvent(stamped); } catch (cause) { /* WHY reported, not swallowed: a lost backup record would hide a failed upload; delivery below still goes on */ reportFailure({ what: 'record the GitHub backup result', cause, where: 'sync-spaces.broadcast' }); }
   try { windowBroadcast?.(stamped); } catch { /* window closing */ }
   // Fan out to remote clients too (see comment on remoteBroadcast above).
   try { remoteBroadcast?.(stamped); } catch { /* remote server not up / closing */ }

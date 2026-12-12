@@ -22,8 +22,8 @@ describe('the Remote access entry in Settings', () => {
   it('stays exactly as today while the Mesh is off', async () => {
     state = { on: false };
     entry();
-    await new Promise((r) => setTimeout(r, 30)); // settle: the answer has had time to come back and must still have changed nothing
-    expect(screen.getByText('Remote access entry')).toBeTruthy();
+    // WHY waitFor: the entry only draws once the answer is in, so it is waited for, not slept for
+    await waitFor(() => expect(screen.getByText('Remote access entry')).toBeTruthy());
   });
   it('draws nothing while the answer is still on its way, then shows when it says off (no flash)', async () => {
     let answer!: (v: { on: boolean }) => void;
@@ -41,8 +41,8 @@ describe('the Remote access entry in Settings', () => {
   it('stays when Devices is on but remote access is already switched on (so it can still be turned off)', async () => {
     state = { on: true };
     entry(true);
-    await new Promise((r) => setTimeout(r, 30)); // settle: the answer is in and must not hide it
-    expect(screen.getByText('Remote access entry')).toBeTruthy();
+    // WHY waitFor: the entry only draws once the answer is in, so it is waited for, not slept for
+    await waitFor(() => expect(screen.getByText('Remote access entry')).toBeTruthy());
   });
   it('stays hidden with Devices on while the remote setting is still being read (no flash)', async () => {
     state = { on: true };
@@ -53,14 +53,14 @@ describe('the Remote access entry in Settings', () => {
   it('stays when the Mesh is on but could not start (Devices then only shows its own problem row)', async () => {
     state = { on: true, startFailed: true };
     entry();
-    await new Promise((r) => setTimeout(r, 30)); // settle: as above
-    expect(screen.getByText('Remote access entry')).toBeTruthy();
+    // WHY waitFor: the entry only draws once the answer is in, so it is waited for, not slept for
+    await waitFor(() => expect(screen.getByText('Remote access entry')).toBeTruthy());
   });
   it('stays when this device has no Mesh bridge at all', async () => {
     delete (window as unknown as { claude: { mesh?: unknown } }).claude.mesh;
     entry();
-    await new Promise((r) => setTimeout(r, 30)); // settle: as above
-    expect(screen.getByText('Remote access entry')).toBeTruthy();
+    // WHY waitFor: the entry only draws once the answer is in, so it is waited for, not slept for
+    await waitFor(() => expect(screen.getByText('Remote access entry')).toBeTruthy());
   });
   it('is the thing that wraps the real Remote access button in Settings', () => {
     const src = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsPanel.tsx'), 'utf8');

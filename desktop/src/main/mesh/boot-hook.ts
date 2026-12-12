@@ -1,6 +1,6 @@
 // The ONE entry the app's boot paths call (main.ts and headless-boot.ts): `startMeshIfEnabled(...)`.
 //
-// WHY A SEPARATE FILE: main.ts, headless-boot.ts and remote-shim.ts have line budgets (tests/line-budgets.test.ts), so the
+// WHY A SEPARATE FILE: main.ts, headless-boot.ts and remote-shim.ts have line budgets (tests/size-warnings-config.test.ts), so the
 // wiring lives here and each boot path adds a single guarded call. This file imports only config.ts (a tiny file that
 // reads one optional file) until the switch says yes; the service, crypto and socket code load lazily after that.
 //

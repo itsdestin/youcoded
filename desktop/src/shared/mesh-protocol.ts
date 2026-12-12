@@ -91,7 +91,7 @@ export const CONTROL_FRAME_TTL_MS = 90 * DAY_MS;
 /** A set nobody has connected to for this long is erased entirely (design 5.6). */
 export const SET_IDLE_ERASE_MS = 90 * DAY_MS;
 
-// ---- Flood limits (per connection; in-memory on purpose, see relay-room.ts) ----
+// ---- Flood limits (per connection; in-memory on purpose, see wecoded-marketplace/worker/src/mesh/relay-room.ts) ----
 export const RATE_WINDOW_MS = 10_000;
 /** Beats (one per 10 s), live words (4 a second) and fetch bursts all fit far below this. */
 export const RATE_MAX_MESSAGES = 300;
@@ -186,8 +186,8 @@ export function isCount(v: unknown, max = Number.MAX_SAFE_INTEGER): v is number 
 
 // ---- Fill state (T7: "Relay full" wording is the app's; the relay only reports the state) ----
 export type MeshFill = "ok" | "nearly-full" | "full";
-// `holding` is the per-set relay on/off switch: false means the relay refuses NEW holds for this set (see relay-room.ts `holding`).
-/** One signed roster statement (kind "add" or "remove" of auth.ts rosterStatementMessage), as its signer put it. Hex strings; `targetKey` only on an add. */
+// `holding` is the per-set relay on/off switch: false means the relay refuses NEW holds for this set (see wecoded-marketplace/worker/src/mesh/relay-room.ts `holding`).
+/** One signed roster statement (kind "add" or "remove" of wecoded-marketplace/worker/src/mesh/auth.ts rosterStatementMessage), as its signer put it. Hex strings; `targetKey` only on an add. */
 export interface MeshRosterStatement { kind: "add" | "remove"; signer: string; target: string; targetKey?: string; entry: string; seen: string[]; at: number; sig: string }
 /** What a removed device is told: the add and remove statements the relay accepted up to and including the device's own removal (the last one), in the order accepted. */
 export interface MeshRemovalChain { chain: MeshRosterStatement[] }
