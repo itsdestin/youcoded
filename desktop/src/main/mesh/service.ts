@@ -495,7 +495,7 @@ export class MeshService {
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
   async start(): Promise<void> {
     // WHY before anything is created: a keeper without the chat store would pass for a keeper in the roster of an owner who trusts it to hold every chat while the laptop sleeps. Loud and named, nothing written.
-    if (this.o.keeper && !this.o.replicator) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
+    if (this.o.keeper && !(this.o.testMode && this.o.replicator)) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
     this.#k = await this.keys.loadOrCreate();
     // WHY before the roster is read: a set switch (join-sets.ts) that a kill stopped half way is finished (committed) or removed (not committed) here, so the roster and the

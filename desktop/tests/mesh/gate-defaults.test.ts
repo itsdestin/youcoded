@@ -3,18 +3,27 @@
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import os from 'os';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
 import { activeMeshUi, meshOffState, setMeshStartFailed } from '../../src/main/mesh/active';
+import { MeshService } from '../../src/main/mesh/service';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
 
-const VARS = ['YOUCODED_MESH', 'YOUCODED_MESH_TEST', 'YOUCODED_MESH_REPLICATOR', 'YOUCODED_MESH_CHAT_FEED', 'YOUCODED_MESH_FILES', 'YOUCODED_MESH_SET_OF_ONE', 'YOUCODED_MESH_DIRECT', 'YOUCODED_MESH_RELAY_URL'];
-afterEach(() => { vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); });
+const VARS = ['YOUCODED_MESH_KEEPER', 'YOUCODED_MESH_KEEPER_PATH', 'YOUCODED_SUPERHOST_SOCKET', 'YOUCODED_MESH', 'YOUCODED_MESH_TEST', 'YOUCODED_MESH_REPLICATOR', 'YOUCODED_MESH_CHAT_FEED', 'YOUCODED_MESH_FILES', 'YOUCODED_MESH_SET_OF_ONE', 'YOUCODED_MESH_DIRECT', 'YOUCODED_MESH_RELAY_URL'];
+// WHY a home of its own for every test: the feed reads the chat folders under the home folder. These tests point it at an empty temp folder and check they did, so a test can never read a real person's chats.
+const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+let fakeHome = '';
+beforeEach(() => { fakeHome = tmp('home-'); process.env.HOME = fakeHome; process.env.USERPROFILE = fakeHome; expect(os.homedir()).toBe(fakeHome); });
+afterEach(() => { vi.restoreAllMocks(); for (const v of VARS) delete process.env[v]; setMeshStartFailed(false); for (const [k, v] of Object.entries(savedHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+const seen: MeshService[] = [];
+const watchStarts = (): void => { seen.length = 0; const orig = MeshService.prototype.start; vi.spyOn(MeshService.prototype, 'start').mockImplementation(function (this: MeshService) { seen.push(this); return orig.call(this); }); };
 const switchOn = (d: string): void => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}'); };
 const dirs = (d: string): string[] => fs.readdirSync(path.join(d, 'mesh'));
 
 describe('one gate turns the product on', () => {
   it('a shipped build with the switch file and no variables starts the store, the chat feed, project files and the set of one, and opens no socket', async () => {
+    watchStarts();
     const d = tmp('profile-'); switchOn(d);
     const listens = vi.spyOn(net.Server.prototype, 'listen'); const connects = vi.spyOn(net.Socket.prototype, 'connect');
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
@@ -24,7 +33,9 @@ describe('one gate turns the product on', () => {
       expect(files.some((f) => f.startsWith('mesh/roster'))).toBe(true);        // the set of one exists
       expect(dirs(d)).toEqual(expect.arrayContaining(['store', 'feed']));       // chat store and chat feed
       // project files: a folder can be shared (the service refuses with "not running" otherwise)
-      const ui = activeMeshUi(); expect(ui).not.toBeNull();
+      expect(activeMeshUi()).not.toBeNull(); expect(seen).toHaveLength(1);
+      const folder = path.join(fakeHome, 'work'); fs.mkdirSync(folder);
+      expect(await seen[0].shareFolder(folder)).toBeDefined();
       expect(listens).not.toHaveBeenCalled(); expect(connects).not.toHaveBeenCalled();   // no direct socket, no relay connection
       expect(dirs(d)).not.toContain('direct');
       expect(meshOffState()).toEqual({ on: false });
@@ -52,5 +63,26 @@ describe('one gate turns the product on', () => {
     const d = tmp('profile-'); switchOn(d); fs.writeFileSync(path.join(d, 'mesh'), 'in the way');
     expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
     expect(meshOffState()).toEqual({ on: true, startFailed: true });
+  });
+  it('a shipped build with the keeper and control-socket variables in its environment is no keeper and opens no socket', async () => {
+    watchStarts();
+    process.env.YOUCODED_MESH_KEEPER = '1'; process.env.YOUCODED_MESH_KEEPER_PATH = '1'; process.env.YOUCODED_SUPERHOST_SOCKET = path.join(tmp('sock-'), 's.sock');
+    const d = tmp('profile-'); switchOn(d);
+    const listens = vi.spyOn(net.Server.prototype, 'listen');
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    try {
+      expect(h).not.toBeNull(); expect(seen[0].status().keeper).toBe(false);
+      expect(listens).not.toHaveBeenCalled(); expect(fs.existsSync(process.env.YOUCODED_SUPERHOST_SOCKET)).toBe(false);
+    } finally { await h?.stop(); }
+  });
+  it('a start that throws late stops what had started: the service is stopped and no screen layer is left active', async () => {
+    watchStarts();
+    vi.spyOn(MeshService.prototype, 'stop');
+    const devicesUi = await import('../../src/main/mesh/devices-ui');
+    vi.spyOn(devicesUi, 'MeshDevicesUi').mockImplementation(() => { throw new Error('late failure'); });
+    const d = tmp('profile-'); switchOn(d);
+    expect(await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true })).toBeNull();
+    expect(seen).toHaveLength(1); expect(MeshService.prototype.stop).toHaveBeenCalledTimes(1);
+    expect(activeMeshUi()).toBeNull(); expect(meshOffState()).toEqual({ on: true, startFailed: true });
   });
 });

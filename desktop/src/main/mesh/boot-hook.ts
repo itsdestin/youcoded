@@ -31,7 +31,7 @@ export interface MeshBootInput {
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
 export interface MeshHandle { stop(): Promise<void> }
-/** The super-host launcher (headless/superhost-main.ts) sets these two; nobody else does. Both stay behind the Mesh switch and, today, behind test mode (no chat store otherwise). */
+/** The super-host launcher (headless/superhost-main.ts) sets these two; nobody else does. Both are honoured ONLY in test mode (never in a shipped build, whatever the environment says) and need the Mesh switch. */
 const KEEPER_ENV = 'YOUCODED_MESH_KEEPER';
 const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
 
@@ -41,6 +41,20 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
   // WHY: a product default that a rig can still turn off. Only test mode honours "0", so a stray variable in a user's shell changes nothing.
   const on = (name: string): boolean => !(sw.testMode && process.env[name] === '0');
   const event = (e: string, f: Record<string, string | number | boolean> = {}): void => log('INFO', 'Mesh', e, f);
+  // WHY hoisted: a start that fails part-way (a late import, a screen layer that throws, a control socket that cannot open) must stop what already started, or a half-started service keeps its timers, watchers and chat feed running
+  // with nothing owning it. Every piece started below is remembered here so the failure path can stop exactly those.
+  let started: import('./service').MeshService | undefined;
+  let control: { close(): Promise<void> } | null = null;
+  let superControl: { close(): Promise<void> } | null = null;
+  let presenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let tell: (() => void) | null = null;
+  let tellChats: (() => void) | null = null;
+  let tellPresence: (() => void) | null = null;
+  const teardown = async (): Promise<void> => {
+    tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
+    (await import('./active')).setActiveMeshUi(null);
+    await control?.close(); await superControl?.close(); await started?.stop();
+  };
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
     const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
@@ -55,9 +69,6 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       throw e;
     }
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
-    let tell: (() => void) | null = null;
-    let tellChats: (() => void) | null = null;
-    let tellPresence: (() => void) | null = null;
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
@@ -91,10 +102,12 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
       setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),
-      keeper: process.env[KEEPER_ENV] === '1',
-      keeperPath: process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
+      // WHY test mode only: an inherited variable must never make an ordinary app a keeper or open a local control socket (the super-host launcher runs in test mode)
+      keeper: sw.testMode && process.env[KEEPER_ENV] === '1',
+      keeperPath: sw.testMode && process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
+    started = svc;
     await svc.start();
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
@@ -124,10 +137,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };
     // WHY one poke 0.4 s after the first change, shared by any change inside that moment: a device that reconnects flips on/off a few times in a row; the windows ask once, for the settled answer.
-    let presenceTimer: ReturnType<typeof setTimeout> | null = null;
     tellPresence = () => { if (presenceTimer) return; presenceTimer = setTimeout(() => { presenceTimer = null; pokeAll(); }, 400); presenceTimer.unref?.(); };
     tell = () => { pokeAll(); void ui.noticesChanged().then(() => undefined /* the poke above already told the windows; this only keeps the "last told" list current */).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };
-    let control: { close(): Promise<void> } | null = null;
     const token = process.env.YOUCODED_MESH_TEST_TOKEN;
     // WHY removed from the environment once read (review 15): every terminal the backend starts inherits its environment, so the
     // control token would otherwise sit in front of any program the assistant runs. Test mode only; a no-op otherwise.
@@ -135,12 +146,13 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     if (sw.testMode && token && token.length >= 32) control = await (await import('./test-control')).startTestControl(svc, token);
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
-    let superControl: { close(): Promise<void> } | null = null;
-    if (sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
-    return { stop: async () => { tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer); (await import('./active')).setActiveMeshUi(null); await control?.close(); await superControl?.close(); await svc.stop(); } };
+    if (sw.testMode && sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
+    return { stop: teardown };
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');
+    // WHY bounded: stopping must never hold up the app's start; whatever started is stopped, then the failure is recorded
+    await Promise.race([teardown().catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'stop a Mesh that failed to start', cause, where: 'mesh.start' }))), new Promise<void>((r) => { const t = setTimeout(r, 5000); t.unref?.(); })]);
     // WHY: say so through mesh:state ({ on: true, startFailed: true }) instead of looking exactly like "off"
     setMeshStartFailed(true);
     return null;
