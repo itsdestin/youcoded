@@ -1052,7 +1052,9 @@ export default function ModelPicker({
 
             <div
               ref={listRef}
-              className={flat ? 'scroll-mask overflow-y-auto scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto py-1.5'}
+              // overflow-x-hidden + touch-pan-y (Destin on his iPhone, 2026-12-11: the list "has left/right scroll give to it,
+              // which is weird. it should just be up/down"): overflow-y alone leaves sideways scrolling switched on.
+              className={flat ? 'scroll-mask overflow-y-auto overflow-x-hidden touch-pan-y scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y py-1.5'}
               // WHY 238px: six rows (36px) and a half, so a cut-off row says
               // "more below" — the sessions menu's rule (ui-quick-fixes#QF-1).
               style={flat ? { maxHeight: 238 } : undefined}

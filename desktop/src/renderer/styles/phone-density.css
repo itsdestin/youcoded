@@ -99,3 +99,11 @@
 .session-menu:has([data-menu-searching]) .phone-tab-bar {
   display: none;
 }
+
+/* iPhone: a short chat still gives under the finger. WHY (Destin, 2026-12-11: "in a session with only a message or
+   two, the chat window should still have a little bit of up/down scroll give/bounce ... currently it feels like the
+   short chats just dont respond to my touch at all"): an iPhone only bounces a list that has something to scroll,
+   so the chat's content is always one pixel taller than its window. */
+html[data-phone-os="ios"]:not([data-mode^="buddy"]) .chat-scroll > :first-child {
+  min-height: calc(100% + 1px);
+}
