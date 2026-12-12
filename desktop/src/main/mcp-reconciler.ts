@@ -227,6 +227,23 @@ async function mutateClaudeJson(edit: (claudeJson: ClaudeJson) => boolean): Prom
   return locked && readable;
 }
 
+/** Marks one folder as trusted in Claude Code's own record (~/.claude.json → projects[dir].hasTrustDialogAccepted),
+ *  so Claude Code does not open with "Do you trust the files in this folder?" there. ONLY for a folder the app made
+ *  and owns. WHY (Destin's iPhone, 2026-12-11; his "ok, thats fine" to skipping it): a chat started with no folder
+ *  runs in the app's own empty folder, and the question named it "DC467A9C-8", which nobody could answer
+ *  knowingly. Same lock and whole-file write as the MCP reconcile. Returns false when it could not be written:
+ *  Claude Code then simply asks, as before. cc-dependencies.md → "Folder trust record". */
+export async function trustAppOwnedFolder(dir: string): Promise<boolean> {
+  return mutateClaudeJson((claudeJson) => {
+    const all = (claudeJson as { projects?: Record<string, Record<string, unknown>> });
+    const projects = all.projects ?? (all.projects = {});
+    const entry = projects[dir] ?? (projects[dir] = {});
+    if (entry.hasTrustDialogAccepted === true) return false;
+    entry.hasTrustDialogAccepted = true;
+    return true;
+  }).catch(() => false); // benign: not written means Claude Code asks its trust question, as it did before
+}
+
 /** Convert a manifest entry to the shape Claude Code expects in .claude.json. */
 function buildServerConfig(
   entry: McpManifestEntry,

@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 40 (2026-12-11, inactive chats: no terminal switch, Session files loads the chat's files)
+request: 41 (2026-12-11, no "Trust this folder?" for a chat with no folder chosen)

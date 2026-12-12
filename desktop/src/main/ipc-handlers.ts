@@ -3,6 +3,8 @@ import { checkNamingModel } from './naming-model-check';
 import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { NO_FOLDER_DIR_NAME } from '../shared/no-folder';
+import { trustAppOwnedFolder } from './mcp-reconciler';
 import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
 import { randomUUID } from 'crypto';
@@ -627,6 +629,11 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    // A Claude Code chat in the app's own "No folder" folder is not asked "Trust this folder?" (mcp-reconciler.ts has WHY).
+    if ((opts.provider ?? 'claude') === 'claude' && opts.cwd && opts.cwd !== rawOpts.cwd && path.basename(opts.cwd) === NO_FOLDER_DIR_NAME) {
+      await trustAppOwnedFolder(opts.cwd);
+      checkWindow();
+    }
     // WHY (2026-10-02): setup no longer installs Node for everyone, and Claude
     // Code and Terminal sessions run through it (the PTY worker). Usually the
     // Claude sign-in already installed it; this is the safety net for anyone

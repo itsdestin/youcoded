@@ -459,7 +459,8 @@ export default React.memo(function HeaderBar({
   const activeSessionProvider = sessions.find(s => s.id === activeSessionId)?.provider;
   // WHY not on an inactive chat (Destin, 2026-12-11: "we need to hide the terminal icon in unresumed claude sessions,
   // as it doesnt work until the session is resumed"): there is no terminal until the chat is continued.
-  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell' && !isPastTabId(activeSessionId);
+  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell';
+  const inactiveChat = isPastTabId(activeSessionId);
 
   // Measure whether the header has room for the toggle labels. The labels
   // are the first things to drop; below that threshold, flex still has
@@ -618,7 +619,7 @@ export default React.memo(function HeaderBar({
         {/* Narrow puts the toggle on the RIGHT regardless of platform
             (Destin, 2026-07-20): the left cluster is the ||| menu's home and
             the right cluster is now just the view toggle. */}
-        {!narrow && toggleOnLeft && showToggle && toggleElement}
+        {!narrow && toggleOnLeft && showToggle && !inactiveChat && toggleElement}
       </div>
 
       {/* Center — session strip.
@@ -681,7 +682,7 @@ export default React.memo(function HeaderBar({
             (Destin on U-8: "browser can stay next to session files"). */}
         {narrow && <BrowserHeaderButton sessionId={activeSessionId} />}
         {narrow && <ArtifactDrawerButton activeSessionId={activeSessionId} projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd} hideCount />}
-        {(narrow || !toggleOnLeft) && showToggle && toggleElement}
+        {(narrow || !toggleOnLeft) && showToggle && !inactiveChat && toggleElement}
         {/* Files-drawer trigger — always visible; only the count badge is
             conditional (the original hide-at-zero plan was dropped — see the
             ArtifactDrawerButton docblock). Grouped with the game-panel toggle

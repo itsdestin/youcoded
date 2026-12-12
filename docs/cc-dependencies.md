@@ -525,3 +525,9 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on (measured 2026-12-10, CC 2.1.345, linux-arm64-musl):** (1) Claude Code will not run a command without `bash` or `zsh` (the box installs bash); (2) with `BROWSER` set, `claude auth login` runs that program with its automatic sign-in address, whose `redirect_uri` is `http://localhost:<port>/callback`, and listens on that port itself; (3) `claude auth status` prints JSON with `loggedIn` and exits 1 when signed out; (4) Anthropic publishes a musl arm64 build at `downloads.claude.ai/claude-code-releases/<version>/linux-arm64-musl/claude.zst` (fetched by the engine's own `claude` installer).
 - **Break symptom:** (1) every command fails with "no shell"; (2) sign-in on the iPhone opens nothing, or the sign-in page never returns to the app; (3) the iPhone shows Claude as signed out or "unknown"; (4) Claude Code cannot be installed on the iPhone at all.
 - **Review trigger:** CC CHANGELOG entries touching login/OAuth, the Bash tool's shell detection, `auth status`, or supported Linux builds.
+
+### Folder trust record (Desktop + Android + iPhone)
+
+- **What:** before a Claude Code chat starts in the app's own "No folder" folder, the app writes `projects[<folder>].hasTrustDialogAccepted = true` into `~/.claude.json` (`trustAppOwnedFolder`, `desktop/src/main/mcp-reconciler.ts`; called from `startSession` in `ipc-handlers.ts`), so Claude Code does not ask "Do you trust the files in this folder?" about a folder the user never chose.
+- **Depends on:** the key's name and place in `~/.claude.json`, and Claude Code reading it at start.
+- **If it changes:** nothing breaks; Claude Code asks the question again, as it did before 2026-12-11.
