@@ -36,7 +36,17 @@ final class DevCable {
         }
     }
 
+    /// True while this file, not the app, is holding the screen awake.
+    private var holdingAwake = false
+
     private func poll(webView: WKWebView, view: UIView) {
+        // An empty file Documents/Logs/stay-awake keeps the screen from sleeping while the app is on screen, for
+        // long test runs over the cable (Destin, 2026-12-11: "is there a way to prevent the iphone from
+        // sleeping/locking so you can like test overnight"). Removing the file gives the screen back to the app's
+        // own rule (awake only while the assistant is working).
+        let wanted = FileManager.default.fileExists(atPath: Self.logs.appendingPathComponent("stay-awake").path)
+        if wanted { UIApplication.shared.isIdleTimerDisabled = true; holdingAwake = true }
+        else if holdingAwake { UIApplication.shared.isIdleTimerDisabled = false; holdingAwake = false }
         let request = Self.logs.appendingPathComponent("dev-request.json")
         guard let data = try? Data(contentsOf: request),
               let ask = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
