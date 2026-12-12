@@ -18,7 +18,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { NativeHome } from '../native-home';
 import type { EngineBackend, EngineSpeedSettings } from '../../shared/engine-types';
-import type { StoredModelSettings } from '../../shared/model-manager-types';
+import type { StoredModelSettings, InstalledLocalModel } from '../../shared/model-manager-types';
 
 const FILE = 'config.json';
 
@@ -31,7 +31,25 @@ export interface EngineConfig {
   /** Per-model settings, keyed by the router's model id (design §C1). Only ids
    *  the user has actually touched appear here; everything else is defaults. */
   models: Record<string, StoredModelSettings>;
+  /** Card #333: folders the user ADDED (an external drive), in the order added. The app's own
+   *  `cacheDir` is never in this list. Per-machine like the rest of this section. */
+  modelFolders: ModelFolderConfig[];
+  /** Where "Download" puts a new model: one of `modelFolders`' paths, or null = `cacheDir`
+   *  ("This computer"). A path that matches no added folder reads back as null. */
+  downloadFolder: string | null;
 }
+
+/** One added folder. `seen` is the last good scan of it, kept so an UNPLUGGED drive's models can stay
+ *  listed (dimmed) instead of vanishing with no explanation. */
+export interface ModelFolderConfig {
+  path: string;
+  name: string;
+  seen: InstalledLocalModel[];
+}
+
+// WHY a cap: `seen` is rewritten into config.json on a change and is read on every config read. A drive
+// with thousands of files must not make that file huge; 500 models is far beyond any real folder.
+const MAX_SEEN_PER_FOLDER = 500;
 
 // WHY 65536 (2026-11-12, Destin, review deck Q-2 — it was 32768): every native
 // chat opens with 13-19k tokens of instructions and tool descriptions, so at
@@ -45,12 +63,18 @@ export interface EngineConfig {
 // follow-up. User-tunable in the Local Models panel, engine-wide and per model.
 export const DEFAULT_CONTEXT_SIZE = 65536;
 
-// Both speed features are ON by default (contract R4: "visible switches under
-// Advanced on the engine card, both on by default"). A machine that cannot use
-// one of them is not harmed by the flag — llama-server ignores a speculative
-// draft it has no model for, and a quantised K cache is supported everywhere
-// the app installs an engine.
-export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: true };
+// Speculative decoding is ON by default: llama-server ignores a draft it has no
+// model for, so no machine is harmed by the flag.
+//
+// Cache compression is OFF by default since the b13146 engine (2026-12-10,
+// Destin). WHY: on b10665 an 8-bit K cache made long chats faster, but on b13146
+// it made them slower on every GPU build measured. The CUDA/HIP build has no
+// flash-attention kernel for q8_0-K with f16-V and converts the whole K cache to
+// f16 on every step (it logs "converting K and V to f16 instead (slow)"; ROCm
+// writing -11% on a 0.6B model at depth 0, ~2x at 52k in the local-ai-lab runs).
+// Vulkan at 16k: prompt reading 10-40% slower (9B and 0.6B), writing equal to
+// -42%. The switch stays, for machines that need the memory more than the speed.
+export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: false };
 
 // One untouched model. Every field is a "use the engine's own default" value, so
 // a model with no entry at all and a model whose entry is this object behave
@@ -81,8 +105,8 @@ const BACKENDS: ReadonlySet<string> = new Set(['vulkan', 'cpu', 'metal', 'cuda',
 
 /** The speed switches as stored, with every missing or malformed key replaced by
  *  its default. A half-written `{ speculative: false }` therefore keeps cache
- *  compression on rather than turning BOTH features off — a missing key means
- *  "never chosen", not "off". */
+ *  compression at its default rather than turning BOTH features off — a missing
+ *  key means "never chosen", not "off". */
 function readSpeed(raw: unknown): EngineSpeedSettings {
   const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
   return {
@@ -143,17 +167,94 @@ function readModels(raw: unknown): Record<string, StoredModelSettings> {
   return out;
 }
 
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** One remembered row, rebuilt field by field. Same reason as modelSettingsFor: the file is plain JSON a
+ *  person or an older/newer build can change, and a bad value must never reach the Installed list. */
+function readSeenRow(raw: unknown): InstalledLocalModel | null {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  if (!r || typeof r.id !== 'string' || !r.id || !num(r.sizeBytes)) return null;
+  const files = Array.isArray(r.files)
+    ? r.files.flatMap((f) => {
+        const o = f && typeof f === 'object' ? (f as Record<string, unknown>) : null;
+        return o && typeof o.name === 'string' && num(o.sizeBytes) ? [{ name: o.name, sizeBytes: o.sizeBytes }] : [];
+      })
+    : [];
+  return {
+    id: r.id,
+    sizeBytes: r.sizeBytes,
+    quant: typeof r.quant === 'string' ? r.quant : null,
+    quantDescription: typeof r.quantDescription === 'string' ? r.quantDescription : null,
+    parts: num(r.parts) && r.parts >= 1 ? Math.floor(r.parts) : 1,
+    status: r.status === 'unfinished' || r.status === 'untraceable' ? r.status : 'complete',
+    partsPresent: num(r.partsPresent) ? Math.floor(r.partsPresent) : 1,
+    totalSizeBytes: num(r.totalSizeBytes) ? r.totalSizeBytes : null,
+    repo: typeof r.repo === 'string' ? r.repo : null,
+    vision: r.vision === 'ready' || r.vision === 'available' ? r.vision : 'none',
+    visionBytes: num(r.visionBytes) ? r.visionBytes : null,
+    files,
+  };
+}
+
+/** `engine.modelFolders`, validated. Entries with a non-absolute or duplicate path, or one that is the
+ *  app's own folder, are dropped (a hand-edited file must not make the app scan a relative path). */
+function readModelFolders(raw: unknown, cacheDir: string): ModelFolderConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ModelFolderConfig[] = [];
+  const seenPaths = new Set<string>([cacheDir]);
+  for (const item of raw) {
+    const o = item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+    if (!o || typeof o.path !== 'string' || !path.isAbsolute(o.path) || seenPaths.has(o.path)) continue;
+    seenPaths.add(o.path);
+    const seen = Array.isArray(o.seen)
+      ? o.seen.slice(0, MAX_SEEN_PER_FOLDER).map(readSeenRow).filter((m): m is InstalledLocalModel => m !== null)
+      : [];
+    out.push({ path: o.path, name: typeof o.name === 'string' && o.name ? o.name : path.basename(o.path) || o.path, seen });
+  }
+  return out;
+}
+
 export function readEngineConfig(home: NativeHome): EngineConfig {
   const cfg = home.readJson(FILE) as any;
   const e = cfg && typeof cfg === 'object' ? (cfg as any).engine : null;
+  const cacheDir = typeof e?.cacheDir === 'string' && e.cacheDir ? e.cacheDir : defaultCacheDir();
+  const modelFolders = readModelFolders(e?.modelFolders, cacheDir);
   return {
-    cacheDir: typeof e?.cacheDir === 'string' && e.cacheDir ? e.cacheDir : defaultCacheDir(),
+    cacheDir,
     backend: typeof e?.backend === 'string' && BACKENDS.has(e.backend) ? (e.backend as EngineBackend) : null,
     contextSize: typeof e?.contextSize === 'number' && Number.isFinite(e.contextSize) && e.contextSize > 0
       ? Math.floor(e.contextSize) : DEFAULT_CONTEXT_SIZE,
     speed: readSpeed(e?.speed),
     models: readModels(e?.models),
+    modelFolders,
+    downloadFolder: typeof e?.downloadFolder === 'string' && modelFolders.some((f) => f.path === e.downloadFolder) ? e.downloadFolder : null,
   };
+}
+
+/** Change the added-folder list and/or the download folder INSIDE the file lock, from the validated
+ *  current value (card #333). `change` receives copies and returns the new state; the result is
+ *  re-validated through readModelFolders on the way out, so nothing the reader would drop is written.
+ *  Returns the state as stored. */
+export async function updateModelFolders(
+  home: NativeHome,
+  change: (cur: { folders: ModelFolderConfig[]; downloadFolder: string | null }) => { folders: ModelFolderConfig[]; downloadFolder: string | null },
+): Promise<{ folders: ModelFolderConfig[]; downloadFolder: string | null }> {
+  let result: { folders: ModelFolderConfig[]; downloadFolder: string | null } = { folders: [], downloadFolder: null };
+  await home.mutateJson(FILE, (cur) => {
+    const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
+    if (typeof file.v !== 'number') file.v = 1;
+    const engine = (file.engine ?? {}) as any;
+    const cacheDir = typeof engine.cacheDir === 'string' && engine.cacheDir ? engine.cacheDir : defaultCacheDir();
+    const folders = readModelFolders(engine.modelFolders, cacheDir);
+    const dl = typeof engine.downloadFolder === 'string' && folders.some((f) => f.path === engine.downloadFolder) ? engine.downloadFolder : null;
+    const next = change({ folders: folders.map((f) => ({ ...f, seen: [...f.seen] })), downloadFolder: dl });
+    const cleaned = readModelFolders(next.folders, cacheDir);
+    const nextDl = next.downloadFolder && cleaned.some((f) => f.path === next.downloadFolder) ? next.downloadFolder : null;
+    file.engine = { ...engine, modelFolders: cleaned, downloadFolder: nextDl };
+    result = { folders: cleaned, downloadFolder: nextDl };
+    return file;
+  });
+  return result;
 }
 
 /** Drop one model's per-model settings from `engine.models` (design §E2 —
@@ -259,7 +360,15 @@ export async function updateEngineSpeed(
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
     if (typeof file.v !== 'number') file.v = 1;
     const engine = (file.engine ?? {}) as any;
-    file.engine = { ...engine, speed: { ...readSpeed(engine.speed), ...patch } };
+    // WHY only the keys already stored, not readSpeed()'s filled-in object: filling
+    // in the defaults froze them into the file, so a switch the user never touched
+    // could never follow a later change of default (compressCache did, b13146).
+    // A missing key keeps meaning "never chosen".
+    const stored: Partial<EngineSpeedSettings> = {};
+    const s = engine.speed && typeof engine.speed === 'object' ? engine.speed : {};
+    if (typeof s.speculative === 'boolean') stored.speculative = s.speculative;
+    if (typeof s.compressCache === 'boolean') stored.compressCache = s.compressCache;
+    file.engine = { ...engine, speed: { ...stored, ...patch } };
     return file;
   });
 }

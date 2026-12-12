@@ -301,7 +301,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   }, []);
 
   // The ChatGPT round-trip: main opens chatgpt.com and waits for OpenAI's
-  // callback (docs/active/investigations/2026-09-04-chatgpt-subscription-paths.md §2).
+  // callback (docs/archive/investigations/2026-09-04-chatgpt-subscription-paths.md §2).
   const handleChatGpt = useCallback(() => {
     (window as any).claude.firstRun.startAuth('chatgpt');
   }, []);

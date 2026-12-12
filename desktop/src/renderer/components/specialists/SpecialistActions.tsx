@@ -81,7 +81,7 @@ export function SpecialistActions({ sessionId, run, compact = false }: {
             <textarea
               value={note}
               onChange={e => setNote(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); void send(); } }}
               rows={2}
               // Destin's 2026-08-26/27 copy review: "it's applied", so the clause has a subject.
               placeholder={`Anything ${first} should know mid-run — it's applied at its next step`}

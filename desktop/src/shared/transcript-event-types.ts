@@ -379,6 +379,12 @@ interface BackgroundTaskData extends SubagentStamp {
   backgroundTask: BackgroundTaskEnd;
 }
 
+interface PeerDeliveryData {
+  /** SendMessage's `msg_id`, repeated by the notice. */
+  msgId: string;
+  state: import('./peer-delivery').PeerDeliveryState;
+}
+
 /** The one place each event type is tied to its payload. */
 interface TranscriptDataMap {
   'user-message': UserMessageData;
@@ -396,6 +402,7 @@ interface TranscriptDataMap {
   'skill-invoked': SkillInvokedData;
   'subagent-usage': SubagentUsageData;
   'background-task': BackgroundTaskData;
+  'peer-delivery': PeerDeliveryData;
 }
 
 /** The payload for event type `T`. */

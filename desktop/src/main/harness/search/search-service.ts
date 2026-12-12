@@ -1,4 +1,4 @@
-// Walks the data-driven backend chain (spec §3.2): first usable backend wins;
+// Walks the data-driven backend chain: first usable backend wins;
 // failures are COLLECTED and, on exhaustion, surfaced as one honest message
 // ending in the "add a key" upgrade path (never a silent empty result).
 import type { SearchChainEntry } from './search-chain';

@@ -12,9 +12,9 @@
  * keeps state, so every branch is a plain unit test against the Phase 0
  * fixtures in tests/fixtures/chatgpt/.
  *
- * Design: docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md
+ * Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
  * (workspace repo) §3 constants, §4.3–4.6. Real shapes: the Phase 0 findings
- * (docs/active/investigations/2026-09-05-chatgpt-phase0-findings.md).
+ * (docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md).
  *
  * TOKEN HYGIENE (load-bearing)
  * ----------------------------

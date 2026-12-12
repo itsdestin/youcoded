@@ -28,6 +28,8 @@ import { answerStep, reannounced, reconcileAnswers } from './permission-answer';
 import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
+import { applyPeerDelivery } from './peer-delivery-fact';
+import { applyWorkflowProgress } from './workflow-progress-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -950,6 +952,10 @@ function spinnerWithNoTurn(session: SessionChatState): Partial<SessionChatState>
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   const browserAsk = applyBrowserAsk(state, action); // browser-ask-fact.ts (card #205)
   if (browserAsk) return browserAsk;
+  const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
+  if (delivery) return delivery;
+  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  if (workflow) return workflow;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;
@@ -1062,6 +1068,14 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
 
     case 'SESSION_REMOVE': {
       next.delete(action.sessionId);
+      return next;
+    }
+
+    case 'SESSION_STATE_MOVE': {
+      const moving = next.get(action.from);
+      if (!moving) return state;
+      next.delete(action.from);
+      next.set(action.to, moving);
       return next;
     }
 
@@ -2311,8 +2325,17 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // read a Claude Code session's totals; the In:/Out:/Cached: chips do.
       // Widening the set cannot disturb the mint branch, which additionally
       // requires abnormalStop.
-      const alreadyCounted = session.seenUuids.has(action.uuid);
-      seenUuids = alreadyCounted ? seenUuids : markSeen(session, action.uuid);
+      // WHY: a Claude Code line holding the reply text AND the end-of-turn stop
+      // reason emits assistant-text and turn-complete with the SAME uuid. The
+      // text event already marks that uuid seen, so checking the bare uuid made
+      // this event look like a replay and dropped the turn's tokens. Counting
+      // gets its own key so only a real second delivery of turn-complete skips.
+      const usageKey = `usage:${action.uuid}`;
+      const alreadyCounted = session.seenUuids.has(usageKey);
+      if (!alreadyCounted) {
+        markSeen(session, action.uuid);
+        seenUuids = markSeen(session, usageKey);
+      }
       if (targetTurnId) {
         const turn = assistantTurns.get(targetTurnId);
         if (turn) {
@@ -3310,6 +3333,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         assistantTurns: new Map([...viewOnly.assistantTurns, ...session.assistantTurns]),
         seenUuids: new Set([...session.seenUuids, ...viewOnly.seenUuids]),
         ccBackgroundOutcomes: { ...viewOnly.ccBackgroundOutcomes, ...session.ccBackgroundOutcomes },
+        // A page's delivery notices (deck cc-workflows-messaging A-8); a live one wins for the same message.
+        ...(viewOnly.peerDeliveries ? { peerDeliveries: { ...viewOnly.peerDeliveries, ...session.peerDeliveries } } : {}),
         // Older page first, so the list reads oldest launch first; a live entry wins for the same id.
         backgroundCommands: { ...viewOnly.backgroundCommands, ...session.backgroundCommands },
         // Fold in what this page counted. session-totals' contract was "rebuilt

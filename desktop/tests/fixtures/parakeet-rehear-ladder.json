@@ -3,7 +3,7 @@
   "_recorded": "2026-09-05",
   "_machine": "Linux x64, 4 decode threads, sherpa-onnx 1.13.7, sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 (the pin in src/main/voice/voice-pin.ts)",
   "_audio": "jfk.wav — 11 s of a public-domain John F. Kennedy inaugural recording, 16 kHz mono, the sample shipped with whisper.cpp and used by the voice bench rig.",
-  "_command": "node gen-rehear-ladder.js jfk.wav > parakeet-rehear-ladder.json   # engine + model set up per docs/active/prototypes/voice-stt-bench/README.md (youcoded-dev)",
+  "_command": "node gen-rehear-ladder.js jfk.wav > parakeet-rehear-ladder.json   # engine + model set up per docs/archive/prototypes/voice-stt-bench/README.md (youcoded-dev)",
   "_generator": [
     "// Records a REAL Parakeet re-hear ladder: growing 1-second prefixes of one",
     "// utterance, each decoded from scratch, exactly as voice-worker.ts's re-hear",

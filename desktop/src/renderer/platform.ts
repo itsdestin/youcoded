@@ -1,7 +1,7 @@
 // platform.ts — the ONE place the renderer learns what kind of screen it is and what that screen can do.
 //
-// WHY one module (one-core R4-1, seam S8): this used to be three — platform.ts (touch/android/remote), state/platform.ts
-// (the OS name from IPC) and platform-bootstrap.ts (a synchronous patch for a startup race) — plus an ad-hoc `isDesktop`
+// WHY one module (one-core R4-1, seam S8): this replaced three — platform.ts, plus the deleted state/platform.ts
+// (the OS name from IPC) and the deleted platform-bootstrap.ts (a synchronous patch for a startup race) — plus an ad-hoc `isDesktop`
 // in build-menu.ts. Four answers to "where am I?" that could disagree.
 //
 // TWO KINDS OF QUESTION live here, and they are kept apart on purpose:

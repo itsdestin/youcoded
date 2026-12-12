@@ -81,6 +81,14 @@ let connectionGeneration = 0;
 let hasConnectedBefore = false;
 /** Set from auth:ok, so an id names the device it came from. */
 let myDeviceId = '';
+// WHY: messageId and connectionGeneration restart at 0 on every page load, so a reloaded phone
+// page re-sent ids like "<device>:1:5" that the host still remembered as answered (it keeps them
+// 10 minutes) and then hid a real failure reply. A random per-page tag makes every page's ids unique.
+const pageNonce = Math.random().toString(36).slice(2, 10);
+/** Builds a request id; the first ':' part stays the device id, which the host reads. */
+export function makeRequestId(generation: number): string {
+  return `${myDeviceId || 'anon'}:${generation}:${++messageId}:${pageNonce}`;
+}
 const pending = new Map<string, PendingRequest>();
 const listeners = new Map<string, Set<Callback>>();
 let connectionState: RemoteConnectionState = 'disconnected';
@@ -683,8 +691,8 @@ function openAsDownload(url: string, name: string): void {
   const a = document.createElement('a');
   a.href = url;
   // The attribute is honoured same-origin (the phone browser); cross-origin
-  // (the Android app's file:// page) the host's Content-Disposition does the
-  // same job, and WebViewHost.kt routes /download/ to the download manager.
+  // (the Android app's own page) the host's Content-Disposition does the
+  // same job, and the app's WebViewUrlRouter.kt routes /download/ to the download manager.
   a.setAttribute('download', name);
   a.rel = 'noopener';
   a.style.display = 'none';
@@ -817,7 +825,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
 function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const id = `${myDeviceId || 'anon'}:${connectionGeneration}:${++messageId}`;
+    const id = makeRequestId(connectionGeneration);
     const timeout = setTimeout(() => {
       const entry = pending.get(id);
       if (!entry) return;
@@ -946,6 +954,8 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // refused save — a context length under the floor, an engine option the
   // binary does not know — has to reach the dialog's error line.
   'models:settings', 'models:set-settings', 'models:add-vision',
+  // Card #333: the three folder writes answer { ok:false } on a phone; it must reach the screen's error line.
+  'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
   'native:get-context-preferences', 'native:set-context-preferences',
   // Document comments watch/unwatch (T3, design §1.6): new channels with no
@@ -1872,7 +1882,7 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
-  const id = `${myDeviceId || 'anon'}:${generation}:${++messageId}`;
+  const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Still no answer after a few seconds: say so, without touching the connection.
   const slowTimer = setTimeout(() => {
@@ -2294,6 +2304,8 @@ export function installShim(): void {
         ptyEarly.delete(sessionId);
         return invoke('session:unwatch', { sessionId });
       },
+      peerTitles: () => invoke('session:peer-titles') as Promise<Record<string, string>>,
+      stopWorkflow: (sessionId: string, name?: string) => invoke('session:workflow-stop', { sessionId, name }),
       // Hand a list of pushes (an open's `before` / `after`) to the same listeners a live push reaches.
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
       // The host asks a PHONE to fill again by closing its connection (the reconnect fills everything), so this never fires here.
@@ -2488,7 +2500,6 @@ export function installShim(): void {
       getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
       // Decomposition v3 §9.10: shim parity for onboarding helpers
       installMany: (ids: string[]) => invoke('skills:install-many', { ids }),
-      applyOutputStyle: (styleId: string) => invoke('skills:apply-output-style', { styleId }),
       // Phase 3b: update a plugin (re-installs at the same path)
       update: (id: string) => invoke('skills:update', { id }),
     },
@@ -2523,9 +2534,8 @@ export function installShim(): void {
       readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }) =>
         invoke('marketplace:read-component', args),
     },
-    // YouCoded account (device-code OAuth) — same shape as preload.ts. Android
-    // handlers live in SessionService.kt (Task 4). The shim wraps args in objects
-    // (Kotlin reads with optString); start/poll/updateProfile/setHandle/deleteAccount
+    // YouCoded account (device-code OAuth) — same shape as preload.ts. The
+    // phone runs the same main-process handlers. The shim wraps args in objects; start/poll/updateProfile/setHandle/deleteAccount
     // return ApiResult. signedIn is a pure local read; user may lazily heal via
     // /auth/me; signOut best-effort revokes server-side. No ApiResult wrapper on those.
     account: {
@@ -3045,7 +3055,7 @@ export function installShim(): void {
         invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
       stage: (projectRoot: string, relPath: string) => invoke('git:stage', { projectRoot, relPath }),
       unstage: (projectRoot: string, relPath: string) => invoke('git:unstage', { projectRoot, relPath }),
-      commit: (projectRoot: string, message: string) => invoke('git:commit', { projectRoot, message }),
+      commit: (projectRoot: string, message: string, relPath?: string) => invoke('git:commit', { projectRoot, message, relPath }),
       discard: (projectRoot: string, relPath: string) => invoke('git:discard', { projectRoot, relPath }),
       watch: (projectRoot: string) => invoke('git:watch', { projectRoot }),
       unwatch: (projectRoot: string) => invoke('git:unwatch', { projectRoot }),
@@ -3411,14 +3421,13 @@ export function installShim(): void {
     },
     // WHY: useAttentionClassifier calls window.claude.terminal.getScreenText
     // every 1s on Electron to read the xterm PTY buffer for attention state
-    // classification. On Android the PTY buffer lives in Kotlin (TerminalView /
-    // ScreenBufferTracker), so we route through the existing WebSocket invoke
-    // helper to the terminal:get-screen-text handler added in SessionService.kt
-    // (Task 7). Response shape is {text: string}; normalize to Promise<string>
+    // classification. A remote or phone page has no xterm of its own, so we route
+    // through the WebSocket invoke helper to the host's terminal:get-screen-text
+    // handler. Response shape is {text: string}; normalize to Promise<string>
     // with a '' fallback for safety.
     terminal: {
-      // tailRows rides along for parity with preload (audit W24); the Kotlin
-      // handler reads the visible screen and ignores it today.
+      // tailRows rides along for parity with preload (audit W24); whether the host
+      // honours it is the host handler's business.
       getScreenText: async (sessionId: string, tailRows?: number): Promise<string> => {
         const response = await invoke('terminal:get-screen-text', { sessionId, tailRows });
         return response?.text ?? '';
@@ -3488,6 +3497,7 @@ export function installShim(): void {
       invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
       switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => invoke('native:switch-model', { sessionId, binding, summarize }),
+      setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => invoke('native:set-context-size', { sessionId, mode, summarize }),
       setPermissionMode: (sessionId: string, mode: string) => invoke('native:set-permission-mode', { sessionId, mode }),
       getPermissionMode: (sessionId: string) => invoke('native:get-permission-mode', { sessionId }),
       getContextPreferences: () => invoke('native:get-context-preferences'),
@@ -3704,7 +3714,7 @@ export function installShim(): void {
       quants: (repo: string) => invoke('models:quants', { repo }),
       download: (repo: string, quant: unknown) => invoke('models:download', { repo, quant }),
       downloadCancel: (downloadId: string) => invoke('models:download-cancel', { downloadId }),
-      delete: (id: string) => invoke('models:delete', { id }),
+      delete: (id: string, shownFiles?: string[]) => invoke('models:delete', { id, shownFiles }),
       installed: () => invoke('models:installed'),
       resume: (modelId: string) => invoke('models:resume', { modelId }),
       // Per-model settings + vision (2026-09-05). Object payloads, matching how
@@ -3715,6 +3725,10 @@ export function installShim(): void {
       settings: (modelId: string) => invoke('models:settings', { modelId }),
       setSettings: (modelId: string, patch: unknown) => invoke('models:set-settings', { modelId, patch }),
       addVision: (modelId: string) => invoke('models:add-vision', { modelId }) as Promise<{ downloadId: string }>,
+      folders: (probe?: boolean) => invoke('models:folders', { probe }),
+      addFolder: (path: string) => invoke('models:add-folder', { path }),
+      removeFolder: (path: string) => invoke('models:remove-folder', { path }),
+      setDownloadFolder: (path: string | null) => invoke('models:set-download-folder', { path }),
       detectEndpoints: () => invoke('endpoints:detect'),
       setBackend: (backend: string) => invoke('engine:set-backend', { backend }),
       memoryCheck: (modelId: string) => invoke('models:memory-check', { modelId }),

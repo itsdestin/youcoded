@@ -234,7 +234,14 @@ export class PluginOffSwitch {
   private async turnOn(id: string, version?: string): Promise<boolean> {
     const held = turnedOffDir(id);
     const dir = pluginInstallDir(id);
-    if (!(await isDir(held))) return false; // removed meanwhile: the Library then offers a fresh install
+    if (!(await isDir(held))) {
+      // WHY: an earlier run may have moved the folder back but failed to register it (the
+      // "turned off" flag stays set then). Register the folder that is already in place so
+      // the retry finishes the job instead of silently clearing the flag.
+      if (!(await isDir(dir))) return false; // removed meanwhile: the Library then offers a fresh install
+      await registerPluginInstall({ id, installPath: dir, version });
+      return true;
+    }
     if (await fsp.stat(dir).then(() => true, () => false)) {
       await fsp.rm(held, { recursive: true, force: true }); // reinstalled by hand: keep that copy
     } else {

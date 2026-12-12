@@ -7,7 +7,7 @@ import { Tooltip } from './Tooltip';
  * K2 — the setting row.
  *
  * The universal row: anything with a label and a control is this. Supersedes
- * `components/SettingsRow.tsx` (which was nav-only, required an icon, and
+ * the deleted `components/SettingsRow.tsx` (which was nav-only, required an icon, and
  * hard-coded a chevron) and the five hand-rolled shapes scattered through the
  * settings family.
  *

@@ -1,5 +1,5 @@
 // Which Chromium-family browser the assistant browser drives
-// (spec docs/active/specs/2026-10-13-assistant-browser-design.md §2).
+// (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2).
 //
 // WHY the user's own installed browser and not a bundled one: a bundled
 // Chromium is ~150 MB per platform in every installer, and Google's sign-in

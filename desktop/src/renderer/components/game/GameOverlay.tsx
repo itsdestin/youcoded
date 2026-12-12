@@ -78,14 +78,16 @@ export default function GameOverlay({ connection }: Props) {
           <Button
             variant="primary"
             size="lg"
-            onClick={() => { if (!state.rematchRequested) connection.requestRematch(); }}
-            disabled={state.rematchRequested}
+            onClick={() => { if (!state.rematchRequested && !state.opponentDisconnected) connection.requestRematch(); }}
+            // WHY: once the opponent has left, a rematch would start a game against nobody
+            // (or wait forever), so the button goes inert like it does after we ask.
+            disabled={state.rematchRequested || state.opponentDisconnected}
             className="w-full"
           >
             {/* Sentence case (decisions "Feature names in Title Case" → sentence case). */}
             {/* WHY three labels: when the opponent asked first, this player must see a live
                 "Accept rematch" (pressing it starts the game), not a disabled "requested". */}
-            {state.rematchRequested ? 'Rematch requested' : state.opponentWantsRematch ? 'Accept rematch' : 'Rematch'}
+            {state.rematchRequested ? 'Rematch requested' : state.opponentWantsRematch && !state.opponentDisconnected ? 'Accept rematch' : 'Rematch'}
           </Button>
           {/* Filled-grey (`bg-inset`) was a second, unofficial secondary style —
               it collapses into the primitive's outlined `secondary`. */}

@@ -33,6 +33,12 @@
   if (family) await Promise.race([Promise.all(['400', '600', '700', '800'].map((w) => document.fonts.load(`${w} 16px ${family}`).catch(() => null))), wait(10000)]);
   await Promise.race([document.fonts.ready, wait(10000)]);
   const fontWaitMs = Math.round(performance.now() - tFonts);
+  // WHY switch the web font OFF when it missed the cap (2026-12-07): "capped, so it measures in the fallback
+  // font" was only true while the font never came. On a slow link it came LATE instead — 10 s cap hit, then
+  // Nunito landed 1.4 s into the measurement and the lines re-wrapped (fontWaitMs 10001, bottom moved 23px),
+  // failing a verify run under load that passed twice alone. Disabling the stylesheet drops its @font-face
+  // rules, so nothing can land afterwards and the whole run is in the fallback font, as the note above intends.
+  if (fontWaitMs >= 10000 && fontLink?.sheet) fontLink.sheet.disabled = true;
   // WHY recorded: should a font still land mid-measurement (a theme change, a weight not listed above), the
   // failure says so instead of looking like the first-draw plan moving text.
   const fontsLanded = [];

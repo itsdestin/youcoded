@@ -183,6 +183,8 @@ interface ManagedSession {
   /** Undefined on the unchanged legacy/shell path; false while an enabled bridge launch awaits PTY spawn. */
   ptyReady?: boolean;
   controlPreparing?: boolean;
+  /** True once launch() has handed 'spawn' to the worker. Before that, no terminal can exist. */
+  spawnSent?: boolean;
   controlsAttached?: boolean;
   /** WHY (reviewer item 2): a talk-only chat refuses /clear and /resume (Claude Code would take a new conversation id and file it under the scratch folder, where no other device ever sees it). */
   talkOnly?: boolean;
@@ -741,6 +743,8 @@ export class SessionManager extends EventEmitter {
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
+        // WHY: from here the worker may start a live terminal at any moment, even before 'spawned' comes back.
+        session.spawnSent = true;
         startCommandFallback();
       } catch {
         // The existing error callback handles failed workers; never report an input receipt meanwhile.
@@ -779,6 +783,14 @@ export class SessionManager extends EventEmitter {
       return Promise.resolve({ status: 'unknown' });
     }
     const worker = session.worker;
+    if (!session.spawnSent) {
+      // WHY: 'spawn' was never sent (launch gate or control prepare still pending), so no terminal exists and the
+      // worker will never report an exit. Waiting would only time out as 'unknown' and wrongly block the
+      // conversation. launch() skips once the session is gone, so no writer can appear later.
+      this.destroySession(id);
+      this.emit('session-stopped', id);
+      return Promise.resolve({ status: 'stopped' });
+    }
     // WHY: fence inputs synchronously before asking the worker to kill. A timeout
     // leaves the fence in place until a genuine exit/ordinary teardown, not a
     // writable session whose shutdown status is still unknown.

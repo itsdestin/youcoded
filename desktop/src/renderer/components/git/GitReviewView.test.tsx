@@ -153,7 +153,7 @@ describe('GitReviewView', () => {
     const btn = screen.getByRole('button', { name: 'Commit 2 staged files' });
     expect(btn).toBeEnabled();
     fireEvent.click(btn);
-    await waitFor(() => expect(git.commit).toHaveBeenCalledWith('/proj', 'feat: from drawer'));
+    await waitFor(() => expect(git.commit).toHaveBeenCalledWith('/proj', 'feat: from drawer', 'src/f.ts'));
     await waitFor(() => expect((area as HTMLTextAreaElement).value).toBe(''));
   });
 
@@ -236,7 +236,7 @@ describe('GitReviewView', () => {
     // Try again runs the same commit, with the message still on screen.
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(git.commit).toHaveBeenCalledTimes(2));
-    expect(git.commit).toHaveBeenLastCalledWith('/proj', 'x');
+    expect(git.commit).toHaveBeenLastCalledWith('/proj', 'x', 'src/f.ts');
   });
 
   it('surfaces a commit-diff fetch error instead of collapsing to "No direct changes"', async () => {

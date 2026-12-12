@@ -17,7 +17,14 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
   }
   // WHY sendId dedup (2026-10-22): a queue send draws its bubble at once; if it then falls back to the terminal path, that
   // path announces the same send again. Same id = same send, never a second bubble.
-  if (action.sendId && session.timeline.some(e => e.kind === 'user' && e.sendId === action.sendId && !e.sendRefused)) return session;
+  if (action.sendId && session.timeline.some(e => e.kind === 'user' && e.sendId === action.sendId && !e.sendRefused)) {
+    // A bubble drawn with noTurn (a past chat's first message) gets its turn when the real send of it arrives.
+    return action.type === 'USER_PROMPT' && !action.noTurn && !session.isThinking ? { ...session, isThinking: true } : session;
+  }
+  // WHY (past chat, Destin 2026-12-07): the bubble without a turn: nothing is running to think yet.
+  if (action.type === 'USER_PROMPT' && action.noTurn) {
+    return { ...session, timeline: [...session.timeline, { kind: 'user', message, pending: true, ...(action.sendId ? { sendId: action.sendId } : {}) }] };
+  }
   // WHY no content dedup: two identical explicit submissions are two messages.
   // Recorded echoes confirm submitted pending bubbles; directly refused retained text cannot be confirmed by older identical history.
   // WHY the failure card goes here (waiting-notice T4, deck R-card "leaves once it works"): a new message starts the chat's next turn,

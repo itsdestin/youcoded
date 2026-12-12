@@ -1,5 +1,5 @@
 // Cross-platform WRITE parity golden generator for T17 of the doc-comments
-// build (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.3,
+// build (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.3,
 // §3.2a, §8 T17/T21). Companion to `generate-docx-golden.mjs` (T16's READ
 // parity generator) — same rationale, applied to the WRITE side: rather than
 // hand-transcribing what desktop's real add/reply/resolve/reopen/move

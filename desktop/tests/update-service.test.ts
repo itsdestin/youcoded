@@ -797,7 +797,8 @@ describe('update service installing', () => {
       fs.writeFileSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'), 'x');
       const s = await load(); await s.fetchLatestRelease();
       await vi.waitFor(() => expect(fs.existsSync(path.join(cacheDir, 'attempt.json'))).toBe(false));
-      expect(fs.existsSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'))).toBe(false);
+      // WHY waitFor: the leftover installer is deleted just after the record; on a busy machine that second step can lag.
+      await vi.waitFor(() => expect(fs.existsSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'))).toBe(false));
     });
     it('still older: counts one failure, keeps the download, and does not count it again on the launch after', async () => {
       setup('win32'); fs.mkdirSync(cacheDir, { recursive: true });
@@ -1032,5 +1033,37 @@ describe('update service installing', () => {
       expect(mocks.spawn).not.toHaveBeenCalled();
       expect(relaunch).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('launch keeps the installer when the signed-file fetch fails', () => {
+  beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); mocks.verify.mockResolvedValue(undefined); mocks.release = null; mocks.installer = {}; });
+
+  async function run(status: number, verifyErr = false) {
+    mocks.httpStatus = status;
+    if (verifyErr) { const { UpdateInstallError } = await import('../src/main/update-installer'); mocks.verify.mockRejectedValue(new UpdateInstallError('verify-failed', 'sha256 mismatch')); }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-keep-'));
+    const file = path.join(dir, 'package.deb');
+    fs.writeFileSync(file, 'x');
+    const s = (await import('../src/main/update-service')).getUpdateService();
+    mocks.httpStatus = 200;
+    await s.fetchLatestRelease();
+    mocks.httpStatus = status;
+    const result = await s.launch({ jobId: 'one', filePath: file });
+    const kept = fs.existsSync(file);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { result, kept };
+  }
+
+  it('keeps the file on a transient fetch failure (HTTP 500)', async () => {
+    const { result, kept } = await run(500);
+    expect(result).toMatchObject({ success: false, error: 'verify-failed' });
+    expect(kept).toBe(true);
+  });
+
+  it('still deletes the file on a real hash mismatch', async () => {
+    const { result, kept } = await run(200, true);
+    expect(result).toMatchObject({ success: false, error: 'verify-failed' });
+    expect(kept).toBe(false);
   });
 });

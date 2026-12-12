@@ -31,18 +31,6 @@ export function SearchIcon({ size = 15, strokeWidth = 2 }: IconProps) {
 // dot as the one sanctioned status-color use; ProjectSwitcher rows already
 // use it, and two visual languages for one status was the wrong call).
 
-export function GitBranchIcon({ size = 13, strokeWidth = 2 }: IconProps) {
-  return (
-    <svg {...base(size, strokeWidth)}>
-      <path d="M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />
-      <path d="M6 9v6" />
-      <path d="M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />
-      <path d="M18 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />
-      <path d="M18 9a9 9 0 0 1-9 9" />
-    </svg>
-  );
-}
-
 export function InfoIcon({ size = 14, strokeWidth = 2 }: IconProps) {
   return (
     <svg {...base(size, strokeWidth)}>

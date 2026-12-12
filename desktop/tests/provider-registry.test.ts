@@ -494,7 +494,7 @@ describe('ProviderRegistry', () => {
     }
 
     /** A Responses-API SSE body in the shapes the Phase 0 probe recorded
-     *  (docs/active/investigations/2026-09-05-chatgpt-phase0-findings.md):
+     *  (docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md):
      *  response.created → output_item.added → output_text.delta →
      *  output_item.done → response.completed with the usage block. */
     function responsesStream(o: { text?: string; toolCall?: { name: string; args: string } }): string {

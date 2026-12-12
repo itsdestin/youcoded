@@ -71,4 +71,18 @@ describe.skipIf(!hasGit())('git-exec (integration, real git)', () => {
       await fs.promises.rm(other, { recursive: true, force: true });
     }
   });
+
+  it('treats filenames literally: [id].tsx does not match d.tsx', async () => {
+    // WHY: guards against Discard on `[id].tsx` also reverting sibling `d.tsx`.
+    await execGit(dir, ['init']);
+    await fs.promises.writeFile(path.join(dir, '[id].tsx'), 'a');
+    await fs.promises.writeFile(path.join(dir, 'd.tsx'), 'b');
+    await execGit(dir, ['add', '--', '[id].tsx', 'd.tsx']);
+    await execGit(dir, ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'x']);
+    await fs.promises.writeFile(path.join(dir, '[id].tsx'), 'a2');
+    await fs.promises.writeFile(path.join(dir, 'd.tsx'), 'b2');
+    await execGit(dir, ['checkout', 'HEAD', '--', '[id].tsx']);
+    expect(await fs.promises.readFile(path.join(dir, '[id].tsx'), 'utf8')).toBe('a');
+    expect(await fs.promises.readFile(path.join(dir, 'd.tsx'), 'utf8')).toBe('b2');
+  });
 });

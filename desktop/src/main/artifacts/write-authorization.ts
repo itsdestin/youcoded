@@ -94,8 +94,7 @@ async function vouchingRoot(root: string, realHome: string | null): Promise<stri
  *      (credentials, .git/.youcoded, .claude, dotenv) plus credential and
  *      shell-history files a recorded path must never name.
  * The relative path is resolved against the PROJECT ROOT (what the agent's
- * tools resolved it against), never the process cwd. Mirrored in Kotlin
- * (ProjectManager.kt judgeRelativeRecord).
+ * tools resolved it against), never the process cwd.
  */
 export async function judgeRelativeRecord(
   projectRoot: string,
@@ -217,7 +216,7 @@ export async function authorizeArtifactWrite(args: {
   if (tier === 'denied') return { ok: false, error: 'protected-path', path: canon };
   if (tier === 'needs-confirm' && !confirmed) return { ok: false, error: 'needs-confirm', path: canon };
 
-  // Optimistic concurrency (spec §12.9): token mismatch means someone — the
+  // Optimistic concurrency: token mismatch means someone — the
   // agent, another window, an external tool — wrote since this draft's base
   // was read. ENOENT falls through: the file was deleted and saving keeps the
   // user's draft.

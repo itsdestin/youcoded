@@ -5,7 +5,7 @@ import { createHash } from 'crypto';
  * The read-before-edit gate's notion of "unchanged since you read it".
  *
  * WHY a content hash and not an mtime (2026-09-16, closing
- * docs/active/investigations/2026-09-01-write-edit-mtime-staleness.md): the
+ * docs/archive/investigations/2026-09-01-write-edit-mtime-staleness.md): the
  * gate compared modification times, which lie in both directions — a `touch`
  * or a `git checkout` that changed no bytes bumped the mtime and wrongly
  * refused the edit, and a real outside edit inside one clock tick on a

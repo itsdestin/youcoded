@@ -204,4 +204,13 @@ describe('LikeButton', () => {
     // aria-label should now reflect the updated count
     expect(getHeartButton(container).getAttribute('aria-label')).toContain('42');
   });
+
+  it('keeps the new count after the like request finishes (prop still stale)', async () => {
+    setupApiMock(vi.fn().mockResolvedValue({ ok: true, value: { liked: true } }));
+    mockAuth(true);
+    const { container } = render(<LikeButton themeId="t" initialCount={5} />);
+    const btn = getHeartButton(container);
+    await act(async () => { fireEvent.click(btn); });
+    expect(btn.getAttribute('aria-label')).toBe('Unlike (6)');
+  });
 });

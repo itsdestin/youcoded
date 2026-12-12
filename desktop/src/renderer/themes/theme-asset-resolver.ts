@@ -50,7 +50,7 @@ export function resolveInlineAssetPath(value: string | undefined, slug: string):
 
 /**
  * Deep-resolves all asset paths in a theme to theme-asset:// URIs.
- * Only applies to user and community themes. Official (youcoded-core) themes are returned unchanged.
+ * Only applies to user and community themes. Official (built-in, source 'youcoded-core') themes are returned unchanged.
  */
 export function resolveAllAssetPaths<T extends ThemeDefinition | LoadedTheme>(theme: T): T {
   if ('source' in theme && (theme as LoadedTheme).source === 'youcoded-core') return theme;

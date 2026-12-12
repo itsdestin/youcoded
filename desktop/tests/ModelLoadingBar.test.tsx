@@ -81,3 +81,40 @@ describe('ModelLoadingBar', () => {
     expect(screen.getByText(/about \d+s left/)).toBeTruthy();
   });
 });
+
+
+// Card #333 round 3: a load that is retried is still ONE load - the bar must not restart or go backwards.
+describe('ModelLoadingBar across a retried load', () => {
+  const at = (modelState: 'loading' | 'unloaded', loadedBytes: number | null, isThinking: boolean) => (
+    <ModelLoadingBar modelState={modelState} modelInfo={info} loadedBytes={loadedBytes} everResident={false} isThinking={isThinking} onReload={() => {}} />
+  );
+  const fill = (c: HTMLElement) => Number((c.querySelector('[role="progressbar"]') as HTMLElement | null)?.getAttribute('aria-valuenow') ?? 'NaN');
+
+  it('the fill holds at its high point while the engine\'s reading drops to nothing between tries', () => {
+    const { container, rerender } = render(at('loading', 15 * GB, true));
+    expect(fill(container)).toBe(50);
+    rerender(at('unloaded', null, true));            // the try failed; the turn is still waiting
+    rerender(at('loading', 3 * GB, true));           // the next try starts from nothing
+    expect(fill(container)).toBe(50);                // never backwards
+    rerender(at('loading', 21 * GB, true));
+    expect(fill(container)).toBe(70);                // and moves on once it passes the old high point
+  });
+
+  it('the seconds counter keeps counting across the dip instead of restarting from zero', () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(at('loading', 1 * GB, true));   // under 5%: the plain seconds counter shows
+    act(() => { vi.advanceTimersByTime(5000); });
+    rerender(at('unloaded', null, true));
+    rerender(at('loading', 1 * GB, true));
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(container.textContent).toMatch(/\b[67]s\b/);
+    expect(container.textContent).not.toMatch(/\b[0-2]s\b/);
+  });
+
+  it('a new send after the turn ended starts a fresh bar from the beginning', () => {
+    const { container, rerender } = render(at('loading', 15 * GB, true));
+    rerender(at('unloaded', null, false));           // the turn ended
+    rerender(at('loading', 3 * GB, true));           // a later send
+    expect(fill(container)).toBe(10);
+  });
+});

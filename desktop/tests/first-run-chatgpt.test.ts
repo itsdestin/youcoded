@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Pins the first-run wizard's "Log in with ChatGPT" half (design
-// docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8):
+// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §5, §8):
 //
 //   - FirstRunManager.handleChatGptLogin: the waiting line, then every outcome
 //     of the browser round-trip — signed-in finishes setup exactly like the

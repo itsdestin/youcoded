@@ -377,8 +377,7 @@ export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6'
         className={className}
         aria-hidden="true"
         style={{
-          // Map theme tokens onto the rig tint contract (wecoded-themes
-          // mascots/README.md): --rig-accent/-on-accent/-line.
+          // Map theme tokens onto the rig tint contract (wecoded-themes/mascots/README.md): --rig-accent/-on-accent/-line.
           ['--rig-accent' as string]: 'var(--accent)',
           ['--rig-on-accent' as string]: 'var(--on-accent)',
           ['--rig-line' as string]: 'var(--fg)',

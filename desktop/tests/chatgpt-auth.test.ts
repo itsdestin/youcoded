@@ -5,7 +5,7 @@
 // for OpenAI, a hand-rolled clock/timer set, the real SecretsStore against the
 // electron mock's reversible safeStorage, and a tmp userData dir.
 //
-// Design: docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md
+// Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
 // (workspace repo) §2, §3, §4.1, §4.3–4.6, §8.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';

@@ -234,7 +234,7 @@ function gh(path) {
   return getJson(`https://api.github.com/${path}`, { headers: { Accept: 'application/vnd.github+json', ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) } });
 }
 
-// The phone app lists every bundled Alpine package in assets/legal/runtime-components.json.
+// The phone app lists every bundled Alpine package in its legal assets, in runtime-components.json (written by app/runtime/runtime-redistribution.py).
 // Read it from the newest release's APK (≈190 MB; a few seconds on a GitHub runner).
 function shippedAndroidPackages(repo) {
   const dir = mkdtempSync(join(tmpdir(), 'secwatch-'));

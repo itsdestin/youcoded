@@ -3,9 +3,10 @@
 // on-disk copy; non-installed fall back to a raw GitHub URL derived from the
 // marketplace entry's sourceType/sourceRef.
 //
-// We glob for the file instead of assuming a fixed layout — youcoded-core lays
-// skills out under core/skills/, life/skills/, productivity/skills/, while
-// single-layer plugins like civic-report use skills/<name>/SKILL.md flat.
+// We glob for the file instead of assuming a fixed layout — the archived
+// legacy layered toolkit laid skills out under core/skills/, life/skills/,
+// productivity/skills/ (some installs still do), while single-layer plugins
+// like civic-report use skills/<name>/SKILL.md flat.
 
 import fs from 'fs';
 import path from 'path';
@@ -38,8 +39,8 @@ const exists = (p: string) => fs.promises.access(p).then(() => true, () => false
 // viewer froze the whole app's main thread for the duration of the disk walk.
 // Converted to fs.promises; readComponent (the only caller) already awaits.
 async function resolvePluginDir(id: string): Promise<string | null> {
-  // Core toolkit lives at ~/.claude/plugins/youcoded-core (not the marketplace
-  // subtree); marketplace-installed plugins live under YOUCODED_PLUGINS_DIR.
+  // Legacy top-level installs live directly under ~/.claude/plugins (the old
+  // layered toolkit clone was one); marketplace-installed plugins live under YOUCODED_PLUGINS_DIR.
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (await exists(topLevel)) return topLevel;
   const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
@@ -55,7 +56,7 @@ function relativePathsFor(kind: ComponentKind, name: string): string[] {
 }
 
 // Walk up to `maxDepth` levels looking for any candidate relative path.
-// Depth 4 covers youcoded-core's `core/skills/...` / `life/skills/...` /
+// Depth 4 covers the archived legacy toolkit's `core/skills/...` / `life/skills/...` /
 // `productivity/skills/...` layouts without descending into node_modules
 // or other deep trees.
 async function findLocalFile(rootDir: string, relative: string, maxDepth = 4): Promise<string | null> {
@@ -83,7 +84,7 @@ async function findLocalFile(rootDir: string, relative: string, maxDepth = 4): P
 
 // Build raw.githubusercontent.com URLs for the given relative path. We return
 // multiple candidates and try them in order — covers both flat layouts and
-// youcoded-core's layered core/life/productivity prefixes.
+// the archived legacy toolkit's layered core/life/productivity prefixes.
 function buildRemoteCandidates(entry: SkillEntry, relative: string): string[] {
   const prefixes = ['', 'core/', 'life/', 'productivity/'];
 

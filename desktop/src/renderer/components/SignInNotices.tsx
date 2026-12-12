@@ -50,7 +50,8 @@ function useSignInCard(provider: SignInProvider, opts: {
       return { tone: 'danger' as const, line: 'No internet connection. Connect, then try again.',
         buttons: <Button size="sm" onClick={signIn}>Try again</Button> };
     case 'failed':
-      return { tone: 'danger' as const, line: "Signing in didn't finish.", details: state.message,
+      // WHY "failed" (Destin, overnight review deck 2026-12-11: "just say failed instead of didnt finish").
+      return { tone: 'danger' as const, line: 'Signing in failed.', details: state.message,
         buttons: <Button size="sm" onClick={signIn}>Try again</Button> };
     default:
       return {

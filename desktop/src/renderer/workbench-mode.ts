@@ -202,4 +202,3 @@ export function workbenchNetworkOffline(): boolean {
   if (!isWorkbenchMode()) return false;
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
-

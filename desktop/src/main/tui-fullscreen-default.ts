@@ -3,7 +3,7 @@
 // WHY (card #213; Destin 2026-11-08: "okay" to fullscreen together with the swipe fix): in Claude
 // Code's default display mode, every terminal resize reprints the visible screen, so a phone
 // rotation or fold doubles lines in terminal view (measured 0 -> 12 -> 22 extra copies over
-// repeated rotations; docs/active/investigations/2026-11-08-phone-fullscreen-mode.md in the
+// repeated rotations; docs/archive/investigations/2026-11-08-phone-fullscreen-mode.md in the
 // workspace). Fullscreen redraws one screen and keeps its own history, so nothing can double.
 //
 // Only when absent, like retention-default.ts: a user who runs `/tui default` inside Claude Code

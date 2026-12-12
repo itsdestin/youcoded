@@ -52,6 +52,10 @@ const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings', 'drawer'),
+  // Phone places (2026-12-10): Settings on a phone, its head the ☰ menu page's.
+  { ...settings('settings#phone', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // The tab bar raised on a phone screen: the page pushed up under the head by the bar's rise (PhoneTabBar).
+  { ...settings('settings#phone-raised', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar first; the screen stays' },
   // Waiting-notice T5: "Build new theme with Claude" with no chat open opens the new-chat window (folder, model) with the theme builder waiting.
   { ...settings('settings/theme-new-chat', 'dialog'), newIn: 'after' as const },
   settings('settings/account', 'dialog'),
@@ -85,6 +89,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/local', 'dialog'),
   // Card #134 batch 2: the installed-models read refused — the list says so instead of dropping the group.
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
+  // Overnight bug hunt (2026-12-10): the engine's status read failed — the card says so with Try again instead of staying blank.
+  { ...settings('settings/assistant/local#engine-status-failed', 'dialog', 'error-state'), params: { fail: 'engine.status' }, newIn: 'after' as const },
   settings('settings/assistant/local/engine-advanced', 'dialog'),
   // Failures with their Try again (small-fixes-1): the engine's set-up check, and a model download
   // that could not start — each was a red box with nothing to press.

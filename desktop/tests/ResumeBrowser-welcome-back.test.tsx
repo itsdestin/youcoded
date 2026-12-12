@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// ResumeBrowser's Welcome back mode (design: docs/active/specs/2026-09-24-welcome-back-design.md
+// ResumeBrowser's Welcome back mode (design: docs/archive/specs/2026-09-24-welcome-back-design.md
 // §5-6 in the workspace). Same component as the everyday Resume browser, gated
 // by the `welcomeBack` prop — these tests pin only what that mode changes:
 // seeded ticks, the disabled/unticked state for a row that can't be resumed

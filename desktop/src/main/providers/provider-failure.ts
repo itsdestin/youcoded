@@ -32,6 +32,10 @@ type FailureKind =
   | 'too-long'
   /** Provider policy refused the request. Never retried unchanged. */
   | 'blocked'
+  /** The local engine could not LOAD the model (card #333 round 3; verdicts come from engine/load-failure.ts, which
+   *  read the engine's own words). Never retried by the ladder: a file the engine cannot read does not become
+   *  readable by asking again. The code says which (newer-engine, file-missing, drive-away, damaged, ...). */
+  | 'model-load'
   /** Not recognised. Not retried automatically; the user may Retry. */
   | 'unknown';
 
@@ -51,6 +55,9 @@ export const TEMPORARY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30
 /** The longest provider-requested wait we honour inside a turn. Longer, and the
  *  turn ends with the provider's words and a Retry instead of hanging silently. */
 export const MAX_RETRY_AFTER_MS = 60_000;
+/** A passing local-engine condition (not ready, busy) is retried only this many times - a short, bounded wait,
+ *  not the minute-long ladder a cloud outage gets (round 3). */
+const MAX_LOAD_BUSY_RETRIES = 2;
 
 /** How long to wait before retry number `attempt`, or null to give up: only a
  *  TEMPORARY failure is retried (an account, too-long or blocked one can only
@@ -60,6 +67,7 @@ export function retryWaitMs(error: unknown, attempt: number, delays: readonly nu
   const failure = classifyFailure(error);
   // A confirmed-offline failure is never retried by the ladder (card #236): the person presses Try again.
   if (failure.kind !== 'temporary' || failure.code === 'no-internet' || attempt >= delays.length) return null;
+  if (failure.code === 'load-busy' && attempt >= MAX_LOAD_BUSY_RETRIES) return null;
   return failure.retryAfterSec !== undefined ? Math.min(failure.retryAfterSec * 1000, MAX_RETRY_AFTER_MS) : delays[attempt];
 }
 
@@ -78,6 +86,12 @@ const NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_A
   'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
 function parseBody(e: any): any {
+  // WHY the raw body is read for a model-load verdict (card #333 round 3): the AI SDK's parsed `data` keeps only the
+  // fields its error schema knows, so it dropped our `metadata.loadFailure` and every permanent failure fell to
+  // "unknown". The raw text still has it.
+  if (typeof e?.responseBody === 'string' && e.responseBody.includes('model_load_failed')) {
+    try { return JSON.parse(e.responseBody); } catch { /* fall through to the parsed data */ } // benign: falls back to e.data
+  }
   if (e?.data && typeof e.data === 'object') return e.data;
   if (typeof e?.responseBody === 'string') { try { return JSON.parse(e.responseBody); } catch { /* not JSON */ } }
   return undefined;
@@ -148,6 +162,13 @@ export function classifyFailure(error: unknown): ProviderFailure {
   const status: number | undefined = e.statusCode ?? e.status;
   const body = parseBody(e);
   const err = body?.error ?? body;
+  // The local engine's own verdict on a failed LOAD (engine-manager swaps it into the router's bare 500). Read
+  // before the generic 5xx rule below, which would call it a passing server error and retry it.
+  if (err?.type === 'model_load_failed') {
+    const v = err?.metadata?.loadFailure;
+    if (v?.kind === 'temporary') return { kind: 'temporary', code: 'load-busy' };
+    return { kind: 'model-load', code: typeof v?.code === 'string' ? v.code : 'unknown-load-failure' };
+  }
   const type = typeof err?.type === 'string' ? err.type : undefined;
   const codeField = typeof err?.code === 'string' ? err.code : typeof err?.status === 'string' ? err.status : undefined;
   const message = String(err?.message ?? body?.message ?? e.message ?? '');

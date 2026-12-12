@@ -80,10 +80,9 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # build-web-ui.sh runs `npm run build` in desktop/, which invokes
-      # electron-builder for all configured Linux targets. Pacman needs
-      # bsdtar (libarchive-tools); rpm target needs the rpm package. See
-      # android-ci.yml for the full backstory on the PR #98 regression.
+      # LEFTOVER: build-web-ui.sh now runs `npm run build:web` (web bundle only,
+      # no installers; see android-ci.yml), so rpm + bsdtar (libarchive-tools) are
+      # probably no longer needed. Kept because the step is harmless.
       - name: Install Linux build deps
         # `apt-get update` prefix: the cached package index on ubuntu-latest
         # often points to .deb versions that have rolled off the mirror, so

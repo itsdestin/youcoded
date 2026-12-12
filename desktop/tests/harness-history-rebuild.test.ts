@@ -475,10 +475,12 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     expect(results[0].output.value).toBe('read a.ts');
     expect(results[1].output.value).toContain('permission store EACCES');
     expect(results[2].output.value).toMatch(/not run/i);
-    expect(executed).toEqual(['a.ts']);
+    // Back-to-back reads start together, so c3 already looked at its file; nothing
+    // changed, and its result is discarded rather than delivered or re-run on resume.
+    expect(executed).toEqual(['a.ts', 'c.ts']);
     await session.send('next');
     expect(seen).toHaveLength(2);
-    expect(executed).toEqual(['a.ts']);
+    expect(executed).toEqual(['a.ts', 'c.ts']);
     expect(rebuildHistory(await throughStore(events))).toEqual((session as any).history);
   });
 

@@ -1,25 +1,26 @@
 // @vitest-environment jsdom
 //
-// Pins the reachability guarantee this component exists to provide. The bug it
-// replaces: the gamepad button was `hidden sm:block` and TOGGLE_PANEL had
-// exactly ONE caller in the entire renderer, so below 640px Games was
-// unreachable — an incoming challenge could never be answered on a phone.
-// Any future change that drops a row from this menu without adding another
-// entry point for it should fail here.
+// Pins the reachability guarantee the phone layout's places exist to provide. The bug it replaces:
+// the gamepad button was `hidden sm:block` and TOGGLE_PANEL had exactly ONE caller in the entire
+// renderer, so below 640px Games was unreachable — an incoming challenge could never be answered on
+// a phone. Any future change that drops a tile from the phone's tab bar without adding another entry
+// point for it should fail here. (Rewritten 2026-12-06 for the menu's tiles, and 2026-12-10 for the tab bar: four
+// tabs, with Games and the pinned pages in the drawer above them.)
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
-import OverflowMenu from './OverflowMenu';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { ScreenMenuFooter } from './OverflowMenu';
+import { registerPhoneNav, type PhoneDest } from './header/phone-tabs';
 import { ArtifactContext } from '../state/ArtifactContext';
 
-function renderMenu(props: Partial<React.ComponentProps<typeof OverflowMenu>> = {}, dispatch = vi.fn()) {
-  // sessionArtifacts / drawerOpenBySession are read by the artifacts row.
+function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
+  // sessionArtifacts / drawerOpenBySession are read by the shared list of places.
   const value = { state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch };
   return {
     dispatch,
     ...render(
       <ArtifactContext.Provider value={value as any}>
-        <OverflowMenu
+        <ScreenMenuFooter
           activeSessionId="s1"
           onToggleSettings={vi.fn()}
           onToggleGamePanel={vi.fn()}
@@ -31,88 +32,60 @@ function renderMenu(props: Partial<React.ComponentProps<typeof OverflowMenu>> = 
   };
 }
 
-const openMenu = () => fireEvent.click(screen.getByLabelText('Open menu'));
+const tile = (name: RegExp) => screen.getByRole('button', { name });
+const openDrawer = () => fireEvent.click(screen.getByRole('button', { name: /Show games and pinned pages/ }));
+// Every tile goes through the tab navigator (header/phone-tabs.ts); a fake one records where it was sent.
+let sent: PhoneDest[] = [];
+let unregister: () => void = () => {};
 
-describe('OverflowMenu', () => {
-  beforeEach(() => cleanup());
+describe('phone tab bar (ScreenMenuFooter)', () => {
+  beforeEach(() => {
+    cleanup();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] });
+    sent = [];
+    unregister = registerPhoneNav((d) => { sent.push(d); });
+  });
+  afterEach(() => { unregister(); vi.runAllTimers(); vi.useRealTimers(); });
 
-  it('is collapsed until the ||| button is clicked', () => {
-    renderMenu();
-    expect(screen.queryByRole('menu')).toBeNull();
-    openMenu();
-    expect(screen.getByRole('menu')).toBeTruthy();
+  it('offers the four tabs in order, Settings last', () => {
+    renderTiles();
+    const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
+    expect(tabs).toEqual(['Sessions', 'Projects', 'Pages', 'Settings']);
   });
 
-  it('exposes all four collapsed destinations', () => {
-    renderMenu();
-    openMenu();
-    const labels = screen.getAllByRole('menuitem').map((b) => b.textContent ?? '');
-    expect(labels.some((l) => l.includes('Settings'))).toBe(true);
-    expect(labels.some((l) => l.includes('Projects'))).toBe(true);
-    // The reachability regression this file guards.
-    // Renamed with the arcade (§4.1): the row opens a four-game pane now.
-    expect(labels.some((l) => l.includes('Games'))).toBe(true);
-    // Joined the menu when the toggle took over the right cluster.
-    expect(labels.some((l) => l.includes('Session files'))).toBe(true);
+  it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {
+    renderTiles();
+    // Shut, the drawer's tiles are out of reach (inert); the handle raises it.
+    expect(screen.queryByRole('button', { name: /Games/ })).toBeNull();
+    openDrawer();
+    fireEvent.click(tile(/Games/));
+    expect(sent).toEqual(['games']);
   });
 
-  it('toggles the session-artifacts drawer for the active session', () => {
-    const dispatch = vi.fn();
-    renderMenu({ activeSessionId: 's1' }, dispatch);
-    openMenu();
-    fireEvent.click(screen.getByText(/Session files/).closest('button')!);
-    expect(dispatch).toHaveBeenCalledWith({ type: 'DRAWER_OPENED', sessionId: 's1' });
+  it('sends each tab to its screen', () => {
+    renderTiles();
+    for (const name of ['Sessions', 'Projects', 'Pages', 'Settings']) fireEvent.click(tile(new RegExp(name)));
+    expect(sent).toEqual(['sessions', 'projects', 'pages', 'settings']);
   });
 
-  // Inverted 2026-07-23: this used to pin "Session artifacts" and forbid the
-  // word "Files". Destin renamed it to "Session files" (sentence case, 2026-09-29),
-  // so the guard now runs the other way — the rename shouldn't silently drift back.
-  it('says "Session files", not the older "Session artifacts" wording', () => {
-    renderMenu();
-    openMenu();
-    const labels = screen.getAllByRole('menuitem').map((b) => b.textContent ?? '');
-    expect(labels.some((l) => /Session files/.test(l))).toBe(true);
-    expect(labels.some((l) => /artifacts/i.test(l))).toBe(false);
+  it('does nothing when the tab this screen already is is tapped', () => {
+    renderTiles({ current: 'projects' });
+    expect(tile(/Projects/).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(tile(/Projects/));
+    expect(sent).toEqual([]);
   });
 
-  it('reaches the game panel — the toggle that had no other caller on narrow', () => {
-    const onToggleGamePanel = vi.fn();
-    renderMenu({ onToggleGamePanel });
-    openMenu();
-    fireEvent.click(screen.getByText(/Games/).closest('button')!);
-    expect(onToggleGamePanel).toHaveBeenCalledTimes(1);
+  // A collapsed control's badge moves with it (narrow-viewport rule): the wide header's gear and
+  // gamepad each carried their own signal, so their tiles must too.
+  it('puts a danger badge on the Settings tab', () => {
+    renderTiles({ settingsDangerBadge: true });
+    expect(tile(/Settings/).querySelector('.bg-red-500')).toBeTruthy();
   });
 
-  it('opens the project view via PROJECT_VIEW_OPENED', () => {
-    const dispatch = vi.fn();
-    renderMenu({}, dispatch);
-    openMenu();
-    fireEvent.click(screen.getByText('Projects').closest('button')!);
-    expect(dispatch).toHaveBeenCalledWith({ type: 'PROJECT_VIEW_OPENED' });
-  });
-
-  it('closes after choosing an item', () => {
-    renderMenu();
-    openMenu();
-    fireEvent.click(screen.getByText('Settings').closest('button')!);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  // Collapsing the header must not swallow the "something needs attention"
-  // signal that the cog and the gamepad each carried on their own.
-  it('surfaces a collapsed danger badge on the ||| button', () => {
-    const { container } = renderMenu({ settingsDangerBadge: true });
-    expect(container.querySelector('.bg-red-500')).toBeTruthy();
-  });
-
-  it('surfaces a pending challenge on the ||| button', () => {
-    const { container } = renderMenu({ challengePending: true });
-    expect(container.querySelector('.bg-amber-700')).toBeTruthy();
-  });
-
-  it('prefers the danger badge over a pending challenge', () => {
-    const { container } = renderMenu({ settingsDangerBadge: true, challengePending: true });
-    expect(container.querySelector('.bg-red-500')).toBeTruthy();
-    expect(container.querySelector('button[aria-label="Open menu"] .bg-orange-400')).toBeNull();
+  it('shows a pending challenge on the handle while the drawer is shut, and on the Games tile', () => {
+    renderTiles({ challengePending: true });
+    expect(screen.getByRole('button', { name: /Show games and pinned pages/ }).querySelector('.bg-orange-400')).toBeTruthy();
+    openDrawer();
+    expect(tile(/Games/).querySelector('.bg-orange-400')).toBeTruthy();
   });
 });

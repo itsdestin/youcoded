@@ -38,7 +38,8 @@ export interface ThemeRegistryEntry {
   // Absent on registries built before then, which install as before.
   fileHashes?: Record<string, string>;
   /**
-   * sha256:<hex> of the theme's manifest + assets (excluding preview.png and
+   * sha256v2:<hex> (or, for themes published before 2026-12, the older sha256:<hex>; see
+   * main/theme-content-hash.ts) of the theme's manifest + assets (excluding preview.png and
    * ephemeral fields). Used to detect drift between a published registry entry
    * and its local source. Optional — entries published before this field
    * existed are treated as matching by the resolver.

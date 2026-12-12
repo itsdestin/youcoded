@@ -1,6 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useChatStore } from '../state/chat-context';
-import type { TurnUsage } from '../state/chat-types';
+import type { SessionContext, TurnUsage } from '../state/chat-types';
 import { selectNativeUsage, nativeContextWindow } from '../state/usage-snapshot';
 
 // Cached selector: transient measured progress, or the latest completed turn
@@ -51,6 +51,22 @@ export function useNativeContextWindow(sessionId: string | null): number | null 
     const sid = sidRef.current;
     if (!sid) return null;
     return nativeContextWindow(store.getState().get(sid));
+  }, [store]);
+  const subscribe = useCallback((cb: () => void) => store.subscribeAll(cb), [store]);
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+/** Card #342: how this native chat's size is decided (the host's session record), for
+ *  the Context popup. The record object is replaced only when it changes (chat-reducer
+ *  compares before replacing), so the snapshot is stable between changes. */
+export function useNativeContextSize(sessionId: string | null): SessionContext['contextSize'] {
+  const store = useChatStore();
+  const sidRef = useRef(sessionId);
+  sidRef.current = sessionId;
+  const getSnapshot = useCallback((): SessionContext['contextSize'] => {
+    const sid = sidRef.current;
+    if (!sid) return null;
+    return store.getState().get(sid)?.sessionContext?.contextSize ?? null;
   }, [store]);
   const subscribe = useCallback((cb: () => void) => store.subscribeAll(cb), [store]);
   return useSyncExternalStore(subscribe, getSnapshot);

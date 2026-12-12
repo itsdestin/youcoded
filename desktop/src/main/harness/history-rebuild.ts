@@ -1,4 +1,4 @@
-// Rebuild ModelMessages from persisted transcript events (spec §2.5). This is
+// Rebuild ModelMessages from persisted transcript events. This is
 // the RESUME path's history reconstruction — it turns the on-disk transcript
 // (as SessionStore.readEvents returns it, i.e. streaming deltas already
 // coalesced to one assistant-text/assistant-thinking event per partId) back
@@ -254,7 +254,7 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
           break;
         }
         // Tool-delivered images (e.g. Read on a picture) are re-read from disk
-        // at rebuild time — events carry paths, not binary (Task 5). A vanished
+        // at rebuild time — events carry paths, not binary. A vanished
         // or undeliverable file becomes a NAMED note in the text, never a
         // silent dangling reference: the model must not go on believing it
         // holds a picture that isn't there (the failure class this milestone

@@ -1,4 +1,4 @@
-// Assistant preset prompt body (spec §3.4) — helpful generalist. Same
+// Assistant preset prompt body — helpful generalist. Same
 // assembly slots as coder-default.ts (identity line + <env> + project
 // instructions + shared doctrine come from prompt-assembly.ts around this body).
 // 2026-09-04 (Destin's workbench draft): "make things" joined the remit — HTML

@@ -34,6 +34,7 @@ export class BrowserInstaller {
   private state: InstallState = { phase: 'idle' };
   private child: ChildProcess | null = null;
   private waiters: Array<() => void> = [];
+  private cancelled = false;
 
   constructor(private readonly opts: InstallerOptions) {}
 
@@ -42,7 +43,7 @@ export class BrowserInstaller {
   private set(s: InstallState): void {
     this.state = s;
     this.opts.onChange?.(s);
-    if (s.phase === 'done' || s.phase === 'failed') {
+    if (s.phase === 'done' || s.phase === 'failed' || s.phase === 'idle') {
       const w = this.waiters; this.waiters = [];
       for (const f of w) f();
     }
@@ -51,6 +52,7 @@ export class BrowserInstaller {
   /** Start (or join) a download. Returns immediately; watch `current`/onChange. */
   start(): void {
     if (this.child) return;
+    this.cancelled = false;
     this.set({ phase: 'downloading', percent: 0 });
     let output = '';
     const child = spawn(this.opts.execPath ?? process.execPath, [this.opts.cliPath, 'install', 'chromium'], {
@@ -77,6 +79,9 @@ export class BrowserInstaller {
     });
     child.on('close', (code) => {
       this.child = null;
+      // WHY: a download the person cancelled ends with a null exit code; that is
+      // not a failure, so go back to idle (also frees anyone waiting on it).
+      if (this.cancelled) { this.cancelled = false; this.set({ phase: 'idle' }); return; }
       if (code === 0) this.set({ phase: 'done' });
       else {
         const last = output.trim().split('\n').filter(Boolean).pop() ?? `exit code ${code}`;
@@ -86,6 +91,7 @@ export class BrowserInstaller {
   }
 
   cancel(): void {
+    if (this.child) this.cancelled = true;
     this.child?.kill();
   }
 

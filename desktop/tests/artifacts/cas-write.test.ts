@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, promises as fsp } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { casWrite, CAS_REPLACE_ANY, renameReplacing } from '../../src/main/artifacts/cas-write';
+import { casWrite, CAS_REPLACE_ANY, renameReplacing, mutateFileUnderLock } from '../../src/main/artifacts/cas-write';
 
 describe('casWrite', () => {
   let dir: string;
@@ -264,5 +264,55 @@ describe('renameReplacing — a momentarily busy target on Windows', () => {
     const spy = vi.spyOn(fsp, 'rename').mockRejectedValue(busy('EACCES'));
     await expect(renameReplacing(join(dir, 'x.tmp'), join(dir, 'x.json'), 'linux')).rejects.toMatchObject({ code: 'EACCES' });
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('casWrite stale-lock breaking', () => {
+  // WHY: two waiters seeing the same crash-orphaned lock must not both end up holding it.
+  it('never lets two writers hold the lock at once after a stale lock is left behind', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cas-stale-'));
+    try {
+      const target = join(dir, 'foo.json');
+      const lock = target + '.lock';
+      await fsp.mkdir(lock);
+      const old = new Date(Date.now() - 120_000);
+      utimesSync(lock, old, old);
+      let inside = 0;
+      let maxInside = 0;
+      // WHY: force the exact interleaving. Both waiters stat the stale lock before either
+      // breaks it, and the second removal is held back until the first writer owns a fresh lock.
+      const realStat = fsp.stat.bind(fsp);
+      const realRm = fsp.rm.bind(fsp);
+      let statCalls = 0;
+      let rmCalls = 0;
+      let release!: () => void;
+      const bothSaw = new Promise<void>((r) => { release = r; });
+      vi.spyOn(fsp, 'stat').mockImplementation((async (p: any, ...rest: any[]) => {
+        if (String(p) === lock && statCalls++ < 2) {
+          const out = await (realStat as any)(p, ...rest);
+          if (statCalls >= 2) release();
+          await bothSaw;
+          return out;
+        }
+        return (realStat as any)(p, ...rest);
+      }) as any);
+      vi.spyOn(fsp, 'rm').mockImplementation((async (p: any, ...rest: any[]) => {
+        if (String(p) === lock && rmCalls++ === 1) await new Promise((r) => setTimeout(r, 30));
+        return (realRm as any)(p, ...rest);
+      }) as any);
+      const worker = () => mutateFileUnderLock(target, async (cur) => {
+        inside++; maxInside = Math.max(maxInside, inside);
+        await new Promise((r) => setTimeout(r, 120));
+        inside--;
+        return String(Number(cur ?? 0) + 1);
+      }, undefined, { maxWaitMs: 5000 });
+      const results = await Promise.all([worker(), worker()]);
+      expect(results.every(Boolean)).toBe(true);
+      expect(maxInside).toBe(1);
+      expect(readFileSync(target, 'utf8')).toBe('2');
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

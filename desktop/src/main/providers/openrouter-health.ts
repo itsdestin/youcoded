@@ -81,6 +81,8 @@ export class OpenRouterHealth {
   private readonly now: () => number;
   private records: Record<string, StoredRecord> | null = null;
   /** Checks of keys not yet saved, by fingerprint (see PENDING_TTL_MS). */
+  // Counts key replacements/removals per ref so an in-flight check can tell its key is stale.
+  private keyEpoch = new Map<string, number>();
   private pending = new Map<string, { health: ProviderHealth; at: number }>();
 
   constructor(deps: OpenRouterHealthDeps) {
@@ -142,6 +144,8 @@ export class OpenRouterHealth {
    *  NEW key made moments earlier (the Connect dialog checks before saving),
    *  so the card does not fall back to "Checking…" right after a good save. */
   adoptOrClear(ref: string, key: string): void {
+    // WHY: a check of the old key may still be in flight; bumping this tells it to drop its result.
+    this.keyEpoch.set(ref, (this.keyEpoch.get(ref) ?? 0) + 1);
     const fp = keyFingerprint(key);
     const hit = this.pending.get(fp);
     this.pending.delete(fp);
@@ -155,6 +159,7 @@ export class OpenRouterHealth {
 
   /** Forget a pointer's verdict entirely (the key was removed). */
   clear(ref: string): void {
+    this.keyEpoch.set(ref, (this.keyEpoch.get(ref) ?? 0) + 1); // WHY: same as adoptOrClear
     if (!(ref in this.load())) return;
     delete this.load()[ref];
     this.save();
@@ -176,6 +181,7 @@ export class OpenRouterHealth {
    *  `ref` absent: a candidate not yet saved — hold it for adoptOrClear. */
   async check(baseUrl: string, key: string, ref?: string): Promise<KeyCheckResult> {
     const prior = ref ? this.get(ref) : undefined;
+    const epochBefore = ref ? (this.keyEpoch.get(ref) ?? 0) : 0;
     const result = await this.ask(baseUrl, key, prior);
     const health: ProviderHealth = {
       verdict: result.verdict,
@@ -186,6 +192,9 @@ export class OpenRouterHealth {
       checkedAt: this.now(),
     };
     if (ref) {
+      // WHY: the key under this ref was replaced or removed while we waited, so this verdict
+      // belongs to the old key; writing it would show the wrong answer for the new key.
+      if ((this.keyEpoch.get(ref) ?? 0) !== epochBefore) return result;
       // An unreachable check never overwrites a real answer: a key that was
       // verified an hour ago is still the best knowledge we have offline.
       if (!(result.verdict === 'unchecked' && prior && prior.verdict !== 'unchecked')) this.record(ref, key, health);

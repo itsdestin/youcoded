@@ -9,12 +9,18 @@ describe('ThemePRLookup', () => {
   let stubItems: Record<string, any[]>; // url-substring → search items
   let lookup: ThemePRLookup;
   let token: string | null;
+  let refs: Record<string, string>;
 
   beforeEach(() => {
     calls = [];
+    refs = {};
     stubItems = {};
     token = 'gho_token';
     const fakeFetch = async (url: string, _init?: any) => {
+      if (url.includes('/pulls/')) {
+        // WHY: branch lookup for a candidate PR (the lookup verifies the branch).
+        return { ok: true, status: 200, json: async () => ({ head: { ref: refs[url] ?? '' } }) };
+      }
       calls.push(url);
       const hit = Object.entries(stubItems).find(([part]) => url.includes(part));
       return {
@@ -37,7 +43,8 @@ describe('ThemePRLookup', () => {
   });
 
   it('returns the first matching PR and scopes the query to repo/author/state', async () => {
-    stubItems['state%3Aopen'] = [{ number: 42, html_url: 'https://x/pull/42' }];
+    stubItems['state%3Aopen'] = [{ number: 42, html_url: 'https://x/pull/42', pull_request: { url: 'https://api/pulls/42' } }];
+    refs['https://api/pulls/42'] = 'theme/sunset';
     const result = await lookup.findOpenPR('sunset', 'alice');
     expect(result).toEqual({ number: 42, url: 'https://x/pull/42' });
     const q = decodeURIComponent(calls[0]);
@@ -70,7 +77,8 @@ describe('ThemePRLookup', () => {
 
   it('works ANONYMOUSLY when no token exists (the old gh path just failed here)', async () => {
     token = null;
-    stubItems['state%3Aopen'] = [{ number: 7, html_url: 'https://x/pull/7' }];
+    stubItems['state%3Aopen'] = [{ number: 7, html_url: 'https://x/pull/7', pull_request: { url: 'https://api/pulls/7' } }];
+    refs['https://api/pulls/7'] = 'update-theme/sunset-1700000000000';
     const result = await lookup.findOpenPR('sunset', 'alice');
     expect(result).toEqual({ number: 7, url: 'https://x/pull/7' });
   });
@@ -83,5 +91,13 @@ describe('ThemePRLookup', () => {
     });
     const result = await failing.findOpenPR('sunset', 'alice');
     expect(result).toBeNull();
+  });
+
+  it('ignores a PR for a different theme whose slug shares a word (ocean vs ocean-night)', async () => {
+    stubItems['state%3Aopen'] = [{ number: 9, html_url: 'https://x/pull/9', pull_request: { url: 'https://api/pulls/9' } }];
+    refs['https://api/pulls/9'] = 'theme/ocean-night';
+    expect(await lookup.findOpenPR('ocean', 'alice')).toBeNull();
+    stubItems['is%3Amerged'] = stubItems['state%3Aopen'];
+    expect(await lookup.findRecentlyMergedPR('ocean', 'alice')).toBeNull();
   });
 });

@@ -140,6 +140,19 @@ beforeEach(() => { mockSpawn.mockReset(); mockMkdir.mockReset(); presetStore = n
 afterEach(async () => { await sup?.stop(); });
 
 describe('EngineSupervisor', () => {
+  it('a launch failure (binary vanished) is reported with its real reason, not an uncaught crash or a timeout', async () => {
+    // WHY: Node emits 'error' (never 'exit') when the program cannot be launched; unhandled, it kills the app.
+    mockSpawn.mockImplementation(() => {
+      const child = makeFakeChild();
+      setImmediate(() => child.emit('error', Object.assign(new Error('spawn C:/fake/llama-server.exe ENOENT'), { code: 'ENOENT' })));
+      return child;
+    });
+    sup = makeSupervisor(healthAfter(60_000));
+    const started = Date.now();
+    await expect(sup.ensureRunning()).rejects.toThrow(/ENOENT/);
+    expect(Date.now() - started).toBeLessThan(1500); // did not wait out the 2s ready deadline
+  });
+
   it('creates the models cache dir BEFORE spawning (router mode fatals on a missing --models-dir)', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
     sup = makeSupervisor(healthAfter(0));
@@ -197,7 +210,6 @@ describe('EngineSupervisor', () => {
       '--models-max', '2',
       '--no-cache-idle-slots',       // idle chats keep their reading (2026-11-07)
       '--spec-default',              // draft-free speculative decoding (2026-09-04)
-      '--cache-type-k', 'q8_0',      // 8-bit KEY cache only — see the WHY in the supervisor
       '--models-preset', PRESET_PATH, // per-model settings (design §C2)
     ]);
     expect(args).not.toContain('-m'); // router mode = no model arg
@@ -212,6 +224,8 @@ describe('EngineSupervisor', () => {
     // Pin its absence so a future "match K and V" tidy-up can't brick CPU fallbacks.
     expect(args).not.toContain('--cache-type-v');
     expect(args).not.toContain('-ctv');
+    // Key compression is opt-in since b13146 (slower on every GPU build measured).
+    expect(args).not.toContain('--cache-type-k');
     expect(opts.env.LLAMA_CACHE).toBe('C:/fake/cache');
   });
 
@@ -581,6 +595,25 @@ describe('EngineSupervisor', () => {
       .toBe(1_500_000_000);
   });
 
+  it('stop() while the engine is still preparing to start means no engine is ever spawned', async () => {
+    mockSpawn.mockReturnValue(makeFakeChild());
+    let releasePrep!: () => void;
+    sup = makeSupervisor(healthAfter(0), {
+      beforeSpawn: () => new Promise<void>((r) => { releasePrep = r; }),
+    });
+    const ensureP = sup.ensureRunning();
+    ensureP.catch(() => {});
+    await Promise.resolve();
+    expect(sup.status()).toBe('starting');
+
+    const stopP = sup.stop();
+    releasePrep();
+    await stopP;
+    await expect(ensureP).rejects.toThrow();
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(sup.status()).toBe('stopped');
+  });
+
   it('ensureRunning during an in-flight stop WAITS for it, then respawns (no URL to the dying server)', async () => {
     const first = makeFakeChild();
     const second = makeFakeChild();
@@ -782,11 +815,11 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--models-preset', PRESET_PATH]);
   });
 
-  it('a config with no speed section spawns exactly what shipped before the switches existed', async () => {
+  it('a config with no speed section spawns speculative decoding on and cache compression off', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
     sup = makeSupervisor(healthAfter(0)); // speed: undefined
     await sup.ensureRunning();
-    expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0', '--models-preset', PRESET_PATH]);
+    expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--models-preset', PRESET_PATH]);
   });
 
   it('writes [*] ctx-size and sleep-idle-seconds into the preset — the values that came OFF the command line', async () => {
@@ -809,7 +842,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(spawnArgs()).not.toContain('--models-preset');
@@ -826,7 +859,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(sup.presetInForce()).toBe(false);
@@ -971,7 +1004,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     // A dead engine is not an option: the second attempt drops the preset and
     // brings the two engine-wide values back onto the command line.
     expect(spawnArgs(1)).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(sup.presetInForce()).toBe(false);
@@ -1007,7 +1040,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
       expect(sup.status()).toBe('running');
       // The engine is UP, on the pre-preset command line.
       expect(spawnArgs(2)).toEqual([
-        ...BASE_ARGS_FOR(dir), '--spec-default', '--cache-type-k', 'q8_0',
+        ...BASE_ARGS_FOR(dir), '--spec-default',
         '--sleep-idle-seconds', '42', '-c', '4096',
       ]);
       expect(spawnArgs(2)).not.toContain('--models-preset');
@@ -1048,7 +1081,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(spawnArgs(1)).not.toContain('--models-preset');
     expect(spawnArgs(1)).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     // And no model is blamed for a section we never wrote.

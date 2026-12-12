@@ -19,7 +19,7 @@ describe('development design safety', () => {
     render(<HelpPopup open onClose={() => {}} onOpenBug={() => {}} onOpenContribute={() => {}} />);
     expect(screen.queryByRole('button', { name: 'How contributing works' })).toBeNull();
     fireEvent.click(screen.getByText('Roadmap'));
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded-dev/blob/master/ROADMAP.md', '_blank', 'noopener,noreferrer');
+    expect(openExternal).toHaveBeenCalledWith('https://youcoded.ai/roadmap', '_blank', 'noopener,noreferrer');
     fireEvent.click(screen.getByText('Known issues'));
     expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank');
     openExternal.mockRestore();

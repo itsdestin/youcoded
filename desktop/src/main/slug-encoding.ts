@@ -12,7 +12,7 @@
 //
 // History: one shared function (the old transcript-watcher.ts slug helper)
 // served both jobs and mirrored CC wrongly, twice (2026-04-23, 2026-08-11). Spec:
-// docs/active/specs/2026-08-11-project-slug-encoding-repair.md.
+// docs/archive/specs/2026-08-11-project-slug-encoding-repair.md.
 // Guard: tests/slug-encoding.test.ts — anchored to directories a real CC
 // created (tests/fixtures/cc-slug-pairs.json), never to this file's output.
 //
@@ -26,8 +26,7 @@ export const CC_SLUG_MAX = 200;
 
 // CC's rolling hash ((h<<5)-h+c | 0). NOTE: there is NO int32-min edge in JS —
 // Math.abs takes a double, so Math.abs(-2147483648) === 2147483648 ("zik0zk").
-// CC has no guard; adding one breaks the mirror. (Kotlin's mirror DOES need
-// a Long widen — see CcProjectSlug.kt.)
+// CC has no guard; adding one makes the slug differ from CC's.
 export function ccHash(s: string): string {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;

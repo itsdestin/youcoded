@@ -113,7 +113,7 @@ export type MascotVariant = 'idle' | 'welcome' | 'inquisitive' | 'shocked';
 export type ThemeMascot = Partial<Record<MascotVariant, string>> & {
   /** Optional rigged SVG (named part groups + data-pivot attrs) — the
    *  preferred mascot format; the flat variants above are the legacy tier.
-   *  Full authoring contract: wecoded-themes mascots/README.md.
+   *  Full authoring contract: wecoded-themes/mascots/README.md.
    *  Resolved to theme-asset:// by theme-asset-resolver like the flat variants
    *  (its Object.entries loop is key-agnostic — no resolver change needed). */
   rig?: string;
@@ -224,7 +224,7 @@ export interface ThemeDefinition {
  * A loaded theme — same as ThemeDefinition but guaranteed slug is kebab-case.
  *
  * source values:
- *   'youcoded-core' — ships natively with the app (official themes)
+ *   'youcoded-core' — ships natively with the app (official themes). Legacy name: the value now just means built-in; the old plugin it was named after is archived. DO NOT RENAME: the live theme registries stamp this value and already-installed apps filter on it
  *   'community'    — installed from the theme marketplace (user-submitted, approved)
  *   'user'         — created locally by the user on their machine
  */

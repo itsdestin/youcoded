@@ -210,8 +210,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   const showMeta = file.scope !== 'project';
   const meta = showMeta ? (
     <>
-      {/* WHY: drop the spaced-caps eyebrow (labels batch, guide: no spaced
-          capitals). Kept text-3xs — a data-label chip in a tight meta strip. */}
+      {/* WHY: sentence case, no spaced capitals (design guide). Kept text-3xs — a data-label chip in a tight meta strip. */}
       <span className="inline-flex items-center text-3xs font-medium text-fg-dim bg-inset border border-edge-dim rounded px-1.5 py-0.5">
         {SCOPE_LABEL[file.scope]}
       </span>
@@ -248,7 +247,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         ))}
 
         {/* Inline write error — surfaces the allow-list rejection reason.
-            WHY FieldError (guide: no red/coloured body text for messages) */}
+            FieldError: the design guide's error line */}
         {saveError && (
           <FieldError as="div" className="shrink-0">{saveError}</FieldError>
         )}
@@ -259,7 +258,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             Loading…
           </div>
         ) : loadError ? (
-          // WHY FieldError (guide: no red/coloured body text for messages)
+          // FieldError: the design guide's error line
           <div className="flex-1 min-h-0 flex items-center justify-center">
             <FieldError as="p" size="2xs" className="max-w-md text-center">{loadError}</FieldError>
           </div>

@@ -66,6 +66,7 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
   const plain = (line: string, actions: ErrorCardAction[]): ErrorCardCopy => ({ line, details: words && words !== line ? words : null, actions });
   switch (kind) {
     case 'temporary': {
+      if (code === 'load-busy') return plain("The local engine wasn't ready. The app tried again.", ['switch-model', 'try-again']);
       const line = code === 'overloaded' ? `${who} is overloaded right now.`
         : code === 'rate-limited' ? `${who} is limiting how fast requests can be sent right now.`
         : code === 'network' ? `Couldn't reach ${whoMid}. Check your internet connection.`
@@ -83,6 +84,20 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
       if (code === 'quota-exhausted') return plain(`${yours} account has used up its quota.`, ['switch-model', fix]);
       if (code === 'out-of-credits') return plain(`${yours} account is out of credit.`, ['switch-model', fix]);
       return plain(`${who} refused this request because of your account.`, ['switch-model', 'open-settings']);
+    }
+    case 'model-load': {
+      // The local engine could not load the model. Each line states only what the engine's own words establish
+      // (the words themselves sit under Details). No Try again where asking again cannot help.
+      const line = code === 'newer-engine' ? "This model needs a newer version of the local engine than YouCoded has."
+        : code === 'drive-away' ? "This model is on a drive that isn't connected."
+        : code === 'file-missing' ? "The model file couldn't be opened."
+        : code === 'not-gguf' ? "This file isn't a valid model file."
+        : code === 'damaged' ? 'This model file looks damaged or incomplete.'
+        : code === 'unsupported' ? "The local engine can't load this model."
+        : code === 'out-of-memory' ? "There isn't enough memory to load this model."
+        : "The model couldn't be loaded.";
+      if (code === 'unknown-load-failure') return { line: words || line, details: null, actions: ['switch-model', 'report-bug', 'try-again'] };
+      return plain(line, code === 'out-of-memory' || code === 'drive-away' ? ['switch-model', 'try-again'] : ['switch-model']);
     }
     case 'too-long':
       // Q-3: Summarise and continue only.

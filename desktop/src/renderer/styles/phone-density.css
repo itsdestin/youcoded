@@ -81,3 +81,15 @@
     padding-left: 6px;
   }
 }
+
+/* The phone menu's floating search box (phone-screen-menu.tsx, class phone-menu-frost).
+   WHY (Destin on the deck, 2026-12-07, N-4: "it's not see through. its supposed to have the glassmorphism
+   effect we use everywhere else applied"): the chat cards scroll behind it, and the menu's see-through
+   wallpaper fill let their text show through the box. Here: an opaque panel fill, which is what Reduced
+   effects keeps. The frost itself (a translucent fill plus the popups' blur) is added by the theme engine's
+   glass sheet (theme-engine.ts), so Reduced effects can take it away. The doubled class outranks the
+   float style's own `.session-menu .bg-inset` rule. */
+/* 2026-12-09: the box is now the shared search pill (filters docked inside), whose filled box is its .bg-inset child. */
+.session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
+  background-color: var(--panel) !important;
+}

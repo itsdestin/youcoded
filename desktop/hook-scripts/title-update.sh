@@ -20,10 +20,11 @@
 #                                safe for these.
 #
 # A MISSING mode file falls back to the old timer. That is not laziness: this
-# same script ships to Android, whose runtime does not write these files yet,
-# and a hook that goes silent there would stop naming conversations on the
-# phone altogether. Desktop writes the mode file at startup and on every
-# settings change, so it always takes the scheduled path.
+# hook is installed for EVERY `claude` on the machine, including ones run
+# outside YouCoded, and a hook that goes silent there would stop naming those
+# conversations altogether. The app (desktop and Android, which run the same
+# backend) writes the mode file at startup and on every settings change, so
+# sessions it starts always take the scheduled path.
 
 INPUT=$(cat)
 SESSION_ID=$(echo "$INPUT" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).session_id||'')}catch{console.log('')}})" 2>/dev/null)
@@ -77,8 +78,8 @@ if [ -n "$MODE" ]; then
     # when several tool calls land inside the same reply.
     rm -f "$ASK_FILE"
 else
-    # No mode file — a runtime that does not schedule reviews (Android today).
-    # Keep the original timer so conversations there still get named.
+    # No mode file — a `claude` run outside YouCoded, which schedules no reviews.
+    # Keep the original timer so those conversations still get named.
     MARKER="$TOPIC_DIR/marker-$SESSION_ID"
     if [ "$CURRENT_TOPIC" = "New Session" ] || [ -z "$CURRENT_TOPIC" ]; then
         INTERVAL=120
@@ -99,10 +100,12 @@ if [ ! -f "$TOPIC_FILE" ] || [ ! -s "$TOPIC_FILE" ]; then
     echo "New Session" > "$TOPIC_FILE"
 fi
 
+# WHY: the path is quoted inside the injected command so a HOME with a space (e.g. /c/Users/John Smith)
+# does not break the redirect and leave the session untitled.
 if [ -z "$CURRENT_TOPIC" ] || [ "$CURRENT_TOPIC" = "New Session" ]; then
-    MSG="[Auto-Title] This conversation has no title yet. Run this Bash command NOW, before anything else: echo \"Topic Here\" > $TOPIC_FILE — replace Topic Here with a 3-5 word Title Case summary of this conversation. Do NOT skip this."
+    MSG="[Auto-Title] This conversation has no title yet. Run this Bash command NOW, before anything else: echo \"Topic Here\" > \"$TOPIC_FILE\" — replace Topic Here with a 3-5 word Title Case summary of this conversation. Do NOT skip this."
 else
-    MSG="[Auto-Title] This conversation is titled \"$CURRENT_TOPIC\". If that still describes it, do nothing at all — no tool call, no mention of this reminder. ONLY if the conversation has since moved to a genuinely different topic, run: echo \"New Title\" > $TOPIC_FILE (3-5 words, Title Case)."
+    MSG="[Auto-Title] This conversation is titled \"$CURRENT_TOPIC\". If that still describes it, do nothing at all — no tool call, no mention of this reminder. ONLY if the conversation has since moved to a genuinely different topic, run: echo \"New Title\" > \"$TOPIC_FILE\" (3-5 words, Title Case)."
 fi
 ESCAPED=$(echo "$MSG" | sed 's/\\/\\\\/g; s/"/\\"/g')
 echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"$ESCAPED\"}}"

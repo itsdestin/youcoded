@@ -103,6 +103,28 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     expect(reg.list().map((x) => x.shellId)).toEqual([r.run.shellId]);
   });
 
+  it('start: a multi-byte character split across two output chunks stays intact', async () => {
+    // WHY: euro sign is 3 bytes (e2 82 ac); the shell emits the first byte, pauses so it
+    // arrives as its own chunk, then the rest. Per-chunk decoding gave replacement marks.
+    const r = reg.start(startSpec("printf '\\xe2'; sleep 0.3; printf '\\x82\\xac\\n'", dir));
+    if (!r.ok) throw new Error('start failed');
+    await r.run.exited;
+    await reg.read(r.run.shellId);   // flushes the log
+    expect(fs.readFileSync(r.run.logPath, 'utf8')).toBe('\u20ac\n');
+    expect(reg.tailText(r.run, 5)).toBe('\u20ac');
+  });
+
+  it('start: a colour code or CRLF split across two output chunks is cleaned whole', async () => {
+    // WHY: ESC[3 then 1m, and \r then \n, arrive as separate chunks. Per-chunk cleaning
+    // left "[3"/"1m" junk and doubled the line break.
+    const r = reg.start(startSpec("printf 'a\\033[3'; sleep 0.3; printf '1mred\\033[0m\\r'; sleep 0.3; printf '\\nb\\n'", dir));
+    if (!r.ok) throw new Error('start failed');
+    await r.run.exited;
+    await reg.read(r.run.shellId);   // flushes the log
+    expect(fs.readFileSync(r.run.logPath, 'utf8')).toBe('ared\nb\n');
+    expect(reg.tailText(r.run, 5)).toBe('ared\nb');
+  });
+
   it('a registered log stream error leaves the in-memory tail available and settles once', async () => {
     const exits: any[] = [];
     reg.on('exit', (r) => exits.push(r));
@@ -213,6 +235,15 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     expect(reg.tailText(run, 50)).not.toContain(ENV_SENTINEL);
     expect(fs.readFileSync(run.logPath, 'utf8')).toContain(CWD_SENTINEL);
     expect(fs.existsSync(envFile)).toBe(false);
+  });
+
+  it('a replayed "recent" ending in \\r does not add a stray blank line at the hand-off seam', async () => {
+    // WHY: seedLog already covered `recent`; its held-back \r must not reach the live log.
+    const child = spawnDetached('/bin/bash', ['-c', 'echo live'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = reg.adopt({ toolUseId: 'tu-cr', command: 'x', cwd: dir, child, startedAt: Date.now(), seedLog: 'head\r', recent: 'head\r', logPath: null, logStream: null, captureEnv: false });
+    await run.exited;
+    // The log stream finishes writing after the process exits; under load that comes later, so wait on the file.
+    await vi.waitFor(() => expect(fs.readFileSync(run.logPath, 'utf8')).toBe('head\nlive\n'));
   });
 
   it("an adopted run's seeded head is ANSI-stripped like everything that follows it", async () => {

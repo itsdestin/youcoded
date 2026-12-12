@@ -21,7 +21,7 @@ const FILE = 'office-recent.json';
  *  Past this the entry is dropped (logged) — Recent is a convenience, never worth failing an open. */
 const MAX_TRIES = 5;
 
-/** WHY a short limit per file (fix round 1): a Recent file on a sleeping network drive can take
+/** WHY a short limit per file: a Recent file on a sleeping network drive can take
  *  many seconds to answer, and Recent must show at once. A file that doesn't answer in time is
  *  listed anyway — it may well be there, just slow; opening it says so if it is not. */
 const STAT_TIMEOUT_MS = 300;
@@ -110,7 +110,7 @@ export function idle(): Promise<void> {
 async function addNow(userData: string, file: OfficeFile, opts: RecentOptions): Promise<void> {
   for (let i = 0; i < MAX_TRIES; i++) {
     const { files: onDisk, expect } = await read(userData);
-    // WHY pruned here (fix round 1): list() only hides deleted files; without this they would
+    // WHY pruned here: list() only hides deleted files; without this they would
     // stay in the file and keep taking places among the 12.
     const files = await stillThere(onDisk.filter((f) => f.path !== file.path), opts);
     const next: Stored = {

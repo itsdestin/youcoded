@@ -163,8 +163,6 @@ export class SubagentIndex {
     const cutoff = this.nowMs() - PENDING_TTL_MS;
     // Deleting from a Map during for...of iteration is well-defined per
     // the ECMAScript spec (already-visited keys are skipped on delete).
-    // NOTE: Kotlin's MutableMap does NOT allow this — the Kotlin mirror in
-    // Task 10 needs a separate keys snapshot before deleting.
     for (const [agentId, entry] of this.pending) {
       if (entry.firstSeenAt < cutoff) this.pending.delete(agentId);
     }

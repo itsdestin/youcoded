@@ -197,7 +197,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             </button>
           </>
         )}
-        {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+        {/* FieldError: the design guide's error line */}
         {error && <FieldError as="div">{error}</FieldError>}
         {syncOffNote}
       </div>

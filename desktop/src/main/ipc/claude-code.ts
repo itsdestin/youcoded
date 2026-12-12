@@ -16,7 +16,12 @@ export const claudeCodeChannels: MainChannelDef[] = [
     handler: async (opts, ctx) => {
       const account = ctx.runtime?.claudeAccount ?? null;
       if (opts?.refresh) account?.invalidate();
-      return account ? account.status() : { state: 'unknown' as const };
+      const status = account ? await account.status() : { state: 'unknown' as const };
+      // WHY (bug): the card learns the end of a sign-in only from this reply. A login that ended with
+      // an error now says so here (an extra field; readers that ignore it are unaffected, and the
+      // phone/Android use this same channel), so the card can stop waiting and show Try again.
+      const signInFailed = claudeSignIn.lastFailure();
+      return signInFailed ? { ...status, signInFailed } : status;
     },
   }),
   // The installer's own { success, error } is the answer; the cached "not-installed" is dropped so the card re-reads it.

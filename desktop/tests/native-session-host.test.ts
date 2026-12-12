@@ -289,6 +289,17 @@ describe('NativeSessionHost', () => {
     expect(captured?.persisted()).toBe(false);
   });
 
+  it('a failed stream disposal still removes the live entry and releases the model', async () => {
+    const store = new SessionStore(new NativeHome(root));
+    vi.spyOn(store, 'dispose').mockRejectedValueOnce(new Error('dispose failed'));
+    host = new NativeSessionHost(store, factory, NO_CONTEXT, async () => null, async () => null);
+    await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const release = vi.spyOn(host as any, 'releaseModel');
+    await expect(host.destroy('s-1')).rejects.toThrow('dispose failed');
+    expect((host as any).live.has('s-1')).toBe(false);
+    expect(release).toHaveBeenCalled();
+  });
+
   it.each(['live', 'completed'])('a %s child append failure rejects parent handoff without wedging parent appends', async (phase) => {
     const store = new SessionStore(new NativeHome(root));
     const append = store.append.bind(store);
@@ -1455,7 +1466,7 @@ describe('NativeSessionHost', () => {
     // for two DIFFERENT local bindings with two DIFFERENT slot counts and
     // proves each session's resolved cap is its own — never the other's,
     // never zeroed by the other landing in between.
-    // 2026-09-16 (docs/roadmap/local-models.md): the engine is asked for a
+    // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): the engine is asked for a
     // model's slot count at create/resume/swap, BEFORE the model is loaded —
     // and engine-manager's status-first read deliberately never loads one, so
     // the answer is "unknown" and the cap falls to the one-helper floor. The

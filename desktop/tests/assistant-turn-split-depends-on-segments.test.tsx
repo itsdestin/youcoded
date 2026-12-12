@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Perf cycle 1, N3 (docs/active/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
+// Perf cycle 1, N3 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
 //
 // AssistantTurnBubble memoises splitIntoBubbles on `turn.segments`, NOT on
 // `turn`: the reducer mints a new turn object for every change to a turn (a

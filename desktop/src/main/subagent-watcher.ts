@@ -227,7 +227,7 @@ export class SubagentWatcher {
    * Event-driven kick from TranscriptWatcher when a parent Agent tool_use is
    * recorded: a subagent just started, so discover the subagents dir / new
    * JSONL files NOW instead of waiting for the safety-net polls. This is what
-   * lets the polls run slow (5s) without delaying first subagent output.
+   * lets the polls run slow without delaying first subagent output.
    */
   kickScan(): void {
     if (!this.started) return;

@@ -1,6 +1,6 @@
 // The one door out of a page: `pages:fetch`, checked in main.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §4
+// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §4
 //
 // The page's own document cannot reach the network at all (its CSP takes
 // `connect-src` away). Everything it wants goes through here, where the

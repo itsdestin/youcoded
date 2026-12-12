@@ -51,6 +51,8 @@ export const MATRIX: MatrixCase[] = [
 
   { name: 'background-task ended', event: ev('background-task', { toolUseId: 't1', backgroundTask: { taskIds: ['a'], status: 'completed', summary: 's', result: 'r' }, parentAgentToolUseId: 'parent-1' }) },
   { name: 'background-task without payload', event: bad('background-task', {}) },
+  { name: 'peer-delivery held', event: ev('peer-delivery', { msgId: 'a1f910bd-da5f', state: 'held' }) },
+  { name: 'peer-delivery without id', event: bad('peer-delivery', {}) },
 
   { name: 'replay-complete idle', event: ev('replay-complete', { sessionIdle: true }) },
   { name: 'replay-complete not idle', event: ev('replay-complete', { sessionIdle: false }) },

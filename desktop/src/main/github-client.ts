@@ -177,6 +177,9 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   const file = path.join(opts.storageDir, TOKEN_FILE);
 
   let cache: { value: GithubTokenInfo | null; at: number } | null = null;
+  // WHY: bumped whenever the token changes (connect/disconnect). A lookup that
+  // started before the bump must not write its stale answer into the cache.
+  let cacheGen = 0;
 
   function readStored(): StoredTokenFile | null {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -211,11 +214,14 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
   async function getToken(): Promise<GithubTokenInfo | null> {
     if (cache && Date.now() - cache.at < TOKEN_CACHE_MS) return cache.value;
+    const gen = cacheGen;
     const app = await storedToken();
     const value: GithubTokenInfo | null = app
       ? { token: app, source: 'app' }
       : await ghToken().then((t) => (t ? { token: t, source: 'gh' as const } : null));
-    cache = { value, at: Date.now() };
+    // WHY: skip caching if connect/disconnect happened while we were looking up,
+    // otherwise the old answer would be served for up to a minute.
+    if (gen === cacheGen) cache = { value, at: Date.now() };
     return value;
   }
 
@@ -232,6 +238,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
     fs.renameSync(tmp, file);
     cache = null;
+    cacheGen++;
     if (!canEncrypt) {
       // Explicit degraded policy (never silent): no OS keychain available, so
       // the token sits in a file only filesystem permissions protect.
@@ -243,6 +250,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   function clearToken(): void {
     try { fs.rmSync(file, { force: true }); } catch { /* nothing to clear */ }
     cache = null;
+    cacheGen++;
   }
 
   async function status(): Promise<GithubClientStatus> {

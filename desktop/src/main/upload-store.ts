@@ -47,8 +47,8 @@ async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
 const UPLOAD_MAX_AGE_MS = 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
-function sanitizeUploadName(raw: unknown): string {
-  // WHY the shared clamp (watching deck W-13): by bytes, so a long CJK name cannot exceed the file system's 255-byte limit
+export function sanitizeUploadName(raw: unknown): string {
+  // WHY the shared clamp (watching deck W-13): by bytes (master's own byte-trim fix for the same bug is replaced by this one shared clamp; the function stays exported for its test), so a long CJK name cannot exceed the file system's 255-byte limit
   return clampUploadName(raw);
 }
 

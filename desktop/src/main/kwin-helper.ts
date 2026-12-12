@@ -9,9 +9,9 @@
  * whether it is needed at all, whether it can work here, putting it on disk,
  * telling KWin to load it, updating it, and taking it away again.
  *
- * Design: docs/active/design/2026-09-04-linux-buddy-helper/technical-design.md
+ * Design: docs/archive/design/2026-09-04-linux-buddy-helper/technical-design.md
  * (revision 7) §1, §4 and §6. Every runtime claim below was measured in
- * docs/active/prototypes/2026-09-04-buddy-kwin-helper-probe/FINDINGS.md.
+ * docs/archive/prototypes/2026-09-04-buddy-kwin-helper-probe/FINDINGS.md.
  *
  * EVERYTHING THE COMPOSITOR TOUCHES IS INJECTED (KwinHelperIo). The unit tests
  * drive the whole lifecycle — install, update, rollback, orphan sweep — against

@@ -5,7 +5,7 @@
 // can't drift the way Avatar.tsx's own WHY describes two earlier byte-
 // identical copies doing.
 //
-// Design (Destin's decisions, docs/active/design/2026-09-24-doc-comments/
+// Design (Destin's decisions, docs/archive/design/2026-09-24-doc-comments/
 // doc-comments.edit-delete.questions.answers.json):
 // E-1: small Edit/Delete ICONS next to the Resolve toggle, not a ⋯ menu —
 //      "this is how most other editors do it". Hover-revealed on desktop

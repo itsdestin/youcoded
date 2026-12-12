@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generates the REAL .docx fixtures T10's pinning tests read
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10):
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10):
 //
 //   launch-brief.docx    — a real Word document with REAL comments.xml +
 //                          commentsExtended.xml parts: a resolved top-level

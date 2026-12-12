@@ -1,5 +1,5 @@
 //
-// The ONE place tokens become dollars (spec §5). Lives in main because main is
+// The ONE place tokens become dollars. Lives in main because main is
 // where the binding — and therefore the price — is known; the renderer only
 // ever adds up figures it was handed.
 //
@@ -97,7 +97,7 @@ export function costForUsage(usage: PricedUsage, pricing: ModelPricing | null | 
 }
 
 // ---------------------------------------------------------------------------
-// Checking our arithmetic against the provider's own bill (plan Task 27).
+// Checking our arithmetic against the provider's own bill.
 //
 // Everything above turns tokens into dollars from a published rate card.
 // Nothing checked that answer against the only authority that matters — what
@@ -361,7 +361,7 @@ export interface SessionCostTotals {
   turns: number;
   /** The same pair, split by the model that ran each turn.
    *
-   *  WHY (2026-09-16, closing docs/active/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
+   *  WHY (2026-09-16, closing docs/archive/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
    *  the session sum alone is silent on a mis-priced CHEAP model whenever the
    *  same session also ran a correctly-priced model for most of its turns —
    *  100 matching turns on model A plus 2 double-priced turns on model B keep

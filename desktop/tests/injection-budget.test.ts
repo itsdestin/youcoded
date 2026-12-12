@@ -280,3 +280,16 @@ describe('project-instruction budget', () => {
     });
   });
 });
+
+describe('fitProjectInstructions — code fences', () => {
+  it('does not treat # comments inside a code fence as headings', () => {
+    const filler = 'rule text '.repeat(40);
+    const text = ['# Setup', '```bash', '# install deps', 'npm ci', '```', filler, '# Other', filler].join('\n');
+    const r = fitProjectInstructions(text.repeat(1), 100_000, 'CLAUDE.md');
+    expect(r.truncated).toBe(false);
+    const tight = fitProjectInstructions(text, 150, 'CLAUDE.md');
+    expect(tight.text).toContain('# Setup');
+    expect(tight.text).toContain('# Other');
+    expect(tight.text).toMatch(/of 2 section/);
+  });
+});

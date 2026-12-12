@@ -20,7 +20,7 @@ import { CloseButton } from './ui';
  * is hardcoded here.
  *
  * Shape chosen by Destin on 2026-09-04 from three candidates
- * (docs/active/design/2026-09-04-back-to-chat-hint/): the filled bubble, plus an
+ * (docs/archive/design/2026-09-04-back-to-chat-hint/): the filled bubble, plus an
  * outline, with fill AND outline both derived from the theme's accent. The two
  * candidates it beat were a plain popup-surface bubble (invisible on Light — a
  * near-white box on a near-white terminal) and an arrowless shelf hung off the

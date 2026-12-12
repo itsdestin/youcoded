@@ -56,7 +56,14 @@ export type SessionLiveBody =
    * answered or withdrawn. WHY a session fact (card #205): the Browser's own state push reaches only the computer's windows, so a phone never saw
    * the card and the assistant's click waited, timed out and was refused as "already declined". Every screen now gets it.
    */
-  | { kind: 'browser-ask'; prompt: BrowserPrompt | null };
+  | { kind: 'browser-ask'; prompt: BrowserPrompt | null }
+  /**
+   * A running Claude Code workflow's progress, read by the computer from Claude Code's own record (main/workflow-watcher.ts): which
+   * helpers started, finished or stopped, and what each is doing. A snapshot, keyed by the Workflow call's id, sent only when it
+   * changed. WHY a session fact (deck cc-workflows-messaging A-4, A-5): the card and the Workflow chip must read the same on the
+   * computer and on a phone, and a screen that opens mid-run must get the current state (record.liveFill).
+   */
+  | { kind: 'workflow'; toolUseId: string; progress: import('./workflow-plan').WorkflowProgress };
 
 export type SessionLive = { sessionId: string } & SessionLiveBody;
 

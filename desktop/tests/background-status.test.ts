@@ -71,6 +71,10 @@ describe('BackgroundStatusTracker', () => {
 describe('describeAsk', () => {
   it('reads commands, files, questions and falls back', () => {
     expect(describeAsk({ payload: { tool_name: 'Bash', tool_input: { command: 'rm x' } } })).toBe('Wants to run: rm x');
+    expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: 'C:\\Users\\sam\\plan.docx' } } })).toBe('Wants to change plan.docx');
+  });
+
+  it('keeps forward-slash paths working', () => {
     expect(describeAsk({ payload: { tool_name: 'Edit', tool_input: { file_path: '/a/b.ts' } } })).toBe('Wants to change b.ts');
     expect(describeAsk({ payload: { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which one?' }] } } })).toBe('Which one?');
     expect(describeAsk(undefined)).toBe('Waiting for your approval');

@@ -63,6 +63,27 @@ describe('SpaceManager state', () => {
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-sm-')); });
   afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
+  it('a transient read error (EBUSY) does not overwrite the real state file with defaults', async () => {
+    const stateFile = path.join(tmp, 'sync-spaces.json');
+    const m = new SpaceManager({ stateFile, provisionRemote: vi.fn() });
+    m.setEnabled(true);
+    m.recordRemote('personal', 'https://github.com/u/r.git');
+    await m.flush();
+    const real = fs.readFileSync(stateFile, 'utf8');
+    const orig = fs.promises.readFile;
+    const spy = vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    m.recordSyncSuccess('personal', 123);
+    await expect(m.flush()).rejects.toThrow('busy');
+    expect(fs.readFileSync(stateFile, 'utf8')).toBe(real); // untouched
+    spy.mockRestore();
+    expect(fs.promises.readFile).toBe(orig);
+    await m.flush(); // retry from pending succeeds
+    const m2 = new SpaceManager({ stateFile, provisionRemote: vi.fn() });
+    expect(m2.isEnabled()).toBe(true);
+    expect(m2.remoteFor('personal')).toBe('https://github.com/u/r.git');
+    expect(m2.lastSyncFor('personal')).toBe(123);
+  });
+
   it('persists enabled flag + per-space remotes in sync-spaces.json', async () => {
     const stateFile = path.join(tmp, 'sync-spaces.json');
     const m = new SpaceManager({ stateFile, provisionRemote: vi.fn() });

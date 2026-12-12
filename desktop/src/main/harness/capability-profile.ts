@@ -29,7 +29,7 @@ export interface CapabilityProfile {
    *  text, nested project instructions). Sized from the REAL window, not the
    *  provider: a 128k local model has more room than a 32k hosted one. */
   injectionBudgetTokens: number;
-  /** Ceiling for MCP tool schemas attached to a session (Task 6, spec §6).
+  /** Ceiling for MCP tool schemas attached to a session.
    *  Sized from the window like injectionBudgetTokens, but deliberately
    *  WITHOUT the frontier-provider "assume roomy" shortcut those use: an
    *  attached tool schema rides the request on EVERY turn, so it is a hard
@@ -55,7 +55,7 @@ export interface CapabilityProfile {
    *  published maximum on a user's own key, 32k on OpenRouter). Absent = the
    *  harness manifest's limits.maxTokens, as before. */
   outputCap?: number;
-  /** May the model-invoked Task tool (Task 6, spec decision 4) be attached, to
+  /** May the model-invoked Task tool be attached, to
    *  spawn a specialist subagent? Spec decision 4: a weak/unverified
    *  orchestrator does not actually parallelize delegated work — it
    *  serial-collapses back into doing the specialist's job itself turn by
@@ -230,7 +230,7 @@ export const CLOUD_DEFAULT: CapabilityProfile = {
   constrainToolArgs: false, supportsTools: true,
   exposeSkillCatalog: true, injectionBudgetTokens: 20_000,
   mcpToolBudgetTokens: 20_000,
-  // Frontier/cloud models default true (spec decision 4) — they're the
+  // Frontier/cloud models default true — they're the
   // verified-capable orchestrator case the Task tool exists for.
   canDelegate: true,
   // Task 13 — hosted/cloud sessions keep the flat spec constant: there is no
@@ -277,7 +277,7 @@ function cloudVariant(t: ProfileProviderType): PromptVariant {
 //
 // 'chatgpt' IS here: it is OpenAI's own hosted service, and every model the plan
 // offers has a 272k window (Phase 0 findings, youcoded-dev
-// docs/active/investigations/2026-09-05-chatgpt-phase0-findings.md — every listed
+// docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md — every listed
 // manifest row carries context_window). A null here must still mean "not measured", exactly
 // as it does for 'openai' — otherwise a GPT-5.6 on the plan would be sized as a
 // 2k-budget local model while the same GPT-5.6 over OpenRouter got 20k.
@@ -429,7 +429,7 @@ function localFallback(ctx: number | null): BehavioralProfile {
     nativeImageToolResults: false,
     // Placeholder like nativeImageToolResults: resolveProfile spreads imageLimitsFor() over this.
     imageLimits: IMAGE_LIMITS_DEFAULT,
-    // Conservative default (spec decision 4): an UNKNOWN local model has not
+    // Conservative default: an UNKNOWN local model has not
     // been vetted as a capable orchestrator, however large its window — a weak
     // model handed the Task tool serial-collapses back into doing the
     // specialist's own job itself instead of actually delegating. Unlike

@@ -252,7 +252,7 @@ describe('the session pair — both sums always cover the same turns', () => {
   });
 
   // 2026-09-16 — closing the dilution finding
-  // (docs/active/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
+  // (docs/archive/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
   // the session sum stays quiet when a correctly-priced model ran most of the
   // turns, so the per-model pair is what catches the mis-priced one.
   it('reports a mis-priced model on its own even when the session sum agrees', () => {

@@ -39,7 +39,15 @@ export function registerThemeProtocol(): void {
     if (!SAFE_SLUG.test(slug)) {
       return new Response('Forbidden', { status: 403, headers: CORS_HEADERS });
     }
-    const assetPath = decodeURIComponent(url.pathname.replace(/^\//, ''));
+    // WHY: a malformed escape like "%zz" or a lone "%" makes decodeURIComponent
+    // throw; unguarded, the request failed with no CORS headers. Answer 404 like
+    // any other asset that can't be found.
+    let assetPath: string;
+    try {
+      assetPath = decodeURIComponent(url.pathname.replace(/^\//, ''));
+    } catch {
+      return new Response('Not Found', { status: 404, headers: CORS_HEADERS });
+    }
     const themePath = path.resolve(THEMES_DIR, slug);
     const resolvedPath = path.resolve(themePath, assetPath);
 

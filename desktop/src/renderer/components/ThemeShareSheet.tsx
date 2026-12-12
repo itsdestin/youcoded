@@ -156,7 +156,7 @@ export default function ThemeShareSheet({ themeSlug, onClose }: ThemeShareSheetP
             previewLoading,
             onPublish: handlePublish,
           })}
-          {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+          {/* FieldError: the design guide's error line */}
           {publishError && (
             <FieldError as="p" className="text-center mt-2">{publishError}</FieldError>
           )}

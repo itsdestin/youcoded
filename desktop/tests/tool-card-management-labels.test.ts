@@ -46,6 +46,40 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a helper');
   });
 
+  it('SendMessage to another of Claude\'s sessions names that session, never "a helper"', () => {
+    // Claude Code 2.1.336's own result for a session send (real wording, trimmed).
+    const sent = card('SendMessage', { to: 'youcoded-dev-5f', summary: 'Agree the boundary', message: 'long text' },
+      { response: '{"success":true,"message":"“Agree the boundary” → youcoded-dev-5f (another Claude session on this machine; in that session\'s inbox, not yet read by its Claude)"}' });
+    expect(friendlyToolDisplay(sent).label).toBe('Sent a message to the session "youcoded-dev-5f"');
+    expect(friendlyToolDisplay(sent).detail).toContain('Agree the boundary');
+    const byAddress = card('SendMessage', { to: 'uds:/run/user/1000/cc-socks/5198.sock', message: 'hi' }, { status: 'running' });
+    expect(friendlyToolDisplay(byAddress).label).toBe('Messaging another session');
+    expect(buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })])).toBe('Messaged another session and read a file');
+    expect(buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })])).not.toContain('sub-agent');
+  });
+
+  it('a message to another session uses your title for it, and says what became of it once Claude Code reports back', () => {
+    const sent = card('SendMessage', { to: 'youcoded-dev-eb', summary: 'Is the store work pushed?' },
+      { response: '{"success":true,"message":"… → youcoded-dev-eb; in that session\'s inbox, not yet read by its Claude","msg_id":"a1f910bd-da5f-4eb6-b075-207a4af23e6c"}' });
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build' } }).label).toBe('Sent a message to "Mesh build"');
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build' } }).detail).toContain('Is the store work pushed?');
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build', delivery: 'held' } }).detail).toBe('· waiting for your OK in that session');
+    expect(friendlyToolDisplay(sent, { peer: { delivery: 'declined' } }).detail).toBe('· declined in that session');
+    // An untitled socket address still reads "another session", never the path.
+    const byAddress = card('SendMessage', { to: 'uds:/run/user/1000/cc-socks/5198.sock', message: 'hi' }, { response: '{"success":true,"message":"in that session\'s inbox"}' });
+    expect(friendlyToolDisplay(byAddress, { peer: { delivery: 'delivered' } }).label).toBe('Sent a message to another session');
+  });
+
+  it('a named helper is still a helper: only Claude Code\'s own result marks a session', () => {
+    const named = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
+    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a helper');
+  });
+
+  it('ListAgents reads as looking up the other sessions, not a bare tool name', () => {
+    expect(friendlyToolDisplay(card('ListAgents', {})).label).toBe('Looked up your other sessions');
+    expect(friendlyToolDisplay(card('ListAgents', {}, { status: 'running' })).label).toBe('Looking up your other sessions');
+  });
+
   it('TaskStop and TaskOutput name what they act on, falling back to TaskStop\'s own result', () => {
     expect(friendlyToolDisplay(card('TaskStop', { task_id: 'b1' }), { targetLabel: 'Start the dev server' }).label).toBe('Stopped "Start the dev server"');
     const fromResult = card('TaskStop', { task_id: 'b1' }, { response: '{"message":"Successfully stopped task: b1 (Fetch the ROM seed)","task_id":"b1"}' });
@@ -60,6 +94,8 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(card('ScheduleWakeup', { delaySeconds: 180, reason: 'waiting on CI' })).label).toBe('Checking back in 3 min');
     expect(friendlyToolDisplay(card('ScheduleWakeup', { stop: true })).label).toBe('Cancelled its check-back');
     expect(friendlyToolDisplay(card('Workflow', { script: "export const meta = {\n  name: 'deep-research'," })).detail).toBe('· deep-research');
+    // A script without an exported meta block still shows its name.
+    expect(friendlyToolDisplay(card('Workflow', { script: "const meta = { name: 'quick-check' }" })).detail).toBe('· quick-check');
   });
 
   it('native BashOutput / KillShell name the command', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -23,7 +23,8 @@ beforeEach(async () => {
   await updateEngineConfig(home, { cacheDir });
   urls = [];
 });
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+// Retries: a late write from a download still settling throws ENOTEMPTY into a passing test (test-suite-hygiene).
+afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 // Records every URL the downloader asks for, then fails — the test only needs
 // to see WHERE resume went, not to move bytes.
@@ -39,6 +40,48 @@ function manager(opts: { freeDiskBytes?: number } = {}): ModelManager {
     fetchImpl: recordingFetch, totalVramBytes: null, ...opts,
   });
 }
+
+describe('ModelManager — the memory estimate uses the cache the engine really gets', () => {
+  // WHY: the fit badge must count the same key cache the supervisor spawns with.
+  // Compression became OFF by default (b13146); an absent switch must read off on
+  // BOTH sides, or every model reads as fitting in half the memory it needs.
+  for (const stored of [undefined, true, false] as const) {
+    it(`agrees with the engine when the switch is ${stored === undefined ? 'never set' : stored ? 'on' : 'off'}`, async () => {
+      if (stored !== undefined) await updateEngineConfig(home, { speed: { compressCache: stored } } as any);
+      const userData = path.join(root, 'userData');
+      const engine = new EngineManager(home, userData, 9999);
+      const mm = new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null });
+      const spawnsCompressed = (engine as any).spawnConfig().speed?.compressCache === true;
+      expect((mm as any).cacheTypes().k).toBe(spawnsCompressed ? 'q8_0' : 'f16');
+      expect(spawnsCompressed).toBe(stored === true);
+    });
+  }
+});
+
+describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
+  const GIB = 1024 ** 3;
+  // The engine's device list as written at install time: 84 GiB, from before a
+  // kernel setting raised the chip's share (Destin's Z13, September → December).
+  const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
+  function withDevices(opts: Record<string, unknown>) {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    vi.spyOn(engine, 'installedDevices').mockReturnValue(STALE);
+    return new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalMemBytes: 121.5 * GIB, ...opts } as any);
+  }
+
+  it("uses today's shared-memory reading over the engine's install-time record", async () => {
+    const mm = withDevices({ totalVramBytes: 116 * GIB, vramIsShared: true, vramIsLiveReading: true });
+    const pool = await (mm as any).pool();
+    expect(pool.poolBytes).toBe(116 * GIB);
+    expect(pool.isShared).toBe(true);
+  });
+
+  it("keeps the engine's record when the probe's figure is not a live reading (Apple's estimate)", async () => {
+    const mm = withDevices({ totalVramBytes: 85 * GIB, vramIsShared: true });
+    expect((await (mm as any).pool()).poolBytes).toBe(86016 * 1024 * 1024);
+  });
+});
 
 describe('ModelManager.resume', () => {
   it("starts a download of the manifest's repo and file set — with NO Hugging Face listing call", async () => {
@@ -290,6 +333,29 @@ describe('a foldered model is found by the header reader and by the loaded-memor
     expect(headline).toContain('4.3 GB model + 1.1 GB vision file');
   });
 
+  it('a model in an ADDED folder (an external drive): exact context memory, projector counted once, draft head not a model (round 3)', async () => {
+    // Destin asked why a 27B model on the SanDisk warned. The numbers behind it must be this model's own:
+    // its header read from the DRIVE path (else every figure becomes an "up to" ceiling), the projector
+    // counted ONCE, and the speculative-decoding draft file beside it never counted as a second model.
+    const drive = path.join(root, 'SanDisk'); const sub = path.join(drive, 'qwen27');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), miniGguf());
+    fs.truncateSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), 4 * GB);          // real header, sparse size
+    fs.writeFileSync(path.join(sub, 'mmproj-F16.gguf'), ''); fs.truncateSync(path.join(sub, 'mmproj-F16.gguf'), GB);
+    fs.writeFileSync(path.join(sub, 'Q27-DFlash2-Q4_K_M.gguf'), ''); fs.truncateSync(path.join(sub, 'Q27-DFlash2-Q4_K_M.gguf'), 2 * GB);
+
+    const userData = path.join(root, 'userData');
+    plantEngine(userData);
+    const mm = new ModelManager(home, new EngineManager(home, userData, 9999), userData, {
+      fetchImpl: recordingFetch, totalVramBytes: null, totalMemBytes: 16 * GB, availableMemBytes: 4 * GB,
+    });
+    await mm.addFolder(drive);
+    const headline = (await mm.memoryCheck('Q27-UD-Q8_K_XL')).headline;
+    expect(headline).not.toContain('up to');                                  // the header was found on the drive
+    expect(headline).toContain('4.3 GB model + 1.1 GB vision file');         // 1.1 GB once - not 2.1 (counted twice) and not 3+ (draft)
+    expect(headline).toContain('with 0.0 GB already loaded');                 // the draft file is not a resident second model
+  });
+
   it("counts a RESIDENT model's projector in what is already loaded", async () => {
     // loadedBytes sums the models holding memory right now. `sizeBytes` is the
     // weights alone, so without the projector term a resident vision model is
@@ -537,5 +603,121 @@ describe('ModelManager.addVision — the projector arrives on the ordinary downl
     const rows = await engine.installedModels();
     expect(rows.map((r) => [r.id, r.status, r.vision]))
       .toEqual([['Eye-Q4_K_M', 'complete', 'ready']]);
+  });
+});
+
+// Card #333: downloads into a folder the user added (an external drive).
+describe('ModelManager — downloading into an added folder', () => {
+  let drive: string;
+  const quant = (file: string, size = 100) => ({ quant: 'Q4_K_M', description: '', files: [file], totalSizeBytes: size, sha256ByFile: {} }) as any;
+  const mkManager = (opts: { freeDiskBytes?: number; mountContainer?: RegExp } = {}) => {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    return { engine, mm: new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null, ...opts }) };
+  };
+  beforeEach(() => { drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive); });
+
+  it('goes to This computer until a folder is chosen, then writes into the chosen folder', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive);
+    const settled = (id: string) => new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.downloadId === id && p.state === 'error') r(); }));
+    const a = await mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'));
+    await settled(a.downloadId);
+    expect(fs.existsSync(path.join(cacheDir, 'A-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(drive, 'A-Q4_K_M.gguf.download.json'))).toBe(false);
+    await mm.setDownloadFolder(drive);
+    const b = await mm.download('o/B-GGUF', quant('B-Q4_K_M.gguf'));
+    await settled(b.downloadId);
+    expect(fs.existsSync(path.join(drive, 'B-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(cacheDir, 'B-Q4_K_M.gguf.download.json'))).toBe(false);
+  });
+
+  it('an empty leftover mount point (unmounted /mnt/usb) is "not connected" for a download too - nothing lands on the computer (final review)', async () => {
+    // An unmounted fstab-style mount point is still a directory, so isDirectory alone let the download write into it,
+    // on the computer's own disk. The folder scan already calls that same folder not connected.
+    // WHY forward slashes: the mount check compares the parent path with \ turned into /.
+    const escaped = root.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const { mm } = mkManager({ mountContainer: new RegExp(`^${escaped}$`) });
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);       // `drive` is an empty folder on the same device as its parent
+    await expect(mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'))).rejects.toThrow(/"SanDisk" isn't connected/);
+    expect(fs.readdirSync(drive)).toEqual([]);                           // nothing was written into the leftover folder
+    expect(urls).toEqual([]);
+  });
+
+  it('refuses plainly, naming the drive, when the chosen download folder is not connected - and writes nothing', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    fs.renameSync(drive, `${drive}.unplugged`);
+    await expect(mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'))).rejects.toThrow(/"SanDisk" isn't connected/);
+    expect(fs.existsSync(drive)).toBe(false);          // the missing mount point was not re-created on the system disk
+    expect(urls).toEqual([]);
+  });
+
+  it('checks the free space of the DRIVE it will write to, not of the computer', async () => {
+    const { mm } = mkManager({ freeDiskBytes: 50 });
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    await expect(mm.download('o/Big-GGUF', quant('Big-Q4_K_M.gguf', 10 * 1024 ** 3))).rejects.toThrow(/space|free/i);
+    expect(urls).toEqual([]);
+  });
+
+  it('refuses a model already installed in another folder, so no unseen second copy is made', async () => {
+    const { mm } = mkManager();
+    fs.writeFileSync(path.join(drive, 'Dup-Q4_K_M.gguf'), Buffer.alloc(4));
+    await mm.addFolder(drive);                          // the drive holds Dup; downloads still go to This computer
+    await expect(mm.download('o/Dup-GGUF', quant('Dup-Q4_K_M.gguf'))).rejects.toThrow(/already installed in SanDisk/);
+    expect(fs.existsSync(path.join(cacheDir, 'Dup-Q4_K_M.gguf.download.json'))).toBe(false);
+  });
+
+  it('resume continues in the folder the half-finished file is IN, not the folder chosen for new downloads', async () => {
+    const { mm } = mkManager();
+    fs.writeFileSync(path.join(drive, 'Half-Q4_K_M.gguf.partial'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(drive, 'Half-Q4_K_M.gguf.download.json'), JSON.stringify({ v: 1, repo: 'o/Half-GGUF', quant: 'Q4_K_M', files: ['Half-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {}, startedAt: 1 }));
+    await mm.addFolder(drive);                          // downloads still point at This computer
+    // Listen BEFORE resuming: the failing fetch can finish before resume() returns.
+    const failed = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error') r(); }));
+    await mm.resume('Half-Q4_K_M');
+    await failed;
+    expect(fs.existsSync(path.join(cacheDir, 'Half-Q4_K_M.gguf.download.json'))).toBe(false);
+    expect(fs.existsSync(path.join(drive, 'Half-Q4_K_M.gguf.download.json'))).toBe(true);
+  });
+
+  it('a folder cannot be removed while a download is writing into it', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    let release: () => void = () => {};
+    // The download starts fetching a moment AFTER download() returns; releasing
+    // before then released nothing and left the fetch hanging past the test.
+    let fetched: () => void = () => {};
+    const fetchStarted = new Promise<void>((r) => { fetched = r; });
+    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => {
+      release = () => r(new Response(null, { status: 500 })); fetched();
+    })) as typeof fetch;
+    (mm as any).downloaders.clear();
+    const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
+    await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
+    // WHY wait for it to stop: ending the test straight after cancel left the
+    // download still writing while the shared teardown deleted the folder
+    // (ENOTEMPTY under load, 2026-12-11). Wait on its own last event.
+    const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
+      if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
+    }));
+    await fetchStarted;
+    mm.cancel(downloadId); release();
+    await stopped;
+  });
+
+  it('resume continues in the sub-folder the half-finished file is IN, not the folder root (F5)', async () => {
+    const { mm } = mkManager();
+    const sub = path.join(drive, 'organised', 'qwen');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'Deep-Q4_K_M.gguf.partial'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'), JSON.stringify({ v: 1, repo: 'o/Deep-GGUF', quant: 'Q4_K_M', files: ['Deep-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {}, startedAt: 1 }));
+    await mm.addFolder(drive);
+    const failed = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error') r(); }));
+    await mm.resume('Deep-Q4_K_M');
+    await failed;
+    expect(fs.existsSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.download.json'))).toBe(false);   // nothing stranded in the root
+    expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.partial'))).toBe(false);
   });
 });

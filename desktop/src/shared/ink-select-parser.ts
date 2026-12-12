@@ -5,6 +5,8 @@ const ANSI_ESCAPE = /\u001b\[[0-9;]*[a-zA-Z]/g;
 // Canonical title the parser assigns to CC's folder-trust prompt. It is an
 // ordinary prompt card (no special screen) since 2026-11-01.
 export const TRUST_PROMPT_TITLE = 'Trust This Folder?';
+/** Claude Code's "Held message from another session" dialog (see OPTION_TITLE_OVERRIDES). */
+export const HELD_MESSAGE_TITLE = 'Message from another session';
 
 // Every key here is matched as a bare substring against the ~10 lines of
 // terminal text ABOVE the menu — which includes arbitrary conversation output,
@@ -82,6 +84,11 @@ const OPTION_TITLE_OVERRIDES: Record<string, string> = {
   // Present in BOTH the old ("Do you trust the files in this folder?") and the
   // CC ~2.1.2xx ("Accessing workspace: … Quick safety check:") trust dialogs.
   'yes, i trust this folder': TRUST_PROMPT_TITLE,
+  // WHY (Destin, 2026-12-04, screenshot of a session silently waiting): Claude Code 2.1.336 HOLDS a message another
+  // session sent when the two run in different permission modes, and asks with an unnumbered, footerless dialog
+  // ("Held message from another session" … "❯ Deny — drop it …" / "Deliver this message to Claude"). Its title line
+  // read as "Deliver by default: /config → …", so it is named by its own option. Captured: tests/fixtures/popup-corpus/held-peer-message.json.
+  'deliver this message to claude': HELD_MESSAGE_TITLE,
 };
 
 // Overrides keyed on the WHOLE option set, for dialogs whose single labels are

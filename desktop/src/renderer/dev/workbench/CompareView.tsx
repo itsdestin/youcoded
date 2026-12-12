@@ -6,7 +6,7 @@
 // pick one of three → Claude authors three more from it → pick again.
 //
 // WHY THIS EXISTS: the alternatives loop before this ran through a query-param
-// switcher (utils/design-variant.ts), which meant flipping between candidates
+// switcher (the former design-variant util, now deleted), which meant flipping between candidates
 // one at a time, from memory, and editing the production component to hold all
 // of them. Both are bad for judging small differences. Here they sit next to
 // each other, the production files stay clean, and the round history says how a

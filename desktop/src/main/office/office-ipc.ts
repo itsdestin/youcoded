@@ -31,8 +31,8 @@ import { answerBy, blankName, createBlank, describeFile, isOfficeKind, kindFor, 
 
 type Sessions = ReturnType<typeof createSessions>;
 
-// Byte-identical to the strings in preload.ts (and remote-shim.ts, SessionService.kt);
-// tests/ipc-channels.test.ts pins all four.
+// Byte-identical to the strings in preload.ts (and remote-shim.ts);
+// tests/ipc-channels.test.ts pins them.
 const CHANNELS = [
   'office:status',
   'office:create',
@@ -87,13 +87,13 @@ const MSG = {
   copyDiskFull: "The disk is full, so Office couldn't make a copy of this file.",
   couldNotCopyFile: "Office couldn't make a copy of this file.",
   tooManyCopies: 'This file already has a lot of copies in this folder. Rename or remove some first.',
-  // Print (finish plan Task 3).
+  // Print.
   printing: 'Office is already printing a document. Finish or cancel that first.',
   noPrinter: "Office couldn't find a printer on this computer.",
   couldNotPrint: "Office couldn't open the print window.",
 } as const;
 
-/** WHY a cap across folders (fix round 2): a walk on a hung network folder never ends. Past this
+/** WHY a cap across folders: a walk on a hung network folder never ends. Past this
  *  many running at once, a further project gets no list (logged) rather than one more stuck walk. */
 const MAX_WALKS = 2;
 
@@ -198,7 +198,7 @@ function picturesOnly(raw: unknown): boolean {
   return pictures;
 }
 
-// ── Save As targets (finish plan Task 2) ──
+// ── Save As targets ──
 // WHY handles: the editor's save-as hands dialog.save's answer straight to save_file_as, and the
 // frame must never learn a folder. So save_dialog answers `yc-save/<random>/<chosen name>` —
 // bridge.js reads the name (and its extension) from the end — and save_file_as writes only to
@@ -211,8 +211,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   // WHY: ipcMain.handle throws on re-registration. Clearing first keeps hot-reload dev
   // sessions (scripts/run-dev.sh) from crashing on reload.
   for (const ch of CHANNELS) ipc.removeHandler(ch);
-  keepRecoveryIn(deps.userData); // where each open document's crash-recovery journal lives (Task 8)
-  // Journals of files that are gone, or untouched for 30 days, go — off the startup path (fix round 1).
+  keepRecoveryIn(deps.userData); // where each open document's crash-recovery journal lives
+  // Journals of files that are gone, or untouched for 30 days, go — off the startup path.
   void pruneRecovery().catch((e) => log('WARN', 'Office', 'tidying recovery journals failed', errorKind(e)));
   // WHY cancel the previous one: a re-register (a dev reload) must not leave two tidy-ups queued.
   activePruner?.cancel();
@@ -229,7 +229,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     return commands.run;
   };
 
-  // ── Kept versions (Task 7): both run inside the document's command queue, and a failure is
+  // ── Kept versions: both run inside the document's command queue, and a failure is
   // only logged there — the open or save itself has already succeeded. ──
   async function onOpened(s: OfficeSession): Promise<void> {
     if (await versions.snapshot(deps.userData, s.path, 'opened', await fsp.readFile(s.path))) pruner?.request();
@@ -260,7 +260,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   const watched = new Set<number>();
   const generations = new Map<number, number>();
   const closing = new Map<number, Promise<void>>();
-  // WHY count opens (fix round 1): a window can hold the same file in more than one place (a
+  // WHY count opens: a window can hold the same file in more than one place (a
   // tab, and an Edit in a file panel), and each place is handed the same token. Only the
   // last one's close may tear the session down. Keyed by window, then token.
   const opens = new Map<number, Map<string, number>>();
@@ -350,7 +350,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     // WHY refuse rather than hand over the token: the token is bound to the window that
     // opened the file, so another window could not use it anyway (invoke re-checks the owner).
     if (session.senderId !== sender.id) return fail(MSG.openElsewhere);
-    // WHY (fix round 1): the window can close while main was opening. Its destroyed event has
+    // WHY: the window can close while main was opening. Its destroyed event has
     // then already run (or never will be listened for), so nothing would ever close this
     // session, and it would keep the file claimed until quit.
     if (sender.isDestroyed?.() || generations.get(sender.id) !== generation) {
@@ -363,12 +363,12 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     mine.set(session.token, (mine.get(session.token) ?? 0) + 1);
     // WHY here, on success only (R5): Recent means "opened in Office" — a refused open (gone,
     // too large, protected) never lists the file. WHY the real path: the same file reached
-    // through a link is one entry. WHY not awaited (fix round 1): Recent must never delay or
+    // through a link is one entry. WHY not awaited: Recent must never delay or
     // fail an open; a failure is only logged.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));
     // Edits kept for this file while it changed outside Office: offered on the strip, never
-    // replayed on their own (Task 8 fix round 1). A failure to check only means no offer, logged.
+    // replayed on their own. A failure to check only means no offer, logged.
     const recoverOffer = await offerRecovery(realPath).catch((e) => { log('WARN', 'Office', 'checking for kept edits failed', errorKind(e)); return false; });
     return { ok: true, token: session.token, origin: `${SCHEME}://${session.token}`, ...(recoverOffer ? { recoverOffer: true } : {}) };
   }
@@ -389,7 +389,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     return commandsFor(reg)(token, cmd, a);
   }
 
-  // The editor's own settings (finish plan Task 4). WHY answered null even when the write fails:
+  // The editor's own settings. WHY answered null even when the write fails:
   // a setting that isn't remembered is no reason to interrupt the person — the choice still holds
   // in the open document — and an fs error names paths the frame must never see. It is logged.
   async function saveSettings(a: Record<string, unknown>): Promise<null> {
@@ -401,13 +401,13 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     return null;
   }
 
-  // Insert → Picture → From file (finish plan Task 1): Tauri's dialog.open, which the add-on's
+  // Insert → Picture → From file: Tauri's dialog.open, which the add-on's
   // relay sends as open_dialog. WHY here and not in the command runner: the dialog is parented to
   // the asking window, and only the handles office-pictures.ts grants for THIS document go back —
   // the frame never sees a folder, and copy-to-media reads only what this dialog granted.
   async function openDialog(sender: OfficeSender, s: OfficeSession, a: Record<string, unknown>): Promise<string | string[] | null> {
     const multiple = a.multiple === true;
-    // WHY (Task 2 fix round 1): the only rightful caller is picture insert. The editor's own Open
+    // WHY: the only rightful caller is picture insert. The editor's own Open
     // (Ctrl+O → LocalFileOpen) asks this dialog for documents, and its answer would have made
     // the editor reload its file, dropping unsaved edits. Files open from the Office start screen.
     if (!picturesOnly(a.filters)) return null;
@@ -416,8 +416,8 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
       const pick = deps.pickEditorFiles ?? (await import('./office-dialogs')).pickEditorFiles;
       paths = await pick(sender, { multiple, filters: a.filters });
     } catch (e) {
-      // WHY caught (fix round 1): a failing system dialog's error text can name folders; the frame
-      // gets the same answer as a cancel. WHY only kind and code are logged (fix round 2): the
+      // WHY caught: a failing system dialog's error text can name folders; the frame
+      // gets the same answer as a cancel. WHY only kind and code are logged: the
       // message itself can carry those folders too.
       log('WARN', 'Office', 'editor file dialog failed', errorKind(e));
       return null;
@@ -428,7 +428,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     return multiple ? handles : handles[0];
   }
 
-  // Save As / Download as / Export to PDF (finish plan Task 2): Tauri's dialog.save, which the
+  // Save As / Download as / Export to PDF: Tauri's dialog.save, which the
   // add-on's relay sends as save_dialog. WHY here, as open_dialog: the dialog is parented to the
   // asking window, and what goes back is a handle only this document can spend.
   async function saveDialog(sender: OfficeSender, s: OfficeSession, a: Record<string, unknown>): Promise<string | null> {
@@ -472,7 +472,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     return { name: path.basename(target), folder: path.basename(path.dirname(target)), ...(file ? { file } : {}) };
   }
 
-  // ── Print (finish plan Task 3) ──
+  // ── Print ──
   // WHY one at a time across the app: each print shows a system dialog of its own, and a second
   // one stacked behind the first is easy to lose. The flag lives here, per registration.
   let printing = false;
@@ -544,7 +544,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   // Same checks as invoke: the token must be one this window opened.
   async function saveCopy(sender: OfficeSender, token: unknown, mode: unknown, data?: unknown): Promise<OfficeSaveCopyResult> {
     // The editor's own bytes, from an editor kept after a restore (EditorFrame): copied, never saved.
-    // WHY refused, not ignored, when not text (fix round 3): falling back to the working copy
+    // WHY refused, not ignored, when not text: falling back to the working copy
     // would put some other editor's document in the copy the person asked for.
     if (data !== undefined && typeof data !== 'string') return { ok: false, message: MSG.refused };
     const bin = data;
@@ -624,14 +624,14 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     if (!s) {
       const r = await reg.holdWhile(realPath, work);
       if (r.ok) pruner?.request(); // the before-restore copy counts toward the 1 GB too
-      // Edits journaled against the replaced content mean nothing now (Task 8 fix round 1).
+      // Edits journaled against the replaced content mean nothing now.
       if (r.ok) await discardRecoveryFor(realPath).catch(() => {});
       return r;
     }
     let r: { ok: true } | { ok: false; message: string };
     try {
       const run = commandsFor(reg);
-      // WHY the pictures go aside inside the same queue turn (fix round 3): an editor of this
+      // WHY the pictures go aside inside the same queue turn: an editor of this
       // document that keeps its typing may later copy it, and x2t needs ITS pictures — a reload
       // queued after this would already have replaced <temp>/media with the restored file's.
       r = await run.exclusive(s.token, async () => {
@@ -646,7 +646,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     }
     if (r.ok) {
       pruner?.request(); // the before-restore copy counts toward the 1 GB too
-      // The open editor reloads on the restored file and begins a fresh journal (fix round 1).
+      // The open editor reloads on the restored file and begins a fresh journal.
       await discardRecoveryFor(realPath).catch(() => {});
       try { sender.send?.('office:changed', { path: realPath, token: s.token }); } catch { /* the window is going */ }
     }
@@ -815,7 +815,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   ipc.handle('office:invoke', (e, token, cmd, args) => invoke(e.sender, token, cmd, args));
   ipc.handle('office:close', (e, token) => close(e.sender, token));
 
-  // ── The start screen (Task 8): Recent, the focused project's files, New, Open ──
+  // ── The start screen: Recent, the focused project's files, New, Open ──
 
   /** The focused conversation's folder, when it is one: an absolute path to a folder that exists. */
   async function folderOf(projectRoot: unknown): Promise<string | null> {
@@ -828,7 +828,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   }
 
   // ── The project walk: at most one real walk per folder, and at most MAX_WALKS at once ──
-  // WHY (fix rounds 1–2): the page asks each time it is shown, and two windows can show the same
+  // WHY: the page asks each time it is shown, and two windows can show the same
   // project. A walk still running for a folder answers every asker — each at its own deadline,
   // with what it has found so far — and is kept until the walk itself ends, not just until the
   // first answer: on a hung network folder the walk may never end, and starting another each
@@ -864,10 +864,10 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   }
 
   // WHY the renderer asks twice — status(null) for Recent, then status(folder) for the project
-  // list (fix round 1): a project on a slow drive must never hold back Recent or the New buttons.
+  // list: a project on a slow drive must never hold back Recent or the New buttons.
   // status(null) walks nothing; Recent's own stats are time-limited (recent.ts).
   async function status(projectRoot: unknown): Promise<OfficeStatus> {
-    // WHY nothing is read when unavailable: the app hides Office then (Task 6), so walking a
+    // WHY nothing is read when unavailable: the app hides Office then, so walking a
     // project folder for it would be wasted work.
     if (!(await isReady())) return { available: false, recent: [], project: null };
     const folder = await folderOf(projectRoot);
@@ -883,7 +883,7 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     // The focused project, or Documents (design: "the focused project or Documents").
     const toDocuments = projectRoot === null || projectRoot === undefined;
     const wanted = toDocuments ? deps.documents : projectRoot;
-    // WHY make Documents (fix round 1): a new account or a cleaned-up home can lack it, and New
+    // WHY make Documents: a new account or a cleaned-up home can lack it, and New
     // with no conversation should still work. A project folder that is gone is NOT recreated:
     // that is a folder the person removed, and saying so is the truthful answer.
     if (toDocuments && typeof wanted === 'string' && path.isAbsolute(wanted)) {

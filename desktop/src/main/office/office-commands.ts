@@ -17,22 +17,22 @@ export const OFFICE_COMMANDS: ReadonlySet<string> = new Set([
   'set_recent_files_enabled', 'clear_recent_files', 'get_system_fonts', 'list_user_dictionaries', 'recovery_begin',
   'recovery_end', 'recovery_mark_saved', 'recovery_candidates', 'recovery_load', 'recovery_discard', 'open_file',
   'write_editor_bin', 'save_file', 'save_changes', 'convert_for_insert', 'force_close',
-  // WHY (finish plan Task 1): the add-on's relay turns the editor's dialog.open (Insert → Picture
+  // WHY: the add-on's relay turns the editor's dialog.open (Insert → Picture
   // → From file) into this. office-ipc.ts answers it itself — it needs the asking window for the
   // dialog — so it never reaches dispatch below; the answer is handles, never paths.
   'open_dialog',
-  // WHY (finish plan Task 2): Save As, Download as and Export to PDF. The relay turns the editor's
+  // WHY: Save As, Download as and Export to PDF. The relay turns the editor's
   // dialog.save into save_dialog; office-ipc.ts answers both itself (the dialog needs the asking
   // window, and save_file_as names a handle only that dialog granted), then calls saveAs below.
   'save_dialog', 'save_file_as',
-  // WHY (finish plan Task 3): File → Print, the toolbar's print, Ctrl+P. office-ipc.ts answers it
+  // WHY: File → Print, the toolbar's print, Ctrl+P. office-ipc.ts answers it
   // itself (the print window and its fallback need the asking window); printPdf below makes the PDF.
   'print_document',
   // WHY (finish plan Task 8 fix round 1): the strip's answer to edits kept for a file that changed
   // outside Office (office-recovery.ts offerRecovery). Sent by YouCoded's own page, never needed
   // by the editor; main re-checks the session like any command, and both only touch its own file.
   'recovery_accept_held', 'recovery_discard_held',
-  // WHY (finish plan Task 4): the add-on's bridge reports the editor's own settings as they change
+  // WHY: the add-on's bridge reports the editor's own settings as they change
   // (Advanced settings, view toggles), so the next document starts with them. office-ipc.ts
   // answers it itself (editor-settings.ts keeps only allowed settings keys; nothing else is kept).
   'save_editor_settings',
@@ -52,9 +52,9 @@ const MSG = {
   copyRefused: "Office can't save a copy there. Choose another folder.",
   copyNothing: 'There are no changes to save a copy of yet.',
   copyOpen: 'That file is open in Office. Close it or choose another name.',
-  // Save As onto the document itself (Task 2 fix round 1): the name is the problem, not the folder.
+  // Save As onto the document itself: the name is the problem, not the folder.
   saveAsSelf: "That's the file you're editing. Choose another name.",
-  // Print (Task 3): x2t prints from the saved document, which carries no selection.
+  // Print: x2t prints from the saved document, which carries no selection.
   printSelection: "Office can't print only the selected part. Print the whole document, or choose its pages.",
   // WHY (office review 2026-11-14): the file is gone from where it was opened (renamed, moved or
   // deleted by another program). Saving there anyway brought a deleted file back, or left a stale
@@ -67,7 +67,7 @@ const MSG = {
   refused: 'refused',
 } as const;
 
-// WHY a marker class (fix round 1): only messages written here, for a person to read, may
+// WHY a marker class: only messages written here, for a person to read, may
 // cross to the editor. Anything else — an fs error naming a path, x2t's stderr — is logged and
 // replaced at the command boundary (toEditorError below).
 class OfficeUserError extends Error {
@@ -80,7 +80,7 @@ class OfficeUserError extends Error {
 }
 const userError = (m: string, quiet = false) => new OfficeUserError(m, quiet);
 
-// ── Quit (fix round 1) ──
+// ── Quit ──
 // WHY: once quit starts removing the session temp folders, a command must not start work
 // against them, and a save still translating when quit stops waiting must not replace the
 // user's file with whatever it manages to finish — it abandons its copy instead.
@@ -97,7 +97,7 @@ export function stopOfficeCommands(): void {
 // document's queue first (capped, like quit), and a save still running past the cap gives up
 // before its rename instead of landing late.
 const closedSessions = new WeakSet<OfficeSession>();
-// One abort switch per document for its running translator (fix round 2): a close that stops
+// One abort switch per document for its running translator: a close that stops
 // waiting kills that document's x2t, the way quit kills them all.
 const aborts = new WeakMap<OfficeSession, AbortController>();
 function abortOf(s: OfficeSession): AbortController {
@@ -107,7 +107,7 @@ function abortOf(s: OfficeSession): AbortController {
 }
 const isClosing = (s: OfficeSession) => closing || closedSessions.has(s);
 
-// ── A restore replaced the file under an open editor (Task 7) ──
+// ── A restore replaced the file under an open editor ──
 // WHY: after a restore, the editor still holds the OLD document. Until it has reloaded the file
 // (its next open_file), any save it sends would translate that old content straight back over
 // the restored file. So a replaced session refuses write_editor_bin and save_file — quietly: the
@@ -120,7 +120,7 @@ const replaced = new WeakSet<OfficeSession>();
  *  Nothing on screen waits for this (the window or tab is already gone), so the save gets the
  *  whole time x2t allows it. Quit does not wait this long: quitOfficeSessions stops every
  *  translator after 5 s, which ends this wait too; a save it stopped leaves the file as it was,
- *  and its edits stay in the document's recovery journal for the next open (Task 8). */
+ *  and its edits stay in the document's recovery journal for the next open. */
 export const CLOSE_DRAIN_MS = X2T_TIMEOUT_MS + 5_000;
 
 /**
@@ -140,7 +140,7 @@ export async function drainSession(s: OfficeSession, capMs = CLOSE_DRAIN_MS): Pr
   // Past the cap a translation may still be running: stop it, so it neither keeps writing
   // into the folder about to be removed nor lingers. Harmless when nothing is running.
   abortOf(s).abort();
-  // WHY after the drain (Task 8): its last save has landed (or not) by now, so the recovery
+  // WHY after the drain: its last save has landed (or not) by now, so the recovery
   // journal knows whether the file holds every edit — then it goes; otherwise it stays for the
   // next open of the file to offer back (a window closed before its last save).
   await closeRecovery(s);
@@ -262,23 +262,23 @@ function toEditorError(e: unknown, cmd: string, filePath: string): Error {
     if (err?.code === 'EACCES' || err?.code === 'EPERM') return new Error(`Office doesn't have permission to ${verb} this file.`);
     if (err?.code === 'ENOSPC') return new Error(`The disk is full, so Office couldn't ${verb} this file.`);
     if (verb === 'save' && err?.code === 'EROFS') return new Error("This file is on a read-only disk, so Office couldn't save it.");
-    // WHY only when the error names the document itself (fix round 2): the file vanished
+    // WHY only when the error names the document itself: the file vanished
     // between the checks and the work. An ENOENT about anything else (a temp folder) is not
     // "can't find this file", and saying so would send the user looking for the wrong thing.
     if (err?.code === 'ENOENT' && err.path === filePath) return new Error(MSG.notFound);
   } else if (cmd === 'write_editor_bin') {
     // Storing the edited document is the first half of a save, so the save wording fits.
     if (err?.code === 'ENOSPC') return new Error("The disk is full, so Office couldn't save this file.");
-    // WHY general, not "no permission" (fix round 2): the failing write is Office's own working
+    // WHY general, not "no permission": the failing write is Office's own working
     // copy, not the person's file — a permission sentence would send them to the wrong place.
     return new Error("Office couldn't save this file.");
   }
-  // Print (Task 3): the PDF for the print window could not be made; the cause is in the log.
+  // Print: the PDF for the print window could not be made; the cause is in the log.
   if (cmd === 'print_document') return new Error("Office couldn't get this document ready to print.");
   return new Error(verb ? `Office couldn't ${verb} this file.` : "Office couldn't finish that.");
 }
 
-/** What "Save a copy…" can do for a document whose save failed (Task 6 fix round 1). */
+/** What "Save a copy…" can do for a document whose save failed. */
 export interface OfficeCopyRunner {
   /** Whether a copy can succeed: an edited Editor.bin exists and the last save did not fail
    *  in the translation itself (a copy would go through that same translation). */
@@ -289,10 +289,10 @@ export interface OfficeCopyRunner {
   saveCopy(token: string, target: string, bin?: string): Promise<void>;
   /** Re-translate into the last copy's target if Editor.bin (or `bin`) changed since. null: no copy yet. */
   saveCopyAgain(token: string, bin?: string): Promise<{ target: string; unchanged: boolean } | null>;
-  /** Save As / Download as / Export to PDF (finish plan Task 2): translate the document's current
+  /** Save As / Download as / Export to PDF: translate the document's current
    *  Editor.bin into `target`, in the format its name ends in. The document stays on its file. */
   saveAs(token: string, target: string, options?: SaveAsOptions): Promise<void>;
-  /** Print (finish plan Task 3): translate the document's current Editor.bin into a PDF in a
+  /** Print: translate the document's current Editor.bin into a PDF in a
    *  private temp folder — never beside the person's file — for the print window. `json`: the
    *  editor's print options (x2t.ts printParams). Call `dispose` when printing is over. */
   printPdf(token: string, json?: unknown): Promise<{ file: string; dispose(): Promise<void> }>;
@@ -303,7 +303,7 @@ export interface SaveAsOptions { text?: unknown; json?: unknown }
 /** Work that must not interleave with the document's saves (a restore, Task 7). */
 export interface OfficeExclusiveRunner {
   /** Put the document's current pictures aside for an editor that keeps its typing after a
-   *  restore (fix round 3). Call inside `exclusive` work, before any reload rebuilds them. */
+   *  restore. Call inside `exclusive` work, before any reload rebuilds them. */
   keepMedia(token: string): Promise<void>;
   /** That editor was let go (Close without saving, or its copy was saved): drop the set. */
   releaseKeptMedia(token: string): Promise<void>;
@@ -317,14 +317,14 @@ type OfficeRunner = ((token: string, cmd: string, args: Record<string, unknown>)
 // Per document: whether the editor has handed over an edited Editor.bin, and whether the last
 // save failed while translating. WHY a WeakMap: the same private-bookkeeping reason as queues.
 // lastCopy: where the last copy went and a hash of the Editor.bin it was made from, so 'again'
-// can tell whether the editor's bytes changed since (fix round 3).
+// can tell whether the editor's bytes changed since.
 const copyState = new WeakMap<OfficeSession, { edited: boolean; translateFailed: boolean; lastCopy?: { target: string; hash: string } }>();
 const copyStateOf = (s: OfficeSession) => {
   let c = copyState.get(s);
   if (!c) copyState.set(s, (c = { edited: false, translateFailed: false }));
   return c;
 };
-// The pictures of the document an editor kept after a restore (fix round 3), per session: a copy
+// The pictures of the document an editor kept after a restore, per session: a copy
 // of <temp>/media taken at the restore, before a reloading editor replaces it. Inside the session
 // temp, so closing the document removes it too.
 const keptMedia = new WeakMap<OfficeSession, string>();
@@ -399,7 +399,7 @@ export function createOfficeCommands(deps: {
     // The editor now holds the file as it is on disk (a restored one included): saves may resume.
     replaced.delete(s);
     if (deps.onOpened) {
-      // WHY caught: the file opened fine; a failure to keep its "opened" version (Task 7) must
+      // WHY caught: the file opened fine; a failure to keep its "opened" version must
       // not stop the user from seeing it.
       // WHY awaited here, inside the document's queue and before the reply (accepted cost): the
       // "opened" copy must be written (whole, fsync'd) before any save of this document can run,
@@ -416,7 +416,7 @@ export function createOfficeCommands(deps: {
     const tmp = `${editorBin(s)}.part`;
     try {
       await fsp.writeFile(tmp, Buffer.from(data, 'base64'));
-      // The Editor.bin about to be replaced is the recovery journal's starting point (Task 8).
+      // The Editor.bin about to be replaced is the recovery journal's starting point.
       await beforeBinReplaced(s);
       await fsp.rename(tmp, editorBin(s));
       binRev.set(s, rev);
@@ -425,7 +425,7 @@ export function createOfficeCommands(deps: {
       // The Editor.bin left behind is older than the editor's content now, so a copy of it
       // would silently miss the latest edits — "Save a copy…" is not offered until one lands.
       copyStateOf(s).edited = false;
-      // WHY (fix round 1): a leftover .part is up to 1 GB of the temp disk, for nothing.
+      // WHY: a leftover .part is up to 1 GB of the temp disk, for nothing.
       await fsp.rm(tmp, { force: true }).catch(() => {});
       throw e;
     }
@@ -457,7 +457,7 @@ export function createOfficeCommands(deps: {
     const fmt = formatFor(s.path);
     if (fmt === null) throw userError(MSG.unsupportedSave);
     const dir = path.dirname(s.path);
-    // WHY stat first (fix round 1): the saved file must keep the original's permissions — a
+    // WHY stat first: the saved file must keep the original's permissions — a
     // private 0600 file must not come back world-readable from the tmp's default mode.
     const orig = await fsp.stat(s.path).catch((e: NodeJS.ErrnoException) => {
       if (e.code === 'ENOENT') return null;
@@ -484,7 +484,7 @@ export function createOfficeCommands(deps: {
         throw e;
       });
     }
-    // WHY a private folder (fix round 2): x2t creates its output with default permissions, so
+    // WHY a private folder: x2t creates its output with default permissions, so
     // while it translates a 0600 file, a plain tmp beside it would be readable by other
     // accounts. mkdtemp makes the folder 0700 — nobody else can enter it — and it sits beside
     // the file, on the same disk, so the final rename stays one atomic step. The leading dot
@@ -502,15 +502,15 @@ export function createOfficeCommands(deps: {
         throw e;
       }
       await finishCopy(tmp, orig);
-      // WHY again, right before the rename (fix round 1): the translation can take many seconds,
+      // WHY again, right before the rename: the translation can take many seconds,
       // and the folder may have become protected, or a link swapped in, meanwhile.
       await authorize(s);
-      // WHY here (fix round 1): quit stopped waiting while this save translated — its temp
+      // WHY here: quit stopped waiting while this save translated — its temp
       // folder is going away, so the only safe move is to keep the user's file as it was.
       // ...and the same when this one document was closed and its close stopped waiting.
       if (isClosing(s)) throw userError(MSG.closing, true);
       noteOwnWrite(s.path);
-      // WHY the abort check (fix round 2): on Windows a busy rename is retried for a moment;
+      // WHY the abort check: on Windows a busy rename is retried for a moment;
       // if quit gives up on this save meanwhile, it must stop rather than land late.
       await renameReplacing(tmp, s.path, process.platform, () => isClosing(s)).catch((e: NodeJS.ErrnoException) => {
         // WHY (office review 2026-11-14): on Windows, Word or Excel holding the file open makes the
@@ -578,7 +578,7 @@ export function createOfficeCommands(deps: {
         // WHY checked on the string's length, before decoding (review P1-3): decoding a huge
         // string would allocate the whole buffer first. base64 decodes to 3/4 of its length.
         if ((data.length * 3) / 4 > binMax) throw userError(MSG.binTooLarge);
-        // Which edits these bytes hold: every batch received before them (Task 8). Taken now, not
+        // Which edits these bytes hold: every batch received before them. Taken now, not
         // when the queue reaches it, because the editor keeps sending batches meanwhile.
         const rev = recoveryRev(s);
         // Refused while replaced too: the old document's bytes must not become the Editor.bin a
@@ -589,7 +589,7 @@ export function createOfficeCommands(deps: {
       case 'save_file':
         return save(s);
       // ── Crash recovery (Task 8; office-recovery.ts) ──
-      // WHY not a save (Task 6 fix round 1): save_changes is sdkjs's change log — a batch of edits,
+      // WHY not a save: save_changes is sdkjs's change log — a batch of edits,
       // no document bytes — sent as the person types and again at the start of every save. It is
       // kept in the document's recovery journal, outside the save queue: a journal entry must never
       // wait behind a slow translation, or a crash meanwhile would lose it.
@@ -624,7 +624,7 @@ export function createOfficeCommands(deps: {
           return null;
         }
         case 'get_current_path':
-          // WHY only the name (fix round 1): the editor never needs the folder — bridge.js uses
+          // WHY only the name: the editor never needs the folder — bridge.js uses
           // this as "the document has a name" (not a Save As), for its extension in the Save As
           // filters, and as the file to reopen, which open_file ignores anyway (it always opens
           // the session's own file). A full path would tell the frame where the file lives.
@@ -651,7 +651,7 @@ export function createOfficeCommands(deps: {
   // "Save a copy…" (fix round 1, the owner's decision on a save that keeps failing): the same
   // safe path as a save — a private folder beside the target, a check that the output is a real
   // document, one rename — but into a new file the person chose. The original is never touched.
-  // WHY a private file for handed-in bytes (fix round 2): an editor kept after a restore shares
+  // WHY a private file for handed-in bytes: an editor kept after a restore shares
   // this session (and its Editor.bin) with any other editor of the same file in the window; its
   // old content must reach only the copy, never the Editor.bin the other editor's save translates.
   async function withBin<T>(s: OfficeSession, bin: string | undefined, work: (file: string) => Promise<T>): Promise<T> {
@@ -661,7 +661,7 @@ export function createOfficeCommands(deps: {
     try {
       const file = path.join(dir, 'Editor.bin');
       await fsp.writeFile(file, Buffer.from(bin, 'base64'));
-      // WHY media beside it (fix round 3): x2t finds a document's pictures in media/ next to the
+      // WHY media beside it: x2t finds a document's pictures in media/ next to the
       // Editor.bin it translates. The kept editor's pictures are the set put aside at the restore
       // (keepMedia) — the reloaded editor has rebuilt <temp>/media for the restored file since.
       const live = path.join(s.temp, 'media');
@@ -689,7 +689,7 @@ export function createOfficeCommands(deps: {
     }
   }
 
-  // `exporting` (finish plan Task 2): Save As / Download as / Export to PDF — any format the
+  // `exporting`: Save As / Download as / Export to PDF — any format the
   // document's kind may be written as (x2t.ts exportFormatFor), not only its own, and no record
   // for "Save a copy again": that one keeps writing to the copy the failed-save flow made.
   async function saveCopyFile(s: OfficeSession, target: string, bin: string = editorBin(s), exporting: SaveAsOptions | false = false): Promise<void> {
@@ -701,9 +701,9 @@ export function createOfficeCommands(deps: {
     // and a copy must never be a back door around that file's read-only state.
     const real = await fsp.realpath(s.path).catch(() => s.path);
     if (auth.realPath === real) throw userError(exporting ? MSG.saveAsSelf : MSG.copyRefused);
-    // C2 (fix round 4): never write over a file open in Office — in any tab, in any window. Its
+    // C2: never write over a file open in Office — in any tab, in any window. Its
     // own editor would later save over the copy (or the copy would pull the file from under it).
-    // inUse (fix round 5) also counts a file still draining its close, or about to open.
+    // inUse also counts a file still draining its close, or about to open.
     if (deps.sessions.inUse(auth.realPath)) throw userError(MSG.copyOpen);
     const dir = path.dirname(target);
     const base = path.basename(target);
@@ -723,7 +723,7 @@ export function createOfficeCommands(deps: {
       await finishCopy(tmp, null, path.extname(target).slice(1).toLowerCase());
       if (!exporting) copyStateOf(s).lastCopy = { target, hash };
       if (isClosing(s)) throw userError(MSG.closing, true);
-      // Again right before the rename (fix round 2), as a save does: the translation takes time,
+      // Again right before the rename, as a save does: the translation takes time,
       // and the folder may have become protected, or a link swapped in, meanwhile.
       const again = await authorizeArtifactWrite({ projectRoot: path.dirname(target), fullPath: target, mustStayInRoot: false });
       if (!again.ok) throw userError(MSG.copyRefused);
@@ -798,7 +798,7 @@ export function createOfficeCommands(deps: {
       if (!s) throw new Error(MSG.refused);
       const last = copyStateOf(s).lastCopy;
       if (!last) return null;
-      // I3 (fix round 4): after a failed hand-over (or none at all) Editor.bin is stale — writing
+      // I3: after a failed hand-over (or none at all) Editor.bin is stale — writing
       // it into the copy again would present old content as current.
       if (bin === undefined && !copyStateOf(s).edited) throw userError(MSG.copyNothing);
       try {
@@ -871,7 +871,7 @@ export function createOfficeCommands(deps: {
 }
 
 // Private save folders are named `.<file><SAVE_DIR_MARK><random>` beside the file.
-// Exported for versions.ts (Task 7): a restore writes the file back through the same kind of folder.
+// Exported for versions.ts: a restore writes the file back through the same kind of folder.
 export const SAVE_DIR_MARK = '.office-save-';
 /** The private save folder's name before mkdtemp's random part: `.<file name>.office-save-`.
  *  WHY shortened for long names (office review 2026-11-14): a folder name may be at most 255 bytes,
@@ -926,7 +926,7 @@ export async function awaitSaveDirSweeps(): Promise<void> {
   while (pendingSweeps.size > 0) await Promise.allSettled([...pendingSweeps]);
 }
 
-// WHY (fix round 2): a crash mid-save leaves its private folder, holding a copy of the
+// WHY: a crash mid-save leaves its private folder, holding a copy of the
 // document, beside the user's file. Best-effort, like sweepStaleTmp: it must never fail a save.
 async function sweepStaleSaveDirs(dir: string, base: string): Promise<void> {
   const prefix = saveDirPrefix(base);
@@ -946,8 +946,8 @@ async function sweepStaleSaveDirs(dir: string, base: string): Promise<void> {
 // WHY: docx, xlsx and pptx are all zip files, which start with "PK\x03\x04". A translation
 // that wrote something else must not replace the user's working document. The same handle
 // then carries the original's permissions over and flushes the copy to disk.
-// Exported for versions.ts (Task 7): a restore must keep the file's mode and group exactly as a save does.
-// `ext` (finish plan Task 2): what Save As wrote. The OpenDocument formats are zips too; a PDF
+// Exported for versions.ts: a restore must keep the file's mode and group exactly as a save does.
+// `ext`: what Save As wrote. The OpenDocument formats are zips too; a PDF
 // starts "%PDF", an RTF "{\rtf". Text and CSV have no signature and may be in any encoding the
 // person chose (windows-1252, UTF-16 — Task 2 fix round 1), so they must only be non-empty and
 // not some other kind of file under a .txt/.csv name (a zip or a PDF).

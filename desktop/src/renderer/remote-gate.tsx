@@ -210,7 +210,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
             autoFocus
             disabled={loading}
           />
-          {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+          {/* FieldError: the design guide's error line */}
           {error && <FieldError as="p" size="2xs">{error}</FieldError>}
         </div>
         <GateButton main type="submit" disabled={loading}>{loading ? 'Connecting…' : 'Connect'}</GateButton>
@@ -463,8 +463,8 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
 
   // Android always auto-connects to local bridge — never show the password screen.
   // Fix: wait for connection/auth to complete BEFORE mounting App. IPC calls made during the
-  // pre-auth window (theme:list, skills:list, etc.) are dropped by LocalBridgeServer's
-  // unauthenticated-client guard (LocalBridgeServer.kt:116), then time out silently after 30s.
+  // pre-auth window (theme:list, skills:list, etc.) are dropped by the host's
+  // unauthenticated-client guard, then time out silently after 30s.
   if (isAndroid) {
     return <GateConnecting label="Starting YouCoded…" />;
   }

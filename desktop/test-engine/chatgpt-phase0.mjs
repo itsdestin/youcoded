@@ -1,5 +1,5 @@
 // Phase 0 probe for Sign in with ChatGPT (design: youcoded-dev
-// docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md §0).
+// docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md §0).
 //
 // Run under the ELECTRON binary, not node, so the sign-in is exercised in the
 // same process environment the app's main process has (sandbox, shell.openExternal,
