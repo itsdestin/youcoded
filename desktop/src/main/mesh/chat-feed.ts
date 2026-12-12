@@ -63,6 +63,8 @@ export interface ChatFeedOptions {
   watch?: boolean;
   /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
+  /** Test seam: the size and line count above which two files of one chat are not compared line by line (they are then both kept). Defaults: 256 MiB, 2,000,000 lines. */
+  compareMaxBytes?: number; compareMaxLines?: number;
   /** Rewrites of one chat a device will follow with new versions before it stops and says so (default 16). */
   maxGenerations?: number;
   /** The version this device's file lines of the chat must go into when it is NOT the chat's first (root) version: the child a takeover made (become-host.ts). Null: the ordinary root version.
@@ -105,7 +107,13 @@ interface Chat {
   size?: number;
   /** Lines were copied in an earlier slice of a long copy that gave way to live chats; the finished-reply summary is still owed. */
   owes?: boolean;
+  /** The first file was chosen because the chat's progress note names it: it is not swapped for a newer one. */
+  pinned?: boolean;
+  /** Set on the SECOND file of a chat that exists as two files (same chat id in two folders): the key this file is kept under here, its own copy (version) in the store, its own progress note. The first file keeps the plain chat id. */
+  lane?: string;
 }
+/** The key a followed file is kept under: the chat id for the first file of a chat, the lane key for a second file. */
+const keyOf = (c: Chat): string => c.lane ?? c.chatId;
 
 export interface FeedStatus { chats: number; copied: number; faults: Array<{ chat: string; why: string }>; scans: number }
 
@@ -115,7 +123,9 @@ export class ChatFeed {
   readonly #o: ChatFeedOptions;
   readonly #clock: Clock;
   readonly #chats = new Map<string, Chat>();           // by chat id
-  readonly #byPath = new Map<string, string>();        // file path -> chat id (first file seen for a chat wins)
+  readonly #byPath = new Map<string, string>();        // file path -> key of the file followed here (chat id, or lane key of a second file)
+  /** Second files already compared with the chat's first file, by size and time at the time: not compared again until they change. */
+  readonly #twinSig = new Map<string, string>();
   readonly #watchers = new Map<string, fs.FSWatcher>();
   readonly #dirty = new Set<string>();                 // chat ids a watcher or a poke named
   readonly #backlog: string[] = [];                    // chat ids found by a scan, not yet read
@@ -160,8 +170,9 @@ export class ChatFeed {
   status(): FeedStatus {
     const faults: FeedStatus['faults'] = [];
     let copied = 0;
-    for (const c of this.#chats.values()) { if (c.fault) faults.push({ chat: c.chatId, why: c.fault }); if (c.state.lines > 0) copied++; }
-    return { chats: this.#chats.size, copied, faults, scans: this.#scans };
+    let chats = 0;
+    for (const c of this.#chats.values()) { if (!c.lane) chats++; if (c.fault) faults.push({ chat: c.chatId, why: c.lane ? `second file: ${c.fault}` : c.fault }); if (c.state.lines > 0 && !c.lane) copied++; }
+    return { chats, copied, faults, scans: this.#scans };
   }
   /** Look the chat's version up again at the next copy (a takeover just made a child version for it) and copy now. Resolves when done. */
   async rebind(chatId: string): Promise<void> {
@@ -169,7 +180,7 @@ export class ChatFeed {
     const c = this.#chats.get(chatId);
     // a chat now bound to a different file is forgotten and found again at that file (its progress note names the version, so nothing is skipped or repeated)
     const bound = this.#o.binding?.fileFor(chatId) ?? null;
-    if (c && bound !== null && c.path !== bound) { this.#chats.delete(chatId); for (const [f, id] of [...this.#byPath]) if (id === chatId) this.#byPath.delete(f); await this.scan(); }
+    if (c && bound !== null && c.path !== bound) { this.#chats.delete(chatId); for (const [f, id] of [...this.#byPath]) if (id === chatId) this.#byPath.delete(f); this.dropLanes(chatId); await this.scan(); }
     else if (c) { c.attached = false; c.seen = null; c.announced = false; this.#dirty.add(chatId); }
     else await this.scan();
     await this.runNow();
@@ -243,47 +254,81 @@ export class ChatFeed {
     // WHY the older file of a bound chat is skipped: this device resumes the chat from the file it was bound to; the older one differs from the chat and must stay untouched and unread
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
     if (boundTo !== null && boundTo !== file) return;
-    let c = this.#chats.get(chatId);
+    // WHY the key comes from the path first: a file already followed as a chat's SECOND file is found under its lane key, so it is read like any other chat file
+    const key = this.#byPath.get(file) ?? chatId;
+    let c = this.#chats.get(key);
     if (c) c.size = st.size;
     if (!c) {
-      c = { size: st.size,  chatId, runtime: root.runtime, path: file, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false };
-      this.#chats.set(chatId, c); this.#byPath.set(file, chatId);
-    } else if (c.path !== file) {
-      // WHY loud: one chat id found in two folders (it has happened). Only the first file is copied; the second is named, never merged.
-      if (!this.#byPath.has(file)) {
-        this.#byPath.set(file, chatId);
-        // WHY the NEWEST file wins, never the biggest (reviewer round 5: size is not a safe proxy; an old file can be bigger): a file this device's session is bound to always wins (the early return above for a bound chat);
-        // otherwise the file written most recently. Once copying began the chat stays on its file. The listing order alone used to decide, which is arbitrary.
-        const mine = await fsp.stat(c.path).then((x) => x.mtimeMs, () => -1 /* benign: file gone = the new one is newer */);
-        const swapped = st.mtimeMs > mine && c.state.lines === 0 && c.version === null;
-        const loser = swapped ? c.path : file;
-        if (swapped) { c.path = file; c.seen = null; }
-        // WHY a failure is ALWAYS raised when the file not copied holds rows the copied one lacks: those rows never reach the other devices, and the person must be able to see that. Identical or fully-contained copies raise nothing.
-        const unique = await this.uniqueRows(loser, c.path);
-        this.#o.log?.('chat-in-two-places', { runtime: root.runtime, unique });
-        if (unique !== 0) reportFailure({ what: 'copy a chat that exists as two files (only one file is copied; the other holds rows that are not)', where: 'mesh.chat-feed' });
-        if (!swapped) return;
-      } else return;
+      // WHY the chat's first copy is the file its progress note names, when that file is still there (not whichever file is found first or is newest today): after a restart both files are new to the feed, and
+      // choosing again by age could hand the first copy's version a different file's lines (a rewrite) and copy both files twice.
+      const kept = await this.keptFile(chatId, file);
+      c = { size: st.size,  chatId, runtime: root.runtime, path: kept ?? file, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false, pinned: kept !== null };
+      this.#chats.set(chatId, c); this.#byPath.set(kept ?? file, chatId);
+    }
+    if (c.path !== file) {
+      // WHY (live run 10 follow-up, owner's bar "no quiet wrong answers"): one chat id found in two folders. It happens in real use: a project copied to this device is placed under another device's folder name while the chat
+      // was also placed in the "talk only" folder (11 of 54 chats on a test copy). The second file is no longer left behind with a log line: unless it adds nothing (identical, or all of its rows are in the first file),
+      // it is followed as its own copy (a second version of the SAME chat, the way a rewritten or diverged file is), so every row reaches the other devices and nothing is merged or reordered.
+      const sig = `${st.size}:${st.mtimeMs}`;
+      if (this.#twinSig.get(file) === sig) return;       // judged at this size and time already
+      this.#twinSig.set(file, sig);
+      // WHY the NEWEST file is the first copy, never the biggest (reviewer round 5: size is not a safe proxy; an old file can be bigger): a file this device's session is bound to always wins (the early return above for a bound chat);
+      // otherwise the file written most recently. Once copying began the chat stays on its file. The listing order alone used to decide, which is arbitrary.
+      const mine = await fsp.stat(c.path).then((x) => x.mtimeMs, () => -1 /* benign: file gone = the new one is newer */);
+      const swapped = !c.pinned && st.mtimeMs > mine && c.state.lines === 0 && c.version === null;
+      const loser = swapped ? c.path : file;
+      if (swapped) { this.#byPath.delete(c.path); c.path = file; c.seen = null; this.#byPath.set(file, chatId); }
+      const unique = await this.uniqueRows(loser, c.path);
+      this.#o.log?.('chat-in-two-places', { runtime: root.runtime, unique, kept: unique !== 0 });
+      // WHY unknown (-1: too big to compare, or unreadable) also keeps the file: a copy that cannot be proven to add nothing is never dropped
+      if (unique !== 0) await this.followSecond(root, chatId, loser);
+      if (!swapped) return;
     }
     c.missing = false;
     const sig = `${st.size}:${st.mtimeMs}:${st.ino}`;
     if (sig === c.seen) return;
-    if (hot) this.#dirty.add(chatId);
-    else if (!this.#dirty.has(chatId) && !this.#backlog.includes(chatId)) this.#backlog.push(chatId);
+    const k = keyOf(c);
+    if (hot) this.#dirty.add(k);
+    else if (!this.#dirty.has(k) && !this.#backlog.includes(k)) this.#backlog.push(k);
   }
-  /** How many lines of `from` are not in `inFile` (read once per pair, when two files for one chat are first noticed). -1 when a file cannot be read: counted as "unknown", which is reported. */
+  /** The file the chat's progress note says was copied (it may be `file` itself), when it still exists as a chat file, and the note is whole; otherwise null. */
+  private async keptFile(chatId: string, file: string): Promise<string | null> {
+    try {
+      const raw = await readFileIfExists(this.notePath(chatId)); if (!raw) return null;
+      const n = JSON.parse(raw.toString('utf8')) as { chatId?: string; file?: unknown };
+      if (n.chatId !== chatId || typeof n.file !== 'string' || path.basename(n.file, '.jsonl') !== path.basename(file, '.jsonl')) return null;
+      return (await fsp.lstat(n.file)).isFile() ? n.file : null;
+    } catch { return null; /* benign: no note, a damaged note or a file that is gone: the first file found is the chat's first copy, as for a new chat */ }
+  }
+  /** Follow `file`, the second file of a chat, as its own copy of the chat. Safe to call again (the lane is made once). */
+  private async followSecond(root: ChatRoot, chatId: string, file: string): Promise<void> {
+    if (this.#byPath.get(file) !== undefined && this.#byPath.get(file) !== chatId) return;
+    const lane = `${chatId}\u0000${hash16(file)}`;
+    let size = 0; try { size = (await fsp.stat(file)).size; } catch { /* benign: the file is gone; it is looked at again when it comes back */ return; }
+    // announced: the chat's claim and summary belong to the first file (a claim for this copy would name the wrong lines as the chat)
+    const c: Chat = { size, chatId, runtime: root.runtime, path: file, lane, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false, announced: true };
+    this.#chats.set(lane, c); this.#byPath.set(file, lane);
+    if (!this.#backlog.includes(lane)) this.#backlog.push(lane);
+  }
+  /** Forget every second file of one chat (the chat is being found again from scratch). */
+  private dropLanes(chatId: string): void {
+    for (const [k, c] of [...this.#chats]) if (c.lane && c.chatId === chatId) { this.#chats.delete(k); this.#byPath.delete(c.path); this.#twinSig.delete(c.path); }
+  }
+  /** How many lines of `from` are not in `inFile` (read once per pair, when two files for one chat are first noticed). -1 when that cannot be told (too big to compare, or a file cannot be read): the file is then kept as its own copy. */
   private async uniqueRows(from: string, inFile: string): Promise<number> {
     try {
-      // WHY (review): this runs on the main thread and the files can be hundreds of MB. An enormous pair, or one with more lines than UNIQUE_ROWS_MAX_LINES, is reported as "unknown" (-1)
-      // instead of being read; anything else is read in streamed pieces and compared by an 8-byte digest of each line, so memory stays near 16 bytes a line. Two files of the same size are called
-      // the same copy only when the first and last 64 KiB match too (same size and time alone proved nothing).
       const [sa, sb] = await Promise.all([fsp.stat(from), fsp.stat(inFile)]);
-      if (sa.size > UNIQUE_ROWS_MAX_BYTES || sb.size > UNIQUE_ROWS_MAX_BYTES) return -1;
-      if (sa.size === sb.size && await this.sameEnds(from, inFile, sa.size)) return 0;
+      // WHY compared byte by byte first, in pieces (any size, a few MB of memory): two files of one size with the same first and last 64 KiB used to be called the same copy, and a middle line that differs was lost. Identical bytes,
+      // or `from` being the first part of `inFile`, mean no row is lost by not copying `from`; this is the cheap and exact answer for the common pairs, including the very big ones.
+      if (sa.size <= sb.size && await this.startsWith(inFile, from, sa.size)) return 0;
+      // WHY these limits stay (review): the line-by-line comparison runs on the main thread. An enormous pair, or one with more lines than UNIQUE_ROWS_MAX_LINES, is not compared (-1: the file is kept as its own copy instead);
+      // anything else is read in streamed pieces and compared by an 8-byte digest of each line, so memory stays near 16 bytes a line.
+      const maxBytes = this.#o.compareMaxBytes ?? UNIQUE_ROWS_MAX_BYTES; const maxLines = this.#o.compareMaxLines ?? UNIQUE_ROWS_MAX_LINES;
+      if (sa.size > maxBytes || sb.size > maxBytes) return -1;
       let lines = 0;
       const hashes = async (file: string, each: (h: bigint) => void): Promise<boolean> => {
         const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
-        for await (const l of rl) { if (!l) continue; if (++lines > UNIQUE_ROWS_MAX_LINES) { rl.close(); return false; } each(createHash('sha1').update(l).digest().readBigUInt64LE(0)); }
+        for await (const l of rl) { if (!l) continue; if (++lines > maxLines) { rl.close(); return false; } each(createHash('sha1').update(l).digest().readBigUInt64LE(0)); }
         return true;
       };
       const have = new Set<bigint>(); if (!await hashes(inFile, (h) => have.add(h))) return -1;
@@ -291,11 +336,19 @@ export class ChatFeed {
       return n;
     } catch (cause) { this.#o.log?.('chat-in-two-places-unreadable', { cause: String(cause).slice(0, 80) }); return -1; }
   }
-  /** The first and last 64 KiB of two files of one size are equal. */
-  private async sameEnds(a: string, b: string, size: number): Promise<boolean> {
-    const n = Math.min(size, 64 * 1024); if (n === 0) return true;
-    const read = async (file: string, at: number): Promise<Buffer> => { const fh = await fsp.open(file, 'r'); try { const buf = Buffer.alloc(n); await fh.read(buf, 0, n, at); return buf; } finally { await fh.close(); } };
-    return (await read(a, 0)).equals(await read(b, 0)) && (await read(a, size - n)).equals(await read(b, size - n));
+  /** The first `n` bytes of `big` are exactly `small` (read in 1 MiB pieces, one after the other). */
+  private async startsWith(big: string, small: string, n: number): Promise<boolean> {
+    const [fa, fb] = [await fsp.open(big, 'r'), await fsp.open(small, 'r')];
+    try {
+      const PIECE = 1024 * 1024; const a = Buffer.allocUnsafe(Math.min(PIECE, Math.max(n, 1))); const b = Buffer.allocUnsafe(a.length);
+      for (let at = 0; at < n; at += PIECE) {
+        const len = Math.min(PIECE, n - at);
+        const [ra, rb] = await Promise.all([fa.read(a, 0, len, at), fb.read(b, 0, len, at)]);
+        if (ra.bytesRead !== len || rb.bytesRead !== len || !a.subarray(0, len).equals(b.subarray(0, len))) return false;
+        await new Promise<void>((r) => setImmediate(r));   // the main process has one thread: give it back between pieces
+      }
+      return true;
+    } finally { await fa.close(); await fb.close(); }
   }
   private seedsFor(chatId: string): ReturnType<typeof defaultChainSeeds> { return defaultChainSeeds({ chatId, version: Buffer.alloc(0), segment: 0 }); }
 
@@ -355,20 +408,22 @@ export class ChatFeed {
   }
 
   // ---------------------------------------------------------------- one chat
-  private versionFor(chatId: string, gen: number): Buffer { return deriveRootId(this.#o.setId, chatId, this.#o.self, this.nonceFor(chatId, gen)); }
+  // WHY the version id and the progress note are made from the KEY (the chat id for a first file, the lane key for a second one): a second file is its own copy, found again at every start by the same derived id, never mixed with the first file's lines
+  private versionFor(key: string, gen: number, chatId = key.split('\u0000')[0]): Buffer { return deriveRootId(this.#o.setId, chatId, this.#o.self, this.nonceFor(key, gen)); }
   private nonceFor(chatId: string, gen: number): Buffer { return createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16); }
-  private notePath(chatId: string): string { return path.join(this.#o.dir, `${hash16(chatId)}.json`); }
+  private notePath(key: string): string { return path.join(this.#o.dir, `${hash16(key)}.json`); }
 
   /** Find this chat's current generation (the highest version this device has announced), create the first one if none exists, load the progress note. */
   private async attach(c: Chat): Promise<void> {
     const max = this.#o.maxGenerations ?? 16;
     let gen = 0;
-    while (gen + 1 < max && this.#o.rep.describe(this.versionFor(c.chatId, gen + 1))) gen++;
+    const key = keyOf(c);
+    while (gen + 1 < max && this.#o.rep.describe(this.versionFor(key, gen + 1))) gen++;
     // WHY the takeover child replaces generation 0 only: a chat this device took over writes into the child of that takeover; a later rewrite of the file (generation 1 and up) is a new root version as ever
-    const hosted = gen === 0 ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
-    const version = hosted ?? this.versionFor(c.chatId, gen);
+    const hosted = gen === 0 && !c.lane ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
+    const version = hosted ?? this.versionFor(key, gen);
     let state = initAdapterState(this.seedsFor(c.chatId));
-    const raw = await readFileIfExists(this.notePath(c.chatId));
+    const raw = await readFileIfExists(this.notePath(key));
     if (raw) {
       try {
         const n = JSON.parse(raw.toString('utf8')) as { v?: number; chatId?: string; gen?: number; ver?: string; state?: AdapterState };
@@ -376,17 +431,17 @@ export class ChatFeed {
         // WHY the version is checked when the note names one: a note written for the root version says nothing about the takeover child (and the other way round); it would make the feed skip or repeat lines
         const sameVersion = n.ver === undefined ? hosted === null : n.ver === version.toString('hex');
         // WHY every field is checked: a note that is damaged or from another time is ignored (the file is read from line zero and the store reconciles), never trusted
-        if (n.v === NOTE_VERSION && n.chatId === c.chatId && n.gen === gen && sameVersion && s && Number.isSafeInteger(s.offset) && s.offset >= 0 && Number.isSafeInteger(s.lines) && s.lines >= 0 && typeof s.chain === 'string' && /^[0-9a-f]{64}$/.test(s.chain) && typeof s.conv === 'string') state = s;
+        if (n.v === NOTE_VERSION && n.chatId === key && n.gen === gen && sameVersion && s && Number.isSafeInteger(s.offset) && s.offset >= 0 && Number.isSafeInteger(s.lines) && s.lines >= 0 && typeof s.chain === 'string' && /^[0-9a-f]{64}$/.test(s.chain) && typeof s.conv === 'string') state = s;
       } catch (cause) { reportFailure({ what: 'read a chat progress note (the chat is read again from the start; nothing is lost)', cause, where: 'mesh.chat-feed' }); }
     }
     if (!this.#o.rep.describe(version)) await this.create(c, gen, version);   // (a takeover child already exists: become-host.ts made it)
     c.gen = gen; c.version = version; c.state = state; c.attached = true;
   }
   private async create(c: Chat, gen: number, version: Buffer): Promise<void> {
-    await this.#o.rep.createVersion({ version, chatId: c.chatId, runtime: c.runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(c.chatId, gen) });
+    await this.#o.rep.createVersion({ version, chatId: c.chatId, runtime: c.runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(keyOf(c), gen) });
   }
   private async saveNote(c: Chat, state: AdapterState): Promise<void> {
-    await writeFileDurable(this.notePath(c.chatId), Buffer.from(JSON.stringify({ v: NOTE_VERSION, chatId: c.chatId, gen: c.gen, ver: (c.version as Buffer).toString('hex'), state })));
+    await writeFileDurable(this.notePath(keyOf(c)), Buffer.from(JSON.stringify({ v: NOTE_VERSION, chatId: keyOf(c), file: c.path, gen: c.gen, ver: (c.version as Buffer).toString('hex'), state })));
   }
 
   /** The file stopped being an extension of what was copied: start the next generation (a new version), from line zero. */
@@ -394,7 +449,7 @@ export class ChatFeed {
     const max = this.#o.maxGenerations ?? 16;
     if (c.gen + 1 >= max) { c.fault = `stuck: this chat was rewritten ${max} times and is no longer followed`; return false; }
     this.#o.log?.('chat-rewritten', { reason: why, generation: c.gen + 1, runtime: c.runtime });
-    const gen = c.gen + 1; const version = this.versionFor(c.chatId, gen);
+    const gen = c.gen + 1; const version = this.versionFor(keyOf(c), gen);
     await this.create(c, gen, version);
     c.gen = gen; c.version = version; c.state = initAdapterState(this.seedsFor(c.chatId));
     await this.saveNote(c, c.state);
@@ -464,13 +519,13 @@ export class ChatFeed {
       // WHY one slice at a time (review; measured): the thread is given back after about SLICE_MS of work. A live chat only yields; the history also rests about as long as it worked, and gives way
       // entirely (coming back later) when a live chat needs copying, so a chat that is being written stays smooth while the old ones are copied in the background.
       if (backfill) {
-        if (this.#dirty.size > 0 && !this.#stopped) { c.owes = appended; this.#backlog.unshift(c.chatId); return; }
+        if (this.#dirty.size > 0 && !this.#stopped) { c.owes = appended; this.#backlog.unshift(keyOf(c)); return; }
         await new Promise<void>((r) => { const t = setTimeout(r, Math.min(BACKFILL_PAUSE_MAX_MS, Math.ceil(performance.now() - sliceStart))); t.unref?.(); });
       } else await new Promise<void>((r) => setImmediate(r));
       sliceStart = performance.now();
     }
     c.seen = sig;
-    if (appended && !c.fault && this.#o.onAppended) await this.#o.onAppended(c.chatId).catch((cause) => reportFailure({ what: 'write the chat\'s summary after a finished reply (tried again after the next lines)', cause, where: 'mesh.chat-feed' }));
+    if (appended && !c.fault && !c.lane && this.#o.onAppended) await this.#o.onAppended(c.chatId).catch((cause) => reportFailure({ what: 'write the chat\'s summary after a finished reply (tried again after the next lines)', cause, where: 'mesh.chat-feed' }));
     // WHY here and once: the chat's first lines are now safely in the store; telling the control log is a separate durable step that must not block copying
     // (a failure is reported and retried at the next look, because `announced` stays false).
     if (!c.announced && c.state.lines > 0 && !c.fault && this.#o.onChatIngested) {

@@ -124,11 +124,15 @@ describe('chat feed: a file that stops being an extension', () => {
 });
 
 describe('chat feed: what is and is not a chat', () => {
-  // WHY the NEWEST file (reviewer round 5: size is no proxy), whichever the folder listing names first; a failure is raised whenever the file left out holds rows the copied one lacks
+  // WHY the NEWEST file is the chat's first copy (reviewer round 5: size is no proxy), whichever the folder listing names first. The other file is no longer left behind: when it holds rows the first lacks it is
+  // copied as its own copy (a second version of the same chat), so no row stays on this device only.
   const setAge = (f: string, secondsAgo: number): void => { const t = new Date(Date.now() - secondsAgo * 1000); fs.utimesSync(f, t, t); };
   const failures = (): string => W.logs.join('\n');
+  const linesOf = async (svc: import('../../src/main/mesh/service').MeshService): Promise<number[]> => (await rows(svc))[0].versions.map((v) => v.lines).sort((x, y) => x - y);
+  /** Every version of the chat read back from the store, as whole text, to prove each file's rows are in it. */
+  const stored = async (svc: import('../../src/main/mesh/service').MeshService): Promise<string[]> => { const r = (await rows(svc))[0]; return Promise.all(r.versions.map(async (v) => (await bytesOf(svc, v.version, v.lines)).toString('utf8'))); };
   for (const [name, olderDir, newerDir] of [['the newer file is listed second', '-one', '-two'], ['the newer file is listed first', '-two', '-one']] as const) {
-    it(`one chat id in two folders, the BIGGER one older (${name}): the newer file is copied, and the older one's rows that are not copied are reported`, async () => {
+    it(`one chat id in two folders, the BIGGER one older (${name}): the newer file is the chat, and the older file's other rows are copied as a second version of it`, async () => {
       const spy = vi.spyOn(reportModule, 'reportFailure');
       const A = await one();
       const fOld = file(A.claudeDir, ID, olderDir); const fNew = file(A.claudeDir, ID, newerDir);
@@ -137,25 +141,53 @@ describe('chat feed: what is and is not a chat', () => {
       setAge(fOld, 600); setAge(fNew, 5);
       await A.svc.chatFeedPoke();
       const r = await rows(A.svc);
-      expect(r.length).toBe(1);
-      expect(r[0].versions[0].lines).toBe(6);                              // the newer file
+      expect(r.length, 'one chat, not two').toBe(1);
+      expect(await linesOf(A.svc)).toEqual([6, 9]);
+      const texts = await stored(A.svc);
+      expect(texts).toContain(fs.readFileSync(fOld, 'utf8'));              // every row of BOTH files is in the store, in each file's own order
+      expect(texts).toContain(fs.readFileSync(fNew, 'utf8'));
+      expect(A.svc.chatFeedStatus()?.faults).toEqual([]);
       expect(failures()).toContain('"unique":6');
-      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ where: 'mesh.chat-feed', what: expect.stringContaining('two files') }));
+      expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
     }, 120_000);
   }
-  it('one chat id in two identical files: one is copied and nothing is reported as withheld', async () => {
+  it('the second file keeps following its own growth, and both copies survive a restart without a duplicate', async () => {
+    let A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    write(f1, [...turnLines(1)]); write(f2, [...turnLines(1), ...turnLines(7)]);
+    setAge(f1, 5); setAge(f2, 600);
+    await A.svc.chatFeedPoke();
+    expect(await linesOf(A.svc)).toEqual([3, 6]);
+    append(f2, turnLines(8)); await A.svc.chatFeedPoke();
+    expect(await linesOf(A.svc)).toEqual([3, 9]);
+    await W.stop('A');
+    A = await W.boot('A');
+    await A.svc.chatFeedPoke();
+    expect(await linesOf(A.svc), 'nothing is copied twice after a restart').toEqual([3, 9]);
+  }, 120_000);
+  it('one chat id in two identical files: one copy, nothing reported', async () => {
     const spy = vi.spyOn(reportModule, 'reportFailure');
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
     const same = turnLines(1); write(f1, same); write(f2, same);
     await A.svc.chatFeedPoke();
-    expect((await rows(A.svc))[0].versions[0].lines).toBe(3);
+    expect(await linesOf(A.svc)).toEqual([3]);
     expect(failures()).toContain('"unique":0');
     expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
   }, 120_000);
-
-  it('one chat id in two files of the same size and time but different rows: the rows that are not copied are reported, not taken as the same copy', async () => {
-    const spy = vi.spyOn(reportModule, 'reportFailure');
+  for (const [name, newerIsShort] of [['the newer file is the longer one', false], ['the older file is the longer one', true]] as const) {
+    it(`one chat id in two files where one is the first part of the other (${name}): ${newerIsShort ? 'the older, longer file is kept as a second copy' : 'one copy holds everything'}`, async () => {
+      const A = await one();
+      const fShort = file(A.claudeDir, ID, '-one'); const fLong = file(A.claudeDir, ID, '-two');
+      const t1 = turnLines(1); write(fShort, t1); write(fLong, [...t1, ...turnLines(2)]);   // (the same bytes for the shared part: every line made here carries its own ids)
+      setAge(fShort, newerIsShort ? 5 : 600); setAge(fLong, newerIsShort ? 600 : 5);
+      await A.svc.chatFeedPoke();
+      // the long file always reaches the store whole; when the short (all of whose rows it holds) is the first copy, the long one is a second copy
+      expect((await stored(A.svc))).toContain(fs.readFileSync(fLong, 'utf8'));
+      expect(await linesOf(A.svc)).toEqual(newerIsShort ? [3, 6] : [6]);
+    }, 120_000);
+  }
+  it('one chat id in two files of the same size and time but different rows: both are copied, never taken as the same copy', async () => {
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
     const base = turnLines(1); write(f1, base);
@@ -164,8 +196,57 @@ describe('chat feed: what is and is not a chat', () => {
     const t = new Date(Date.now() - 60_000); fs.utimesSync(f1, t, t); fs.utimesSync(f2, t, t);
     await A.svc.chatFeedPoke();
     expect(failures()).not.toContain('"unique":0');
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
+    expect(await linesOf(A.svc)).toEqual([3, 3]);
+    expect(new Set(await stored(A.svc)).size).toBe(2);
   }, 120_000);
+  it('two files with a difference in the MIDDLE of a big shared part (same size, same first and last bytes): both are copied', async () => {
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const lines = [...turnLines(1), ...turnLines(2), ...turnLines(3), ...turnLines(4)];
+    write(f1, lines);
+    const text = fs.readFileSync(f1, 'utf8'); const mid = text.indexOf('m3');   // a word inside the third turn
+    fs.writeFileSync(f2, text.slice(0, mid) + 'X' + text.slice(mid + 1));
+    const t = new Date(Date.now() - 60_000); fs.utimesSync(f1, t, t); fs.utimesSync(f2, t, t);
+    await A.svc.chatFeedPoke();
+    expect(await linesOf(A.svc)).toEqual([12, 12]);
+  }, 120_000);
+  describe('two files that are too big to compare line by line (the limits are lowered for the test)', () => {
+    const small = { feedCompareMaxBytes: 200 };
+    const bootSmall = async (extra: object) => { W = serviceWorld(['A']); const A = await W.boot('A', extra); await A.svc.createSet(); await W.quiet(); return A; };
+    it('different rows over the byte limit: both are kept as copies (nothing is dropped because it could not be compared)', async () => {
+      const A = await bootSmall(small);
+      const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+      write(f1, [...turnLines(1), ...turnLines(2)]); write(f2, [...turnLines(1), ...turnLines(3)]);
+      setAge(f1, 5); setAge(f2, 600);
+      await A.svc.chatFeedPoke();
+      expect(failures()).toContain('"unique":-1');
+      expect(await linesOf(A.svc)).toEqual([6, 6]);
+      expect(new Set(await stored(A.svc)).size).toBe(2);
+    }, 120_000);
+    it('different rows over the line limit: both are kept as copies', async () => {
+      const A = await bootSmall({ feedCompareMaxLines: 4 });
+      const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+      write(f1, [...turnLines(1), ...turnLines(2)]); write(f2, [...turnLines(1), ...turnLines(3)]);
+      setAge(f1, 5); setAge(f2, 600);
+      await A.svc.chatFeedPoke();
+      expect(failures()).toContain('"unique":-1');
+      expect(await linesOf(A.svc)).toEqual([6, 6]);
+    }, 120_000);
+    it('identical, and first-part, pairs over the limits are still told apart exactly (one copy, no doubling of a huge chat)', async () => {
+      const A = await bootSmall({ ...small, feedCompareMaxLines: 4 });
+      const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+      const same = [...turnLines(1), ...turnLines(2)]; write(f1, same); write(f2, same);
+      await A.svc.chatFeedPoke();
+      expect(await linesOf(A.svc)).toEqual([6]);
+      const id2 = '6e1a2c44-0a7d-4b0e-9c33-1f5d2b8a7e90';
+      const g1 = file(A.claudeDir, id2, '-one'); const g2 = file(A.claudeDir, id2, '-two');
+      const u1 = turnLines(1); write(g1, u1); write(g2, [...u1, ...turnLines(2)]);
+      setAge(g1, 600); setAge(g2, 5);
+      await A.svc.chatFeedPoke();
+      const r = (await rows(A.svc)).find((x) => x.chatId.endsWith(id2))!;
+      expect(r.versions.map((v) => v.lines)).toEqual([6]);
+    }, 120_000);
+  });
 
   it('only top-level .jsonl files are chats; subagent folders, other files and links are left alone', async () => {
     const A = await one();
