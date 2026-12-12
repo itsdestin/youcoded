@@ -23,6 +23,7 @@ const once = (k: string, f: () => Buffer[]): Buffer[] => { if (!memo.has(k)) mem
 const done = (n: number): Buffer[] => once(`d${n}`, () => [cc.user(`question ${n}`, { sessionId: SESSION }), cc.block(`h${n}`, 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]);
 const unfinished = (n: number): Buffer[] => once(`u${n}`, () => [cc.user(`half ${n}`, { sessionId: SESSION }), cc.block(`u${n}`, 'tool_use', 'tool_use', { sessionId: SESSION })]);
 const fileOf = (d: Dev): string => { const dir = path.join(d.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+import { chatFacts } from '../../src/main/mesh/chat-facts';
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 const hexOf = (d: Dev): string => d.svc.status().deviceId;
 const cat = (b: Buffer[]): Buffer => Buffer.concat(b);
@@ -461,6 +462,9 @@ describe('a chat with no finished reply', () => {
     const { A, B } = await three(hist);
     A.carrier.setOnline(false);
     const known = new Set(((await rowOf(B))?.versions ?? []).map((v) => v.version));
+    const tails: number[] = [];   // the tail every release written by the old host claims
+    const origReleased = ControlLog.prototype.released;
+    vi.spyOn(ControlLog.prototype, 'released').mockImplementation(function (this: ControlLog, ...a: Parameters<ControlLog['released']>) { tails.push(a[1].tailLines); return origReleased.apply(this, a); });
     const orig = Replicator.prototype.localId; let block = true;
     vi.spyOn(Replicator.prototype, 'localId').mockImplementation(async function (this: Replicator, v: Buffer) { if (block && !known.has(v.toString('hex'))) throw new Error('not ready'); return orig.call(this, v); });
     const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
@@ -475,6 +479,34 @@ describe('a chat with no finished reply', () => {
     await W.until(() => fs.existsSync(fileOf(B3)), 'the file is placed', 60_000);
     expect(fs.readFileSync(fileOf(B3)).equals(cat(hist))).toBe(true);        // the first point, not the grown one
     expect(await ownVersions(B3)).toBe(1); void B2;
+    // nothing is lost between the new host's cut and the old host's tail: the child holds hist.length lines, so the tail must hold everything after them (it starts from 0: a superset, never a gap)
+    await W.until(() => tails.length > 0, 'the old host wrote its release', 60_000);
+    expect(Math.max(...tails)).toBeGreaterThanOrEqual(grown.length - hist.length);
+    expect(Math.max(...tails)).toBe(grown.length);
+    // other devices show ONE row for the chat, and the same host/figures on both
+    for (const d of [A, B3]) { const rows = (await d.svc.chats()).filter((r) => r.chatId === CHAT); expect(rows.length).toBe(1); }
+    const fa = chatFacts(await A.svc.chats(), { self: hexOf(A), online: new Set<string>(), names: new Map() }).filter((f) => f.chatId === CHAT);
+    const fb = chatFacts(await B3.svc.chats(), { self: hexOf(A), online: new Set<string>(), names: new Map() }).filter((f) => f.chatId === CHAT);
+    expect(fa.length).toBe(1); expect(fb.length).toBe(1); expect(fb[0].device).toBe(fa[0].device);
+  }, 240_000);
+  it('a failure after the new version was made but before the file was swapped, with an older shorter file in place: the next pass extends it to the saved point', async () => {
+    const hist = [...first(5)];
+    const { A, B } = await three(hist);
+    A.carrier.setOnline(false);
+    const known = new Set(((await rowOf(B))?.versions ?? []).map((v) => v.version));
+    const orig = Replicator.prototype.localId; let block = true;
+    vi.spyOn(Replicator.prototype, 'localId').mockImplementation(async function (this: Replicator, v: Buffer) { if (block && !known.has(v.toString('hex'))) throw new Error('not ready'); return orig.call(this, v); });
+    const z = signZero(); await B.svc.takeOver(CHAT, { reason: 'host-offline' }); z.restore();
+    await W.stop('B');
+    await W.boot('B');
+    await W.until(() => fs.readdirSync(path.join(W.dirs.B, 'mesh', 'placed')).some((n) => n.endsWith('.point')), 'the point was chosen and kept', 60_000);
+    await W.stop('B');
+    fs.writeFileSync(fileOf(B), cat(hist.slice(0, 2)));              // an older, shorter file of the same chat is in place
+    block = false; vi.mocked(Replicator.prototype.localId).mockRestore();
+    const B3 = await W.boot('B');
+    await W.until(() => fs.existsSync(fileOf(B3)) && fs.readFileSync(fileOf(B3)).length >= cat(hist).length, 'the older file is extended to the point', 60_000);
+    expect(fs.readFileSync(fileOf(B3)).equals(cat(hist))).toBe(true);
+    expect(await ownVersions(B3)).toBe(1);
   }, 240_000);
   it('with finished replies and a partial reply is cut at the last finished reply as before', async () => {
     const hist = [...done(1), ...unfinished(2)];

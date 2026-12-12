@@ -939,7 +939,8 @@ export class ChatStore {
     st.count = bs.count; st.h = bs.h; st.c = bs.c; st.convCount = bs.convCount; st.bodyEnd = bs.off; st.rs = bs.rs;
     if (st.replyEndsCache) st.replyEndsCache.push(...confirmedNow);
     const changed = sum.title !== st.summary.title || sum.model !== st.summary.model || sum.cwd !== st.summary.cwd;
-    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lines: st.count };
+    // WHY the line's own time is kept next to the arrival time (review S4): arrival is when the lines reached THIS device, so a freshly paired device would show every chat as just used
+    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: lastLineTime(fresh) ?? st.summary.lastLineMs ?? null, lines: st.count };
     st.summaryDirty = true;
     // From here the lines ARE durable. A full disk for the small side files is not a failed append (they are rebuilt on load).
     try {
@@ -1058,7 +1059,7 @@ export class ChatStore {
     return this.exclusive(async () => {
       const st = await this.state(version);
       const re = st.replyEndsCache ? st.replyEndsCache.length : await this.countReplyEnds(st);
-      return { lines: st.count, conversationLines: st.convCount, replyEnds: re, title: st.summary.title, model: st.summary.model, cwd: st.summary.cwd, lastAppendMs: st.summary.lastAppendMs };
+      return { lines: st.count, conversationLines: st.convCount, replyEnds: re, title: st.summary.title, model: st.summary.model, cwd: st.summary.cwd, lastAppendMs: st.summary.lastAppendMs, lastLineMs: st.summary.lastLineMs ?? null };
     });
   }
   private async countReplyEnds(st: VState): Promise<number> {
@@ -1085,7 +1086,7 @@ export class ChatStore {
     let from = 0;
     if (r.kind === 'ok' && r.value && typeof r.value === 'object') {
       const m = r.value;
-      st.summary = { title: m.title ?? null, model: m.model ?? null, cwd: m.cwd ?? null, lastAppendMs: m.lastAppendMs ?? null, lines: Number(m.lines) || 0 };
+      st.summary = { title: m.title ?? null, model: m.model ?? null, cwd: m.cwd ?? null, lastAppendMs: m.lastAppendMs ?? null, lastLineMs: typeof m.lastLineMs === 'number' ? m.lastLineMs : null, lines: Number(m.lines) || 0 };
       from = st.summary.lines <= st.count ? st.summary.lines : 0;
     }   // absent or damaged: everything is recomputed below
     if (from === 0) st.summary = { title: null, model: null, cwd: null, lastAppendMs: st.summary.lastAppendMs, lines: 0 };
@@ -1503,4 +1504,12 @@ export class ChatStore {
   private headOf(st: VState): Head {
     return { lines: st.count, hash: hex(st.h), conversationLines: st.convCount, conversationHash: hex(st.c), evictedLines: st.evictedLines, bodyBytes: st.bodyEnd, classifierStamp: this.stamp, damagedFromLine: this.damagedFrom(st), conversationChainStale: st.staleConv, rolledBack: this.rolledBackOf(st), rejectedParks: st.rejected, partial: st.partial && st.count < st.partial.fromLine + st.partial.lost ? { from: st.partial.fromLine, end: st.partial.fromLine + st.partial.lost } : null };
   }
+}
+
+/** The recorded time of the newest of these lines that has a `timestamp` (looks at the last few only), or null. */
+function lastLineTime(lines: Buffer[]): number | null {
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) {
+    try { const t = Date.parse((JSON.parse(lines[i].toString('utf8')) as { timestamp?: unknown }).timestamp as string); if (Number.isFinite(t) && t > 0) return t; } catch { /* benign: a line that is not JSON has no time */ }
+  }
+  return null;
 }

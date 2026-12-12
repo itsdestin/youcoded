@@ -222,6 +222,25 @@ describe('chat feed: what is and is not a chat', () => {
     await A.svc.chatFeedPoke();
     await vi.waitFor(async () => { expect(kept().includes(true)).toBe(true); }, { timeout: 20_000 });
   }, 120_000);
+  it('the first file is changed in the middle in place (same file, same size, same first and last bytes): the second file is followed, not remembered as "adds nothing"', async () => {
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const turns: Buffer[] = []; for (let i = 1; i <= 700; i++) turns.push(...turnLines(i));   // well over 128 KiB, so the first and last 64 KiB do not cover the middle
+    const extra = turnLines(701);
+    write(f1, [...turns, ...extra]); write(f2, turns);
+    setAge(f1, 5); setAge(f2, 600);
+    await A.svc.chatFeedPoke();
+    const kept = (): boolean[] => W.logs.filter((l) => l.includes('chat-in-two-places {')).map((l) => (JSON.parse(l.slice(l.indexOf('{'))) as { kept: boolean }).kept);
+    expect(kept()).toEqual([false]);
+    // one character in the MIDDLE of the first file changes in place: the inode, the size and both ends stay, so only the modified time tells
+    const text = fs.readFileSync(f1, 'utf8'); const at = text.indexOf('q 350"') + 4;   // the 0 of "q 350" becomes 9: same length
+    const fd = fs.openSync(f1, 'r+'); fs.writeSync(fd, '9', at); fs.closeSync(fd);
+    setAge(f1, 3);
+    append(f2, extra);                                                // the second file changed, so it is looked at again
+    await W.elapse(3_000, 500);
+    await A.svc.chatFeedPoke();
+    await vi.waitFor(async () => { expect(kept().includes(true)).toBe(true); }, { timeout: 20_000 });
+  }, 120_000);
   it('one chat id in two files of the same size and time but different rows: both are copied, never taken as the same copy', async () => {
     const A = await one();
     const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');

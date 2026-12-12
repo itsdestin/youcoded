@@ -106,8 +106,9 @@ export interface ProjectOptions {
   brakeMaxMs?: number;
 }
 
-/** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
+// How many rounds in a row the tidy-up may be skipped while other work waits (see gcLocked). It is not a hard cost: the tidy-up only counts a round and runs `git gc --auto`, which does nothing until a repack is really due.
 const GC_MAX_SKIPS = 20;
+/** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
 export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : why === 'other' ? 'now a different folder (it is never adopted)' : why === 'history-gone' ? 'here without its hidden history (it is not rebuilt on a guess)' : 'not readable'}`); } }
 
 interface State {

@@ -87,17 +87,27 @@ export type BecomeHostResult =
   /** Not possible yet; named. Looked at again by the service. */
   | { outcome: 'waiting'; why: string };
 
+/** WHY (review): a saved takeover point is only for the takeover it was chosen for; once another entry has made someone else (or a later takeover) the host, or the chat is gone, it is dropped so the folder does not collect them. */
+async function dropPoints(d: BecomeHostDeps, chat: string, keep: string | null): Promise<void> {
+  if (!d.aliasDir) return;
+  const prefix = `${hash16(chat)}-`;
+  let names: string[] = [];
+  try { names = await d.fs.readdir(d.aliasDir); } catch { return; /* benign: no placed folder yet, so no points */ }
+  for (const n of names) if (n.startsWith(prefix) && n.endsWith('.point') && n !== keep) { try { await d.fs.unlink(nodePath.join(d.aliasDir, n)); } catch { /* benign: already gone */ } }
+}
+
 export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<BecomeHostResult> {
   const self = toHex(d.self);
   const parts = splitChatId(chat);
   if (!parts) return { outcome: 'waiting', why: 'the chat id is not a name the app can store as a file' };
   const dec = await d.hostChange.decision(chat);
   const mv = dec.versions[dec.main];
-  if (!mv || mv.deleted || mv.host !== self || !mv.hostEntry) return { outcome: 'not-host-by-takeover' };
+  if (!mv || mv.deleted || mv.host !== self || !mv.hostEntry) { await dropPoints(d, chat, null); return { outcome: 'not-host-by-takeover' }; }
   const T = (await d.ctl.entries(chat)).find((e) => e.idHex === mv.hostEntry);
   if (!T || T.body?.kind !== 'takeover' || (T.body as TakeoverBody).to !== self) return { outcome: 'not-host-by-takeover' };
   let { atLines, atHash } = T.body as TakeoverBody;
   const token = `${self}:${T.idHex}`;
+  await dropPoints(d, chat, `${hash16(chat)}-${hash16(T.idHex)}.point`);
 
   // the copies of this chat this device holds, and which of them carry the takeover point
   const copies: Array<{ wire: Buffer; local: Buffer; writer: string; parent: Buffer | null; token: string | null; lines: number }> = [];
@@ -111,15 +121,19 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   // Such an entry cannot be changed, so THIS device decides the point once, by today's rule, from the OLD HOST's copy (the writer of the entry the takeover names as its parent): the last confirmed reply end as of now, else the last real
   // user prompt. As of now (not "only while no reply has finished"): a reply that finished between signing and placing must not leave the chat unplaceable for ever. The choice is saved BEFORE the new version is made, so a restart (or a
   // failure right after the version was made) reuses it and never makes a second child for one takeover.
-  if (atLines === 0 && d.aliasDir && !copies.some((c) => c.writer === self)) {
-    const pointFile = nodePath.join(d.aliasDir, `${hash16(`${chat}|${T.idHex}`)}.point`);
+  // WHY the saved point is read even when this device already holds a copy of its own (review S2): after a failure between making the version and swapping the file, the next pass has a copy of its own but atLines is still 0, which would
+  // judge an older, shorter file as already "reaching" the point and never extend it. A point saved for THIS takeover always wins; a new one is chosen only while this device holds nothing of its own.
+  if (atLines === 0 && d.aliasDir) {
+    const pointFile = nodePath.join(d.aliasDir, `${hash16(chat)}-${hash16(T.idHex)}.point`);
     let saved: { atLines: number; atHash: string } | null = null;
     try { const j = JSON.parse((await d.fs.readFile(pointFile))?.toString('utf8') ?? 'null') as { atLines?: unknown; atHash?: unknown } | null; if (j && Number.isSafeInteger(j.atLines) && (j.atLines as number) > 0 && typeof j.atHash === 'string') saved = { atLines: j.atLines as number, atHash: j.atHash }; } catch { saved = null; /* benign: a damaged note is treated as absent; the point is chosen again */ }
     if (saved) { atLines = saved.atLines; atHash = saved.atHash; }
-    else {
+    else if (!copies.some((c) => c.writer === self)) {
       const parentEntries = (await d.ctl.entries(chat)).filter((e) => (T.body as TakeoverBody).parent.includes(e.idHex));
       const oldHosts = new Set(parentEntries.map((e) => (e.body?.kind === 'claim' ? (e.body as { host: string }).host : e.body?.kind === 'takeover' ? (e.body as TakeoverBody).to : '')).filter(Boolean));
-      const donor = copies.filter((c) => oldHosts.has(c.writer) && c.lines > 0).sort((x, y) => y.lines - x.lines)[0];
+      // WHY the copy that carries the parent entry's own token first (review S5): a device that was host, moved away and came back holds an older copy under the same writer too; the copy the entry made is the one the chat ran on
+      const parentTokens = new Set(parentEntries.map((e) => `${e.body?.kind === 'claim' ? (e.body as { host: string }).host : (e.body as TakeoverBody).to}:${e.idHex}`));
+      const donor = copies.filter((c) => oldHosts.has(c.writer) && c.lines > 0).sort((x, y) => Number(parentTokens.has(y.token ?? '')) - Number(parentTokens.has(x.token ?? '')) || y.lines - x.lines)[0];
       if (donor) {
         const ends = (await d.store.replyEnds(donor.local)).confirmed;
         const n = ends.length ? Math.max(...ends) + 1 : await keepThroughLastPrompt(d.store, donor.local, parts.runtime as 'claude-code' | 'native');

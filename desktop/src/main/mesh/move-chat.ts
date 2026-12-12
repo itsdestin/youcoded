@@ -153,6 +153,8 @@ export class ChatMover {
   private noteWaiting(chat: string, reason: string, where: 'here' | 'asked'): void {
     const now = Date.now(); const last = this.#waitLogged.get(chat);
     if (last !== undefined && now - last < 60_000) return;
+    // WHY pruned here: one entry per chat that ever waited would otherwise stay for the life of the app
+    for (const [k, t] of this.#waitLogged) if (now - t >= 60_000) this.#waitLogged.delete(k);
     this.#waitLogged.set(chat, now);
     this.#o.log?.('move-waits-for-reply', { reason, where, chat: chat.slice(-8) });
   }
@@ -206,7 +208,7 @@ export class ChatMover {
       // hold first, then look: a reply that starts after the look would otherwise be cut by the move
       this.holdSends(chat, HOLD_MS, this.#o.nameOf?.(taker) ?? undefined, owner);
       if (this.#o.port.replyRunning(chat)) { this.noteWaiting(chat, 'reply-running', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
-      if (this.#o.port.messageWaiting(chat)) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
+      if (this.#o.port.messageWaiting(chat)) { this.noteWaiting(chat, 'message-waiting', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
       prov = this.#o.port.providerOf(chat);
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {

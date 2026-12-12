@@ -99,6 +99,22 @@ describe('the Resume list merge', () => {
     expect(onHost).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });
     expect(elsewhere).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });          // the same figures on both devices
   });
+  it('on a newly synced device the row time is the message\'s own time, not when the lines arrived: older work does not read "just now" and sort above newer', () => {
+    const now = 1_000_000;
+    const rows = [chat('old-chat', PHONE, { writer: PHONE }, { lastUsedMs: now, lastMessageMs: now - 90 * 86_400_000 }), chat('new-chat', PHONE, { writer: PHONE }, { lastUsedMs: now, lastMessageMs: now - 60_000 })];
+    const merged = mergeMeshRows([past('old-chat'), past('new-chat')], chatFacts(rows, on(PHONE)));
+    const t = (id: string): number => merged.find((r) => r.sessionId === id)!.lastModified;
+    expect(t('new-chat')).toBeGreaterThan(t('old-chat'));
+    expect(t('old-chat')).toBe(now - 90 * 86_400_000);
+  });
+  it('a chat that runs on another device shows the title the mesh keeps, not the name this device\'s own leftover file gives it; a chat without one keeps the local name', () => {
+    const named = chatFacts([chat('t1', PHONE, { writer: PHONE }, { title: 'Single-word replies' })], on(PHONE));
+    expect(mergeMeshRows([{ ...past('t1'), name: 'Reply with the single word projT20' }], named)[0].name).toBe('Single-word replies');
+    const unnamed = chatFacts([chat('t2', PHONE, { writer: PHONE }, { title: null })], on(PHONE));
+    expect(mergeMeshRows([{ ...past('t2'), name: 'local name' }], unnamed)[0].name).toBe('local name');
+    const own = chatFacts([chat('t3', SELF, { writer: SELF, mine: true }, { title: 'mesh name' })], on());
+    expect(mergeMeshRows([{ ...past('t3'), name: 'local name' }], own)[0].name).toBe('local name');
+  });
   it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));
     const closed = mergeMeshRows([], facts, new Set<string>());
@@ -112,7 +128,7 @@ describe('the Resume list merge', () => {
     expect(mergeMeshRows([], facts.map(({ noFileHere: _n, ...f }) => f), new Set<string>())).toEqual([]);
   });
   it('a chat that runs on another device shows that device\'s figures even when this device has an old file of it; one that runs here keeps its own file\'s', () => {
-    const base = chatFacts([chat('x1', PHONE, { writer: PHONE, bytes: 450_350, lines: 73 })], on(PHONE));
+    const base = chatFacts([chat('x1', PHONE, { writer: PHONE, bytes: 450_350, lines: 73 }, { lastMessageMs: 5 })], on(PHONE));
     const stale = { ...past('x1'), size: 164_562, lastModified: 1 };
     const [row] = mergeMeshRows([stale], base);
     expect(row).toMatchObject({ size: 450_350 }); expect(row.lastModified).toBe(5);

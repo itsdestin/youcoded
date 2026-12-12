@@ -49,6 +49,8 @@ export interface ChatRow {
   project: string | null;
   model: string | null;
   lastUsedMs: number | null;
+  /** When the newest message was recorded (the line's own time); null until a copy of the chat has one. Not when it arrived here. */
+  lastMessageMs?: number | null;
   /** The chat's host device (hex). For a chat that is `checking` it is the last known host. */
   hostDevice: string;
   hostDeviceName: string | null;
@@ -79,13 +81,13 @@ const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 /** Every chat this device holds or has been told of, newest use first. */
 export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const names = new Map(d.roster.activeDevices().map((x) => [toHex(x.deviceId), x.name]));
-  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
+  const byChat = new Map<string, Array<{ announced: number; token: string | null; v: ChatVersionRow; runtime: 'claude-code' | 'native'; title: string | null; cwd: string | null; model: string | null; lastMs: number | null; lineMs: number | null; /** the store id and raw head hash of the copy known here (null: not set up here yet); evicted = its line bodies are not on this device */ held: { local: Buffer; hash: string; evicted: boolean } | null }>>();
   for (const wire of d.rep.versions()) {
     const desc = d.rep.describe(wire);
     if (!desc) continue;
     const writer = toHex(desc.writer);
     const base = { version: toHex(wire), writer, writerName: names.get(writer) ?? null, mine: desc.writer.equals(d.self) };
-    let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null };
+    let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null, lineMs: null as number | null };
     let announcedLines = 0;
     let local: Buffer | null = null; let held: { local: Buffer; hash: string; evicted: boolean } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
@@ -99,7 +101,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       const evicted = head.evictedLines > 0;
       row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, stored: evicted ? 'evicted' : 'here', bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
       held = { local, hash: head.hash, evicted };
-      meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs };
+      meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs, lineMs: sum.lastLineMs ?? null };
     }
     const list = byChat.get(desc.chatId) ?? [];
     list.push({ v: row, runtime: desc.runtime, ...meta, held, announced: announcedLines, token: desc.token ?? null });
@@ -161,6 +163,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, project: main?.cwd ?? null, model: main?.model ?? null,
+      lastMessageMs: list.reduce<number | null>((m, x) => (x.lineMs === null ? m : m === null ? x.lineMs : Math.max(m, x.lineMs)), null),
       lastUsedMs: list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null),
       hostDevice: hostId, hostDeviceName: hostName, behindBy: main?.v.behindBy ?? 0, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
       versions: list.map((x) => x.v),

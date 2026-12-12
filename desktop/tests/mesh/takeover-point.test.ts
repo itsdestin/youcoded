@@ -57,6 +57,18 @@ describe('the takeover point', () => {
   it('a single finished reply that is not yet confirmed is cut off (it reaches the new device as the other copy; nothing is lost)', async () => {
     expect(await cutFor([u1, a1])).toBe(1);
   });
+  it('a helper agent\'s own user line is not the person\'s prompt', async () => {
+    expect(await cutFor([u1, L.assistantTool('msg_9'), L.sidechainUser('helper')])).toBe(1);
+  });
+  it('the summary written when Claude Code compacts is not the person\'s prompt', async () => {
+    expect(await cutFor([u1, L.compactSummaryUser('summary')])).toBe(1);
+  });
+  it('a message typed while a reply runs (recorded as a queued attachment) is not a prompt, so the open tool call before it is not carried', async () => {
+    expect(await cutFor([u1, L.assistantTool('msg_9'), L.attQueuedPrompt('typed meanwhile')])).toBe(1);
+  });
+  it('a prompt straight after an unanswered tool call is skipped: the cut falls back to the previous prompt', async () => {
+    expect(await cutFor([u1, L.assistantTool('msg_9'), u2])).toBe(1);
+  });
   it('a chat holding only tool results and no real prompt is refused', async () => {
     const n = new SimNet(2); const [A, B] = n.devs;
     A.setOwn([L.toolResult()]); B.setOwn([L.toolResult()]);

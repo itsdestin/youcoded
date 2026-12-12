@@ -163,10 +163,8 @@ export class HostChange {
       if (!copy && !mine) continue;            // nothing to speak for: this device does not hold the removed owner's lines
       const E = byId.get(t.entry); if (!E) continue;
       let point = E.body?.kind === 'takeover' ? E.body.atLines : E.body?.kind === 'claim' ? (E.body as ClaimBody).head.lines : 0;
-      // WHY (review T3d): a takeover signed at line 0 can only come from a build before the takeover rule was fixed (a chat with no finished reply). The new host places that chat up to today's point (become-host.ts), so the old host's tail
-      // starts there too; counted from 0 it would be a second "tail" version holding the very lines the new host's copy already has, shown beside it as two versions. (A release written before this fix still says from 0: decide keeps the longest.)
-      if (point === 0 && E.body?.kind === 'takeover' && copy && !(await this.#d.store.replyEnds(copy.local)).confirmed.length) point = await keepThroughLastPrompt(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code');
-      else if (point === 0 && E.body?.kind === 'takeover' && copy) point = Math.max(...(await this.#d.store.replyEnds(copy.local)).confirmed) + 1;
+      // WHY a takeover signed at line 0 keeps its tail FROM 0 (review M1; this replaces the earlier recompute): the new host chose its own cut once, from what it held at that time, and the old host may have kept working since, so any
+      // point recomputed here can land after the new host's cut and leave lines in NEITHER the child nor the tail. A tail from 0 is a superset: duplicates are harmless, a gap is not. Such entries only come from builds before the takeover rule was fixed.
       let tailLines = 0; let tailHash = ZERO; let lastReplyEnd: number | null = null;
       if (copy) {
         const h = await this.linesOf(copy);

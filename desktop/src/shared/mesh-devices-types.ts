@@ -146,6 +146,8 @@ export interface MeshChatFact {
   title: string | null;
   cwd: string | null;
   lastUsedMs: number | null;
+  /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
+  lastMessageMs?: number | null;
   model: string | null;
   runtime: 'claude-code' | 'native';
   /** The device the chat runs on (hex id) and its name. */

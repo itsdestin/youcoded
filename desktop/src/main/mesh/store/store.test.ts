@@ -174,12 +174,21 @@ describe('reply ends, summary, conversation reads', () => {
     expect(sum).toMatchObject({ lines: lines.length, conversationLines: lines.length - 2, replyEnds: 2, cwd: '/synthetic/project' });
   });
 
+  it('summary keeps the newest line\'s own recorded time apart from the arrival time', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 5_000_000_000_000 });
+    const line = Buffer.from(JSON.stringify({ type: 'user', timestamp: '2026-01-02T03:04:05.000Z', sessionId: 'x', message: { role: 'user', content: 'hi' } }) + '\n');
+    await s.append(V(1), 0, 0, [line]);
+    const sum = await s.summary(V(1));
+    expect(sum.lastLineMs).toBe(Date.parse('2026-01-02T03:04:05.000Z')); expect(sum.lastAppendMs).toBe(5_000_000_000_000);
+    await s.close();
+  });
   it('summary: title, model, folder, counts, arrival time from the injected clock', async () => {
     let now = 1000;
     const lines = [cc.user('hi'), cc.block('m1', 'end_turn', 'text'), cc.title('Synthetic name'), cc.bookkeeping()];
     const s = await openWith(t.dir, V(1), { now: () => now++ });
     await s.append(V(1), 0, 0, lines);
     expect(await s.summary(V(1))).toMatchObject({ lines: 4, conversationLines: 2, title: 'Synthetic name', model: 'synthetic-model-1', cwd: '/synthetic/project', lastAppendMs: expect.any(Number) });
+    // the line's own recorded time is kept apart from the arrival time (a newly copied chat is not "just used")
     await s.close();
     const s2 = await ChatStore.open(t.dir);
     expect((await s2.summary(V(1))).title).toBe('Synthetic name');

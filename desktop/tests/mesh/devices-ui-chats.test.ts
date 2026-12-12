@@ -62,6 +62,16 @@ describe('opening a chat that runs on a device that is on', () => {
     expect(watchChat).toHaveBeenCalledWith(PHONE, 'v-phone');
     expect(show).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ windowId: 7, name: 'Plan' }));
   });
+  it('a host that holds two copies of the chat: the copy the control log names as running is the one opened', async () => {
+    bindMeshWatcher({ show: vi.fn(async () => ({ ok: true as const, sessionId: 'host-session' })), close: () => undefined });
+    const base = row(); const old = { ...base.versions[0], version: 'v-phone-old', lines: 3 };
+    const { ui, watchChat } = fake({ chats: [{ ...base, versions: [old, base.versions[0]], mainVersion: 'v-phone' } as ChatRow] });
+    await ui.openChat('claude-code:c1', 7);
+    expect(watchChat).toHaveBeenCalledWith(PHONE, 'v-phone');
+    const again = fake({ chats: [{ ...base, versions: [old, base.versions[0]], mainVersion: 'v-phone-old' } as ChatRow] });
+    await again.ui.openChat('claude-code:c1', 7);
+    expect(again.watchChat).toHaveBeenCalledWith(PHONE, 'v-phone-old');
+  });
   it('is refused by name when the device is off, when the chat runs here, or when it is unknown', async () => {
     bindMeshWatcher({ show: async () => ({ ok: true, sessionId: 'x' }), close: () => undefined });
     expect(await fake({ online: [] }).ui.openChat('claude-code:c1')).toEqual({ ok: false, reason: 'device-offline' });

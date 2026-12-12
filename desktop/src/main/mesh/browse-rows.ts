@@ -29,9 +29,11 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   // WHY: a chat that runs on another device is pinned / completed THERE; this device's own record of it (if any) never saw those changes, so the shared record's word wins and the list sorts and hides it as that device's list does.
   const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...f.flags } : s.flags);
   const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); const flags = withFlags(s, f); 
+    // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
     // would continue (the running device's copy); a chat that runs here keeps the figures of its own file.
-    const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastUsedMs ?? s.lastModified } : {};
+    // WHY the title too (live run 14): this device's own list names a chat from its own leftover file (the first message it holds), while the device that runs it showed the title the mesh keeps (the chat's name or the title Claude gave it). One title: the mesh's, when it has one.
+    const figures = !f.isThisDevice ? { ...(f.title ? { name: f.title } : {}), size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};
     return { ...s, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
@@ -45,7 +47,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     out.push({
       sessionId: f.sessionId, name: f.title ?? 'Untitled',
       projectSlug: defaultProjectFolder(f.runtime, f.cwd) ?? '', projectPath: f.cwd ?? '',
-      lastModified: f.lastUsedMs ?? 0, size: f.bytesTotal ?? f.bytesHere,
+      lastModified: f.lastMessageMs ?? f.lastUsedMs ?? 0, size: f.bytesTotal ?? f.bytesHere,
       provider: f.runtime === 'native' ? 'native' : 'claude',
       ...(f.model && f.runtime === 'claude-code' ? { lastUsedModel: { modelId: f.model, providerType: 'claude-code', providerLabel: 'Claude Code' } } : {}),
       ...(f.flags ? { flags: { ...f.flags } } : {}),

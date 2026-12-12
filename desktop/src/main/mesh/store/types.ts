@@ -105,6 +105,8 @@ export interface Summary {
   cwd: string | null;
   /** Arrival time (ms since epoch) of the last append: "used" comes from arrival, never from line timestamps. */
   lastAppendMs: number | null;
+  /** The recorded time of the newest line that carries one (the line's own `timestamp`, ms since epoch), or null when none is known. Unlike lastAppendMs it does not change when old lines are copied to a new device. */
+  lastLineMs?: number | null;
 }
 
 /** One holder's statement "I hold `lines` lines of `version` and my chain value there is `hash`". */

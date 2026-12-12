@@ -238,7 +238,7 @@ export class MeshDevicesUi {
     if (!f.deviceOnline) return { ok: false, reason: 'device-offline' };
     const row = (await svc.chats()).find((r) => r.chatId === chatId);
     // WHY the host's own copy: the host serves the live chat from the copy it writes; the most-lines copy is only a stand-in when no copy names the host as its writer. MESH-VERSIONS-SEAM: which version to open is not final (owner, chats-3 V-1: "need to come back to versions/forking"); today it is the host's.
-    const version = (row?.versions.find((v) => v.writer === f.device) ?? row?.versions[0])?.version;
+    const version = (row?.versions.find((v) => v.version === row.mainVersion) ?? row?.versions.find((v) => v.writer === f.device) ?? row?.versions[0])?.version;   // review S5: the copy the control log names as the running one, the same as the row's figures
     const app = meshWatcher();
     if (!version || !app) return { ok: false, reason: 'not-available' };
     // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
