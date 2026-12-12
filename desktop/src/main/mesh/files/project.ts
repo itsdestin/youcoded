@@ -74,6 +74,8 @@ export interface ProjectOptions {
   trashMs?: number;
   /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
   onAttention?: () => void;
+  /** Is the older sync syncing two ways now? Absent: yes. The refusal below applies only then (a push-only backup keeps a remote in the same hidden place and writes no files). */
+  oldSyncTwoWay?: () => boolean | Promise<boolean>;
   deviceName: string;
   /** This device's 32-hex id (names its bundle ref). */
   selfId: string;
@@ -226,7 +228,7 @@ export class MeshProject {
       // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
-      if (await isOlderSyncHistory(this.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
+      if ((await (this.o.oldSyncTwoWay?.() ?? true)) && (await isOlderSyncHistory(this.root))) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
       await this.inner.init(this.o.space);

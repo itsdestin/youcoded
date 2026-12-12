@@ -280,6 +280,12 @@ let started: Promise<void> = Promise.resolve();
 /** Test seam: is the old pull switched off right now. */
 export const isOldSyncPullOff = (): boolean => oldPullOff;
 export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
+/**
+ * Is the older sync genuinely syncing two ways right now (GitHub sync on AND its pull not switched off)? Only then does it "own" project folders.
+ * WHY (two-computer test, 2026-12-12): `spaces()` lists every folder under YouCoded/Projects whether or not any sync was ever set up, and the Mesh took that list as "kept in sync by the older sync",
+ * so on a fresh install no project could be shared. After the switch the old engine is a push-only backup that reads files and never writes them, so it owns nothing either.
+ */
+export function oldTwoWaySyncActive(): boolean { return !oldPullOff && githubSyncConfigured(); }
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
 // WHY a note for rollback (not wired yet): `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
 // backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.

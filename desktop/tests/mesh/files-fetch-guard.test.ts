@@ -160,6 +160,25 @@ describe('what a holder will never share on another device\'s say-so', () => {
     expect(fs.readdirSync(path.join(stale, '.youcoded', 'sync.git'))).toEqual([]);
   });
 
+  // WHY (two-computer test, 2026-12-12): the older sync lists every folder under Projects whether or not it ever ran, and that list made every normally created project "kept in sync by the older sync".
+  // Only genuinely running two-way sync owns a folder; after the switch the old engine is a push-only backup that writes no files.
+  it('a folder in the older sync list is shareable once that sync is not syncing two ways (fresh install, or after the switch)', async () => {
+    const managed = path.join(homeA, 'managed2'); const backedUp = path.join(homeA, 'backedUp');
+    const { A, B } = await setup(); mkproj(managed); mkproj(backedUp);
+    fs.mkdirSync(path.join(backedUp, '.youcoded', 'sync.git'), { recursive: true }); fs.writeFileSync(path.join(backedUp, '.youcoded', 'sync.git', 'config'), '[remote "origin"]\n\turl = x\n');
+    const o = (A.svc as unknown as { o: { syncSpacesRoots?: () => string[]; oldSyncTwoWay?: () => boolean } }).o;
+    o.syncSpacesRoots = () => [managed];
+    let twoWay = true; o.oldSyncTwoWay = () => twoWay;
+    const verdict = async (d: string) => A.svc.shareVerdict(d, (await A.svc.chats()).find((r) => r.chatId === chat)!);
+    const chat = await chatIn(A, B, managed);
+    expect(await verdict(managed), 'two-way sync running').toEqual({ ok: false, why: 'old-sync' });
+    twoWay = false;
+    expect(await verdict(managed), 'two-way sync not running').toEqual({ ok: true, real: managed });
+    expect((await (A.svc as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a push-only backup history').toBe(false);
+    twoWay = true;
+    expect((await (A.svc as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a two-way history').toBe(true);
+  });
+
   it('names that differ only by case are the same place on a disk that folds case (home, shared projects)', async () => {
     const base = fs.realpathSync(tmp('fold-')); const home = path.join(base, 'Home'); const lower = path.join(base, 'home'); fs.mkdirSync(home); fs.mkdirSync(lower);
     const other = path.join(base, 'Shared'); const otherLower = path.join(base, 'shared'); fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other);
