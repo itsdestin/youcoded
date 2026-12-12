@@ -17,4 +17,9 @@ describe('showing a moved chat again on the device that runs it now', () => {
     expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'copy-not-here-yet' }; }, async () => undefined, 3)).toBe(false);
     expect(asks).toBe(3);
   });
+  it('stops asking once the service has finished', async () => {
+    let asks = 0; let finished = false;
+    const ok = await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'copy-not-here-yet' }; }, async () => { finished = true; }, 6, () => finished);
+    expect(ok).toBe(false); expect(asks).toBe(1);
+  });
 });

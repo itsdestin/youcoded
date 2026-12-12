@@ -53,4 +53,17 @@ describe('the cut for a chat with no finished reply', () => {
     expect(await keep([u1, big, u2])).toBe(1);
     expect(await keep([u1, big, result('big1'), u2])).toBe(4);
   });
+  it('a long line is parsed even when its type sits far from both ends', async () => {
+    // the type and the open call are in the middle; 30 KiB of other keys follow it (nobody promised a key order)
+    const odd = nl({ pad1: 'p'.repeat(40_000), message: { id: 'mo', role: 'assistant', content: [{ type: 'tool_use', id: 'odd1', name: 'Bash', input: {} }] }, type: 'assistant', pad2: 'q'.repeat(40_000), uuid: 'u7', timestamp: '2026-04-05T06:00:00.000Z' });
+    expect(await keep([u1, odd, u2])).toBe(1);
+  });
+  it('a long result line with a bookkeeping-looking type nested inside its data still answers its call', async () => {
+    const res = nl({ parentUuid: 'p', type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'n1', content: 'ok' }] }, uuid: 'u8', timestamp: '2026-04-05T06:00:00.000Z', toolUseResult: { rows: Array.from({ length: 4000 }, (_, i) => ({ type: 'system', i, pad: 'x'.repeat(20) })) } });
+    expect(await keep([u1, call('n1'), res, u2])).toBe(4);
+  });
+  it('a long attachment line is left alone even when its data mentions a tool call', async () => {
+    const att = nl({ parentUuid: 'p', isSidechain: false, attachment: { type: 'hook_additional_context', content: [{ type: 'tool_use', id: 'att1' }], pad: 'a'.repeat(80_000) }, type: 'attachment', uuid: 'u9', timestamp: '2026-04-05T06:00:00.000Z' });
+    expect(await keep([u1, att, u2])).toBe(3);
+  });
 });

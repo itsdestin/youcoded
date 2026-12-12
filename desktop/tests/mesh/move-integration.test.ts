@@ -86,7 +86,7 @@ describe('/fast and /effort of a watched chat', () => {
 });
 
 describe('a window watching a chat that moves to another device', () => {
-  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number; windowVisible?: (id: number) => boolean } = {}, chatEnded?: (id: string) => Promise<'complete' | 'deleted' | null>) {
+  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number; untilVisible?: (ids: number[], signal: AbortSignal) => Promise<void> } = {}, chatEnded?: (id: string) => Promise<'complete' | 'deleted' | null>) {
     const w = await watchWorld(['host', 'watcher']);
     const host = w.devs.host; const watcher = w.devs.watcher;
     host.chat.hosted.set('chat-1', 'claim-1');
@@ -136,13 +136,13 @@ describe('a window watching a chat that moves to another device', () => {
     await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });   // the old entry was replaced by the re-opened one
   });
   it('the slow looks wait while the window is hidden and use up no tries, then go on when it is shown', async () => {
-    let tries = 0; let shown = false; let asked = 0;
-    const x = await world(async () => { tries++; return tries <= 4 ? { ok: false as const, reason: 'device-offline' } : { ok: true as const }; }, { repointSlowTries: 10, repointSlowWaitMs: 20, windowVisible: () => { asked++; return shown; } });
+    let tries = 0; let asked = 0; let show: () => void = () => undefined; const shownP = new Promise<void>((res) => { show = res; });
+    const x = await world(async () => { tries++; return tries <= 4 ? { ok: false as const, reason: 'device-offline' } : { ok: true as const }; }, { repointSlowTries: 10, repointSlowWaitMs: 20, untilVisible: () => { asked++; return shownP; } });
     x.host.watching.router.chatMoved('chat-1');
     await vi.waitFor(() => expect(tries).toBe(3), { timeout: 10_000 });                 // the quick looks run whatever the window shows
-    await vi.waitFor(() => expect(asked).toBeGreaterThan(3), { timeout: 10_000 });      // the window was asked about again and again, and nothing more was tried
+    await vi.waitFor(() => expect(asked).toBe(1), { timeout: 10_000 });                 // asked once, and waits on the answer: nothing more is tried while hidden
     expect(tries).toBe(3);
-    shown = true;
+    show();
     await vi.waitFor(() => expect(tries).toBe(5), { timeout: 10_000 });
     await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });
   });

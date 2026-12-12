@@ -1,5 +1,5 @@
 // S2 behaviour tests. Crash, truncation, property and performance tests are in their own files.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import { ChatStore } from './store';
 import { StoreError } from './errors';
 import { ccConversation, cc, nativeConversation, awkward, native } from './fixtures';
 import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from './testkit';
-import { realFs } from './fsio';
+import { realFs, type Fs } from './fsio';
 import { readSideFor, writeSideFor } from './sidefile';
 import { defaultChainSeeds, type ChainSeedFn } from './chain';
 
@@ -17,6 +17,12 @@ afterEach(async () => { await t.cleanup(); });
 
 const rejects = async (p: Promise<unknown>, code: string) => { await expect(p).rejects.toMatchObject({ name: 'StoreError', code }); };
 
+// A chat saved under an older rule gets its time in the background: the first answer is null, then it arrives.
+async function timeAfterOpen(store: Awaited<ReturnType<typeof openWith>>, v: Uint8Array): Promise<number | null> {
+  let got: number | null = null;
+  await vi.waitFor(async () => { got = (await store.summary(v)).lastLineMs ?? null; expect(got).not.toBeNull(); }, { timeout: 10_000 });
+  return got;
+}
 describe('append / head / hashAt / read', () => {
   it('stores lines, matches the independent chains, reads ranges back byte for byte', async () => {
     const { lines } = ccConversation();
@@ -195,7 +201,7 @@ describe('reply ends, summary, conversation reads', () => {
     const s2 = await openWith(t.dir, V(2), { now: () => 1_800_000_000_000 });
     await s2.append(V(2), 0, 0, [stamped('2026-03-01T00:00:00.000Z')]);
     await s2.append(V(2), 0, 1, [stamped('2026-02-01T00:00:00.000Z')]);
-    expect((await s2.summary(V(2))).lastLineMs).toBe(Date.parse('2026-03-01T00:00:00.000Z'));
+    expect(await timeAfterOpen(s2, V(2))).toBe(Date.parse('2026-03-01T00:00:00.000Z'));
     await s2.close();
   });
   const bookkeeping = (n: number): Buffer[] => Array.from({ length: n }, (_, i) => Buffer.from(JSON.stringify({ type: 'file-history-snapshot', messageId: `m${i}`, snapshot: {} }) + '\n'));
@@ -210,7 +216,7 @@ describe('reply ends, summary, conversation reads', () => {
     // and a summary rebuilt on open finds it past the same trailing lines, and keeps it saved
     const dir = path.join(t.dir, 'versions'); fs.rmSync(path.join(dir, fs.readdirSync(dir)[0], 'summary.json'));
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
+    expect(await timeAfterOpen(s2, V(1))).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
     await s2.close();
   });
   it('bookkeeping lines with a time, written minutes after the last message, do not move the chat\'s time', async () => {
@@ -248,8 +254,68 @@ describe('reply ends, summary, conversation reads', () => {
     const old: Record<string, unknown> = { ...(r.value as Record<string, unknown>), lastLineMs: Date.parse('2026-04-05T06:20:00.000Z') }; delete old.lineRule;   // as saved by the earlier rule, bookkeeping included
     await writeSideFor(realFs, sp, { role: 'summary', key }, old);
     const s2 = await ChatStore.open(t.dir);
+    expect(await timeAfterOpen(s2, V(1))).toBe(Date.parse('2026-04-05T06:03:00.000Z'));
+    await s2.close();
+  });
+  const toolResultReal = (ts: string, size: number): Buffer => Buffer.from(JSON.stringify({ parentUuid: 'p', isSidechain: false, promptId: 'p', type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok'.repeat(1500) }] }, uuid: 'u4', timestamp: ts, toolUseResult: { stdout: 'z'.repeat(size) }, sessionId: 's' }) + '\n');
+  const sideOf = async (key: string): Promise<Record<string, unknown>> => {
+    const r = await readSideFor(realFs, path.join(t.dir, 'versions', key, 'summary.json'), { role: 'summary', key });
+    if (r.kind !== 'ok') throw new Error('summary not readable'); return r.value as Record<string, unknown>;
+  };
+  it('a tool-result line whose time sits before a huge result still counts', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [userReal('2026-04-05T06:00:00.000Z'), toolResultReal('2026-04-05T06:05:00.000Z', 200_000)]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:05:00.000Z'));
+    await s.close();
+  });
+  it('a time a day ahead is not believed, a time a minute ahead is', async () => {
+    const now = 1_800_000_000_000; const iso = (ms: number): string => new Date(ms).toISOString();
+    const s = await openWith(t.dir, V(1), { now: () => now });
+    await s.append(V(1), 0, 0, [userReal(iso(now - 60_000)), userReal(iso(now + 3 * 3_600_000))]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(now - 60_000);
+    await s.append(V(1), 0, 2, [userReal(iso(now + 60_000))]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(now + 60_000);
+    await s.close();
+  });
+  it('a rebuilt summary is saved with the current rule, so the next open does not work the time out again', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.000Z')]);
+    await s.close();
+    const key = fs.readdirSync(path.join(t.dir, 'versions'))[0];
+    fs.unlinkSync(path.join(t.dir, 'versions', key, 'summary.json'));
+    const s2 = await ChatStore.open(t.dir);
+    expect(await timeAfterOpen(s2, V(1))).toBe(Date.parse('2026-04-05T06:03:00.000Z'));
+    await s2.close();
+    expect((await sideOf(key)).lineRule).toBe(2);
+  });
+  it('lines after a stale saved summary move its time forward when the chat is opened', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.000Z')]);
+    await s.close();
+    const key = fs.readdirSync(path.join(t.dir, 'versions'))[0];
+    const old = { ...(await sideOf(key)), lines: 1, lastLineMs: Date.parse('2026-04-05T06:00:00.000Z'), lineRule: 2 };
+    await writeSideFor(realFs, path.join(t.dir, 'versions', key, 'summary.json'), { role: 'summary', key }, old);
+    const s2 = await ChatStore.open(t.dir);
     expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:03:00.000Z'));
     await s2.close();
+  });
+  it('many chats saved under an older rule cost a few file operations each, and are answered before the times arrive', async () => {
+    const CHATS = 60; const LINES = 40;
+    const lines = Array.from({ length: LINES }, (_, i) => (i % 2 ? assistantReal : userReal)(`2026-04-05T06:${String(i).padStart(2, '0')}:00.000Z`));
+    for (let c = 1; c <= CHATS; c++) { const w = await openWith(t.dir, V(c), { now: () => 1_800_000_000_000 }, 'claude-code', `synthetic:chat-${c}`); await w.append(V(c), 0, 0, lines); await w.close(); }
+    for (const key of fs.readdirSync(path.join(t.dir, 'versions'))) {
+      const old = { ...(await sideOf(key)) }; delete old.lineRule; delete old.lastLineMs;
+      await writeSideFor(realFs, path.join(t.dir, 'versions', key, 'summary.json'), { role: 'summary', key }, old);
+    }
+    let ops = 0;
+    const counting: Fs = { ...realFs, open: async (p, o) => { ops++; return realFs.open(p, o); } };
+    const s = await ChatStore.open(t.dir, { fs: counting, now: () => 1_800_000_000_000 });
+    const first = await Promise.all(Array.from({ length: CHATS }, (_, i) => s.summary(V(i + 1))));
+    expect(first.every((x) => x.lines === LINES)).toBe(true);
+    for (let c = 1; c <= CHATS; c++) expect(await timeAfterOpen(s, V(c))).toBe(Date.parse('2026-04-05T06:39:00.000Z'));
+    await s.close();
+    // old rule: one call per line (about 40 x 6 operations per chat); now one ranged read for the lot
+    expect(ops / CHATS).toBeLessThan(40);
   });
   it('a chat stored before the line time existed gets it from its last held lines when it is opened', async () => {
     const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
@@ -258,7 +324,7 @@ describe('reply ends, summary, conversation reads', () => {
     const dir = path.join(t.dir, 'versions'); const sub = fs.readdirSync(dir)[0]; const sp = path.join(dir, sub, 'summary.json');
     fs.rmSync(sp);                                                   // as a store from before the field: the summary is rebuilt
     const s2 = await ChatStore.open(t.dir);
-    expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-02-03T04:05:06.000Z'));
+    expect(await timeAfterOpen(s2, V(1))).toBe(Date.parse('2026-02-03T04:05:06.000Z'));
     await s2.close();
   });
   it('summary: title, model, folder, counts, arrival time from the injected clock', async () => {

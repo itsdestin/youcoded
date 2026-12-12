@@ -2613,7 +2613,13 @@ export function registerIpcHandlers(
       chatOfVersion: (version) => activeMeshUi()?.chatOfVersion(version) ?? null,
       info: (line) => log('INFO', 'Mesh', line),
       // (a window id that is not a desktop window, e.g. a phone's, counts as shown: nothing is known about it)
-      windowVisible: (id) => { const w = BrowserWindow.fromId(id); return !w || w.isDestroyed() || (w.isVisible() && !w.isMinimized()); },
+      untilVisible: (ids, signal) => new Promise<void>((resolve) => {
+        const wins = ids.map((id) => BrowserWindow.fromId(id)).filter((w): w is BrowserWindow => !!w && !w.isDestroyed());
+        if (wins.length === 0 || wins.some((w) => w.isVisible() && !w.isMinimized())) { resolve(); return; }
+        const done = (): void => { for (const w of wins) { w.removeListener('show', done); w.removeListener('restore', done); w.removeListener('closed', done); } signal.removeEventListener('abort', done); resolve(); };
+        for (const w of wins) { w.on('show', done); w.on('restore', done); w.on('closed', done); }
+        signal.addEventListener('abort', done, { once: true });
+      }),
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);

@@ -30,6 +30,7 @@
 import * as nodePath from 'node:path';
 import { realFs, writeFileAtomic, sweepTemps, mkdirDurable, type Fs } from './fsio';
 import { StoreError } from './errors';
+import { reportFailure } from '../../report-failure';
 import { acquireLock, type StoreLock } from './lock';
 
 // DESTRUCTIVE-OK(hint): FORMAT is a constant; writing it replaces nothing that is not a constant
@@ -100,6 +101,7 @@ export class ChatStore {
     this.fs = o.fs ?? realFs;
     this.seedFn = o.seeds ?? defaultChainSeeds;
     this.now = o.now ?? Date.now;
+    this.onLineTime = o.onLineTime;
     this.chunkBytes = o.chunkBytes ?? DEFAULT_CHUNK;
     this.maxParked = o.maxParkedBytes ?? 256 * MIB;
     this.maxParkedFiles = o.maxParkedFiles ?? 2048;
@@ -1091,9 +1093,9 @@ export class ChatStore {
       st.summary = { title: m.title ?? null, model: m.model ?? null, cwd: m.cwd ?? null, lastAppendMs: m.lastAppendMs ?? null, lastLineMs: m.lineRule === LINE_RULE && typeof m.lastLineMs === 'number' ? m.lastLineMs : null, lineRule: LINE_RULE, lines: Number(m.lines) || 0 };
       from = st.summary.lines <= st.count ? st.summary.lines : 0;
     }   // absent or damaged: everything is recomputed below
-    if (from === 0) st.summary = { title: null, model: null, cwd: null, lastAppendMs: st.summary.lastAppendMs, lines: 0 };
+    if (from === 0) st.summary = { title: null, model: null, cwd: null, lastAppendMs: st.summary.lastAppendMs, lineRule: LINE_RULE, lines: 0 };   // WHY lineRule here too (review F3): without it the rule looked old and the time was recomputed at every open
     st.summarySavedAt = from;
-    if (from >= st.count) { st.summary.lines = st.count; await this.fillLineTime(st); return; }
+    if (from >= st.count) { st.summary.lines = st.count; this.wantLineTime(st); return; }
     // Catch up: only lines flagged as having changed a fact are re-read, so this costs one pass over the
     // index records after `from`, not over the chat's bodies (a cold head() on 300 MB stays milliseconds).
     const sum = { ...st.summary };
@@ -1117,7 +1119,59 @@ export class ChatStore {
       }
     } finally { await f.close(); }
     st.summary = { ...sum, lines: st.count };
-    await this.fillLineTime(st);
+    // WHY the lines after the saved ones are looked at for their time too (review F3): the catch-up above replays only lines that changed a fact, so a crash that lost the summary write would otherwise keep a time older than the newest message
+    if (from > 0) {
+      const t = await this.lineTimeOf(st, Math.max(from, st.evictedLines, st.count - 64), st.count);
+      const next = newestTime(st.summary.lastLineMs ?? null, t);
+      if (next !== (st.summary.lastLineMs ?? null)) { st.summary.lastLineMs = next; st.summaryDirty = true; }
+    }
+    this.wantLineTime(st);
+  }
+  /** WHY in the background (review F2): the first open after the rule changed would otherwise read lines for every chat before the first list could be served, ahead of appends. The list is served with the arrival time meanwhile, and told once when the real times are known. One chat per queue turn, so appends queued meanwhile go first. */
+  private wantLineTime(st: VState): void {
+    if (st.summary.lastLineMs != null || st.count === 0) return;
+    this.lineTimeWanted.add(st.key);
+    if (this.lineTimeRunning) return;
+    this.lineTimeRunning = true;
+    void (async () => {
+      let found = false;
+      try {
+        for (;;) {
+          const key = this.lineTimeWanted.values().next().value as string | undefined;
+          if (key === undefined) break;
+          this.lineTimeWanted.delete(key);
+          await new Promise<void>((r) => setImmediate(r));
+          if (this.closed) break;
+          await this.exclusive(async () => { const v = this.versions.get(key); if (v && v.summary.lastLineMs == null) { await this.fillLineTime(v); if (v.summary.lastLineMs != null) found = true; } });
+        }
+      } catch (e) {
+        if (!(e instanceof StoreError && e.code === 'closed')) reportFailure({ what: 'work out the last message time of saved chats', cause: e, where: 'mesh.store' });
+      } finally { this.lineTimeRunning = false; this.lineTimeWanted.clear(); }
+      if (found && !this.closed) { try { this.onLineTime?.(); } catch (cause) { reportFailure({ what: 'tell the chat list the last message times arrived', cause, where: 'mesh.store' }); } }
+    })();
+  }
+  private readonly lineTimeWanted = new Set<string>();
+  private lineTimeRunning = false;
+  private readonly onLineTime: (() => void) | undefined;
+  /** The newest message time in lines [lo, hi) read in ONE ranged read: the index gives each line's length, so the lines taken from the end stop at 4 MiB (always at least the last one). */
+  private async lineTimeOf(st: VState, lo: number, hi: number): Promise<number | null> {
+    if (hi <= lo) return null;
+    const BUDGET = 4 * 1024 * 1024;
+    let start = hi - 1;
+    try {
+      const f = await this.fs.open(this.ixPath(st.dir), { create: false });
+      let recs: Buffer;
+      try { recs = await f.read(recPos(lo), (hi - lo) * REC); } finally { await f.close(); }
+      if (recs.length < (hi - lo) * REC) return null;
+      let sum = this.mustRec(recs, (hi - 1 - lo) * REC).len;
+      for (let n = hi - 2; n >= lo; n--) { const len = this.mustRec(recs, (n - lo) * REC).len; if (sum + len > BUDGET) break; sum += len; start = n; }
+      const lines = await this.readRange(st, start, hi, false);
+      return lastLineTime(lines, this.now());
+    } catch (e) {
+      // a line whose body is not on disk leaves the time as it was; anything else is real
+      if (e instanceof StoreError && e.code === 'corrupt') return null;
+      throw e;
+    }
   }
   /** WHY (review S3): a chat stored before the line time existed has none until its next append, and would fall back to the arrival time ("just now" for every old chat). Found once, from the last few held lines, when the summary is loaded. */
   private async fillLineTime(st: VState): Promise<void> {
@@ -1125,14 +1179,8 @@ export class ChatStore {
     // WHY not tried again until 64 more lines exist (review M2): a chat whose lines carry no time at all would otherwise be read again on every open and every append
     if (this.lineTimeTriedAt.get(st) !== undefined && st.count - (this.lineTimeTriedAt.get(st) as number) < 64) return;
     this.lineTimeTriedAt.set(st, st.count);
-    // WHY one line at a time, from the end, with a byte limit (review E3): a line can be megabytes (a tool result), and 64 of them read at once would hold hundreds of MB. Nothing past about 4 MiB is looked at.
-    let best: number | null = null; let bytes = 0;
-    for (let n = st.count - 1; n >= Math.max(st.evictedLines, st.count - 64) && bytes < 4 * 1024 * 1024; n--) {
-      let one: Buffer;
-      try { one = (await this.readRange(st, n, n + 1, false))[0]; } catch (e) { if (e instanceof StoreError && e.code === 'corrupt') continue; throw e; }
-      bytes += one.length;
-      best = newestTime(best, lastLineTime([one], this.now()));
-    }
+    // WHY one ranged read, bounded by bytes (reviews E3, F2): a line can be megabytes, so nothing past about 4 MiB is looked at, and the lines are read together rather than one call each
+    const best = await this.lineTimeOf(st, Math.max(st.evictedLines, st.count - 64), st.count);
     // WHY saved (marked for the next summary write): found once, not again on every open
     if (best !== null) { st.summary.lastLineMs = best; st.summaryDirty = true; }
   }
@@ -1536,7 +1584,9 @@ const TIME_RE = /"timestamp":(?:"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"|(\d{12,14}))/g;
 // message. A USER line is `parentUuid, isSidechain, promptId, type, message, uuid, timestamp`: the type is near the start. Native lines put `type` first. Bookkeeping lines (attachment, system) also carry times, written later, and must not count.
 const MESSAGE_IN_HEAD = /"type":"(user|assistant|user-message|assistant-text)"/;
 const MESSAGE_BEFORE_TIME = /"type":"(?:user|assistant)","uuid":"[^"]*","timestamp":"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"/g;
-const believed = (t: number, now: number): boolean => Number.isFinite(t) && t >= YEAR_2000 && t <= now + 86_400_000;
+// WHY five minutes ahead at most (review F5): one future-dated line must not pin a row for a day. Lines are stamped by the device that wrote them, and clocks of paired devices agree to seconds when they keep time at all; a device more than five minutes fast gets its lines ignored rather than ruling the list.
+const believed = (t: number, now: number): boolean => Number.isFinite(t) && t >= YEAR_2000 && t <= now + 5 * 60_000;
+const UUID_THEN_TIME = /"uuid":"[^"]*",$/;
 /** The newest recorded time among the message lines of `lines` (at most the last 64), or null. WHY the MAX of all, not the first found (review E2): file order is not time order (parallel assistant lines differ by milliseconds) and two devices batch the same lines differently; only a maximum is the same everywhere.
  *  WHY no full parse (review S4): a line can be megabytes, so only its last 64 KiB (and first 1 KiB) are looked at; a line where nothing is found is skipped. Times before 2000 or more than a day after `now` are not believed. */
 function lastLineTime(lines: Buffer[], now: number, back = 64): number | null {
@@ -1553,6 +1603,16 @@ function lastLineTime(lines: Buffer[], now: number, back = 64): number | null {
       for (const w of b.length > TAIL ? [tail, head] : [tail]) {
         for (const m of w.matchAll(TIME_RE)) { const t = m[1] ? Date.parse(m[1]) : Number(m[2]); if (believed(t, now)) found = found === null ? t : Math.max(found, t); }
         if (found !== null) break;
+      }
+    }
+    // WHY a scan of the whole line when a user line's time is in neither window (review F1): a tool result line ends with a huge `toolUseResult` after the time. The line's own time is the `"uuid":"…","timestamp":"…"` pair; the same words inside the text are escaped and never match.
+    if (found === null && b.length > TAIL && MESSAGE_IN_HEAD.test(head)) {
+      const needle = Buffer.from('"timestamp":"');
+      for (let at = b.indexOf(needle, 1024); at >= 0; at = b.indexOf(needle, at + needle.length)) {
+        if (!UUID_THEN_TIME.test(b.subarray(Math.max(0, at - 80), at).toString('latin1'))) continue;
+        const m = /^(\d{4}-\d\d-\d\dT[0-9:.]+Z)"/.exec(b.subarray(at + needle.length, at + needle.length + 40).toString('latin1'));
+        const t = m ? Date.parse(m[1]) : NaN;
+        if (believed(t, now)) found = found === null ? t : Math.max(found, t);
       }
     }
     if (found !== null) best = best === null ? found : Math.max(best, found);

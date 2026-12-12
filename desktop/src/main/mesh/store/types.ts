@@ -16,6 +16,8 @@ export interface StoreOptions {
   fs?: Fs;
   /** The single replaceable rule that seeds both chains (chain.ts). */
   seeds?: ChainSeedFn;
+  /** Told once after a background look found the line times of chats saved under an older rule (the chat list can then re-read them). */
+  onLineTime?: () => void;
   /** Arrival-time clock for "last used" (never a line timestamp: T2 finding 10). */
   now?: () => number;
   /** A new body chunk file starts once the active one reaches this size. */

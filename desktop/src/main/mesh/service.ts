@@ -382,6 +382,7 @@ export class MeshService {
   /** Pairs of chat copies this device confirmed by content (kept after bodies are let go; chat-read.ts). */
   #confirmed: ConfirmedPairs | null = null;
   #stopped = false;
+  readonly #openWatching = new Map<string, Promise<boolean>>();
   /** Set ONLY by stop() (never by a live restart, a quiesce or a set switch, which also set #stopped for a moment): this service is finished for good. */
   #closedForGood = false;
   /** Chats whose summary was owed while the live parts were being restarted: written again once the restart is up. */
@@ -917,7 +918,7 @@ export class MeshService {
   private async startReplicator(setId: Buffer, link: Link): Promise<void> {
     const [{ ChatStore }, { Replicator }] = await Promise.all([import('./store'), import('./replicator')]);
     // WHY the verifier is the policy's: the store refuses every eviction unless the caller vouches for the proof; only the storage policy ever evicts, and only after its own checks (storage-policy.ts). The store's "last line arrived" stamp follows the service's clock (one clock; tests move it by hand).
-    const store = await ChatStore.open(path.join(this.dir, 'store'), { proofVerifier: (proof) => this.#policy?.verifyProof(proof) === true, now: () => this.#clock.now(), ...(this.o.storeFs ? { fs: this.o.storeFs } : {}) });
+    const store = await ChatStore.open(path.join(this.dir, 'store'), { proofVerifier: (proof) => this.#policy?.verifyProof(proof) === true, now: () => this.#clock.now(), onLineTime: () => this.o.onChatsChange?.(), ...(this.o.storeFs ? { fs: this.o.storeFs } : {}) });
     this.#repStore = store;
     const id = this.id;
     this.#rep = await Replicator.create({
@@ -1349,7 +1350,12 @@ export class MeshService {
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
-      openWatch: (chat, windowId) => openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800))),
+      // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
+      openWatch: (chat, windowId) => {
+        const going = this.#openWatching.get(chat); if (going) return going;
+        const run = openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), 6, () => this.#closedForGood).finally(() => { this.#openWatching.delete(chat); });
+        this.#openWatching.set(chat, run); return run;
+      },
     });
     this.bg('finish the sessions of chats that moved to another device (a kill left a note)', this.#handOver.resume());
   }

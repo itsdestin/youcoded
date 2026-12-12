@@ -36,13 +36,15 @@ function toolIds(runtime: RuntimeKind, o: Parsed): { opens: string[]; answers: s
   }
   return { opens, answers };
 }
-/** WHY a big line is judged by its two ends (review E3): a line over 64 KiB is nearly always a tool result or a long reply, and parsing megabytes of bookkeeping or attachments on the main process buys nothing. Only lines that say they are a message
- *  (a user or assistant line, or a native one) are parsed; the type is near the start of a user line and right before `uuid`/`timestamp` at the end of an assistant line (real key orders). Short lines are judged by their whole text. */
-const MESSAGE_KIND = /"type"\s*:\s*"(?:user|assistant|user-message|assistant-text|tool-use|tool-result)"/;
+/** WHY a big line is parsed UNLESS it is known bookkeeping (review F4; an earlier version skipped unless it looked like a message, which fails open: a key order nobody expected meant a tool call or its result was missed, and the cut came out wrong or the move was refused for ever).
+ *  A line over 64 KiB is nearly always a tool result, a long reply or an attachment. It is left unparsed only when its own top-level type says it is bookkeeping: a type that starts the line (`{"type":"file-history-snapshot"`, queue-operation, last-prompt, mode, permission-mode, summary, titles, api-request...),
+ *  or a type right before `uuid` and `timestamp` at its end (attachment, system, progress: real key orders). A type nested deeper (inside a tool result's own data) never has that uuid/timestamp pair after it, so it cannot hide a real line. Short lines are judged by their whole text. */
+const BOOKKEEPING_FIRST = /^\{"type":"(?:file-history-snapshot|queue-operation|last-prompt|mode|permission-mode|summary|custom-title|ai-title|agent-name|pr-link|api-request[a-z-]*)"/;
+const BOOKKEEPING_LAST = /"type":"(?:attachment|system|progress)","uuid":"[^"]*","timestamp":"/;
 function mightMatter(line: Uint8Array): boolean {
   const buf = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
   if (buf.length <= 65_536) return MIGHT_MATTER.test(buf.toString('latin1'));
-  return MESSAGE_KIND.test(buf.subarray(0, 1024).toString('latin1')) || MESSAGE_KIND.test(buf.subarray(buf.length - 4096).toString('latin1'));
+  return !(BOOKKEEPING_FIRST.test(buf.subarray(0, 256).toString('latin1')) || BOOKKEEPING_LAST.test(buf.subarray(buf.length - 16_384).toString('latin1')));
 }
 const MIGHT_MATTER = /tool_use|tool_result|tool-use|tool-result|"type"\s*:\s*"user(-message)?"/;
 

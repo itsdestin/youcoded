@@ -63,8 +63,8 @@ export interface RemoteChatsDeps {
   info?(line: string): void;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
-  /** Is this window shown right now? Absent = always. WHY (review E5): the slow looks read the chat lists on the main process; a hidden or minimised window does not need them until it is shown again. */
-  windowVisible?(windowId: number): boolean;
+  /** Resolves when one of these windows is shown (at once if one already is, or none is a desktop window), or when `signal` aborts. Absent = always shown. WHY (reviews E5, F5): the slow looks read the chat lists on the main process; hidden windows do not need them until one is shown again, and the wait is on the window's own show/restore events, not a poll. */
+  untilVisible?(windowIds: number[], signal: AbortSignal): Promise<void>;
   /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
   repointSlowTries?: number; repointSlowWaitMs?: number;
   /** A line for the app log (no message text ever goes in it). */
@@ -97,6 +97,8 @@ interface Entry {
   following: Promise<void> | null;
   /** A re-point to the chat's new device is in progress. */
   repointing?: boolean;
+  /** Aborted when the entry is closed, so a re-point waiting for a window to be shown ends with it. */
+  ended?: AbortController;
   /** A re-point gave up: this entry is stale (the chat runs elsewhere under another id), so it must never look live. */
   repointFailed?: boolean;
   /** The newest numbers the host sent for this chat, or null before the first. */
@@ -336,7 +338,7 @@ export class RemoteChats {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
         if (i === fast) this.giveUpRepoint(e, 'tries-used-up');   // say so once; keep looking below
         // WHY the slow looks wait while the window is hidden (review E5) and do not use up their tries meanwhile: nothing is lost, the tab only comes back when it is looked at
-        if (i >= fast && this.#d.windowVisible) { while (!this.#d.windowVisible(w) && this.#by.get(e.sessionId) === e) await new Promise((res) => setTimeout(res, this.#d.repointSlowWaitMs ?? 10_000)); if (this.#by.get(e.sessionId) !== e) return; }
+        if (i >= fast && this.#d.untilVisible) { e.ended ??= new AbortController(); await this.#d.untilVisible([...e.windows], e.ended.signal); if (this.#by.get(e.sessionId) !== e) return; }
         const r = await reopen(e.version, w);
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
@@ -505,6 +507,7 @@ if (r.state === 'sent') {
     const e = this.#by.get(sessionId);
     if (!e) return;
     this.#by.delete(sessionId);
+    e.ended?.abort();
     e.off();
     e.proxy.close();
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
