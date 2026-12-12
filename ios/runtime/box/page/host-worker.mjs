@@ -152,7 +152,17 @@ try {
   // "1 of 4 asked, not-isolated" on build 38 although the page itself was isolated).
   if (st.cpuLimit) log(`processors refused: ${(() => { try { return webCpuBlocker(); } catch (e) { return 'check failed: ' + e; } })() ?? 'no reason given'}; here: isolated=${self.crossOriginIsolated === true} sharedMemory=${typeof SharedArrayBuffer} workers=${typeof Worker} waitAsync=${typeof Atomics.waitAsync}`);
   log(`started (lasting disk: ${disk.persistent === true}; processors: ${st.cpus ?? '?'}${st.cpuLimit ? ' of ' + st.cpuLimit.requested + ' asked, ' + st.cpuLimit.reason : ''})`);
-  await vm.mount(home, await remoteFs(door('fs'), log));
+  // WHY the kernel's own last words are logged when sharing the home folder fails: with four processors the kernel
+  // "exited" at this step on Destin's phone (2026-12-11 and 12, two engine releases) and nothing said why.
+  let said = '';
+  try { vm.onOutput((bytes) => { said = (said + new TextDecoder().decode(bytes)).slice(-3000); }); } catch { /* benign: diagnostics only */ }
+  try { await vm.mount(home, await remoteFs(door('fs'), log)); }
+  catch (e) {
+    const end = await Promise.race([vm.exited, new Promise((r) => setTimeout(() => r(null), 2000))]).catch((x) => ({ error: String(x) }));
+    log(`kernel ended: ${JSON.stringify(end)}`);
+    log(`kernel said: ${said.replace(/\s+/g, ' ').slice(-1500) || '(nothing)'}`);
+    throw e;
+  }
   log('home folder shared');
   await syncClock('start');
   const sh = async (script, ms) => {
