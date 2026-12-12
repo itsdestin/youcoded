@@ -80,6 +80,8 @@ UNKERNEL="$HERE/runtime/node_modules/unkernel"
 mkdir -p "$BUILD/Resources/web/lab/uk/_chunks" "$BUILD/Resources/web/lab/distro"
 cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/lab/uk/"
 for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/lab/uk/_chunks/"; done
+# The engine's helper threads become real files: an iPhone page cannot start one from a "blob:" address.
+node "$HERE/runtime/box/patch-unkernel.mjs" "$BUILD/Resources/web/lab/uk"
 # shellcheck disable=SC1091
 . "$HERE/runtime/pins.env"
 ALPINE_CACHE="$BUILD/cache/alpine-$UNKERNEL_ALPINE_SHA256.erofs"
