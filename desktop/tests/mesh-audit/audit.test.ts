@@ -1,0 +1,147 @@
+// The Mesh audit and its diff: built on REAL stores (the store's own API), temp folders only. Proves: equal devices give an empty diff; a missing line, an extra chat and a
+// differing project file are each reported; the audit prints no content; and it opens nothing for writing (a recursive hash of the data folder, taken while the store is OPEN as in a
+// running app, is identical before and after).
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
+import { makeGenesisEntry } from '../../src/main/mesh/crypto/roster';
+import { RosterStore } from '../../src/main/mesh/roster-store';
+import { takeAudit } from '../../src/main/mesh/audit/audit';
+import { runAuditCli } from '../../src/main/mesh/audit/cli';
+import { diffAudits } from '../../src/main/mesh/audit/diff';
+import { CarrierGit } from '../../src/main/mesh/files/git-run';
+import { ChatStore } from '../../src/main/mesh/store/store';
+import { cc } from '../../src/main/mesh/store/fixtures';
+import { tmp } from '../mesh/helpers';
+
+/** Hash of every file name, size and byte under a folder: any write, create, delete or rename changes it. */
+function treeHash(dir: string): string {
+  const h = createHash('sha256');
+  const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) { const f = path.join(d, e.name); h.update(path.relative(dir, f)); if (e.isDirectory()) walk(f); else h.update(fs.readFileSync(f)); } };
+  walk(dir);
+  return h.digest('hex');
+}
+// WHY cached: the fixture stamps each line with a fresh id, and two devices must hold the SAME bytes for the same chat
+const made = new Map<string, Buffer[]>();
+const lines = (tag: string, n: number): Buffer[] => { if (!made.has(tag)) made.set(tag, Array.from({ length: 10 }, (_, i) => cc.user(`${tag} SECRET-WORDS ${i}`, { sessionId: 's' }))); return made.get(tag)!.slice(0, n); };
+const V1 = Buffer.from('aa01', 'hex');
+
+async function device(chats: Record<string, number>, keepOpen = false): Promise<{ mesh: string; store: ChatStore | null }> {
+  const mesh = path.join(tmp('audit-dev-'), 'mesh');
+  const store = await ChatStore.open(path.join(mesh, 'store'));
+  let i = 0;
+  for (const [chat, n] of Object.entries(chats)) {
+    const v = Buffer.from([0xaa, ++i]);
+    await store.registerVersion(v, { chatId: chat, runtime: 'claude-code' });
+    expect(await store.append(v, 0, 0, lines(chat, n))).toBe('ok');
+  }
+  if (keepOpen) return { mesh, store };
+  await store.close();
+  return { mesh, store: null };
+}
+const audit = (mesh: string, extra: Partial<Parameters<typeof takeAudit>[0]> = {}) => takeAudit({ meshDir: mesh, ...extra });
+
+describe('mesh audit', () => {
+  it('two devices holding the same chats give an empty diff, and the audit holds no chat text', async () => {
+    const a = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 }); const b = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 });
+    const [x, y] = [await audit(a.mesh), await audit(b.mesh)];
+    expect(x.chats.map((c) => c.versions[0].lines)).toEqual([3, 2]);
+    expect(diffAudits(x, y)).toEqual({ same: true, differences: [] });
+    expect(JSON.stringify(x)).not.toContain('SECRET-WORDS');
+  });
+
+  it('reports a missing line, an extra chat and a chat only on one side, in plain words', async () => {
+    const a = await device({ 'claude-code:c1': 3, 'claude-code:only-a': 1 }); const b = await device({ 'claude-code:c1': 2, 'claude-code:only-b': 1 });
+    const r = diffAudits(await audit(a.mesh), await audit(b.mesh));
+    expect(r.same).toBe(false);
+    const text = r.differences.map((d) => `${d.kind} ${d.id} ${d.detail}`).join('\n');
+    expect(text).toContain('chat-differs claude-code:c1');
+    expect(text).toContain('3 lines on A, 2 on B (1 missing on B)');
+    expect(r.differences.some((d) => d.kind === 'chat-only-a' && d.id === 'claude-code:only-a')).toBe(true);
+    expect(r.differences.some((d) => d.kind === 'chat-only-b' && d.id === 'claude-code:only-b')).toBe(true);
+  });
+
+  it('same number of lines but different bytes is a difference, never a match', async () => {
+    const a = await device({ 'claude-code:c1': 2 });
+    const mesh = path.join(tmp('audit-dev-'), 'mesh'); const s = await ChatStore.open(path.join(mesh, 'store'));
+    await s.registerVersion(Buffer.from([0xaa, 1]), { chatId: 'claude-code:c1', runtime: 'claude-code' });
+    await s.append(Buffer.from([0xaa, 1]), 0, 0, lines('other', 2)); await s.close();
+    const r = diffAudits(await audit(a.mesh), await audit(mesh));
+    expect(r.differences.some((d) => d.detail.includes('same 2 lines but different content'))).toBe(true);
+  });
+
+  it('opens nothing for writing, and works while the store is open (as in a running app)', async () => {
+    const a = await device({ 'claude-code:c1': 3 }, true);
+    try {
+      const before = treeHash(a.mesh);
+      const x = await audit(a.mesh);
+      expect(x.chats[0].versions[0].lines).toBe(3);
+      expect(treeHash(a.mesh)).toBe(before);
+    } finally { await a.store!.close(); }
+  });
+
+  it('a folder that never holds still is marked unstable and the diff calls it a difference', async () => {
+    const a = await device({ 'claude-code:c1': 3 }, true);
+    try {
+      const vdir = path.join(a.mesh, 'store', 'versions', V1.toString('hex'));
+      void vdir;
+      // attempts: 0 means no copy ever passes the before/after check: the same outcome as a folder the app changes on every look
+      const x = await audit(a.mesh, { attempts: 0 });
+      expect(x.chats.every((c) => c.unstable)).toBe(true);
+      expect(diffAudits(x, x).differences.map((d) => d.kind)).toContain('unstable');
+    } finally { await a.store!.close(); }
+  });
+
+  it('the relay room comes from the public roster and matches the set id', async () => {
+    const a = await device({ 'claude-code:c1': 1 });
+    const id = generateIdentity();
+    const r = new RosterStore(a.mesh); await r.load(); await r.append(makeGenesisEntry(id, 'A', 'linux', 1));
+    const x = await audit(a.mesh);
+    expect(x.room).toBe(setIdFor(id.signKey).toString('hex'));
+  });
+
+  it('projects: ignored files, secrets and over-size files do not count; a differing file does; the history tip is compared', async () => {
+    const mk = async (extra: Record<string, string>, secret: string, commit: boolean): Promise<string> => {
+      const root = tmp('audit-proj-');
+      fs.writeFileSync(path.join(root, 'a.txt'), 'alpha'); fs.mkdirSync(path.join(root, 'node_modules')); fs.writeFileSync(path.join(root, 'node_modules', 'x.js'), secret);
+      fs.writeFileSync(path.join(root, 'secrets.yaml'), secret); fs.writeFileSync(path.join(root, 'big.bin'), 'x'.repeat(100));
+      for (const [k, v] of Object.entries(extra)) fs.writeFileSync(path.join(root, k), v);
+      if (commit) {
+        const gd = path.join(root, '.youcoded', 'sync.git'); fs.mkdirSync(gd, { recursive: true });
+        const g = new CarrierGit({ gitDir: gd, cwd: root });
+        await g.run(['init', '--bare', '-q']);
+        await g.run(['-c', 'user.name=t', '-c', 'user.email=t@t', 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+        const tree = (await g.run(['mktree'], { input: '' })).out.trim();
+        const c = (await g.run(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', tree, '-m', 'x'], { env: { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })).out.trim();
+        await g.run(['update-ref', 'refs/heads/main', c]);
+      }
+      return root;
+    };
+    const mesh = path.join(tmp('audit-dev-'), 'mesh');
+    const one = await mk({}, 'one', true); const two = await mk({}, 'two', false); const three = await mk({ 'a.txt': 'changed' }, 'one', false);
+    const run = (root: string) => takeAudit({ meshDir: mesh, projectFolders: { p: root }, maxFileBytes: 50 });
+    const [x, y, z] = [await run(one), await run(two), await run(three)];
+    expect(x.projects[0]).toMatchObject({ files: 1, left: { secrets: 1, overCap: 1 } });   // node_modules is ignored, secrets.yaml is a secret, big.bin is over the (test) cap
+    expect(x.projects[0].tip).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(x.projects[0].tree).toBe(y.projects[0].tree);            // different secrets / ignored content, same synced tree
+    expect(diffAudits(x, y).differences.map((d) => d.detail).join()).toContain('history tip differs');
+    expect(diffAudits(y, z).differences.map((d) => d.detail).join()).toContain('files differ');
+    expect(diffAudits(y, y).same).toBe(true);
+  });
+
+  it('the commands: audit prints JSON, diff exits 1 on a difference and 0 on none, never overwrites', async () => {
+    const a = await device({ 'claude-code:c1': 3 }); const b = await device({ 'claude-code:c1': 2 });
+    const dir = tmp('audit-out-'); const lines_: string[] = []; const io = { out: (s: string) => { lines_.push(s); } };
+    expect(await runAuditCli(['mesh-audit', '--mesh-dir', a.mesh, '--device-id', 'dev-a', '--out', path.join(dir, 'a.json')], io)).toBe(0);
+    expect(await runAuditCli(['mesh-audit', '--mesh-dir', b.mesh, '--out', path.join(dir, 'b.json')], io)).toBe(0);
+    expect(await runAuditCli(['mesh-audit', '--mesh-dir', b.mesh, '--out', path.join(dir, 'b.json')], io)).toBe(2);
+    expect(await runAuditCli(['mesh-audit', '--mesh-dir', 'relative'], io)).toBe(2);
+    expect(await runAuditCli(['mesh-audit-diff', path.join(dir, 'a.json'), path.join(dir, 'b.json')], io)).toBe(1);
+    expect(lines_.at(-1)).toContain('claude-code:c1');
+    expect(await runAuditCli(['mesh-audit-diff', path.join(dir, 'a.json'), path.join(dir, 'b.json'), '--json'], io)).toBe(1);
+    expect(JSON.parse(lines_.at(-1)!).same).toBe(false);
+    expect(await runAuditCli(['mesh-audit-diff', path.join(dir, 'a.json'), path.join(dir, 'a.json')], io)).toBe(0);
+  });
+});
