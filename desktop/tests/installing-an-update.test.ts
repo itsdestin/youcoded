@@ -104,11 +104,13 @@ describe('downloading an update', () => {
     await vi.waitFor(() => expect(slow.getActiveJobId()).toBeTruthy()); // the job exists once its first chunk is in
     slow.cancelDownload(slow.getActiveJobId()!);
     await failed;
-    expect(fs.readdirSync(root)).toEqual([]);
+    await vi.waitFor(() => expect(fs.readdirSync(root)).toEqual([]));
 
     await expect(installerFor(new Map([[URL_EXE, new Error('ENETUNREACH')]])).startDownload(URL_EXE)).rejects.toThrow(/network-failed/);
     await expect(installerFor(new Map()).startDownload('http://github.com/foo.exe')).rejects.toThrow(/url-rejected/);
-    expect(fs.readdirSync(root)).toEqual([]);
+    // WHY a wait: the half-written file is removed once its write stream has closed, which is
+    // a moment after the download promise rejects.
+    await vi.waitFor(() => expect(fs.readdirSync(root)).toEqual([]));
   });
 });
 

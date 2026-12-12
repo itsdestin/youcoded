@@ -173,6 +173,15 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
     try { job.writeStream.destroy(); } catch { /* ignore */ }
     if (unlinkPartial) {
       try { fs.unlinkSync(job.partialPath); } catch { /* ignore */ }
+      // WHY a second delete on 'close': the write stream opens its file in the
+      // background. A download that fails straight away gets here BEFORE that
+      // open has happened, so the delete above finds nothing and the open then
+      // creates an empty .partial that nobody removes until the next sweep.
+      // Skipped when a newer download already owns the same path.
+      job.writeStream.once('close', () => {
+        if (active?.partialPath === job.partialPath) return;
+        try { fs.unlinkSync(job.partialPath); } catch { /* ignore */ }
+      });
     }
     if (active?.jobId === job.jobId) active = null;
   }

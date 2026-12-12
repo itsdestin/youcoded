@@ -625,7 +625,7 @@ describe('the warning before a session starts (checkMemoryForLoad) and the disk 
   });
 });
 
-describe('the real models on this machine keep their verdicts (headers read off real files, 2026-09-05)', () => {
+describe('the real models on this machine keep their verdicts (headers read off real files)', () => {
   const z13 = { poolBytes: 86016 * MIB, poolIsGpu: true, availableBytes: 70 * GB, loadedBytes: 0 };
   const fitOf = (h: GgufHeader, size: number) => {
     const kv = kvCacheBytes(h, 32768, Q8K, size * GB);
