@@ -12,7 +12,7 @@ async function loseAndRebuild(w: FilesWorld, n: string): Promise<void> {
   fs.rmSync(path.join(hidden(w, n), 'sync.git'), { recursive: true, force: true });
   await w.device(n, { tidyMinBytes: 0 }); await w.devs.get(n)!.project.rejoinWithoutBase();
 }
-const noDiverged = (w: FilesWorld, names: string[]): void => { for (const n of names) { const d = w.events(n).filter((e) => e.type === 'diverged'); if (d.length) fs.appendFileSync('/tmp/claude-1000/s/257294018769/scratchpad/dbg.txt', n + ' ' + JSON.stringify(d) + '\n'); expect(d, n).toEqual([]); } };
+const noDiverged = (w: FilesWorld, names: string[]): void => { for (const n of names) expect(w.events(n).filter((e) => e.type === 'diverged'), n).toEqual([]); };
 
 describe('devices that rebuilt their history', () => {
   it('two devices that BOTH lost their history and rebuilt it end on one joined history with every file', async () => {
@@ -54,4 +54,27 @@ describe('devices that rebuilt their history', () => {
     for (const n of ['A', 'B']) { expect(w.read(n, 'onlyB.txt')).toBe('b\n'); expect(w.read(n, 'shared.txt')).toBe('s\n'); }
     noDiverged(w, ['A', 'B']);
   }, 300_000);
+
+  it('a peer that said it is rebuilding stops counting when it goes offline, is unpaired or stays quiet for ten minutes; a tip waited for that long is called a divergence', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'x.txt', 'x\n'); await settle(w);
+    const A = w.devs.get('A')!.project as unknown as { activeRejoiningPeers(): string[]; waitsForRebuild(s: string, t: string): boolean; onTip(s: string, b: unknown): Promise<void> };
+    const B = w.hexOf('B'); const tip = '1'.repeat(40);
+    await A.onTip(B, { project: 'p1', tip, count: 1, ack: false, rejoin: true });
+    expect(A.activeRejoiningPeers()).toEqual([B]);
+    expect(A.waitsForRebuild(B, tip)).toBe(true);                                      // waited for: not a divergence yet
+    (w as unknown as { offline: Set<string> }).offline.add('B');
+    expect(A.activeRejoiningPeers()).toEqual([]);                                      // gone: not waited for
+    (w as unknown as { offline: Set<string> }).offline.delete('B');
+    expect(A.activeRejoiningPeers()).toEqual([B]);
+    (w as unknown as { tick: number }).tick += 400;                                   // 800 s of world time (the clock is 2 s a tick): past the ten minutes
+    expect(A.waitsForRebuild(B, tip)).toBe(false);                                     // now it is what it is
+    expect(A.activeRejoiningPeers()).toEqual([]);
+    // a placeholder (an all-zero head written when the peer only asked for something) does not make a tip look stale, and does not hide it for ever either: waited for ten minutes, then a divergence
+    await A.onTip(B, { project: 'p1', tip: '0'.repeat(40), count: 0, ack: true });
+    const other = '2'.repeat(40);
+    expect(A.waitsForRebuild(B, other)).toBe(true);
+    (w as unknown as { tick: number }).tick += 400;
+    expect(A.waitsForRebuild(B, other)).toBe(false);
+  }, 120_000);
 });

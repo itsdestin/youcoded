@@ -57,7 +57,7 @@ export class MeshFilesTransport implements SyncTransport {
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
     return p;
   }
-  unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) this.byProjectId.delete(p.o.projectId); this.projects.delete(space.id); }
+  unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); } this.projects.delete(space.id); }
   project(space: SyncSpace): MeshProject {
     const p = this.projects.get(space.id);
     if (!p) throw new Error(`project ${space.id} is not set up for sharing between devices`);

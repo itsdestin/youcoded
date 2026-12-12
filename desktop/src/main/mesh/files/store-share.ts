@@ -130,7 +130,8 @@ export async function consolidateHistory(sgit: CarrierGit, o: { maxPacks?: numbe
   const r = await sgit.run(['count-objects', '-v'], { ok: true });
   const n = (k: string): number => Number(new RegExp(`^${k}: (\\d+)`, 'm').exec(r.out)?.[1] ?? 0);
   let repacked = false; let prunedLoose = false;
-  if (n('packs') > (o.maxPacks ?? 4)) { repacked = (await sgit.run(['repack', '-A', '-d', '-q'], { ok: true })).code === 0; }
+  // WHY gc.cruftPacks=false, and no --cruft (checked against `git help repack` / `git help config`, git 2.56): unreachable objects of the old packs must become loose files, never be pruned or put in a cruft pack with an expiry; gc.auto=0 is already set on every call (CarrierGit.fullArgs).
+  if (n('packs') > (o.maxPacks ?? 4)) { repacked = (await sgit.run(['-c', 'gc.cruftPacks=false', 'repack', '-A', '-d', '-q'], { ok: true })).code === 0; }
   if (n('prune-packable') > 0 || repacked) { prunedLoose = (await sgit.run(['prune-packed', '-q'], { ok: true })).code === 0; }
   return { prunedLoose, repacked };
 }

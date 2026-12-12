@@ -11,6 +11,13 @@ const HOLD_DAYS = 30;
 
 const dayName = (d: Date): string => d.toISOString().slice(0, 10);
 
+const TIMED_OUT = Object.assign(new Error('the system trash took too long'), { timedOut: true });
+/** A failure that is about THIS file (no permission, in use, gone, read-only): that file alone goes to the holding place; the system trash is not blamed. Anything else (an unknown error, no trash service) counts against the trash. */
+function isPerFileError(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException)?.code; const msg = String((e as Error)?.message ?? '');
+  return (typeof code === 'string' && ['EACCES', 'EPERM', 'ENOENT', 'EBUSY', 'EROFS', 'ENOTEMPTY', 'EISDIR'].includes(code)) || /permission|denied|not permitted|no such file|in use|busy|read-only/i.test(msg);
+}
+
 /** True for a real folder or for nothing at all; false for a link or anything else. */
 async function isPlainDirOrAbsent(p: string): Promise<boolean> {
   const st = await fs.promises.lstat(p).catch(() => null /* benign: not there yet */);
@@ -24,11 +31,11 @@ export async function removeToTrash(root: string, rel: string, o: { trash?: Tras
     const t0 = Date.now(); let timer: NodeJS.Timeout | undefined;
     try {
       // WHY a limit (live run 7: a deletion arrived after two minutes): the system trash is another program (a desktop service call); while it is slow, every other thing this project does waits behind it. Past the limit the file goes to the holding place instead.
-      await Promise.race([o.trash(abs), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('the system trash took too long')), o.trashMs ?? 10_000); timer.unref?.(); })]);
+      await Promise.race([o.trash(abs), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(TIMED_OUT), o.trashMs ?? 10_000); timer.unref?.(); })]);
       if (Date.now() - t0 > 1000) o.log?.(`the system trash took ${Date.now() - t0} ms`);
       return 'trashed';
     }
-    catch (e) { o.onTrashFailed?.(); o.log?.(`the system trash did not take the file (${Date.now() - t0} ms): ${(e as Error).message.slice(0, 80)}`); /* benign: the holding place below is the second way; both failing is reported by the caller */ }
+    catch (e) { if (e === TIMED_OUT || !isPerFileError(e)) o.onTrashFailed?.(); o.log?.(`the system trash did not take the file (${Date.now() - t0} ms): ${(e as Error).message.slice(0, 80)}`); /* benign: the holding place below is the second way; both failing is reported by the caller */ }
     finally { if (timer) clearTimeout(timer); }
   }
   try {

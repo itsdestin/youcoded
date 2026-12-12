@@ -143,6 +143,21 @@ describe('a slow or failing system trash', () => {
     for (const n of ['a', 'b', 'c']) expect(w.read('B', `${n}.txt`)).toBeNull();
   }, 60_000);
 
+  it('a failure about one file (no permission) does not switch the system trash off; an unknown failure does', async () => {
+    const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'perfile-'));
+    try {
+      let off = 0; const day = new Date('2026-12-11T00:00:00Z');
+      fs.writeFileSync(path.join(root, 'a.txt'), 'a'); fs.writeFileSync(path.join(root, 'b.txt'), 'b'); fs.writeFileSync(path.join(root, 'c.txt'), 'c');
+      const denied = async (): Promise<void> => { throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); };
+      expect(await removeToTrash(root, 'a.txt', { trash: denied, today: day, onTrashFailed: () => { off++; } })).toBe('held');
+      expect(off).toBe(0);
+      expect(await removeToTrash(root, 'b.txt', { trash: async () => { throw new Error('the trash service is not running'); }, today: day, onTrashFailed: () => { off++; } })).toBe('held');
+      expect(off).toBe(1);
+      expect(await removeToTrash(root, 'c.txt', { trash: () => new Promise<void>(() => undefined), trashMs: 10, today: day, onTrashFailed: () => { off++; } })).toBe('held');
+      expect(off).toBe(2);                                                              // a timeout counts too
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+  });
+
   it('a trash call that finishes after the holding place took the file leaves it in ONE place only', async () => {
     const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'late-')); const bin = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'bin-'));
     try {

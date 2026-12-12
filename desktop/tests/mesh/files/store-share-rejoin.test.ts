@@ -88,6 +88,11 @@ describe('waiting to join after a re-setup, postponed repair, holding place link
     try {
       await B.project.repair(); await B.project.repair(); await B.project.repair();
       expect(reported.filter((r) => r.startsWith('repair-postponed')).length).toBe(1);   // (once, not on every try)
+      // spaced tries: ten minutes apart each counts; the fifth is reported again; the history is never replaced while it still reads
+      for (let i = 0; i < 5; i++) { (w as unknown as { tick: number }).tick += 400; await B.project.repair(); }
+      expect(reported.filter((r) => r.startsWith('repair-postponed')).length).toBe(2);
+      expect(await B.project.head()).toBe(headBefore);
+      expect((await B.project.status()).attention.map((x) => x.reason)).toContain('repair-postponed');
       expect(await B.project.head()).toBe(headBefore);
       expect(fs.readdirSync(path.join(hidden(w, 'B'))).some((n) => n.startsWith('sync.git.broken'))).toBe(false);
       expect((await B.project.status()).attention.map((a) => a.reason)).toContain('repair-postponed');

@@ -549,6 +549,8 @@ export class MeshService {
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     this.#link?.stop();
+    // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; a save of this one that landed after that would put the state file or the counter out of step (a false "rolled back", or an older state over a newer one)
+    await this.#link?.idle().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -623,6 +625,8 @@ export class MeshService {
       const isGenesis = this.roster.entries[0] && this.roster.entries[0].device.equals(this.id.deviceId);
       this.#relay = new RelayClient({
         url: this.o.relayUrl, setId, identity: this.id, createSet: !!isGenesis, log: this.o.log,
+        // WHY (review): the relay counts every write; the link's budget learns about the ones nobody reserved room for (pings, sign-in, the client's own fetches and stores) here
+        onWrite: () => this.#link?.budget.noteWrite(),
         baseDelayMs: this.o.relayBaseDelayMs,
         // WHY: the relay closing the door on a device this roster still lists is NOT proof of removal (the relay's own list may be wrong); the client then reports
         // 'refused-while-listed' and retries instead of going quiet for good. Only this device's own VERIFIED roster counts (listed and not removed).
@@ -1707,6 +1711,8 @@ export class MeshService {
     this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder); setMeshRoot(real, false);
     const w = this.#projectWatchers.get(this.foldKey(real)); this.#projectWatchers.delete(this.foldKey(real)); await w?.stop();
     const sp: SyncSpace | undefined = space ?? (held ? { id: `project:${held.id}`, kind: 'project', root: held.folder } : undefined);
+    // WHY the gathering of packs is waited for before the project is let go (review): it rewrites the history's own store, and what follows may delete the hidden folder
+    await held?.project.storeIdle();
     if (sp) { this.#files?.unregister(sp); await this.#link?.unfollow(sp.id); }
   }
   /** Start the folder watcher of a shared folder (once). */

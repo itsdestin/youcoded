@@ -11,5 +11,13 @@ export const RELAY_MAX_HOLDS = 100;
 export const RELAY_SELF_SHARE = 0.5;
 /** The most of the relay's allowance that bulk pieces of project files may use on one connection (40%). WHY strictly below the chat line (`RELAY_SELF_SHARE`, 50%): everything chat-related waits for the window to hold fewer than that line, so a bulk stream that is stopped at 40% always leaves it room (review: at 75% a flat-out copy kept the window above the chat line for the whole transfer). The rest (up to 300) is headroom for never-refused answers and acks. */
 const RELAY_BULK_SHARE = 0.4;
+/** Progress answers (haves) one connection sends per window for ALL the copies it is receiving together (review: one per transfer was no limit when several arrive at once). */
+export const RELAY_ACK_MAX = 60;
+// WHY THE TOTAL STAYS UNDER 300 (the arithmetic; tests/mesh/send-budget.test.ts pins it): everything one connection sends is counted in one list (send-budget.ts), and
+//   - bulk pieces are admitted only while the list holds fewer than 120                                  -> bulk <= 120
+//   - chat holds, batches, fetches and asks only while it holds fewer than 150 (RELAY_SELF_SHARE)       -> everything gated <= 150 in all, bulk included
+//   - progress answers: at most 60 per window, for all copies together (RELAY_ACK_MAX), never gated by the 150 -> + 60
+//   - what is never refused (the relay's own pings, the sign-in, a "done" or refusal answer, an answer to a request that was gated on its way in): a few per window, well under the 90 that are left
+// 150 + 60 + 90 = 300; the practical worst case is about 150 + 60 + 20. Writes that nobody reserved room for (pings, sign-in) are counted at the socket (`noteWrite`).
 /** The same, in messages per window (120). */
 export const RELAY_BULK_MAX = Math.round(RELAY_MAX_MESSAGES * RELAY_BULK_SHARE);

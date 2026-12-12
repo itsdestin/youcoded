@@ -252,6 +252,8 @@ export class Link {
     this.#o.carrier.onConnected(() => { this.#soft.clear(); void this.flush(); void this.syncAll(); });
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
   }
+  /** Resolves when every save that was started has finished (call it after stop() before another link starts on the same folder). */
+  idle(): Promise<void> { return this.#persistChain; }
   stop(): void {
     this.#stopped = true;
     if (this.#liveSave) { clearTimeout(this.#liveSave); this.#liveSave = null; }
@@ -285,10 +287,12 @@ export class Link {
     });
   }
   /** 0 when a bulk message would be taken now; else the milliseconds until room (the sender of pieces comes back then). */
+  /** 0 when a progress answer would be taken now; else the milliseconds until room (the shared limit for them is on the budget). */
+  ackInMs(): number { return this.budget.ackRetryInMs() <= 20 ? 0 : this.budget.ackRetryInMs(); }
   roomInMs(): number { return this.budget.hasBulkRoom() ? 0 : this.budget.bulkRetryInMs(); }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
@@ -297,7 +301,7 @@ export class Link {
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
-      if (a.bulk) { if (!this.budget.tryBulk()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
+      if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.
@@ -769,6 +773,8 @@ export class Link {
   /** WHY one at a time: the sync loop, the live-save timer and direct-path offers can all save. Each save writes the receiver's state as of its own start, so with two in flight
    *  the older one could be renamed last and put a frame the newer one saved (an acknowledged, parked frame) out of the file. Serialised, the last save is always the newest. */
   persist(): Promise<void> {
+    // WHY no new save once stopped (review): a stopped link must not write the state file or the counter after the caller has moved on (a new link on the same folder, a restored copy). A save already queued finishes; `idle()` waits for it.
+    if (this.#stopped) return this.#persistChain;
     const p = this.#persistChain.then(() => this.persistNow(), () => this.persistNow());
     this.#persistChain = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed save from blocking the next */
     return p;

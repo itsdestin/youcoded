@@ -44,9 +44,11 @@ import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
 export interface FilesLink {
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; bulk?: boolean }): boolean;
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; bulk?: boolean; /** a progress answer: sent only under the connection's shared limit for them */ ack?: boolean }): boolean;
   /** Milliseconds until the link has room for more bulk pieces (0: now). Absent: no limit. */
   roomInMs?(): number;
+  /** Milliseconds until the shared limit for progress answers has room (absent: no limit). */
+  ackInMs?(): number;
 }
 
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
@@ -130,8 +132,10 @@ const RESEND_EVERY_MS = 20_000;
 const IDLE_RESEND_MS = 20_000;
 /** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
 const MAX_RESTARTS = 3;
-/** How many times a repair that could not copy the borrowed history first is put off while the history is still readable. */
-const REPAIR_POSTPONE_MAX = 5;
+/** How long a peer's "I am rebuilding" flag counts, and how long an unrelated tip is waited for before it is called a divergence. */
+const REJOIN_FLAG_MS = 10 * 60_000;
+/** A repair that could not copy the borrowed history first is put off while the history still reads: tries are counted at most this far apart, and reported again at the fifth. */
+const REPAIR_POSTPONE_MAX = 5; const REPAIR_POSTPONE_SPACING_MS = 10 * 60_000;
 /** The least time between two progress answers for one transfer, and the longest an unanswered piece waits (see onChunk). */
 const ACK_MIN_MS = 250; const ACK_LATE_MS = 250;
 /** How long files still being written may keep inbound merges waiting (review of the third live run, S3): after this the merge goes ahead and those files stay out of the commit. */
@@ -639,7 +643,7 @@ export class MeshProject {
       // WHY remembered apart: an all-zero tip from a tip frame means "this device holds the project and has nothing in it"; the same zeros are also a placeholder written when a device only ASKED us for something (onWant), which says nothing about its history
       if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
       // WHY remembered (review S1): two devices that both rebuilt their history each wait for the other's; the flag lets them break the tie (see sendRound)
-      if (b.rejoin) this.rejoiningPeers.add(sender); else this.rejoiningPeers.delete(sender);
+      if (b.rejoin) this.rejoiningPeers.set(sender, this.now()); else this.rejoiningPeers.delete(sender);
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
@@ -705,8 +709,9 @@ export class MeshProject {
       let done: Assembled | null = null;
       // WHY a refusal, a finish and a failure answer at once and drop the pending progress answer: the sender must hear those without delay
       const reply = (have: Buffer, finished: boolean): void => {
-        { const k = `${sender}:${c.bundle.toString('hex')}`; this.clearAckTimer(k); this.ackLast.set(k, this.now()); }
-        this.o.link.sendLive({ group: this.o.group, kind: KIND_HAVE, body: haveBody({ project: this.o.projectId, bundle: c.bundle, have, done: finished }), to: Buffer.from(sender, 'hex') });
+        // WHY forgotten here: a finish or a refusal ends the transfer's answers; nothing about it is kept
+        { const k = `${sender}:${c.bundle.toString('hex')}`; this.clearAckTimer(k); this.ackLast.delete(k); }
+        this.sendHave(sender, c.bundle, have, finished, false);
       };
       try { done = await this.inbox.accept(sender, c); }
       catch (e) {
@@ -724,20 +729,34 @@ export class MeshProject {
         const took = await this.importBundle(done.sender, done.file, done.newTip);
         reply(Buffer.alloc(0), took); return took;
       }
-      // WHY at most one answer per quarter second per transfer, and a late one for the stragglers (review: an answer per piece is one relay message per piece, never refused, on top of the pieces themselves): at the bulk cap (120 pieces per 10 s) this is at most about 40 answers per window.
-      // The sender's window (SEND_WINDOW 6) still sees an answer several times a second; the timer covers a stream that stops between answers.
+      // WHY at most one answer per quarter second per transfer, all copies together under the connection's own limit (RELAY_ACK_MAX per window), and a late one for the stragglers (review: an answer per piece is one relay message per piece, never refused, on top of the pieces themselves): see relay-limits.ts for the arithmetic.
+      // The sender's window (SEND_WINDOW 6) still sees an answer several times a second; the timer covers a stream that stops between answers and one that found the shared limit used up.
       const key = `${sender}:${c.bundle.toString('hex')}`; const nowT = this.now();
-      if (nowT - (this.ackLast.get(key) ?? -Infinity) >= (this.o.ackMinMs ?? ACK_MIN_MS)) { this.ackLast.set(key, nowT); reply(await this.inbox.have(sender, c.bundle, c.of), false); }
-      else if (!this.ackTimers.has(key)) {
-        const tm = setTimeout(() => {
-          this.ackTimers.delete(key); this.ackLast.set(key, this.now());
-          void this.serial(async () => { reply(await this.inbox.have(sender, c.bundle, c.of), false); })
-            .catch((cause) => reportFailure({ what: 'tell another device which pieces of an update arrived', cause, where: 'mesh.files', scope: this.o.projectId }));
-        }, this.o.ackLateMs ?? ACK_LATE_MS); tm.unref?.(); this.ackTimers.set(key, tm);
-      }
+      if (nowT - (this.ackLast.get(key) ?? -Infinity) >= (this.o.ackMinMs ?? ACK_MIN_MS)) {
+        const have = await this.inbox.have(sender, c.bundle, c.of);
+        if (this.sendHave(sender, c.bundle, have, false, true)) this.ackLast.set(key, nowT); else this.ackLater(key, sender, c.bundle, c.of, this.o.link.ackInMs?.() ?? ACK_LATE_MS);
+      } else this.ackLater(key, sender, c.bundle, c.of, this.o.ackLateMs ?? ACK_LATE_MS);
       return false;
     });
   }
+  private sendHave(sender: string, bundle: Buffer, have: Buffer, finished: boolean, progress: boolean): boolean {
+    return this.o.link.sendLive({ group: this.o.group, kind: KIND_HAVE, body: haveBody({ project: this.o.projectId, bundle, have, done: finished }), to: Buffer.from(sender, 'hex'), ...(progress ? { ack: true } : {}) });
+  }
+  /** A progress answer later (once), with what is held THEN; tries again if the shared limit is still used up. */
+  private ackLater(key: string, sender: string, bundle: Buffer, of: number, ms: number): void {
+    if (this.ackTimers.has(key) || this.ackStopped) return;
+    const tm = setTimeout(() => {
+      this.ackTimers.delete(key);
+      void this.serial(async () => {
+        if (this.ackStopped) return;
+        const have = await this.inbox.have(sender, bundle, of);
+        if (this.sendHave(sender, bundle, have, false, true)) this.ackLast.set(key, this.now()); else this.ackLater(key, sender, bundle, of, this.o.link.ackInMs?.() ?? ACK_LATE_MS);
+      }).catch((cause) => reportFailure({ what: 'tell another device which pieces of an update arrived', cause, where: 'mesh.files', scope: this.o.projectId }));
+    }, ms); tm.unref?.(); this.ackTimers.set(key, tm);
+  }
+  private ackStopped = false;
+  /** Nothing is answered after the project stops, and what was waiting is forgotten. */
+  dropAcks(): void { this.ackStopped = true; for (const t of this.ackTimers.values()) clearTimeout(t); this.ackTimers.clear(); this.ackLast.clear(); }
   private readonly ackLast = new Map<string, number>();
   private readonly ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private clearAckTimer(key: string): void { const t = this.ackTimers.get(key); if (t) { clearTimeout(t); this.ackTimers.delete(key); } }
@@ -880,7 +899,7 @@ export class MeshProject {
       if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
       // WHY an unrelated tip is only a divergence while it is that device's CURRENT one (review S1, three devices): a device that rebuilt says hello with its brand-new root and then moves on to the joined history; marking the stale root diverged shut out every later tip of that device for good.
       // A device that says it is rebuilding right now is waited for the same way: it takes ours in first, and its next tip is related.
-      else if (head && bases.length === 0 && (this.state.peerHeads[sender] !== tip || this.rejoiningPeers.has(sender))) continue;
+      else if (head && bases.length === 0 && this.waitsForRebuild(sender, tip)) continue;
       else if (head && bases.length === 0) {
         this.state.diverged[sender] = tip; await this.saveState();
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
@@ -911,7 +930,7 @@ export class MeshProject {
   private async endRejoinIfRelated(head: string | null): Promise<void> {
     if (!this.state.rejoin || !this.state.rejoined || !head) return;
     // WHY not while a peer says it is rebuilding too (review S1, three devices): its history shares nothing with ours until it has taken ours in; ending now would refuse its tip as unrelated for good
-    if (this.rejoiningPeers.size) return;
+    if (this.activeRejoiningPeers().length) return;
     for (const tip of Object.values(this.state.peerHeads)) {
       if (/^0+$/.test(tip)) continue;
       if (!(await this.hist.has(tip)) || (await this.hist.mergeBases(head, tip)).length === 0) return;
@@ -1038,6 +1057,8 @@ export class MeshProject {
     });
   }
   private consolidating: Promise<void> | null = null;
+  /** Resolves when no gathering of the history's packs is running. */
+  storeIdle(): Promise<void> { return this.consolidating ?? Promise.resolve(); }
   /** Gather the history's packs and prune loose copies OUTSIDE the project's queue (review S8).
    *  WHY that is safe: git's own repack is built to run beside other git commands on the same repository. `git repack -A -d` (git-repack(1)) only removes the packs it just combined, turns unreachable objects of those packs into loose files instead of deleting them, and
    *  never touches objects written after it started (a commit or fetch running at the same time writes new loose files or a new pack); `git prune-packed` (git-prune-packed(1)) removes only loose files that a pack already holds; readers re-scan the pack list when a pack goes away (the
@@ -1153,7 +1174,7 @@ export class MeshProject {
       if (this.state.rejoin && !this.state.rejoined) {
         if (ph && /^0+$/.test(ph) && this.emptyPeers.has(peer)) { this.state.rejoined = true; await this.saveState(); }
         // WHY the smaller device id goes first (review S1): a peer that ALSO rebuilt its history waits for ours exactly as we wait for its, for ever. The same rule on both sides picks one sender; the other takes it in against an empty base (adds only) and sends the joined history back.
-        else if (this.rejoiningPeers.has(peer) && this.o.selfId < peer) { /* send */ }
+        else if (this.activeRejoiningPeers().includes(peer) && this.o.selfId < peer) { /* send */ }
         else continue;
       }
       const known = ph && (await this.hist.has(ph));
@@ -1214,7 +1235,29 @@ export class MeshProject {
 
   /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
   private readonly emptyPeers = new Set<string>();
-  private readonly rejoiningPeers = new Set<string>();
+  /** peer -> when it last said (in a tip) that it is rebuilding. */
+  private readonly rejoiningPeers = new Map<string, number>();
+  /** Peers that said they are rebuilding, are still paired, are connected and said so within the last 10 minutes. WHY (review): the flag is only memory; a peer that rebuilt and then went away for good (or was unpaired) must not keep this device's own rebuild wait on, because while it is on every unrelated tip is joined against an empty base. */
+  private activeRejoiningPeers(): string[] {
+    const t = this.now(); const members = new Set(this.o.peers()); const out: string[] = [];
+    for (const [p, at] of [...this.rejoiningPeers]) {
+      if (!members.has(p) || t - at > REJOIN_FLAG_MS || (this.o.online && !this.o.online(p))) { if (!members.has(p) || t - at > REJOIN_FLAG_MS) this.rejoiningPeers.delete(p); continue; }
+      out.push(p);
+    }
+    return out;
+  }
+  private readonly unrelatedSince = new Map<string, number>();
+  /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
+  private waitsForRebuild(sender: string, tip: string): boolean {
+    const cur = this.state.peerHeads[sender];
+    const stale = !!cur && !/^0+$/.test(cur) && cur !== tip;
+    if (stale) return true;   // superseded by a newer tip of that device: it is never the divergence (marking it would shut out the newer, related tips for good)
+    // no current tip known (nothing reported yet, or only the all-zero placeholder an ask leaves) or a rebuilding device: waited for, but only for a bounded time
+    const unknown = !cur || /^0+$/.test(cur);
+    if (!unknown && !this.activeRejoiningPeers().includes(sender)) { this.unrelatedSince.delete(`${sender}:${tip}`); return false; }
+    const k = `${sender}:${tip}`; const first = this.unrelatedSince.get(k) ?? this.now(); this.unrelatedSince.set(k, first);
+    return this.now() - first < REJOIN_FLAG_MS;
+  }
   private readonly piecesTimers = new Set<string>();
   private piecesLater(peer: string, ms: number): void {
     if (this.piecesTimers.has(peer)) return; this.piecesTimers.add(peer);
@@ -1370,32 +1413,42 @@ export class MeshProject {
   }
 
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
-  private async historyReadable(): Promise<boolean> {
+  private async historyReadable(): Promise<'readable' | 'broken' | 'unknown'> {
     const h = (await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
-    if (!SHA.test(h)) return false;
-    // WHY a time limit (review S7): this runs inside the project's queue and reads every object of a possibly big history. A check that runs out of time counts as readable (the safe side: nothing is replaced), and the postponing itself is capped (see repair).
+    if (!SHA.test(h)) return 'broken';
+    // WHY a time limit, and "unknown" when it runs out (review): this runs inside the project's queue and reads every object of a possibly big history. A check that did not finish proves nothing either way: it neither says "readable, so safe to wait" nor "broken, so replace it"; the caller waits and says so.
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
-    return r.code === 0 || r.code === 124;
+    return r.code === 0 ? 'readable' : r.code === 124 ? 'unknown' : 'broken';
   }
-  private repairPostponed = 0;
+  private repairPostponed = 0; private lastPostponeAt = -Infinity;
   /** GitTransport's repair, then bring the history back. WHY: its second tier moves a broken hidden history aside and starts an EMPTY one, whose
    *  first snapshot would be a new root that shares nothing with the other devices ("diverged"). The carrier repository holds the last head this
    *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
   repair(): Promise<import('../../sync-spaces/types').RepairOutcome | void> {
     return this.serial(async () => {
+      // WHY a running gathering of packs finishes first (review): a repair replaces the history's store
+      await this.storeIdle();
       // WHY first: see materialize(); the quarantine must hold its own copy before the history can be replaced
       let copied = false; let copyError = '';
       // WHY remembered now: a failed copy drops the quarantine's references below, and with them the sign that this device had published a history before
       const hadPublished = SHA.test((await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim());
       try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { copyError = (e as Error).message.slice(0, 120); this.log(`repair: could not copy the borrowed history first: ${copyError}`); }
       // WHY stopped (review): replacing the history while the quarantine still needs it for its objects (no room for the copy is the usual cause) would drop older versions only other devices may hold. If the history can still be read, nothing is replaced now; the repair is tried again later.
-      // WHY at most REPAIR_POSTPONE_MAX times, and reported once (review S7): a copy that can never be made would otherwise postpone for ever and report on every retry; after that the repair goes ahead as it did before the postponing existed.
-      if (!copied && this.repairPostponed < REPAIR_POSTPONE_MAX && (await this.historyReadable())) {
-        this.repairPostponed++; this.noteAttention('repair-postponed');
-        if (this.repairPostponed === 1) reportFailure({ what: 'repair a project\'s history (it is still readable, so nothing was replaced; it is tried again later)', cause: new Error(`repair-postponed${copyError ? `: ${copyError}` : ''}`), where: 'mesh.files', scope: this.o.projectId });
-        return;
+      // WHY the repair keeps waiting while the history still reads (review): replacing a history that can be read is exactly what postponing is there to stop. Tries are spaced at least ten minutes apart (a quick succession of retries must not use them up),
+      // the problem list keeps saying so the whole time, and it is reported at the first try and again at the fifth. A check that ran out of time counts as "unknown": wait and say so, never replace.
+      if (!copied) {
+        const state = await this.historyReadable();
+        if (state !== 'broken') {
+          const t = this.now();
+          if (t - this.lastPostponeAt >= REPAIR_POSTPONE_SPACING_MS) {
+            this.lastPostponeAt = t; this.repairPostponed++;
+            if (this.repairPostponed === 1 || this.repairPostponed === REPAIR_POSTPONE_MAX) reportFailure({ what: 'repair a project\'s history (it still reads, or could not be checked in time, so nothing was replaced; it is tried again later)', cause: new Error(`repair-postponed${state === 'unknown' ? ' (check timed out)' : ''}${copyError ? `: ${copyError}` : ''}`), where: 'mesh.files', scope: this.o.projectId });
+          }
+          this.noteAttention('repair-postponed');
+          return;
+        }
       }
-      this.clearAttention('repair-postponed'); if (copied) this.repairPostponed = 0;
+      this.clearAttention('repair-postponed'); if (copied) { this.repairPostponed = 0; this.lastPostponeAt = -Infinity; }
       const r = await this.inner.repair(this.o.space);
       if (!copied) {
         try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`repair: ${n} carrier reference(s) lost their objects and were dropped`); }

@@ -146,6 +146,20 @@ describe('link: restart and saved state', () => {
     expect(b2.events).not.toContain('rolled-back');
   });
 
+  it('a stopped link finishes the saves it started and starts no new ones; a new link after that sees no rolled-back', async () => {
+    const w = await world(['A', 'B']);
+    await send(w.devs.A, 'one'); await vi.waitFor(() => expect(w.devs.B.got).toEqual(['one']), { timeout: 20_000, interval: 10 });
+    const before = w.devs.B.saves.n;
+    void w.devs.B.link.persist(); void w.devs.B.link.persist();   // two saves under way
+    w.devs.B.link.stop();
+    await w.devs.B.link.idle();
+    expect(w.devs.B.saves.n).toBeGreaterThan(before);              // both finished before idle() answered
+    const after = w.devs.B.saves.n;
+    await w.devs.B.link.persist();                                 // refused: nothing is written once stopped
+    expect(w.devs.B.saves.n).toBe(after);
+    const b2 = await w.remake('B'); await settle();
+    expect(b2.events).not.toContain('rolled-back');
+  });
   it('an OLDER state file than the recorded save counter is detected as rolled back: the link says so and re-reads from the start', async () => {
     const w = await world(['A', 'B']);
     // WHY every step waits on its own signal (was a fixed 30 ms sleep, which lost to a busy machine twice): the delivery, the state file and the save counter are written by real asynchronous work
@@ -160,7 +174,7 @@ describe('link: restart and saved state', () => {
     await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two', 'three']); expect(w.devs.B.saves.n).toBeGreaterThan(savedAtOld); expect(fs.readFileSync(stateFile).equals(old)).toBe(false); }, { timeout: 20_000, interval: 10 });
     // WHY every save is finished first (the cause of this test's hang and of a false "rolled back" at the end): 'two' and 'three' arrive back to back and each one saves; a save still running when the link is stopped
     // rewrites the state file and the counter AFTER this test has put the old copy back. The restore then looked newer (nothing to roll back: the wait below never ended) or the counter ran ahead of the new link's file.
-    // (In the app the old process is gone before a new one starts, so no save of an earlier link can land late.)
+    // (In the app the service waits for the old link's saves before it starts a new one on the same folder: shutdownLive; see the next test.)
     await w.devs.B.link.persist();
     w.devs.B.link.stop();
     fs.writeFileSync(stateFile, old); // a backup restore of just this file

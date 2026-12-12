@@ -47,6 +47,8 @@ export type RelayState = 'idle' | 'connecting' | 'authenticating' | 'ready' | 'b
 type LogFields = Record<string, string | number | boolean>;
 
 export interface RelayClientOptions {
+  /** Called for every message written to the socket (a ping included): the one place the send budget learns what the relay counts. */
+  onWrite?: () => void;
   /** `ws://127.0.0.1:1234` or `wss://host` (no path). The host (with port) is what the signed challenge names. */
   url: string;
   setId: Buffer;
@@ -175,7 +177,7 @@ export class RelayClient extends EventEmitter {
     this.#keepalive = setInterval(() => {
       if (this.#ws !== ws) return;
       if (Date.now() - this.#lastRx > ms * 3) { this.log('silent-socket'); ws.terminate(); return; }
-      try { ws.send('ping'); } catch { /* benign: a ping on a socket that is closing; the reconnect logic handles the close */ }
+      try { ws.send('ping'); this.#o.onWrite?.(); } catch { /* benign: a ping on a socket that is closing; the reconnect logic handles the close */ }
     }, ms);
     this.#keepalive.unref?.();
   }
@@ -222,6 +224,7 @@ export class RelayClient extends EventEmitter {
   private send(header: object, payload?: Uint8Array): void {
     if (!this.#ws || this.#ws.readyState !== WebSocket.OPEN) throw new Error('not-connected');
     this.#ws.send(packMessage(header, payload));
+    this.#o.onWrite?.();
   }
 
   private onMessage(buf: Buffer): void {
