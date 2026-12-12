@@ -916,15 +916,14 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     // visibly stutters the slide on integrated GPUs.
     const drawerReducedBlur = Math.max(1, Math.round(panelsBlur * 0.3));
     glassEl.textContent = `
-    /* SINGLE chrome-glass surface for the entire framed chrome region.
-       In framed mode this one element carries the backdrop-filter for
+    /* The chrome-glass frame's four pieces carry the backdrop-filter for
        the whole frame (header strip, side edges, divider, bottom strip,
-       rounded inner corners) — see globals.css .chrome-glass for the
-       full rationale. The per-element backdrop-filters on
-       header-bar/status-bar/input-bar-container/frame-edge/etc. were
-       removed because compositing them produced subpixel-boundary
-       seams at non-100% zoom. */
-    [data-wallpaper] .chrome-glass,
+       rounded inner corners) — see globals.css .chrome-glass__piece for
+       why it is four pieces and how their joins avoid seams. The
+       per-element backdrop-filters on header-bar/status-bar/
+       input-bar-container/frame-edge/etc. stay removed: those were
+       separately sized and seamed at non-100% zoom. */
+    [data-wallpaper] .chrome-glass > .chrome-glass__piece,
 
     /* Floating chrome themes — header/input/status are independent
        pills (chrome-glass is display:none in those themes) and need
@@ -947,6 +946,12 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     [data-wallpaper] .panel-glass {
       backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
       -webkit-backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
+    }
+    /* How far the frame blur reaches (about 3 blur radii): the frame pieces
+       blur this far into their neighbours so their joins match (globals.css
+       --glass-reach). */
+    [data-wallpaper] .chrome-glass {
+      --glass-reach: ${panelsBlur * 3}px;
     }
     [data-wallpaper] .settings-drawer {
       transition: backdrop-filter 220ms ease-out, -webkit-backdrop-filter 220ms ease-out;

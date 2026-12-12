@@ -11,6 +11,27 @@ import {
 
 interface Particle {
   x: number; y: number; speed: number; opacity: number; length: number; size: number;
+  /** A custom-image particle's picture, drawn once at its own size (see spriteFor). */
+  sprite?: HTMLCanvasElement; spriteOf?: HTMLImageElement;
+}
+
+// WHY a pre-drawn picture per particle (card #351, measured 2026-12-12): drawing a theme's SVG particle straight onto
+// the canvas makes the browser re-draw the vector image from scratch every time — 35 particles x 30 frames was ~1,000
+// SVG redraws a second, a steady load on the page. Each particle keeps a tiny bitmap of the image drawn once at that
+// particle's own size, and the frame only copies it, which looks the same.
+function spriteFor(p: Particle, img: HTMLImageElement): CanvasImageSource {
+  if (p.sprite && p.spriteOf === img) return p.sprite;
+  const px = Math.max(1, Math.ceil(p.size));
+  const sprite = document.createElement('canvas');
+  sprite.width = px;
+  sprite.height = px;
+  const sctx = sprite.getContext('2d');
+  // No 2D context (out of memory, a test DOM): draw the image directly, as before.
+  if (!sctx) return img;
+  sctx.drawImage(img, 0, 0, p.size, p.size);
+  p.sprite = sprite;
+  p.spriteOf = img;
+  return sprite;
 }
 
 function drawRain(
@@ -116,7 +137,9 @@ function drawCustom(
   const t = Date.now() * 0.001;
   for (const p of particles) {
     ctx.globalAlpha = p.opacity * getMul(p);
-    ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    const sprite = spriteFor(p, img);
+    if (sprite === img) ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    else ctx.drawImage(sprite, p.x - p.size / 2, p.y - p.size / 2);
     p.y -= p.speed * 0.5;
     p.x += Math.sin(t + p.length) * drift;
     if (p.y < -p.size) {

@@ -1346,6 +1346,13 @@ if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.YOUCODED_DEVTOOLS_PORT);
 }
 
+// Dev-only: YOUCODED_SOFTWARE_DRAWING=1 makes a dev instance draw everything on the processor, as the app does after the
+// graphics chip resets or on hardware with no usable graphics. WHY (2026-12-12, card #351): the owner's laptop fell back to
+// processor drawing and became unusable; this reproduces that state on demand in a test copy. Same double gate as above.
+if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
+  app.disableHardwareAcceleration();
+}
+
 // NOTE — do NOT add `--disable-features=EvictionThrottlesDraw` here for a
 // transparent window (2026-07-23 lesson from the since-deleted buddy overlay,
 // full matrix in the workspace's

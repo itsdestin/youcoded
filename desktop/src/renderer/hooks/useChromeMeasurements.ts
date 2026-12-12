@@ -106,6 +106,23 @@ export function useChromeMeasurements(
     return () => observer.disconnect();
   }, []);
 
+  // WHY: the chrome-glass frame is four pieces whose joins must land on whole screen pixels, or each join is drawn
+  // half by each piece and shows as a faint line at zooms like 150% (globals.css .chrome-glass__piece). CSS cannot
+  // see the screen's pixel size, so publish one screen pixel in CSS px; it changes only with zoom or a move to a
+  // screen of another density, which the resolution query reports.
+  useEffect(() => {
+    let query: MediaQueryList | null = null;
+    const publish = () => {
+      const ratio = window.devicePixelRatio || 1;
+      setRootVar('--device-px', `${1 / ratio}px`);
+      query?.removeEventListener('change', publish);
+      query = window.matchMedia?.(`(resolution: ${ratio}dppx)`) ?? null;
+      query?.addEventListener('change', publish);
+    };
+    publish();
+    return () => query?.removeEventListener('change', publish);
+  }, []);
+
   useEffect(() => () => {
     // The app owns these global vars only while its measured chrome is mounted.
     bottomOwner.current?.observer.disconnect();
