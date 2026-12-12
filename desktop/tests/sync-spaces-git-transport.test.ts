@@ -1275,4 +1275,44 @@ describe('GitTransport push-only backup', () => {
       expect(w.remoteRef('refs/heads/main')).toBe('');
     } finally { w.done(); }
   });
+
+  it('after a repair rebuilt the local history, its own backup branch is healed once (lease-protected, logged); main is never touched', async () => {
+    const w = await world();
+    try {
+      const logs: string[] = [];
+      const a = new GitTransport({ deviceName: 'A', log: (m) => logs.push(m) });
+      const A = await w.mk('a', a);
+      w.put(A, 'Conversations/claude/transcripts/p/one.jsonl', chat('one'));
+      expect((await a.push(A, 'two-way')).pushed).toBe(true);
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      const mainBefore = w.remoteRef('refs/heads/main');
+      // what a tier-2 repair does: the hidden repository is thrown away and started again, so its history no longer descends from what GitHub holds
+      fs.rmSync((a as any).gitDir(A), { recursive: true, force: true });
+      await a.init(A); await a.setRemote(A, w.bare);
+      w.put(A, 'Conversations/claude/transcripts/p/two.jsonl', chat('two'));
+      const r = await a.push(A, 'backup', { pushOnly: { branch: BRANCH } });
+      expect(r.pushed).toBe(true);
+      expect(w.remoteFile(BRANCH, 'Conversations/claude/transcripts/p/two.jsonl')).toBe(chat('two'));
+      expect(w.remoteRef('refs/heads/main')).toBe(mainBefore);
+      expect(logs.some((l) => l.includes('backup heal'))).toBe(true);
+      // and it keeps working as a plain push afterwards
+      w.put(A, 'Conversations/claude/transcripts/p/three.jsonl', chat('three'));
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+    } finally { w.done(); }
+  });
+
+  it('an idle device whose branch already equals its tip reports contact (so its last-upload time moves on); a different branch is not mistaken for current', async () => {
+    const w = await world();
+    try {
+      const a = new GitTransport({ deviceName: 'A' });
+      const A = await w.mk('a', a);
+      w.put(A, 'Conversations/claude/transcripts/p/one.jsonl', chat('one'));
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      expect(await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).toMatchObject({ pushed: false, contacted: true });
+      // GitHub's copy of the branch goes missing: nothing new locally, but the backup is NOT current, so it is sent again
+      execFileSync('git', ['--git-dir', w.bare, 'update-ref', '-d', `refs/heads/${BRANCH}`]);
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      expect(w.remoteRef(`refs/heads/${BRANCH}`)).not.toBe('');
+    } finally { w.done(); }
+  });
 });

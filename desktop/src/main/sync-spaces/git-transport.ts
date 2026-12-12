@@ -594,7 +594,14 @@ export class GitTransport implements SyncTransport {
     // origin/main may not exist yet (first push) — rev-list fails benignly;
     // push anyway. Corruption must not ride that fallthrough.
     this.throwIfCorrupt(space, 'rev-list', ahead);
-    if (ahead.code === 0 && ahead.stdout.trim() === '0' && !commit) return { pushed: false, contacted: false, oversize };
+    if (ahead.code === 0 && ahead.stdout.trim() === '0' && !commit) {
+      if (!po) return { pushed: false, contacted: false, oversize };
+      // WHY asked at GitHub in backup mode: "nothing new to send" is only a good answer if GitHub really holds this device's tip; the answer also lets an idle device's "last upload" time move on (it would otherwise turn amber after 48 hours of nothing to do).
+      const seen = await this.remoteBackupState(space, po.branch);
+      if (seen === 'same') return { pushed: false, contacted: true, oversize };
+      if (seen === 'unreachable') return { pushed: false, contacted: false, oversize };
+      // 'different': GitHub's branch is not this tip (a repair rebuilt the history, or the tracking ref is stale): fall through to the push, which heals or fails loudly
+    }
     // Last line of defence for the size cap — see dropOversizeFromOutgoing.
     const drop = await this.dropOversizeFromOutgoing(space, tip);
     for (const f of drop.held) if (!oversize.includes(f)) oversize.push(f);
@@ -814,12 +821,37 @@ export class GitTransport implements SyncTransport {
     return r.code === 0 && r.stdout.trim() ? `origin/${branch}` : 'origin/main';
   }
 
+  private async remoteBranchSha(space: SyncSpace, branch: string): Promise<string | null> {
+    const r = await this.git(space, ['ls-remote', 'origin', `refs/heads/${branch}`]);
+    if (r.code !== 0) return null;
+    return r.stdout.trim().split(/\s+/)[0] || null;
+  }
+
+  /** Does GitHub hold exactly this device's tip on its backup branch? */
+  private async remoteBackupState(space: SyncSpace, branch: string): Promise<'same' | 'different' | 'unreachable'> {
+    const r = await this.git(space, ['ls-remote', 'origin', `refs/heads/${branch}`]);
+    if (r.code !== 0) return 'unreachable';
+    const remote = r.stdout.trim().split(/\s+/)[0] ?? '';
+    const local = await this.git(space, ['rev-parse', '--verify', '--quiet', 'main']);
+    return remote && local.code === 0 && remote === local.stdout.trim() ? 'same' : 'different';
+  }
+
   /** The upload-only push of the GitHub backup: `main:refs/heads/<branch>`, never forced, never followed by a pull. A refusal is LOUD (coded), never merged around. */
   private async pushBackup(space: SyncSpace, po: PushOnlyOptions, commit: string | undefined, oversize: string[]): Promise<PushResult> {
     // WHY here, right before the bytes leave: a repository that is public (or that nobody could confirm private) receives nothing, on every push (the check at GitHub's side is cached by the caller).
     await po.verifyBeforePush?.(space);
     const p = await this.git(space, ['push', 'origin', `main:refs/heads/${po.branch}`]);
     if (p.code === 0) return { pushed: true, contacted: true, commit, oversize };
+    // WHY the one forced push (only this device writes its own backup branch): a repair that rebuilt the local history leaves every later plain push refused for ever. The lease is the last remote
+    // ref we knew (the tracking ref; after a re-init, what GitHub shows right now), so a branch someone ELSE moved since stays loud. Only this branch, never `main`, never any other ref.
+    if (NON_FAST_FORWARD.test(p.stderr)) {
+      const known = await this.git(space, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${po.branch}`]);
+      const expected = known.code === 0 && known.stdout.trim() ? known.stdout.trim() : await this.remoteBranchSha(space, po.branch);
+      if (expected) {
+        const heal = await this.git(space, ['push', `--force-with-lease=refs/heads/${po.branch}:${expected}`, 'origin', `main:refs/heads/${po.branch}`]);
+        if (heal.code === 0) { this.log(`sync-spaces: backup heal: ${space.id} rewrote its own ${po.branch} after a rejected push (local history was rebuilt)`); return { pushed: true, contacted: true, commit, oversize }; }
+      }
+    }
     const auth = classifyGitAuthFailure(p.stderr, p.tokenUsed);
     if (auth) throwAuthFailure(auth);
     this.throwIfCorrupt(space, 'push', p);
