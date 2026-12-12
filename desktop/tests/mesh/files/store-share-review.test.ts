@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 const reported: string[] = [];
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.cause instanceof Error ? r.cause.message : r.what); } }));
 import { FilesWorld } from './world';
+import { sweepHolding } from '../../../src/main/mesh/files/trash';
 const hidden = (w: FilesWorld, n: string): string => path.join(w.devs.get(n)!.root, '.youcoded');
 const mk = async (): Promise<FilesWorld> => { const w = new FilesWorld(['A', 'B'], { extra: { tidyMinBytes: 0 } } as never); await w.all(); return w; };
 const settle = async (w: FilesWorld): Promise<void> => { expect(await w.quiesce({ cap: 400 })).not.toBeNull(); };
@@ -54,4 +55,54 @@ describe('repair that cannot restore the history from the carrier copy', () => {
     expect(w.files('A')).toEqual(w.files('B')); expect(w.events('A').filter((e) => e.type === 'diverged')).toEqual([]); expect(w.events('B').filter((e) => e.type === 'diverged')).toEqual([]);
     expect((await B.project.status()).attention.map((a) => a.reason)).not.toContain('history-rebuilt');
   }, 300_000);
+});
+
+describe('review round: waiting to join, postponed repair, holding place links', () => {
+  it('a related peer tip also ends the wait: our later work is sent (not only an unrelated one)', async () => {
+    const w = await mk(); seed(w); await settle(w);
+    await w.devs.get('B')!.project.rejoinWithoutBase();
+    expect((await w.devs.get('B')!.project.status()).attention.map((a) => a.reason)).toContain('history-rebuilt');
+    w.write('A', 'x.txt', 'x\n'); await settle(w);
+    w.write('B', 'y.txt', 'y\n'); await settle(w);
+    expect(w.read('A', 'y.txt')).toBe('y\n');
+    expect((await w.devs.get('B')!.project.status()).attention.map((a) => a.reason)).not.toContain('history-rebuilt');
+  }, 300_000);
+
+  it('the wait is raised again after a restart, and a peer that holds the project with nothing in it does not hold it up', async () => {
+    const w = await mk(); w.write('B', 'only.txt', 'b\n');
+    await w.devs.get('B')!.project.rejoinWithoutBase();
+    await w.device('B', { tidyMinBytes: 0 });                                      // the app restarted
+    await w.devs.get('B')!.project.pump();
+    expect((await w.devs.get('B')!.project.status()).attention.map((a) => a.reason)).toContain('history-rebuilt');
+    await settle(w);                                                               // A holds the project with nothing: B's history is sent
+    expect(w.read('A', 'only.txt')).toBe('b\n');
+  }, 300_000);
+
+  it('repair that cannot copy the borrowed history while the history is readable: nothing replaced, loud; unreadable history still repairs', async () => {
+    const w = await mk(); seed(w); await settle(w);
+    const B = w.devs.get('B')!; const mr = path.join(hidden(w, 'B'), 'mesh-remote.git', 'objects');
+    const headBefore = await B.project.head();
+    fs.chmodSync(path.join(mr, 'pack'), 0o500); fs.chmodSync(mr, 0o500);           // no room to write the copy
+    try {
+      await B.project.repair();
+      expect(await B.project.head()).toBe(headBefore);
+      expect(fs.readdirSync(path.join(hidden(w, 'B'))).some((n) => n.startsWith('sync.git.broken'))).toBe(false);
+      expect((await B.project.status()).attention.map((a) => a.reason)).toContain('repair-postponed');
+      expect(reported.some((r) => r.startsWith('repair-postponed'))).toBe(true);
+    } finally { fs.chmodSync(mr, 0o700); fs.chmodSync(path.join(mr, 'pack'), 0o700); }
+  }, 300_000);
+
+  it('the holding place sweep never follows a link', async () => {
+    const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'sweep-')); const other = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'other-'));
+    try {
+      fs.mkdirSync(path.join(other, '2020-01-01')); fs.writeFileSync(path.join(other, '2020-01-01', 'precious'), 'x');
+      fs.mkdirSync(path.join(root, '.youcoded')); fs.symlinkSync(other, path.join(root, '.youcoded', 'deleted'));
+      const told: string[] = [];
+      expect(await sweepHolding(root, new Date('2026-12-11T00:00:00Z'), (w) => told.push(w))).toBe(0);
+      expect(fs.existsSync(path.join(other, '2020-01-01', 'precious'))).toBe(true); expect(told).toEqual(['holding-place-is-a-link']);
+      fs.rmSync(path.join(root, '.youcoded'), { recursive: true }); fs.mkdirSync(path.join(root, 'real')); fs.writeFileSync(path.join(root, 'real', 'f'), 'x'); fs.symlinkSync(path.join(root, 'real'), path.join(root, '.youcoded'));
+      expect(await sweepHolding(root, new Date('2026-12-11T00:00:00Z'), (w) => told.push(w))).toBe(0);   // the hidden folder itself is a link
+      expect(told.length).toBe(2);
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); fs.rmSync(other, { recursive: true, force: true, maxRetries: 5 }); }
+  });
 });

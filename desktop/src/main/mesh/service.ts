@@ -1652,16 +1652,16 @@ export class MeshService {
     queueMicrotask(() => { this.#attentionQueued = false; for (const cb of [...this.#attentionCbs]) { try { cb(); } catch (cause) { reportFailure({ what: 'tell a screen that the sync problems changed', cause, where: 'mesh.service' }); } } });
   }
   /** What needs a person, for EVERY registered project, running or absent (folder renamed away, history lost ...). Reason codes are a closed list: file-over-limit, project-root-gone:<missing|unreadable|empty|other|history-gone>,
-   *  update-never-arrived, transfer-stopped, large-deletion, file-kept-changing, trash-failed. Memory only; a restart starts empty and the next look refills what still applies. */
-  async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; at: number }> }>> {
+   *  update-never-arrived (with `device`, not `path`), transfer-stopped, large-deletion, file-kept-changing, trash-failed, history-rebuilt, repair-postponed. Memory only; a restart starts empty and the next look refills what still applies. */
+  async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }>> {
     const ids = this.#projectIds; if (!ids) return [];
     // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
     const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
-    const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; at: number }> }> = [];
+    const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> = [];
     for (const [id, folder] of known) {
-      const list = new Map<string, { reason: string; path?: string; at: number }>();
+      const list = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
       const running = [...this.#sharedProjects.values()].find((h) => h.id === id);
-      if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? ''}`, a);
+      if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? a.device ?? ''}`, a);
       const a = this.#absent.get(id);
       if (a) list.set(`project-root-gone:${a.told}|`, { reason: `project-root-gone:${a.told}`, at: a.at ?? this.now() });
       out.push({ id, folder: running?.folder ?? folder, attention: [...list.values()] });

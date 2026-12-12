@@ -240,6 +240,8 @@ export class MeshProject {
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
     this.loaded = true;
+    // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
+    if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
   }
   private async saveState(): Promise<void> { await this.rootStill(); await this.gone(() => writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state)), 0o600, true)); }
 
@@ -282,12 +284,13 @@ export class MeshProject {
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
   /** What needs the person's attention, for a screen to read later (review S2): a reason code, the file when there is one, and when. Memory only; no sentence. */
-  private readonly attention = new Map<string, { reason: string; path?: string; at: number }>();
+  private readonly attention = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
   // WHY a callback on a real change only: the screens ask again when the list changes (service.onProjectAttention); a repeat of the same note must not wake them.
-  noteAttention(reason: string, file?: string): void { const k = `${reason}|${file ?? ''}`; const had = this.attention.has(k); this.attention.set(k, { reason, ...(file ? { path: file } : {}), at: had ? this.attention.get(k)!.at : Date.now() }); if (!had) this.o.onAttention?.(); }
+  /** `device` (the first 8 hex digits of another device's id) is for entries about a device, never a file: screens must not show it as a file name. */
+  noteAttention(reason: string, file?: string, device?: string): void { const k = `${reason}|${file ?? device ?? ''}`; const had = this.attention.has(k); this.attention.set(k, { reason, ...(file ? { path: file } : {}), ...(device ? { device } : {}), at: had ? this.attention.get(k)!.at : Date.now() }); if (!had) this.o.onAttention?.(); }
   clearAttention(reasonPrefix: string, file?: string): void { let n = 0; for (const k of [...this.attention.keys()]) if (k.startsWith(reasonPrefix) && (file === undefined || k.endsWith(`|${file}`))) { this.attention.delete(k); n++; } if (n) this.o.onAttention?.(); }
   /** The list as it is now, with no look at the folder or the history (status() runs git, which fails while the folder is away). */
-  attentionNow(): Array<{ reason: string; path?: string; at: number }> { return [...this.attention.values()]; }
+  attentionNow(): Array<{ reason: string; path?: string; device?: string; at: number }> { return [...this.attention.values()]; }
   /** `transfer-stopped` is shown exactly while some outgoing transfer is stopped (it clears itself when the transfer is dropped or restarted). */
   private syncStoppedAttention(): void { if ([...this.out.values()].some((t) => t.stopped)) this.noteAttention('transfer-stopped'); else this.clearAttention('transfer-stopped'); }
   private readonly overReported = new Set<string>();
@@ -456,11 +459,11 @@ export class MeshProject {
     if (r === 'left') { this.noteAttention('trash-failed', rel); reportFailure({ what: 'move a file that another device deleted to the trash (it stays where it is)', cause: new Error(`trash-failed:${rel}`), where: 'mesh.files', scope: this.o.projectId }); }
     return r;
   }
-  #lastHoldSweep = 0;
+  #lastHoldSweep = 0; private holdSweepReported = false;
   /** Once a day at most: clear what the holding place has kept for longer than 30 days. */
   private async sweepHoldingDaily(): Promise<void> {
     const t = Date.now(); if (t - this.#lastHoldSweep < 6 * 3_600_000) return; this.#lastHoldSweep = t;
-    await sweepHolding(this.root).catch((cause) => reportFailure({ what: 'clear the holding place for removed files', cause, where: 'mesh.files', scope: this.o.projectId }));
+    await sweepHolding(this.root, new Date(), (why) => { if (!this.holdSweepReported) { this.holdSweepReported = true; reportFailure({ what: 'clear the holding place for removed files (it was left alone)', cause: new Error(why), where: 'mesh.files', scope: this.o.projectId }); } }).catch((cause) => reportFailure({ what: 'clear the holding place for removed files', cause, where: 'mesh.files', scope: this.o.projectId }));
   }
 
   /** Every existing component of the path must be a plain folder (a symlink in the way could send the write elsewhere). */
@@ -649,10 +652,10 @@ export class MeshProject {
   /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). At most WANT_TRIES asks per tip, spaced out. */
   private async askForMissing(): Promise<void> {
     // WHY it clears here: `update-never-arrived` ends when that device's latest announced head is in our history (the update came another way, or a later one did)
-    for (const a of [...this.attention.values()]) if (a.reason === 'update-never-arrived' && a.path) {
-      const peer = Object.keys(this.state.peerHeads).find((k) => k.startsWith(a.path!)); const tip = peer ? this.state.peerHeads[peer] : undefined;
+    for (const a of [...this.attention.values()]) if (a.reason === 'update-never-arrived' && a.device) {
+      const peer = Object.keys(this.state.peerHeads).find((k) => k.startsWith(a.device!)); const tip = peer ? this.state.peerHeads[peer] : undefined;
       const head = await this.head();
-      if (!tip || /^0+$/.test(tip) || (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head)))) this.clearAttention('update-never-arrived', a.path);
+      if (!tip || /^0+$/.test(tip) || (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head)))) this.clearAttention('update-never-arrived', a.device);
     }
     for (const [key, u] of [...this.unheldTips]) {
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
@@ -663,7 +666,7 @@ export class MeshProject {
       if (u.asked >= WANT_TRIES) {
         // WHY loud (review of the live content change): a device told of an update it never received asks a bounded number of times; when that has not helped it must say so, not drop the matter silently
         this.unheldTips.delete(key);
-        this.noteAttention('update-never-arrived', u.sender.slice(0, 8));
+        this.noteAttention('update-never-arrived', undefined, u.sender.slice(0, 8));
         reportFailure({ what: `get an update another device announced (it never arrived after ${WANT_TRIES} requests): update-never-arrived ${u.sender.slice(0, 8)}`, where: 'mesh.files', scope: this.o.projectId });
         continue;
       }
@@ -841,7 +844,7 @@ export class MeshProject {
       if (!(await this.hist.has(tip))) continue;
       // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
-      if (head && bases.length === 0 && this.state.rejoin) { if (!this.state.rejoined) { this.state.rejoined = true; await this.saveState(); } }
+      if (head && bases.length === 0 && this.state.rejoin) { /* joined against an empty base */ }
       else if (head && bases.length === 0) {
         this.state.diverged[sender] = tip; await this.saveState();
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
@@ -862,6 +865,8 @@ export class MeshProject {
         this.state.noted.push(tip); await this.saveState();
         this.emit({ type: 'dropped', project: this.o.projectId, sender: sender.slice(0, 8), paths: scan.dropped });
       }
+      // WHY any tip that is going to be merged counts (related or not): once another device's history is taken in, ours is no longer a stranger there and may be sent
+      if (this.state.rejoin && !this.state.rejoined) { this.state.rejoined = true; await this.saveState(); }
       cands.push(tip);
     }
     await this.endRejoinIfRelated(head);
@@ -881,7 +886,7 @@ export class MeshProject {
   rejoinWithoutBase(): Promise<void> { return this.serial(() => this.rejoinNow()); }
   private async rejoinNow(): Promise<void> { await this.loadState(); this.state.rejoin = true; this.state.rejoined = false; this.state.diverged = {};
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
-    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); }
+    this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
 
   /** Paths that execute which the tip adds or changes against what we already have. Compared with every merge base (a path the tip changed
    *  against ANY shared ancestor counts) and skipped when our own head already holds exactly the same bytes. */
@@ -919,7 +924,7 @@ export class MeshProject {
     });
   }
   /** Held updates and refusals, for a screen to show. */
-  async status(): Promise<{ held: Array<{ tip: string; sender: string; paths: string[] }>; refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; at: number }> }> {
+  async status(): Promise<{ held: Array<{ tip: string; sender: string; paths: string[] }>; refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> {
     await this.loadState();
     return {
       held: Object.entries(this.state.held).filter(([t]) => !this.state.approved.includes(t)).map(([tip, v]) => ({ tip, ...v })),
@@ -1054,7 +1059,8 @@ export class MeshProject {
       // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
       if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
       // WHY nothing but the hello above while a re-setup has not yet taken in another device's history: our new history shares nothing with theirs, so they would refuse it as unrelated. The merged history is sent instead.
-      if (this.state.rejoin && !this.state.rejoined) continue;
+      // WHY a device that said it holds this project with NOTHING in it (an all-zero tip) does not hold the wait: there is no history there for ours to diverge from, so ours is sent and the wait is over. A device that is away, or has a history, still waits for it to be taken in.
+      if (this.state.rejoin && !this.state.rejoined) { if (ph && /^0+$/.test(ph)) { this.state.rejoined = true; await this.saveState(); } else continue; }
       const known = ph && (await this.hist.has(ph));
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -1253,16 +1259,29 @@ export class MeshProject {
     return { pushed: r.sent > 0, contacted: r.sent > 0, commit: r.committed, oversize: r.oversize, updated: r.updated, conflictCopies: r.copies };
   }
 
+  /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
+  private async historyReadable(): Promise<boolean> {
+    const h = (await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
+    if (!SHA.test(h)) return false;
+    return (await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true })).code === 0;
+  }
   /** GitTransport's repair, then bring the history back. WHY: its second tier moves a broken hidden history aside and starts an EMPTY one, whose
    *  first snapshot would be a new root that shares nothing with the other devices ("diverged"). The carrier repository holds the last head this
    *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
   repair(): Promise<import('../../sync-spaces/types').RepairOutcome | void> {
     return this.serial(async () => {
       // WHY first: see materialize(); the quarantine must hold its own copy before the history can be replaced
-      let copied = false;
+      let copied = false; let copyError = '';
       // WHY remembered now: a failed copy drops the quarantine's references below, and with them the sign that this device had published a history before
       const hadPublished = SHA.test((await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim());
-      try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { this.log(`repair: could not copy the borrowed history first: ${(e as Error).message.slice(0, 120)}`); }
+      try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { copyError = (e as Error).message.slice(0, 120); this.log(`repair: could not copy the borrowed history first: ${copyError}`); }
+      // WHY stopped (review): replacing the history while the quarantine still needs it for its objects (no room for the copy is the usual cause) would drop older versions only other devices may hold. If the history can still be read, nothing is replaced now; the repair is tried again later.
+      if (!copied && (await this.historyReadable())) {
+        this.noteAttention('repair-postponed');
+        reportFailure({ what: 'repair a project\'s history (it is still readable, so nothing was replaced; it is tried again later)', cause: new Error(`repair-postponed${copyError ? `: ${copyError}` : ''}`), where: 'mesh.files', scope: this.o.projectId });
+        return;
+      }
+      this.clearAttention('repair-postponed');
       const r = await this.inner.repair(this.o.space);
       if (!copied) {
         try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`repair: ${n} carrier reference(s) lost their objects and were dropped`); }
@@ -1278,7 +1297,7 @@ export class MeshProject {
         this.log('the carrier copy no longer holds the history; peers will send it again');
         // WHY the re-setup rules (review): the next snapshot is a NEW root that shares nothing with the other devices; without this they would refuse it as "diverged" for good, and so would this device refuse theirs. Joined with no common base nothing is deleted
         // or replaced anywhere. Loud: the list of problems says so until the histories are joined again.
-        await this.rejoinNow(); this.noteAttention('history-rebuilt');
+        await this.rejoinNow();
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
       }
       else if (SHA.test(mrHead)) {

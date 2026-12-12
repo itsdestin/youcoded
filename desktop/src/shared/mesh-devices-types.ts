@@ -217,7 +217,8 @@ export interface MeshFetchFailure { reason: MeshFetchReason; /** the other devic
  * "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): what each synced project's engine says needs a person. `reason` is a code (never a sentence), `path` the file when there is one,
  * `at` when it was noted. Memory only on the engine side: a restart forgets it and the engine notes it again if it is still true.
  */
-export interface MeshSyncAttention { reason: string; path?: string; at: number }
+/** `device` (first 8 hex digits of another device's id) is set for entries about a device and is never a file name. */
+export interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
 export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };

@@ -33,12 +33,18 @@ export async function removeToTrash(root: string, rel: string, o: { trash?: Tras
   } catch (e) { void e; /* benign: reported by the caller as `left` */ return 'left'; }
 }
 
-/** Remove holding-place days older than HOLD_DAYS. Cheap: one folder listing. */
-export async function sweepHolding(root: string, today: Date = new Date()): Promise<number> {
-  const base = path.join(root, '.youcoded', 'deleted');
-  const names = await fs.promises.readdir(base).catch(() => [] as string[] /* benign: nothing held */);
+/** Remove holding-place days older than HOLD_DAYS. Cheap: one folder listing. Never follows a link: if the hidden folder or the holding place is a link (something other than this app made it), nothing is removed and `report` is told once. */
+export async function sweepHolding(root: string, today: Date = new Date(), report?: (why: string) => void): Promise<number> {
+  const hid = path.join(root, '.youcoded'); const base = path.join(hid, 'deleted');
+  for (const d of [hid, base]) {
+    const st = await fs.promises.lstat(d).catch(() => null /* benign: nothing held yet */);
+    if (!st) return 0;
+    if (st.isSymbolicLink() || !st.isDirectory()) { report?.('holding-place-is-a-link'); return 0; }
+  }
+  const names = await fs.promises.readdir(base, { withFileTypes: true }).catch(() => [] as fs.Dirent[] /* benign: nothing held */);
   const cutoff = dayName(new Date(today.getTime() - HOLD_DAYS * 86_400_000));
   let n = 0;
-  for (const d of names) if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < cutoff) { await fs.promises.rm(path.join(base, d), { recursive: true, force: true }); n++; }
+  // WHY only real folders: a day folder that is itself a link is left alone (rm of a link removes the link, but nothing here ever reaches through one)
+  for (const d of names) if (d.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(d.name) && d.name < cutoff) { await fs.promises.rm(path.join(base, d.name), { recursive: true, force: true }); n++; }
   return n;
 }
