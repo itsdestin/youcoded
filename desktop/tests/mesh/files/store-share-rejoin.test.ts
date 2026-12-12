@@ -1,4 +1,4 @@
-// Review of the shared-history store (store-share.ts) against re-setup, repair and in-flight work. Real git, in-process devices.
+// The shared-history store (store-share.ts) against re-setup, repair and in-flight work. Real git, in-process devices.
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
@@ -57,7 +57,7 @@ describe('repair that cannot restore the history from the carrier copy', () => {
   }, 300_000);
 });
 
-describe('review round: waiting to join, postponed repair, holding place links', () => {
+describe('waiting to join after a re-setup, postponed repair, holding place links', () => {
   it('a related peer tip also ends the wait: our later work is sent (not only an unrelated one)', async () => {
     const w = await mk(); seed(w); await settle(w);
     await w.devs.get('B')!.project.rejoinWithoutBase();
@@ -105,4 +105,35 @@ describe('review round: waiting to join, postponed repair, holding place links',
       expect(told.length).toBe(2);
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); fs.rmSync(other, { recursive: true, force: true, maxRetries: 5 }); }
   });
+});
+
+// ---- disk use after a re-setup and for an old layout on the device that shares the project ----
+import { randomBytes } from 'crypto';
+import { CarrierGit } from '../../../src/main/mesh/files/git-run';
+function usedBytes(dir: string): number { let n = 0; const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else n += fs.statSync(p).blocks * 512; } }; walk(dir); return n; }
+const ratioOf = (w: FilesWorld, n: string): number => { const r = w.devs.get(n)!.root; return usedBytes(r) / (usedBytes(r) - usedBytes(path.join(r, '.youcoded'))); };
+function bigFill(root: string): void { for (let i = 0; i < 3; i++) fs.writeFileSync(path.join(root, `big${i}.bin`), randomBytes(7_000_000)); for (let i = 0; i < 150; i++) { const d = path.join(root, 'src', `d${i % 10}`); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `f${i}.txt`), `file ${i}\n`.repeat(200)); } }
+
+describe('disk use', () => {
+  it('after a re-setup both devices are back near one copy of the history', async () => {
+    const w = await mk(); bigFill(w.devs.get('A')!.root); await settle(w);
+    const r0 = Math.max(ratioOf(w, 'A'), ratioOf(w, 'B')); expect(r0).toBeLessThanOrEqual(2.3);
+    fs.rmSync(path.join(hidden(w, 'B'), 'sync.git'), { recursive: true, force: true }); fs.rmSync(path.join(hidden(w, 'B'), 'mesh-remote.git'), { recursive: true, force: true });
+    w.write('A', 'newA.txt', 'a\n');
+    await w.device('B', { tidyMinBytes: 0 }); await w.devs.get('B')!.project.rejoinWithoutBase();
+    await settle(w);
+    for (const n of ['A', 'B']) { w.tick += 40; await w.devs.get(n)!.project.pump(); }
+    await settle(w);
+    expect(ratioOf(w, 'A'), 'A').toBeLessThanOrEqual(r0 + 0.1); expect(ratioOf(w, 'B'), 'B').toBeLessThanOrEqual(r0 + 0.1);
+  }, 300_000);
+
+  it('an old layout on the device that shares the project shrinks at the next round', async () => {
+    const w = await mk(); bigFill(w.devs.get('A')!.root); await settle(w);
+    const A = w.devs.get('A')!.root; const mr = new CarrierGit({ gitDir: path.join(A, '.youcoded', 'mesh-remote.git'), cwd: A });
+    fs.rmSync(path.join(A, '.youcoded', 'mesh-remote.git', 'objects', 'info', 'alternates'), { force: true });
+    await mr.run(['fetch', '--quiet', path.join(A, '.youcoded', 'sync.git'), '+refs/heads/main:refs/heads/main']); await mr.run(['repack', '-a', '-d', '-q']);
+    const r0 = ratioOf(w, 'A'); expect(r0).toBeGreaterThan(2.5);
+    await w.device('A', { tidyMinBytes: 0 }); w.tick += 40; await w.devs.get('A')!.project.pump();
+    expect(ratioOf(w, 'A')).toBeLessThanOrEqual(2.3);
+  }, 300_000);
 });

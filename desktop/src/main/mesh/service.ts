@@ -1590,6 +1590,8 @@ export class MeshService {
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
       await p.hello(); this.armAbsent();
+      // WHY one tidy a few seconds after a project starts (live run 7: an older project sat at 2.7 times its size for 25 minutes): the shrink otherwise waits for a round that has something to do
+      this.#clock.setTimeout(() => { if (this.#stopped) return; void p.tidyNow().catch((cause) => reportFailure({ what: 'tidy a project\'s hidden history after it started', cause, where: 'mesh.files', scope: projectId })); }, 5_000);
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
@@ -1630,6 +1632,8 @@ export class MeshService {
         if (this.heldAt(await realOrResolved(folder))) await this.unshareFolder(folder);
         const p = await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
         await p.rejoinWithoutBase();
+        // WHY asked now (live run 7: the join took minutes): say hello with the new history and ask each device for its own, so the exchange starts at once instead of at the next timer
+        await p.hello(); await p.askPeersNow();
         this.#absent.delete(id); p.clearAttention('project-root-gone'); this.#tellAttention();
         this.startWatcher(folder);
         this.#projectWatchers.get(this.foldKey(path.resolve(folder)))?.nudge();
@@ -1650,6 +1654,21 @@ export class MeshService {
     if (this.#attentionQueued || this.#attentionCbs.size === 0) return;
     this.#attentionQueued = true;
     queueMicrotask(() => { this.#attentionQueued = false; for (const cb of [...this.#attentionCbs]) { try { cb(); } catch (cause) { reportFailure({ what: 'tell a screen that the sync problems changed', cause, where: 'mesh.service' }); } } });
+  }
+  /** For every registered project (running or absent): the chats that belong to it, from this device's list of chats. `chatIds` are the chats; `recorded` are the folder names the chats themselves carry (what ANOTHER device calls the project's folder),
+   *  so a screen can tie a chat row from another device to the local project either way. Chats that were deleted are left out. */
+  async projectChats(): Promise<Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }>> {
+    const ids = this.#projectIds; if (!ids) return [];
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const rows = (await this.chats()).filter((r) => !r.deleted && r.project);
+    const resolved = await Promise.all(rows.map(async (r) => ({ r, key: this.foldKey(path.resolve(await realOrResolved(await ids.resolve(r.project!)).catch(() => path.resolve(r.project!) /* benign: an unresolvable name is compared as written */))) })));
+    const out: Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }> = [];
+    for (const [id, folder] of known) {
+      const key = this.foldKey(path.resolve(await realOrResolved(folder).catch(() => path.resolve(folder) /* benign: an absent folder is compared as registered */)));
+      const mine = resolved.filter((x) => x.key === key).map((x) => x.r);
+      out.push({ id, folder, chatIds: mine.map((r) => r.chatId), recorded: [...new Set(mine.map((r) => r.project!))] });
+    }
+    return out;
   }
   /** What needs a person, for EVERY registered project, running or absent (folder renamed away, history lost ...). Reason codes are a closed list: file-over-limit, project-root-gone:<missing|unreadable|empty|other|history-gone>,
    *  update-never-arrived (with `device`, not `path`), transfer-stopped, large-deletion, file-kept-changing, trash-failed, history-rebuilt, repair-postponed. Memory only; a restart starts empty and the next look refills what still applies. */

@@ -122,6 +122,29 @@ describe('link: restart and saved state', () => {
     // load failure of this test, in 118 ms); the test now waits for what it checks.
     await vi.waitFor(() => { expect(fs.existsSync(path.join(w.devs.B.dir, 'link-state.bin'))).toBe(true); expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1); }, { timeout: 30_000, interval: 10 });
   });
+  it('a save that lands between reading the state file and reading the save counter is not mistaken for a restored backup', async () => {
+    const w = await world(['A', 'B']);
+    await send(w.devs.A, 'one');
+    const stateFile = path.join(w.devs.B.dir, 'link-state.bin');
+    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one']); expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1); }, { timeout: 60_000, interval: 10 });
+    const older = fs.readFileSync(stateFile); const olderCount = w.devs.B.saves.n;
+    await send(w.devs.A, 'two');
+    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two']); expect(w.devs.B.saves.n).toBeGreaterThan(olderCount); }, { timeout: 60_000, interval: 10 });
+    const newer = fs.readFileSync(stateFile); const newerCount = w.devs.B.saves.n;
+    w.devs.B.link.stop();
+    // the disk holds the older save; a save of an earlier link finishes exactly when the file has just been read: the file goes newer, then the counter
+    fs.writeFileSync(stateFile, older); w.devs.B.saves.n = olderCount;
+    const real = fs.promises.readFile.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'readFile').mockImplementation(((f: unknown, ...rest: unknown[]) => {
+      const r = (real as (...a: unknown[]) => Promise<unknown>)(f, ...rest);
+      if (f === stateFile) return r.then((x) => { spy.mockRestore(); fs.writeFileSync(stateFile, newer); w.devs.B.saves.n = newerCount; return x; });
+      return r;
+    }) as never);
+    const b2 = await w.remake('B');
+    spy.mockRestore();
+    expect(b2.events).not.toContain('rolled-back');
+  });
+
   it('an OLDER state file than the recorded save counter is detected as rolled back: the link says so and re-reads from the start', async () => {
     const w = await world(['A', 'B']);
     // WHY every step waits on its own signal (was a fixed 30 ms sleep, which lost to a busy machine twice): the delivery, the state file and the save counter are written by real asynchronous work
@@ -414,6 +437,13 @@ describe('link: the live lane', () => {
     expect(devs.B.got).toEqual(['now']);
     expect(hub.stored.length).toBe(0);
     expect(devs.A.got).toEqual([]);
+  });
+  it('bulk live frames stop at this device\'s share of the relay allowance and say when there is room again; answers are never refused', async () => {
+    const { devs } = await world(['A', 'B']);
+    let taken = 0; for (let i = 0; i < 400; i++) if (devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('x'), bulk: true })) taken++;
+    expect(taken).toBeGreaterThan(0); expect(taken).toBeLessThan(300);               // the relay closes a connection past 300 messages in 10 s
+    expect(devs.A.link.roomInMs()).toBeGreaterThan(0);
+    expect(devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('answer') })).toBe(true);   // an answer still goes
   });
   it('a live frame addressed to one device is not handed to the others', async () => {
     const { devs } = await world(['A', 'B', 'C']);

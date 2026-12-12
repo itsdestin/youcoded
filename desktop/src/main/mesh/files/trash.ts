@@ -12,11 +12,18 @@ const HOLD_DAYS = 30;
 const dayName = (d: Date): string => d.toISOString().slice(0, 10);
 
 /** Move `abs` (a file under `root`) out of the project: trash first, then the holding place. Never throws; `left` means both failed. */
-export async function removeToTrash(root: string, rel: string, o: { trash?: TrashFn; today?: Date }): Promise<RemoveOutcome> {
+export async function removeToTrash(root: string, rel: string, o: { trash?: TrashFn; today?: Date; /** the longest the system trash may take before the holding place is used (default 10 s) */ trashMs?: number; /** told how long a slow trash took */ log?: (m: string) => void }): Promise<RemoveOutcome> {
   const abs = path.join(root, rel);
   if (o.trash) {
-    try { await o.trash(abs); return 'trashed'; }
-    catch (e) { void e; /* benign: the holding place below is the second way; both failing is reported by the caller */ }
+    const t0 = Date.now(); let timer: NodeJS.Timeout | undefined;
+    try {
+      // WHY a limit (live run 7: a deletion arrived after two minutes): the system trash is another program (a desktop service call); while it is slow, every other thing this project does waits behind it. Past the limit the file goes to the holding place instead.
+      await Promise.race([o.trash(abs), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('the system trash took too long')), o.trashMs ?? 10_000); timer.unref?.(); })]);
+      if (Date.now() - t0 > 1000) o.log?.(`the system trash took ${Date.now() - t0} ms`);
+      return 'trashed';
+    }
+    catch (e) { o.log?.(`the system trash did not take the file (${Date.now() - t0} ms): ${(e as Error).message.slice(0, 80)}`); /* benign: the holding place below is the second way; both failing is reported by the caller */ }
+    finally { if (timer) clearTimeout(timer); }
   }
   try {
     const dest = path.join(root, '.youcoded', 'deleted', dayName(o.today ?? new Date()), ...rel.split('/'));
@@ -25,7 +32,9 @@ export async function removeToTrash(root: string, rel: string, o: { trash?: Tras
     let target = dest; for (let n = 2; await fs.promises.lstat(target).then(() => true, () => false /* benign: free name */); n++) target = `${dest}.${n}`;
     try { await fs.promises.rename(abs, target); }
     catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' && o.trash) return 'trashed';   // the slow system trash finished meanwhile: the file is out of the folder and in the trash
+      if (code !== 'EXDEV') throw e;
       await fs.promises.copyFile(abs, target, fs.constants.COPYFILE_EXCL);   // another file system: copy first, remove the original only once the copy exists
       await fs.promises.rm(abs);
     }

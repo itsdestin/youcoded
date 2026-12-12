@@ -43,7 +43,9 @@ import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
 export interface FilesLink {
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; bulk?: boolean }): boolean;
+  /** Milliseconds until the link has room for more bulk pieces (0: now). Absent: no limit. */
+  roomInMs?(): number;
 }
 
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
@@ -66,6 +68,8 @@ export interface ProjectOptions {
   unpacking?: boolean;
   /** Move a file to the system trash (Electron's `shell.trashItem`, or the headless equivalent). Without it, or when it fails, removed files go to the holding place (files/trash.ts). */
   trash?: TrashFn;
+  /** Test seam: the longest the system trash may take (default 10 s). */
+  trashMs?: number;
   /** Called when the list of things that need a person (status().attention) gained or lost an entry. */
   onAttention?: () => void;
   deviceName: string;
@@ -455,7 +459,7 @@ export class MeshProject {
 
   /** A file another device deleted leaves this folder through the trash (or the holding place), never by unlinking (owner decision Q-4). `left` = both failed: the file stays and is reported. */
   private async removeFile(rel: string): Promise<'trashed' | 'held' | 'left'> {
-    const r = await removeToTrash(this.root, rel, { trash: this.o.trash });
+    const r = await removeToTrash(this.root, rel, { trash: this.o.trash, trashMs: this.o.trashMs, log: (m) => this.log(m) });
     if (r === 'left') { this.noteAttention('trash-failed', rel); reportFailure({ what: 'move a file that another device deleted to the trash (it stays where it is)', cause: new Error(`trash-failed:${rel}`), where: 'mesh.files', scope: this.o.projectId }); }
     return r;
   }
@@ -622,6 +626,8 @@ export class MeshProject {
       await this.loadState();
       if (!HEX32.test(sender)) return;
       this.state.peerHeads[sender] = b.tip;
+      // WHY remembered apart: an all-zero tip from a tip frame means "this device holds the project and has nothing in it"; the same zeros are also a placeholder written when a device only ASKED us for something (onWant), which says nothing about its history
+      if (/^0+$/.test(b.tip)) this.emptyPeers.add(sender); else this.emptyPeers.delete(sender);
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
@@ -985,7 +991,9 @@ export class MeshProject {
   }
 
   private mrSig = '';
-  private lastTidy = -Infinity;
+  private lastTidy = -Infinity; private tidyToldOnce = false;
+  /** One tidy now (a project just started: an older layout shrinks without waiting for the next change). */
+  tidyNow(): Promise<void> { return this.serial(() => this.tidyStore(true)); }
   /** Keep the project's disk use near one copy of the history: drop the quarantine's duplicates and gather loose history files into a pack.
    *  Never throws (a failed tidy leaves the layout it found, which works), at most once a minute unless `force`. Runs inside the queue, so no other
    *  operation is touching either store at the same time. */
@@ -995,7 +1003,11 @@ export class MeshProject {
     try {
       await this.checkMr();
       const r = await shrinkQuarantine({ sgit: this.sgit, mgit: this.mgit, mrDir: this.mrDir, histDir: this.histDir, minBytes: this.o.tidyMinBytes });
-      if (!r.ok) this.log(`store not shrunk: ${r.why}`); else if (r.after < r.before) this.log(`store shrunk by ${r.before - r.after} bytes`);
+      // WHY one line every time the first run of a session, and after that whenever something changed or failed (live run 7: an old layout did not shrink and nothing said why)
+      if (!r.ok) this.log(`store not shrunk (${r.why}); the quarantine holds ${r.before} bytes of its own`); else if (r.after < r.before) this.log(`store shrunk from ${r.before} to ${r.after} bytes`); else if (!this.tidyToldOnce) this.log(`store checked: the quarantine holds ${r.after} bytes of its own, nothing to drop`);
+      this.tidyToldOnce = true;
+      // WHY after an import (force): a history received as one pack arrives next to the loose copies of the same files this device already made (a re-setup makes its own first commit); git keeps both until the loose ones are pruned. Git's own safe cleanup: it removes only loose objects that a pack holds
+      if (force) await this.sgit.run(['prune-packed', '-q'], { ok: true });
       await packLoose(this.sgit);
     } catch (e) {
       this.log(`store tidy failed (nothing changed that matters): ${(e as Error).message.slice(0, 160)}`);
@@ -1031,6 +1043,10 @@ export class MeshProject {
   }
 
   /** Tell every peer our head (a hello). */
+  /** Ask every other device, now, to send what it has (a request is also a hello: a device that asks is served). Used after a re-setup, so the join starts at once instead of at the next timer. */
+  askPeersNow(): Promise<void> {
+    return this.serial(async () => { for (const p of this.o.peers()) this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: '0'.repeat(40) }), to: Buffer.from(p, 'hex') }); });
+  }
   async hello(): Promise<void> {
     return this.serial(async () => {
       const head = await this.head();
@@ -1060,7 +1076,7 @@ export class MeshProject {
       if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
       // WHY nothing but the hello above while a re-setup has not yet taken in another device's history: our new history shares nothing with theirs, so they would refuse it as unrelated. The merged history is sent instead.
       // WHY a device that said it holds this project with NOTHING in it (an all-zero tip) does not hold the wait: there is no history there for ours to diverge from, so ours is sent and the wait is over. A device that is away, or has a history, still waits for it to be taken in.
-      if (this.state.rejoin && !this.state.rejoined) { if (ph && /^0+$/.test(ph)) { this.state.rejoined = true; await this.saveState(); } else continue; }
+      if (this.state.rejoin && !this.state.rejoined) { if (ph && /^0+$/.test(ph) && this.emptyPeers.has(peer)) { this.state.rejoined = true; await this.saveState(); } else continue; }
       const known = ph && (await this.hist.has(ph));
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -1118,6 +1134,16 @@ export class MeshProject {
   }
 
   /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
+  private readonly emptyPeers = new Set<string>();
+  private readonly piecesTimers = new Set<string>();
+  private piecesLater(peer: string, ms: number): void {
+    if (this.piecesTimers.has(peer)) return; this.piecesTimers.add(peer);
+    const tm = setTimeout(() => {
+      this.piecesTimers.delete(peer);
+      void this.serial(async () => { const t = this.out.get(peer); if (t && !t.stopped) await this.sendPieces(peer, t); })
+        .catch((cause) => reportFailure({ what: 'send the next pieces of an update to another device', cause, where: 'mesh.files', scope: this.o.projectId }));
+    }, ms); tm.unref?.();
+  }
   private async sendPieces(peer: string, t: Transfer): Promise<void> {
     const fh = await fs.promises.open(t.file, 'r');
     try {
@@ -1126,7 +1152,11 @@ export class MeshProject {
         const start = i * CHUNK_BYTES; const bytes = Buffer.alloc(Math.min(CHUNK_BYTES, t.total - start));
         await fh.read(bytes, 0, bytes.length, start);
         const body = chunkBody({ project: this.o.projectId, bundle: t.id, index: i, of: t.of, total: t.total, sha: t.sha, newTip: t.head, baseTip: t.base, bytes });
-        if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex') })) break;
+        if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex'), bulk: true })) {
+          // WHY a timer, not the next answer: when no room is the reason, nothing is in flight to bring an answer; come back when the allowance has room again
+          const ms = this.o.link.roomInMs?.() ?? 0; if (ms > 0) this.piecesLater(peer, ms);
+          break;
+        }
         t.inflight.add(i);
       }
     } finally { await fh.close(); }

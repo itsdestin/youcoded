@@ -284,9 +284,11 @@ export class Link {
       void this.flush();
     });
   }
+  /** 0 when a bulk message would be taken now; else the milliseconds until room (the sender of pieces comes back then). */
+  roomInMs(): number { return this.budget.hasMessageRoom() ? 0 : this.budget.retryInMs(); }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
-  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean }): boolean {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
     if (this.#stopped || !this.#o.carrier.connected) return false;
     try {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
@@ -294,7 +296,8 @@ export class Link {
       const wire = this.#sender.seal({ secret, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
-      this.budget.spend();                                                                 // (never refused, but it uses up room: the relay counts every message)
+      // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
+      if (a.bulk) { if (!this.budget.tryMessage()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.
@@ -784,6 +787,9 @@ export class Link {
     await this.#o.counter.set(this.#receiver.saveCounter); // second file, second place: see the header
   }
   private async loadState(): Promise<void> {
+    // WHY the counter is read BEFORE the file (a false 'rolled-back' seen in tests): a save writes the file and only then the counter, so a counter read first can never be ahead of a file read after it, even when a save of an
+    // earlier Link on the same folder finishes in between. Read the other way round, that save could land between the two reads and look like a restored backup (harmless: a re-read from the start; but loud and wasteful).
+    const min = this.#o.counter.get();
     const raw = await readFileIfExists(this.stateFile);
     if (!raw) return;
     let receiverBytes: Buffer;
@@ -808,7 +814,6 @@ export class Link {
       this.#waiting = [];
       return;
     }
-    const min = this.#o.counter.get();
     try {
       this.#receiver.importState(receiverBytes, { minSaveCounter: min });
     } catch (e) {

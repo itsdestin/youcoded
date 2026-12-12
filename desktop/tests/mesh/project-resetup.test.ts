@@ -84,3 +84,28 @@ describe('re-setup refusals and the list of problems for absent projects', () =>
     stop();
   });
 });
+
+describe('which chats belong to a synced project', () => {
+  it('lists the chat ids and the folder names the chats carry, for every registered project, leaving out deleted chats', async () => {
+    const s = await setup();
+    vi.spyOn(s.A.svc as unknown as { chats(): Promise<unknown[]> }, 'chats').mockResolvedValue([
+      { chatId: 'c1', project: s.folderA, deleted: false }, { chatId: 'c2', project: '/somewhere/else', deleted: false }, { chatId: 'c3', project: s.folderA, deleted: true },
+    ]);
+    const rows = await s.A.svc.projectChats();
+    expect(rows).toEqual([{ id: s.id, folder: expect.any(String), chatIds: ['c1'], recorded: [s.folderA] }]);
+  });
+});
+
+describe('how fast a re-setup joins', () => {
+  it('with the other device online, both hold every file within a minute of the project clock (it asks at once instead of waiting for a timer)', async () => {
+    const s = await setup();
+    fs.rmSync(path.join(s.folderB, '.youcoded'), { recursive: true, force: true });
+    await W.elapse(150_000, 10_000);
+    fs.writeFileSync(path.join(s.folderA, 'meanwhile.txt'), 'm\n'); fs.writeFileSync(path.join(s.folderB, 'mine.txt'), 'b\n');
+    await s.B.svc.resetupProject(s.id);
+    const t0 = W.clock.now();
+    await live(() => fs.existsSync(path.join(s.folderB, 'meanwhile.txt')) && fs.existsSync(path.join(s.folderA, 'mine.txt')), 'joined');
+    const waited = W.clock.now() - t0;
+    expect(waited).toBeLessThanOrEqual(60_000);
+  });
+});

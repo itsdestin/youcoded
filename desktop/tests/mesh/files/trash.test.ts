@@ -89,6 +89,16 @@ describe('the over-limit removal', () => {
   }, 120_000);
 });
 
+describe('a slow system trash', () => {
+  it('does not hold the deletion up: past the limit the file goes to the holding place', async () => {
+    const slow = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 5_000)); };
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { trash: slow, trashMs: 200 });
+    w.write('A', 'x.txt', 'x\n'); w.write('A', 'keep.txt', 'k\n'); await settle(w);
+    w.rm('A', 'x.txt'); await settle(w);
+    expect(w.read('B', 'x.txt')).toBeNull(); expect(held(w, 'B')).toEqual(['x.txt']);
+  }, 60_000);
+});
+
 describe('holding place', () => {
   it('days older than 30 are swept; newer ones stay', async () => {
     const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'hold-'));
