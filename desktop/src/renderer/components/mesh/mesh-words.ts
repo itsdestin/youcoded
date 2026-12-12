@@ -241,6 +241,49 @@ export const copyWords = {
   dismiss: 'Dismiss',
 } as const;
 
+/**
+ * Sync problems (owner deck project-copy-3 Q-1, picked "a quiet mark under the project, and a list"). Every sentence is a DRAFT for the owner's wording pass except the five drawn ones (title, mark, file over the limit,
+ * update not arrived, stopped + button), which are the drawing's own. One plain sentence per reason code; a code the app does not know gets the general line, never an invented cause.
+ */
+export const problemWords = {
+  title: 'Sync problems',
+  mark: 'Sync problem',
+  setUp: 'Set up sync again',
+  close: 'Close',
+  // DRAFT: the small confirmation before sync is set up again (Q-5: asked behind a small confirm)
+  confirmTitle: 'Set up sync again?',
+  confirmBody: (name: string) => `Sync will be set up again for ${name} from its files as they are on this device.`,
+  // DRAFT: when setting it up again did not work
+  setUpFailed: "Couldn't set up sync again.",
+  overLimit: 'A file over 50 MB was not synced. It stays on the device it is on.',
+  neverArrived: 'An update from another device has not arrived yet. It will carry on by itself.',
+  stopped: 'Sync stopped for this project and cannot start by itself.',
+  // DRAFT, one per reason
+  rootMissing: "This project's location is missing on this device. Sync carries on by itself when it is back.",
+  rootUnreadable: "This project's location cannot be read right now. Sync carries on by itself when it can.",
+  rootEmpty: "This project's location is empty, so nothing was synced. This keeps your other devices' files safe.",
+  rootOther: "A different project is at this project's location now, so sync is paused for this one.",
+  refused: 'Another device keeps refusing updates for this project. Sync for it has stopped.',
+  largeDeletion: 'A large deletion was sent after a wait, so your other devices could check it.',
+  keptChanging: 'A file kept changing, so it was not synced yet. It will be tried again by itself.',
+  general: "This project's sync needs a look.",
+} as const;
+/** The sentence for one reason code. */
+export function problemLine(reason: string): string {
+  const P = problemWords;
+  if (reason === 'file-over-limit') return P.overLimit;
+  if (reason === 'update-never-arrived') return P.neverArrived;
+  if (reason === 'project-root-gone:history-gone') return P.stopped;
+  if (reason === 'project-root-gone:missing') return P.rootMissing;
+  if (reason === 'project-root-gone:unreadable') return P.rootUnreadable;
+  if (reason === 'project-root-gone:empty') return P.rootEmpty;
+  if (reason.startsWith('project-root-gone')) return P.rootOther;
+  if (reason.startsWith('transfer-stopped')) return P.refused;
+  if (reason.startsWith('large-deletion')) return P.largeDeletion;
+  if (reason.startsWith('file-kept-changing')) return P.keptChanging;
+  return P.general;
+}
+
 /** The size as the app writes sizes elsewhere (GB with one decimal from 1 GB up, MB below). */
 export function copySize(bytes: number): string { return formatBytes(bytes); }
 

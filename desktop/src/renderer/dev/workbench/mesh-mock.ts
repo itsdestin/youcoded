@@ -176,6 +176,21 @@ export function createMeshMock(variant: string | null): MeshBridge {
       }
       return { ok: true, job: 'wb-job' };
     },
+    // Sync problems (owner deck project-copy-3 Q-1): `?problems=some` = three practice projects (a file over the limit, an update that has not arrived, a stopped one with the set-up-again button), `many` = 1,000 of them (the long-list pin)
+    syncProblems: async () => {
+      const v = new URLSearchParams(location.search).get('problems');
+      const at = Date.now();
+      if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }] })) };
+      if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }] }] };
+      if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
+      return { ok: true as const, canResetup: true, projects: [
+        { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }] },
+        { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', path: 'ab12cd34', at }] },
+        { project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }] },
+      ] };
+    },
+    resetupProject: async () => ({ ok: true as const }),
+    onSyncProblemsChanged: () => () => undefined,
     cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },
     onFetchProjectEvent: (cb) => { copyListeners.add(cb); return () => { copyListeners.delete(cb); }; },
     fetchProjectActive: async () => { const e = copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },

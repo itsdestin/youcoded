@@ -389,6 +389,9 @@ const IPC = {
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
   MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
+  MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
+  MESH_RESETUP_PROJECT: 'mesh:resetup-project',
+  MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -2326,6 +2329,14 @@ contextBridge.exposeInMainWorld('claude', {
     fetchProjectActive: () => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_ACTIVE, {}),
     fetchProject: (req: { chatId: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT, req),
     cancelFetchProject: (req: { job: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_CANCEL, req),
+    syncProblems: () => ipcRenderer.invoke(IPC.MESH_SYNC_PROBLEMS, {}),
+    resetupProject: (req: { project: string }) => ipcRenderer.invoke(IPC.MESH_RESETUP_PROJECT, req),
+    // WHY a push that only says "ask": the list itself is read with syncProblems()
+    onSyncProblemsChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC.MESH_SYNC_PROBLEMS_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_SYNC_PROBLEMS_CHANGED, listener);
+    },
     onFetchProjectEvent: (cb: (e: unknown) => void) => {
       const listener = (_e: unknown, payload: unknown) => cb(payload);
       ipcRenderer.on(IPC.MESH_FETCH_PROJECT_EVENT, listener);

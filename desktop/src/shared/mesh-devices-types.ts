@@ -213,6 +213,15 @@ type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; /** with `holder-cannot-share`: which kind of location the other device would not share (a closed list from the engine; logged, not yet worded per kind) */ why?: string; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+/**
+ * "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): what each synced project's engine says needs a person. `reason` is a code (never a sentence), `path` the file when there is one,
+ * `at` when it was noted. Memory only on the engine side: a restart forgets it and the engine notes it again if it is still true.
+ */
+export interface MeshSyncAttention { reason: string; path?: string; at: number }
+export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[] }
+/** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
+export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
+export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
   chat: string;
@@ -268,6 +277,8 @@ export interface MeshChannelTypes {
   'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
   'mesh:fetch-project': { request: { chatId: string }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
+  'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
+  'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -308,6 +319,10 @@ export interface MeshBridge {
   fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
   fetchProject?(req: { chatId: string }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
+  /** Projects whose sync needs a person, read on demand; and the push that says "ask again" (no payload). Optional like the rest of the project calls. */
+  syncProblems?(): Promise<MeshSyncProblemsResult>;
+  resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
+  onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */

@@ -42,6 +42,13 @@ const LIST: readonly ScreenEntry[] = [
   // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers
   ...both('mesh-open-away', [AWAY]),
   ...both('mesh-open-arriving', [DOWN]),
+  // sync problems (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the mark under three rows, the list it opens, and the stopped project's own confirm
+  T('chat/resume#mesh-problem-mark', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume#mesh-problem-mark-phone', { viewport: PHONE_LIST, params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume/sync-problems', { viewport: DESK, params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume/sync-problems#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems', params: { ...params(), problems: 'some' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm', { viewport: DESK, params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
+  T('chat/resume/sync-problems-confirm#phone', { viewport: PHONE, mark: 'chat/resume/sync-problems-confirm', params: { ...params(), problems: 'stopped' }, waitMs: 800 }),
 ];
 // WHY the phone entries run as the Android app (`phone=1`, dev/workbench/mesh-mock.ts): a phone's own row reads "This phone", not "This computer" (Destin).
 export const MESH_CHATS: readonly ScreenEntry[] = LIST.map((e) => (/(-phone|#phone)$/.test(e.name) ? { ...e, params: { ...(e.params ?? {}), phone: '1' } } : e));

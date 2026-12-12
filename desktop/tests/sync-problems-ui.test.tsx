@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+// "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the channels, the store, the mark, the list, "Set up sync again" and the 1,000-project pin.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { meshChannels } from '../src/main/ipc/mesh';
+import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
+import { setActiveMeshUi } from '../src/main/mesh/active';
+import { SyncProblemMark, SyncProblemsDialog, PROBLEM_CHUNK } from '../src/renderer/components/mesh/SyncProblems';
+import { problemLine, problemWords } from '../src/renderer/components/mesh/mesh-words';
+import { resetSyncProblems, refreshSyncProblems } from '../src/renderer/state/sync-problems';
+import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
+
+const proj = (id: string, name: string, reason: string, path?: string): MeshSyncProblemProject => ({ project: id, name, folder: `/home/x/${name}`, items: [{ reason, ...(path ? { path } : {}), at: 1 }] });
+const install = (projects: MeshSyncProblemProject[], over: Record<string, unknown> = {}) => {
+  const listeners = new Set<() => void>();
+  const mesh = { syncProblems: vi.fn(async () => ({ ok: true, projects, canResetup: true })), resetupProject: vi.fn(async () => ({ ok: true })), onSyncProblemsChanged: (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); }, ...over };
+  (window as unknown as { claude: unknown }).claude = { mesh };
+  return { mesh, poke: () => listeners.forEach((l) => l()) };
+};
+afterEach(() => { cleanup(); resetSyncProblems(); delete (window as { claude?: unknown }).claude; setActiveMeshUi(null); });
+const ch = (n: string) => meshChannels.find((c) => c.name === n)!;
+
+describe('the channels', () => {
+  it('are window-only, and answer "nothing to show" / "off" with the Mesh off', async () => {
+    expect(ch('mesh:sync-problems').remoteAllowed).toBe(false); expect(ch('mesh:resetup-project').remoteAllowed).toBe(false);
+    expect(await ch('mesh:sync-problems').handler({} as never, {} as never)).toEqual({ ok: true, projects: [], canResetup: false });
+    expect(await ch('mesh:resetup-project').handler({ project: 'p' } as never, {} as never)).toEqual({ ok: false, failure: { reason: 'off' } });
+  });
+  it('the Devices layer shows nothing and offers no button until the engine has the calls, then reads them', async () => {
+    const none = new MeshDevicesUi({ inSet: () => true } as never);
+    expect(await none.syncProblems()).toEqual({ ok: true, projects: [], canResetup: false });
+    expect(await none.resetupProject('p')).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
+    const resetupProject = vi.fn(async () => undefined);
+    const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-over-limit', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], resetupProject } as never);
+    expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-over-limit', at: 1 }] }] });
+    expect(await has.resetupProject('a')).toEqual({ ok: true }); expect(resetupProject).toHaveBeenCalledWith('a');
+  });
+});
+
+describe('the words', () => {
+  it('one plain sentence per reason; an unknown code gets the general line and no invented cause; no banned words', () => {
+    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing']) {
+      expect(problemLine(r)).not.toBe(problemWords.general);
+      expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
+    }
+    expect(problemLine('something-new')).toBe(problemWords.general);
+    expect(problemLine('file-over-limit')).toBe('A file over 50 MB was not synced. It stays on the device it is on.');
+  });
+});
+
+describe('the mark and the list', () => {
+  it('draws the mark only under a project with a problem, and again after main says "ask again"', async () => {
+    const { poke, mesh } = install([]);
+    render(<><SyncProblemMark projectPath="/home/x/notes" /><SyncProblemMark projectPath="/home/x/quiet" /></>);
+    await waitFor(() => expect(mesh.syncProblems).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Sync problem')).toBeNull();
+    mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'update-never-arrived')], canResetup: true });
+    poke();
+    expect(await screen.findAllByText('Sync problem')).toHaveLength(1);
+  });
+  it('a refused or failing read shows nothing and invents no cause', async () => {
+    install([], { syncProblems: vi.fn(async () => ({ ok: false, failure: { reason: 'error' } })) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    await refreshSyncProblems();
+    expect(screen.queryByText('Sync problem')).toBeNull();
+    warn.mockRestore();
+  });
+  it('the mark opens that project\'s list with its sentence; same reason for many files is said once', async () => {
+    install([{ ...proj('a', 'notes', 'file-over-limit', 'a.mov'), items: [{ reason: 'file-over-limit', path: 'a.mov', at: 1 }, { reason: 'file-over-limit', path: 'b.mov', at: 2 }] }, proj('b', 'other', 'update-never-arrived')]);
+    render(<SyncProblemMark projectPath="/home/x/notes" />);
+    fireEvent.click(await screen.findByText('Sync problem'));
+    expect(await screen.findAllByText('A file over 50 MB was not synced. It stays on the device it is on.')).toHaveLength(1);
+    expect(screen.queryByText('other')).toBeNull();
+  });
+  it('"Set up sync again" shows only for a stopped project, asks first, and asks the engine only after the yes', async () => {
+    const { mesh } = install([proj('c', 'finances', 'project-root-gone:history-gone'), proj('a', 'notes', 'file-over-limit')]);
+    render(<SyncProblemsDialogHost />);
+    await screen.findByText('finances');
+    const buttons = screen.getAllByRole('button', { name: 'Set up sync again' }); expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(await screen.findByText('Set up sync again?')).toBeInTheDocument();
+    expect(mesh.resetupProject).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Set up sync again' }).at(-1)!);
+    await waitFor(() => expect(mesh.resetupProject).toHaveBeenCalledWith({ project: 'c' }));
+  });
+  it('no button when the engine cannot do it', async () => {
+    install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });
+    render(<SyncProblemsDialogHost />);
+    await screen.findByText('Sync stopped for this project and cannot start by itself.');
+    expect(screen.queryByRole('button', { name: 'Set up sync again' })).toBeNull();
+  });
+  it('a failed set-up says so in the app\'s error box and leaves the question open', async () => {
+    install([proj('c', 'finances', 'project-root-gone:history-gone')], { resetupProject: vi.fn(async () => ({ ok: false, failure: { reason: 'error' } })) });
+    render(<SyncProblemsDialogHost />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up sync again' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Set up sync again' }).at(-1)!);
+    expect(await screen.findByText(problemWords.setUpFailed)).toBeInTheDocument();
+  });
+  it('1,000 projects in: no more than one chunk is drawn, and "Show more" adds one more', async () => {
+    install(Array.from({ length: 1000 }, (_, i) => proj(`p${i}`, `project-${i}`, 'file-over-limit', `f${i}`)));
+    render(<SyncProblemsDialogHost />);
+    await screen.findByText('project-0');
+    expect(document.querySelectorAll('[data-sync-problem]').length).toBe(PROBLEM_CHUNK);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(document.querySelectorAll('[data-sync-problem]').length).toBe(PROBLEM_CHUNK * 2);
+  });
+});
+
+// the list opened by itself (the mark opens the same dialog, narrowed to one project)
+function SyncProblemsDialogHost() { return <><SyncProblemMark projectPath="/x/none" /><Opener /></>; }
+function Opener() { return <SyncProblemsDialog open onClose={() => undefined} />; }

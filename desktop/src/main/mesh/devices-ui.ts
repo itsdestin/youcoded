@@ -17,7 +17,9 @@ import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult } from '../../shared/mesh-devices-types';
+import path from 'path';
+import { reportFailure } from '../report-failure';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -355,6 +357,24 @@ export class MeshDevicesUi {
   }
   /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
   async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }
+  /**
+   * Projects whose sync needs a person (owner deck project-copy-3 Q-1). WHY duck-typed: the engine's two getters (`projectAttention`, `resetupProject`) are built beside this; until they exist the answer is "nothing to show" and
+   * `canResetup` is false, so no screen offers what the engine cannot do.
+   */
+  async syncProblems(): Promise<MeshSyncProblemsResult> {
+    const svc = this.#svc as unknown as { projectAttention?: () => Promise<Array<{ id: string; folder: string; attention: MeshSyncAttention[] }>>; resetupProject?: (id: string) => Promise<unknown> };
+    if (typeof svc.projectAttention !== 'function') return { ok: true, projects: [], canResetup: false };
+    try {
+      const rows = await svc.projectAttention();
+      return { ok: true, canResetup: typeof svc.resetupProject === 'function', projects: rows.filter((r) => r.attention.length > 0).map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention })) };
+    } catch (cause) { reportFailure({ what: 'read which projects have sync problems', cause, where: 'mesh.syncProblems' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  /** "Set up sync again" for one project: the engine re-creates sync from the files as they are. Refused by name when the engine has no such call. */
+  async resetupProject(project: string): Promise<MeshResetupResult> {
+    const svc = this.#svc as unknown as { resetupProject?: (id: string) => Promise<unknown> };
+    if (typeof svc.resetupProject !== 'function' || !project) return { ok: false, failure: { reason: 'cannot-start' } };
+    try { await svc.resetupProject(project); return { ok: true }; } catch (cause) { reportFailure({ what: 'set up sync again for a project', cause, where: 'mesh.resetupProject' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
   async fetchProject(chatId: string): Promise<MeshFetchStartResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };

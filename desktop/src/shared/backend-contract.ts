@@ -624,6 +624,10 @@ export const IPC = {
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
   MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
+  // Sync problems (owner deck project-copy-3 Q-1): read the projects whose sync needs a person, re-create sync for one, and the main -> window "ask again" push (no payload).
+  MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
+  MESH_RESETUP_PROJECT: 'mesh:resetup-project',
+  MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

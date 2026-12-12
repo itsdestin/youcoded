@@ -79,6 +79,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       files: sw.testMode ? { env: process.env } : undefined,
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
+      // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in
+      trashItem: async (p: string) => { const { shell } = await import('electron'); await shell.trashItem(p); },
       // WHY: the older GitHub-based sync keeps its own hidden history in the same folder name; a folder it manages is never shared here too
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
@@ -111,6 +113,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
       pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);
     });
+    // WHY duck-typed (sync problems, owner deck project-copy-3 Q-1): the engine's `onProjectAttention(cb)` is built beside this; until it exists nothing is pushed and the windows read the list when they open and on the other pokes
+    (svc as unknown as { onProjectAttention?: (cb: () => void) => unknown }).onProjectAttention?.(() => pushToWindows(IPC.MESH_SYNC_PROBLEMS_CHANGED));
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };

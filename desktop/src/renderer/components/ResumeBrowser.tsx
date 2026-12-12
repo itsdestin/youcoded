@@ -28,6 +28,7 @@ import { useTagRegistry, refreshTagRegistry } from '../hooks/useTagRegistry';
 import { SessionDetails } from './tags/SessionDetails';
 import { PinIcon } from './tags/PinIcon';
 import { TagChip } from './tags/TagChip';
+import { SyncProblemMark } from './mesh/SyncProblems';
 import { SessionCardTags, SessionCardMeta, CompleteToggle, SESSION_CARD_SURFACE_BASE } from './SessionCardDetails';
 import { TagGlyph } from './tags/glyphs';
 import { useResumeOptions, ResumeOptionsForm, type ResumeHandler } from './ResumeOptions';
@@ -1547,6 +1548,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               icon buttons own the card's top-right corner, and a third item
               crowding in beside them read as part of that control cluster. */}
           <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
+          {/* Sync problem mark (owner deck project-copy-3 Q-1): a quiet line under the project, only for a project the engine says needs a person; draws nothing when sync is off */}
+          {s.mesh && <SyncProblemMark projectPath={s.projectPath} />}
           {/* Welcome back: said before Resume is pressed, not after. */}
           {wb && !clone && needsModel.has(s.sessionId) && (
             <p className="text-2xs text-fg-muted mt-1">Its last model isn't set up here — Resume will ask you to pick one.</p>
