@@ -6,6 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { TalkOnlyOfferFlow } from '../src/renderer/components/mesh/TalkOnlyOffer';
 import { CopyStripFor } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { copyWords as C, copySize } from '../src/renderer/components/mesh/mesh-words';
+import { startCopy, START_ANSWER_MS } from '../src/renderer/components/mesh/project-copy-actions';
 import { copyFailure } from '../src/renderer/components/mesh/project-copy-failure';
 import { reopenRestrictedChat, runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
 import { ProjectCopyStrip } from '../src/renderer/components/mesh/ProjectCopyStrip';
@@ -22,6 +23,43 @@ beforeEach(() => { resetProjectCopyForTests(); resetSwitchForTests(); forgetShar
 afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; });
 
 describe('the offer\'s second button', () => {
+  // live run 9: the holder refused right after the engine accepted the job, and the card closed with nothing shown
+  it('R9: a refusal that arrives BEFORE the answer to "start" is shown in the card with its sentence, and no chat is opened', async () => {
+    const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
+    install({ fetchProjectFacts: async () => ({ ok: true, facts }), continueHere, fetchProject: async () => { noteCopyEvent({ type: 'failed', job: 'jr', chat: CHAT, failure: { reason: 'holder-cannot-share', why: 'no-local-chat' } }); return { ok: true, job: 'jr' }; } });
+    const onClose = vi.fn();
+    render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={onClose} onStarted={() => {}} onFailed={() => {}} />);
+    const b = await screen.findByRole('button', { name: C.second }); await waitFor(() => expect(b).toBeEnabled()); fireEvent.click(b);
+    fireEvent.click(await screen.findByRole('button', { name: C.go }));
+    expect(await screen.findByText(copyFailure({ reason: 'holder-cannot-share', why: 'no-local-chat' }).message as string)).toBeInTheDocument();
+    expect(continueHere).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled(); expect(getCopy(CHAT)).toBeUndefined();
+  });
+  it('R9: a refusal that arrives after the chat opened is kept by the strip (the start answer does not paint over it)', () => {
+    noteCopyEvent({ type: 'failed', job: 'jr', chat: CHAT, failure: { reason: 'holder-cannot-share' } });
+    beginCopy(CHAT, 'jr', 0);
+    expect(getCopy(CHAT)?.phase).toBe('failed');
+  });
+  it('R9: a start that comes back refused shows its sentence in the card; a start that throws shows the general error', async () => {
+    for (const fetchProject of [async () => ({ ok: false, failure: { reason: 'holder-cannot-share', why: 'no-local-chat' } }), async () => { throw new Error('x'); }]) {
+      install({ fetchProjectFacts: async () => ({ ok: true, facts }), continueHere: vi.fn(), fetchProject });
+      const onClose = vi.fn();
+      const { unmount } = render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={onClose} onStarted={() => {}} onFailed={() => {}} />);
+      const b = await screen.findByRole('button', { name: C.second }); await waitFor(() => expect(b).toBeEnabled()); fireEvent.click(b);
+      fireEvent.click(await screen.findByRole('button', { name: C.go }));
+      await waitFor(() => expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument());
+      expect(onClose).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+  it('R9: a start that never answers ends as the general error after the bounded wait', async () => {
+    vi.useFakeTimers();
+    try {
+      install({ fetchProject: () => new Promise(() => undefined) });
+      const p = startCopy(CHAT, null);
+      await vi.advanceTimersByTimeAsync(START_ANSWER_MS + 10);
+      expect(await p).toEqual({ ok: false, failure: { reason: 'error' } });
+    } finally { vi.useRealTimers(); }
+  });
   it('M1: opened from a watch strip (named by a version), the copy is started under the CHAT the facts name', async () => {
     const fetchProject = vi.fn(async () => ({ ok: true, job: 'jv' }));
     install({ fetchProjectFacts: vi.fn(async () => ({ ok: true, facts })), fetchProject, continueHere: async () => ({ ok: true, sessionId: 's', started: true }) });

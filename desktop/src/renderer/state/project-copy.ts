@@ -66,6 +66,9 @@ export function noteCopyEvent(e: MeshFetchEvent): void {
 }
 /** A copy just started by this window: show it at once (the first progress event follows). */
 export function beginCopy(chat: string, job: string, bytesTotal: number): void {
+  // WHY a finished state of this very job is kept (live run 9): a refusal can reach the window BEFORE the answer to "start" does; starting over as "preparing" would paint over it and the person would never see why nothing happened
+  const prev = views.get(chat);
+  if (prev && prev.job === job && (prev.phase === 'failed' || prev.phase === 'stopped' || prev.phase === 'done')) return;
   views.set(chat, { chat, job, phase: 'preparing', bytesDone: 0, bytesTotal, holderName: meta.get(chat)?.holderName ?? null, name: meta.get(chat)?.name ?? null, held: [] });
   emit();
 }

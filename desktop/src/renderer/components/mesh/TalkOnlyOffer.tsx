@@ -13,8 +13,8 @@ import { memoWhileClosed } from '../memo-while-closed';
 import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure } from '../../../shared/mesh-devices-types';
 import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
-import { copyFacts, startCopy, showChatHere } from './project-copy-actions';
-import { abandonCopy } from '../../state/project-copy';
+import { copyFacts, earlyRefusal, startCopy, showChatHere } from './project-copy-actions';
+import { abandonCopy, dismissCopy } from '../../state/project-copy';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -144,6 +144,9 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     const chat = facts.facts.chat;
     const started = await startCopy(chat, facts.facts);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
+    // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)
+    const early = earlyRefusal(chat, started.job);
+    if (early) { dismissCopy(chat); if (alive.current) { setBusy(false); setError(early); } return; }
     const r = await continueChat();
     if (alive.current) setBusy(false);
     if (!r.ok) {
