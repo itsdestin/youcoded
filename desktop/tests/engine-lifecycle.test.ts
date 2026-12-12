@@ -599,16 +599,21 @@ describe('model folders outside the app\'s own', () => {
     expect((await m.modelFolders()).find((f) => f.name === 'Ghost')).toMatchObject({ connected: false, modelCount: 0 });
   });
 
+  // WHY 20 s: this is only the allowance a rescan gets before giving up. None of these
+  // tests is about running out of it, and 2.5 s was overrun on a busy machine, which
+  // left the list stale and failed the test for no real reason.
+  const RESCAN_MS = 20_000;
+
   it('a half-failed scan never shrinks the remembered rows or the settings file; a cut-short folder carries a note, a clean one none', async () => {
     const m = await mk(); put('a/One-Q4_K_M.gguf'); put('b/Two-Q4_K_M.gguf'); put('bad#dir/Hash-Q4_K_M.gguf');
     await m.addModelFolder(drive); await m.installedModels(); await remembered(2);
     expect((await m.modelFolders())[1].note).toBeTruthy();
     fs.rmSync(path.join(drive, 'bad#dir'), { recursive: true });
-    await priv(m).refreshFolders(2500);
+    await priv(m).refreshFolders(RESCAN_MS);
     expect((await m.modelFolders())[1].note).toBeUndefined();
     fs.chmodSync(path.join(drive, 'b'), 0o000);
     try {
-      await priv(m).refreshFolders(2500);
+      await priv(m).refreshFolders(RESCAN_MS);
       expect((await m.installedModels()).map((r) => r.id).sort()).toEqual(['One-Q4_K_M', 'Two-Q4_K_M']);
       priv(m).writeModelPresets(); expect(preset()).toContain('[Two-Q4_K_M]');
       await new Promise((r) => setTimeout(r, 50)); // settle: the assertion is that NOTHING changed
@@ -640,7 +645,7 @@ describe('model folders outside the app\'s own', () => {
     priv(m).writeModelPresets(); const writes = vi.spyOn(priv(m), 'writeModelPresets');
     await m.ensureServable('Old-Q4_K_M');
     expect(writes).not.toHaveBeenCalled();
-    put('New-Q4_K_M.gguf'); await priv(m).refreshFolders(2500);
+    put('New-Q4_K_M.gguf'); await priv(m).refreshFolders(RESCAN_MS);
     priv(m).spawnConfig(false); priv(m).spawnConfig(false);
     await m.ensureServable('New-Q4_K_M');
     expect(writes).toHaveBeenCalledTimes(1);
@@ -659,7 +664,7 @@ describe('model folders outside the app\'s own', () => {
     release(); await new Promise((r) => setTimeout(r, 30)); slow = false;
     const a = await m.modelFolders({ probe: true }); const b = await m.modelFolders({ probe: true });
     expect(b).toBe(a); // nothing changed: not rebuilt
-    put('N-Q4_K_M.gguf'); await priv(m).refreshFolders(2500);
+    put('N-Q4_K_M.gguf'); await priv(m).refreshFolders(RESCAN_MS);
     const c = await m.modelFolders({ probe: true });
     expect([c === b, c[1].modelCount]).toEqual([false, 2]);
     write(path.join(own, 'Home-Q4_K_M.gguf'), 8); // the This-computer count follows a delete while Settings stays open
