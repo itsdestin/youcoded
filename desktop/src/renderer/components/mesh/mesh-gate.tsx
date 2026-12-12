@@ -104,11 +104,12 @@ export function MeshCopySwitchGate() {
 
 /** Settings' Remote access entry's place: draws its children unless Devices is on. WHY (DECISIONS §3, "the new system replaces today's remote access inside the apps ... do not show both"): once the Devices row is
  *  there, a second way in beside it would be two answers to one question. With the Mesh off, or failed to start (the row then only says so), Remote access stays exactly as it was. The code behind it is untouched. */
-export function HideWhenDevicesOn({ children }: { children: React.ReactNode }) {
+export function HideWhenDevicesOn({ remoteEnabled, children }: { /** Is remote access switched on right now? null = not read yet. WHY: someone who already has it on must keep the control to turn it off (the server keeps running), so it stays while on; it hides only when Devices is on AND remote access is off. */ remoteEnabled: boolean | null; children: React.ReactNode }) {
   const a = useAnswer(true);
   // WHY wait for the first answer when one is coming: without it Remote access drew, then vanished once the Mesh said "on" (a flash). With no bridge there is no answer coming, so it shows at once; an "off"/failed answer then shows it too.
   const bridge = typeof window !== 'undefined' && !!window.claude?.mesh;
   const [settled, setSettled] = useState(knownOn || !bridge);
   useEffect(() => { if (settled) return undefined; let live = true; void meshAnswer().then(() => { if (live) setSettled(true); }); return () => { live = false; }; }, [settled]);
-  return a === 'on' || !settled ? null : <>{children}</>;
+  if (!settled) return null;
+  return a === 'on' && remoteEnabled !== true ? null : <>{children}</>;
 }

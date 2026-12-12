@@ -3165,7 +3165,7 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
         <MeshRowGate />
 
         {/* WHY hidden when Devices is on: DECISIONS §3 — the new system replaces remote access inside the apps; never both. Nothing is deleted: with the Mesh off this is exactly as before. */}
-        <HideWhenDevicesOn>
+        <HideWhenDevicesOn remoteEnabled={config ? !!config.enabled : null}>
           <RemoteButton
             config={config}
             tailscale={tailscale}

@@ -11,7 +11,7 @@ let state: { on: boolean; startFailed?: boolean } = { on: false };
 beforeEach(() => { forgetMeshAnswer(); (window as unknown as { claude: unknown }).claude = { mesh: { state: async () => state } }; });
 afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
 
-const entry = () => render(<HideWhenDevicesOn><div>Remote access entry</div></HideWhenDevicesOn>);
+const entry = (remoteEnabled: boolean | null = false) => render(<HideWhenDevicesOn remoteEnabled={remoteEnabled}><div>Remote access entry</div></HideWhenDevicesOn>);
 
 describe('the Remote access entry in Settings', () => {
   it('goes away once Devices is on', async () => {
@@ -38,6 +38,18 @@ describe('the Remote access entry in Settings', () => {
     entry();
     expect(screen.getByText('Remote access entry')).toBeTruthy();
   });
+  it('stays when Devices is on but remote access is already switched on (so it can still be turned off)', async () => {
+    state = { on: true };
+    entry(true);
+    await new Promise((r) => setTimeout(r, 30)); // settle: the answer is in and must not hide it
+    expect(screen.getByText('Remote access entry')).toBeTruthy();
+  });
+  it('stays hidden with Devices on while the remote setting is still being read (no flash)', async () => {
+    state = { on: true };
+    entry(null);
+    await new Promise((r) => setTimeout(r, 30)); // settle: the answer is in
+    expect(screen.queryByText('Remote access entry')).toBeNull();
+  });
   it('stays when the Mesh is on but could not start (Devices then only shows its own problem row)', async () => {
     state = { on: true, startFailed: true };
     entry();
@@ -52,6 +64,6 @@ describe('the Remote access entry in Settings', () => {
   });
   it('is the thing that wraps the real Remote access button in Settings', () => {
     const src = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsPanel.tsx'), 'utf8');
-    expect(src).toMatch(/<HideWhenDevicesOn>\s*<RemoteButton\b/);
+    expect(src).toMatch(/<HideWhenDevicesOn remoteEnabled=\{[^}]*\}>\s*<RemoteButton\b/);
   });
 });
