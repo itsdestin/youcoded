@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // "Sync problems" (owner deck project-copy-3 Q-1, "a quiet mark under the project, and a list"): the channels, the store, the mark, the list, "Set up sync again" and the 1,000-project pin.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { meshChannels } from '../src/main/ipc/mesh';
 import { MeshDevicesUi } from '../src/main/mesh/devices-ui';
@@ -139,8 +139,8 @@ describe('the mark and the list', () => {
     mesh.syncProblems.mockResolvedValueOnce({ ok: true, projects: [proj('a', 'notes', 'file-over-limit')], canResetup: true });
     await refreshSyncProblems();                                       // read 2 finishes first: the mark shows
     expect(await screen.findByText('Sync problem')).toBeInTheDocument();
-    release({ ok: true, projects: [], canResetup: false });             // read 1 finishes last, with old (empty) data
-    await new Promise((r) => setTimeout(r, 20));
+    // read 1 finishes last, with old (empty) data; act() flushes its continuation, so no fixed wait is needed
+    await act(async () => { release({ ok: true, projects: [], canResetup: false }); });
     expect(screen.getByText('Sync problem')).toBeInTheDocument();
   });
   it('a failed or refused read keeps the last marks', async () => {
