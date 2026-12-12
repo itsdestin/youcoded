@@ -80,4 +80,22 @@ describe('moveContainerPaths', () => {
   it('is not an iPhone: nothing happens', () => {
     expect(moveContainerPaths(os.tmpdir())).toBeNull();
   });
+  // Build 44 on Destin's iPhone, 2026-12-11: a Claude Code chat from before an update lost its folder.
+  it('corrects a Claude Code chat, Claude Code\'s own folder record and the app\'s records, and keeps the chat\'s date', () => {
+    const slug = (id: string) => `-var-mobile-Containers-Data-Application-${id}-Library-Application-Support-userdata-No-folder`;
+    const line = (id: string) => JSON.stringify({ type: 'user', cwd: at(id, 'Library/Application Support/userdata/No folder') }) + '\n';
+    write(`.claude/projects/${slug(OLD)}/chat.jsonl`, line(OLD));
+    const day = new Date('2026-12-01T10:00:00Z');
+    fs.utimesSync(path.join(home, `.claude/projects/${slug(OLD)}/chat.jsonl`), day, day);
+    write('.claude.json', { projects: { [at(OLD, 'Library/Application Support/userdata/No folder')]: { hasTrustDialogAccepted: true } } });
+    const userData = path.join(path.dirname(home), 'Library/Application Support/userdata');
+    fs.mkdirSync(userData, { recursive: true });
+    fs.writeFileSync(path.join(userData, 'index.json'), JSON.stringify({ root: at(OLD, 'Library/Application Support/userdata/No folder') }));
+    moveContainerPaths(home);
+    const chat = `.claude/projects/${slug(NEW)}/chat.jsonl`;
+    expect(read(chat)).toBe(line(NEW));
+    expect(fs.statSync(path.join(home, chat)).mtime.toISOString()).toBe(day.toISOString());
+    expect(Object.keys(JSON.parse(read('.claude.json')).projects)).toEqual([at(NEW, 'Library/Application Support/userdata/No folder')]);
+    expect(fs.readFileSync(path.join(userData, 'index.json'), 'utf8')).not.toContain(OLD);
+  });
 });

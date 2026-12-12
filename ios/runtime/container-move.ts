@@ -20,6 +20,11 @@
 // them as well. All of it, not only the first line: the assistant reads its earlier steps back when a conversation
 // is reopened, and would otherwise go on using file paths that no longer exist. The marker carries a version so a
 // phone that already ran the first version runs this once more.
+// Claude Code's conversations and records too (2026-12-11, build 44 on Destin's iPhone). Claude Code did not run on
+// the phone when the above was written. After an update, a Claude Code chat made before it showed its folder as
+// "Application-Support-userdata-No-folder", listed no session files, and when continued started in Documents and
+// asked "Trust this folder?": its conversation file (~/.claude/projects) still named the old <ID>, as did
+// ~/.claude.json (Claude Code's own record of folders) and the app's records beside its "No folder" folder.
 import fs from 'fs';
 import path from 'path';
 
@@ -34,7 +39,7 @@ const MAX_FILE = 8 * 1024 * 1024;
 /** A conversation larger than this is left alone rather than held in memory whole (far above any seen: 1.3 MB). */
 const MAX_TRANSCRIPT = 200 * 1024 * 1024;
 /** Raised when the repair learns to correct something more, so phones that ran an older one run it once again. */
-const REPAIR_VERSION = 2;
+const REPAIR_VERSION = 3;
 
 export interface MoveReport { from: string[]; files: number; folders: number }
 
@@ -56,18 +61,23 @@ function fixFiles(dir: string, id: string, report: MoveReport, seen: Set<string>
     const full = path.join(dir, e.name);
     if (e.isDirectory()) { if (!SKIP.has(e.name)) fixFiles(full, id, report, seen, depth + 1); continue; }
     if (!e.isFile() || !e.name.endsWith('.json')) continue;
-    try {
-      if (fs.statSync(full).size > MAX_FILE) continue;
-      const before = fs.readFileSync(full, 'utf8');
-      const after = rewrite(before, id, seen);
-      if (after === before) continue;
-      // Written beside the file and moved over it, so a launch cut short never leaves half a file.
-      const tmp = `${full}.moving`;
-      fs.writeFileSync(tmp, after);
-      fs.renameSync(tmp, full);
-      report.files++;
-    } catch { /* benign: one unreadable file is skipped; the rest are still corrected */ }
+    fixOneFile(full, id, report, seen);
   }
+}
+
+function fixOneFile(full: string, id: string, report: MoveReport, seen: Set<string>): void {
+  try {
+    if (fs.statSync(full).size > MAX_FILE) return;
+    const before = fs.readFileSync(full, 'utf8');
+    const after = rewrite(before, id, seen);
+    if (after === before) return;
+    // Written beside the file and moved over it, so a launch cut short never leaves half a file. The file keeps its
+    // permissions (~/.claude.json holds keys and is private).
+    const tmp = `${full}.moving`;
+    fs.writeFileSync(tmp, after, { mode: fs.statSync(full).mode & 0o777 });
+    fs.renameSync(tmp, full);
+    report.files++;
+  } catch { /* benign: one unreadable or absent file is skipped; the rest are still corrected */ }
 }
 
 /** Correct the <ID> inside every conversation file, one folder level under `sessions`. */
@@ -88,7 +98,11 @@ function fixTranscripts(sessions: string, id: string, report: MoveReport, seen: 
         const after = rewrite(before, id, seen);
         if (after === before) continue;
         const tmp = `${full}.moving`;
+        // WHY the date is kept (Destin's iPhone, 2026-12-11: after an update every earlier chat said "just now"): the
+        // chat list sorts and dates chats by when their file last changed, and this correction is not a change to the chat.
+        const was = fs.statSync(full);
         fs.writeFileSync(tmp, after, 'latin1');
+        fs.utimesSync(tmp, was.atime, was.mtime);
         fs.renameSync(tmp, full);
         report.files++;
       } catch { /* benign: one unreadable conversation is skipped; it stays as it was */ }
@@ -126,10 +140,14 @@ export function moveContainerPaths(home: string): MoveReport | null {
   try { if (fs.readFileSync(marker, 'utf8').trim() === stamp) return null; } catch { /* benign: first launch with this check, or a new install */ }
   const report: MoveReport = { from: [], files: 0, folders: 0 };
   const seen = new Set<string>();
-  for (const root of [path.join(home, '.claude'), path.join(home, '.youcoded')]) fixFiles(root, id, report, seen);
+  // The app's own records live beside Documents, in Library (AppPaths.swift: userData); same <ID>, same repair.
+  const userData = path.join(path.dirname(home), 'Library', 'Application Support', 'userdata');
+  for (const root of [path.join(home, '.claude'), path.join(home, '.youcoded'), userData]) fixFiles(root, id, report, seen);
+  fixOneFile(path.join(home, '.claude.json'), id, report, seen);
   for (const parent of [path.join(home, '.youcoded', 'sessions'), path.join(home, '.claude', 'projects')]) renameFolders(parent, id, report, seen);
   // After the renames, so every conversation is found in the folder it ends up in.
   fixTranscripts(path.join(home, '.youcoded', 'sessions'), id, report, seen);
+  fixTranscripts(path.join(home, '.claude', 'projects'), id, report, seen);
   report.from = [...seen];
   try {
     fs.mkdirSync(path.dirname(marker), { recursive: true });
