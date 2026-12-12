@@ -112,7 +112,7 @@ const WANTED = new Set([
 /** Architectures whose sliding-window pattern starts with a DENSE layer.
  *  Read straight off llama.cpp `src/models/*.cpp` (the third argument to
  *  `set_swa_pattern`, which defaults to false) — every other architecture that
- *  calls it starts with sliding layers. Pinned in gguf-header.test.ts. */
+ *  calls it starts with sliding layers. Pinned in will-a-model-fit.test.ts. */
 export const DENSE_FIRST_ARCHITECTURES = new Set(['cohere2moe', 'smallthinker', 'modern-bert']);
 
 /** The pattern period llama.cpp assumes when a file carries a sliding window
@@ -235,7 +235,7 @@ export interface GgufHeader {
 /** llama.cpp's `llama_hparams::set_swa_pattern`, transcribed exactly.
  *  `n_pattern` counts layers per repeat: 0 = every layer slides, 1 = none do.
  *  With dense_first the repeat starts on the dense layer instead of ending on
- *  it. Pinned against the C++ in gguf-header.test.ts. */
+ *  it. Pinned against the C++ in will-a-model-fit.test.ts. */
 export function swaPatternMask(nLayers: number, nPattern: number, denseFirst: boolean): boolean[] {
   const out: boolean[] = [];
   for (let il = 0; il < nLayers; il++) {

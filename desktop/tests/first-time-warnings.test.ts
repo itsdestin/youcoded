@@ -123,7 +123,7 @@ describe('acknowledgement flag', () => {
 
 // Render half. `globals` is off in vitest.config.ts, so testing-library never
 // finds an afterEach to auto-unmount — cleanup is explicit (same note as
-// permissions-section.test.tsx).
+// permission-settings.test.tsx).
 describe('<FirstTimeWarning>', () => {
   afterEach(cleanup);
 

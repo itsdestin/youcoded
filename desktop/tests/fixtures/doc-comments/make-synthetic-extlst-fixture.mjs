@@ -13,7 +13,7 @@
 // see the design doc's own §4.3 citation), so a regression here would go
 // completely unnoticed against either real fixture.
 //
-// Shared between this task's own TS pinning test (xlsx-comments.test.ts) and
+// Shared between this task's own TS pinning test (spreadsheet-comments.test.ts) and
 // the Kotlin equivalent (T18/T19, XlsxComments.kt, not built in this
 // session) — ONE fixture, not two independently hand-built ones, so a
 // Kotlin-side and a TS-side element-ordering bug can't each independently

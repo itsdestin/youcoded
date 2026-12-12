@@ -24,7 +24,7 @@
 //    grant covering one is VOID: nobody choosing "Any node command" agreed to "run
 //    anything", because the label never said so.
 export const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
-  // One per destructive deny-list family — pinned by bash-grant-shapes.test.ts.
+  // One per destructive deny-list family — pinned by always-allow-grant-shapes.test.ts.
   'git push --delete origin master',
   'git push --prune origin master',
   'git reset --hard HEAD~1',

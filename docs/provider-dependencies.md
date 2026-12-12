@@ -68,7 +68,7 @@ All three are constrained by published model capability.
   window also supplies the context-usage display.
 
 Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
-`model-catalog.test.ts`. These use fixtures/fake catalogs, not paid live probes.
+`cloud-model-catalogue.test.ts`. These use fixtures/fake catalogs, not paid live probes.
 
 ## Touchpoints (to be filled as built)
 

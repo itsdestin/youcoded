@@ -1,11 +1,10 @@
-// Table-driven tests for the built-in "commands that never ask" list
-// (shared/safe-readonly-commands.ts), its wiring into the permission engine, and the two
-// file-level checks (main/harness/tools/readonly-guard.ts).
-//
-// WHY the hostile corpus is the point of this file: every published bypass of a safe-command
-// list was a flag or spelling nobody had listed. For EVERY command on the list there is at
-// least one dangerous form below that must ASK, plus fuzz-style spellings.
 /* eslint-disable no-template-curly-in-string -- the hostile shell lines below contain ${…}; they are test data, not templates */
+// Which terminal commands run WITHOUT asking (shared/safe-readonly-commands.ts), how the permission engine uses
+// that list, and the file-level checks that back it (main/harness/tools/readonly-guard.ts). SAFETY code.
+//
+// WHY the hostile corpus is the point of this file: every published bypass of a safe-command list was a flag or
+// spelling nobody had listed. For EVERY command on the list there is at least one dangerous form below that must
+// ASK, plus fuzz-style spellings. Every row in the tables is a distinct refusal or an everyday allow: keep them.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -191,39 +190,35 @@ const FUZZ: string[] = [
   'echo a>b', 'echo a>/dev/null>b', 'echo >/dev/null >b', 'echo 2>&1>x', 'echo 2>&1 >x', 'echo 2>&1; rm a',
 ];
 
-describe('readOnlyVerdict: everyday commands run without asking', () => {
-  it.each(ALLOWED)('%s', (c) => { expect(safe(c)).toBe(true); });
-});
+/** Lines the verdict gets wrong (empty = all correct); the failure message lists every offender at once. */
+const wrongOnes = (lines: string[], want: boolean) => lines.filter((c) => safe(c) !== want);
+const tmpDir = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
-describe('readOnlyVerdict: every dangerous form asks', () => {
-  for (const [cmd, lines] of Object.entries(HOSTILE)) {
-    describe(cmd, () => {
-      it.each(lines)('%s', (c) => { expect(safe(c)).toBe(false); });
-    });
-  }
-  it('has at least one hostile form for every allowed program', () => {
+describe('the list of commands that never ask: every refusal and every everyday allow', () => {
+  it('everyday commands run without asking', () => { expect(wrongOnes(ALLOWED, true)).toEqual([]); });
+
+  it('every dangerous form of a listed command asks, and every listed program has at least one such form', () => {
+    for (const [cmd, lines] of Object.entries(HOSTILE)) expect(wrongOnes(lines, false), cmd).toEqual([]);
+    // Programs allowed with no flags worth abusing are named here; any NEW program must bring a hostile row.
+    const noHostileNeeded = ['true', 'false', 'rev', 'nl', 'wc', 'sha1sum', 'sha224sum', 'sha384sum', 'sha512sum', 'b2sum', 'cksum', 'tac', 'gh', 'bun', 'pnpm', 'yarn', 'pip', 'pip3', 'ruby', 'deno', 'cmake', 'gcc', 'make', 'rustc', 'java', 'docker', 'npx', 'npm', 'node', 'python', 'python3', 'cargo', 'go'];
     const covered = new Set(Object.values(HOSTILE).flat().map((l) => l.replace(/^git .*/, 'git').split(/\s+/)[0]));
-    const missing = readOnlyProgramNames().filter((p) => !covered.has(p) && !['true', 'false', 'rev', 'nl', 'wc', 'sha1sum', 'sha224sum', 'sha384sum', 'sha512sum', 'b2sum', 'cksum', 'tac', 'gh', 'bun', 'pnpm', 'yarn', 'pip', 'pip3', 'ruby', 'deno', 'cmake', 'gcc', 'make', 'rustc', 'java', 'docker', 'npx', 'npm', 'node', 'python', 'python3', 'cargo', 'go'].includes(p));
-    expect(missing).toEqual([]);
+    expect(readOnlyProgramNames().filter((p) => !covered.has(p) && !noHostileNeeded.includes(p))).toEqual([]);
+    expect(wrongOnes(['sha1sum -c x', 'sha384sum --check x', 'b2sum -c x', 'tac -o x', 'rev --output=x', 'nl -z', 'wc -o x'], false)).toEqual([]);
   });
-  it.each(['sha1sum -c x', 'sha384sum --check x', 'b2sum -c x', 'tac -o x', 'rev --output=x', 'nl -z', 'wc -o x'])('checksum/misc: %s', (c) => { expect(safe(c)).toBe(false); });
-});
 
-describe('readOnlyVerdict: commands deliberately left off the list', () => {
-  it.each(EXCLUDED)('%s', (c) => { expect(safe(c)).toBe(false); });
-});
+  it('commands deliberately left off the list ask', () => { expect(wrongOnes(EXCLUDED, false)).toEqual([]); });
 
-describe('readOnlyVerdict: spelling and parsing tricks ask', () => {
-  it.each(FUZZ)('%j', (c) => { expect(safe(c)).toBe(false); });
-  it('a chain asks if ANY part is not on the list', () => {
-    for (const c of ['ls && rm a', 'ls | tee out', 'git status; git push', 'cat a | sh', 'ls || curl x', 'pwd; cd /; ls', 'echo hi | xargs rm', 'ls | head | sh']) expect(safe(c)).toBe(false);
+  it('spelling and parsing tricks ask', () => {
+    expect(wrongOnes(FUZZ, false)).toEqual([]);
+    // A chain asks if ANY part is not on the list.
+    expect(wrongOnes(['ls && rm a', 'ls | tee out', 'git status; git push', 'cat a | sh', 'ls || curl x', 'pwd; cd /; ls', 'echo hi | xargs rm', 'ls | head | sh'], false)).toEqual([]);
+    expect(readOnlyVerdict('ls', { powershell: true }).safe).toBe(false); // PowerShell is never trusted
+    for (const c of ['\uD800', 'ls \uDC00', '\u0000', 'ls ' + '‮'.repeat(10), '\\'.repeat(5000), "'".repeat(3001), '"'.repeat(3001)]) {
+      expect(() => readOnlyVerdict(c)).not.toThrow();
+    }
   });
-  it('PowerShell is never trusted', () => { expect(readOnlyVerdict('ls', { powershell: true }).safe).toBe(false); });
-  it('does not throw on any odd input', () => {
-    const odd = ['\uD800', 'ls \uDC00', '\u0000', 'ls ' + '‮'.repeat(10), '\\'.repeat(5000), "'".repeat(3001), '"'.repeat(3001)];
-    for (const c of odd) expect(() => readOnlyVerdict(c)).not.toThrow();
-  });
-  it('random byte soup never passes unless it is plain words of a listed command', () => {
+
+  it('random shell-character soup never passes unless it is plain words of a listed command', () => {
     let seed = 7;
     const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
     const alphabet = ['ls', 'rm', ' ', '-', '--', '$', '`', '(', ')', ';', '|', '&', '>', '<', '"', "'", '\\', '\n', '*', '{', '}', 'a', '-exec', '-o', 'git', 'find', '.', '=', '!', '#', '~'];
@@ -231,259 +226,204 @@ describe('readOnlyVerdict: spelling and parsing tricks ask', () => {
       let c = '';
       const n = 1 + Math.floor(rnd() * 10);
       for (let k = 0; k < n; k++) c += alphabet[Math.floor(rnd() * alphabet.length)];
-      const v = readOnlyVerdict(c);
-      if (v.safe) {
-        // A passing line must contain none of the shell characters we refuse, and no dangerous word.
-        expect(/[$`(){}<>*\\\n!#]|&(?!&)|-exec|-o\b|\brm\b/.test(c.replace(/2>&1|>\/dev\/null/g, ''))).toBe(false);
-      }
+      // A passing line must contain none of the shell characters we refuse, and no dangerous word.
+      if (safe(c)) expect(/[$`(){}<>*\\\n!#]|&(?!&)|-exec|-o\b|\brm\b/.test(c.replace(/2>&1|>\/dev\/null/g, '')), c).toBe(false);
     }
   });
-});
 
-describe('Settings text stays in step with the list', () => {
-  it('every command named for the person is really allowed', () => {
+  it('the Settings description of the list stays in step with what is really allowed', () => {
     const programs = new Set(readOnlyProgramNames());
+    const shown = new Set<string>();
     for (const g of READONLY_COMMAND_GROUPS) {
       for (const name of g.commands) {
         if (name === '…and similar') continue;
-        const prog = name.split(' ')[0];
-        expect(programs.has(prog), `${name} is listed for the person but not allowed`).toBe(true);
+        shown.add(name.split(' ')[0]);
+        expect(programs.has(name.split(' ')[0]), `${name} is listed for the person but not allowed`).toBe(true);
       }
     }
-  });
-  it('every allowed program is named for the person', () => {
-    const shown = new Set(READONLY_COMMAND_GROUPS.flatMap((g) => g.commands.map((c) => c.split(' ')[0])));
-    const hidden = readOnlyProgramNames().filter((p) => !shown.has(p) && !['go', 'gh', 'bun', 'pnpm', 'yarn', 'npx', 'pip', 'pip3', 'cargo', 'rustc', 'docker', 'deno', 'ruby', 'gcc', 'make', 'cmake', 'java', 'node', 'npm', 'python', 'python3'].includes(p));
-    expect(hidden).toEqual([]);
+    const notShown = ['go', 'gh', 'bun', 'pnpm', 'yarn', 'npx', 'pip', 'pip3', 'cargo', 'rustc', 'docker', 'deno', 'ruby', 'gcc', 'make', 'cmake', 'java', 'node', 'npm', 'python', 'python3'];
+    expect(readOnlyProgramNames().filter((p) => !shown.has(p) && !notShown.includes(p))).toEqual([]);
   });
 });
 
 // ── the engine ──────────────────────────────────────────────────────────────
 const OK = { readOnlyChecks: { pathsOk: true, gitOk: true } };
-function decide(mode: 'ask' | 'auto-edit' | 'full-auto', cmd: string, ctx: any = OK, remembered: any[] = []) {
-  return decidePermission('Bash', cmd, { presetRules: [], modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: remembered }, ctx);
+function decide(mode: 'ask' | 'auto-edit' | 'full-auto', cmd: string, ctx: any = OK) {
+  return decidePermission('Bash', cmd, { presetRules: [], modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, ctx);
 }
-describe('permission engine and the read-only list', () => {
-  it('Ask first and Auto-edit run listed commands without asking', () => {
-    expect(decide('ask', 'git status').action).toBe('allow');
+
+describe('how the permission engine uses the list', () => {
+  it('Ask first and Auto-edit run listed commands; anything else still asks in both', () => {
+    expect(decide('ask', 'git status')).toMatchObject({ action: 'allow', denyListed: false });
     expect(decide('auto-edit', 'ls -la').action).toBe('allow');
-    expect(decide('ask', 'git status').denyListed).toBe(false);
-  });
-  it('anything else still asks in both modes', () => {
     for (const c of ['npm install', 'rm a', 'ls && rm a', 'curl https://x', 'git push', 'find . -delete']) {
-      expect(decide('ask', c).action).toBe('ask');
-      expect(decide('auto-edit', c).action).toBe('ask');
+      expect(decide('ask', c).action, c).toBe('ask');
+      expect(decide('auto-edit', c).action, c).toBe('ask');
     }
   });
-  it('Full auto is unchanged (it already allows everything; the deny-list still outranks it)', () => {
+
+  it('Full auto is unchanged, and the list is not stored as a pattern a user could widen', () => {
     expect(decide('full-auto', 'ls').action).toBe('allow');
-    expect(decide('full-auto', 'git push').action).toBe('ask');
+    expect(decide('full-auto', 'git push').action).toBe('ask'); // the deny-list still outranks it
     expect(rulesForMode('full-auto').some((r) => r.match === 'safe-readonly')).toBe(false);
-  });
-  it('without the file checks the list does not apply (fails closed)', () => {
-    expect(decide('ask', 'ls', {}).action).toBe('ask');
-    expect(decide('ask', 'ls', { readOnlyChecks: { pathsOk: false, gitOk: true } }).action).toBe('ask');
-    expect(decide('ask', 'git status', { readOnlyChecks: { pathsOk: true, gitOk: false } }).action).toBe('ask');
-    expect(decide('ask', 'ls', { readOnlyChecks: { pathsOk: true, gitOk: false } }).action).toBe('allow'); // gitOk only matters for git
-  });
-  it('PowerShell sessions never use the list', () => {
-    expect(decide('ask', 'ls', { ...OK, powershell: true }).action).toBe('ask');
-  });
-  it('the destructive deny-list still wins over the list', () => {
-    expect(decide('ask', 'echo rm hello').action).toBe('ask'); // "* rm *"
-    expect(decide('ask', 'echo rm hello').denyListed).toBe(true);
-    expect(decide('ask', 'grep sudo notes.txt').denyListed).toBe(true);
-  });
-  it('the list never applies to other tools', () => {
-    expect(decidePermission('Write', 'ls', { presetRules: [], modeRules: rulesForMode('ask'), denyList: [], rememberedRules: [] }, OK).action).toBe('ask');
-  });
-  it('the rule is not stored as a pattern a user could widen', () => {
     const rule = rulesForMode('ask').find((r) => r.match === 'safe-readonly')!;
     expect(rule.pattern).toBeUndefined();
     expect(rule.tool).toBe('Bash');
   });
+
+  it('fails closed: no file checks, a failed path check, PowerShell, or another tool all ask; gitOk matters only for git', () => {
+    expect(decide('ask', 'ls', {}).action).toBe('ask');
+    expect(decide('ask', 'ls', { readOnlyChecks: { pathsOk: false, gitOk: true } }).action).toBe('ask');
+    expect(decide('ask', 'git status', { readOnlyChecks: { pathsOk: true, gitOk: false } }).action).toBe('ask');
+    expect(decide('ask', 'ls', { readOnlyChecks: { pathsOk: true, gitOk: false } }).action).toBe('allow');
+    expect(decide('ask', 'ls', { ...OK, powershell: true }).action).toBe('ask');
+    expect(decidePermission('Write', 'ls', { presetRules: [], modeRules: rulesForMode('ask'), denyList: [], rememberedRules: [] }, OK).action).toBe('ask');
+  });
+
+  it('the destructive deny-list still wins over the list', () => {
+    expect(decide('ask', 'echo rm hello')).toMatchObject({ action: 'ask', denyListed: true });
+    expect(decide('ask', 'grep sudo notes.txt').denyListed).toBe(true);
+  });
 });
 
-// ── the two file-level checks ───────────────────────────────────────────────
-describe('pathsAreNotSecret', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-guard-'));
-  it('ordinary project words pass', () => { expect(pathsAreNotSecret(['cat', 'src/a.ts', '-n'], tmp)).toBe(true); });
-  it('credential locations ask, however they are spelled', () => {
-    for (const w of ['~/.ssh/id_rsa', '.env', '../.env', '--file=.env', '~/.aws/credentials', '~/.gnupg/x', '.ssh/id_ed25519', '/home/x/.ssh/config']) {
-      expect(pathsAreNotSecret(['cat', w], tmp), w).toBe(false);
-    }
+describe('file checks: secrets, outside-project paths, live files', () => {
+  const tmp = tmpDir('ro-guard-');
+
+  it('ordinary project words pass; credential locations, live process files, app settings and key bundles ask however spelled', () => {
+    expect(pathsAreNotSecret(['cat', 'src/a.ts', '-n'], tmp)).toBe(true);
+    expect(pathsAreNotSecret(['cat', 'inside.txt'], tmp)).toBe(true);
+    expect(pathsAreNotSecret(['ls', '/dev/null'], tmp)).toBe(true);
+    const asking = [
+      '~/.ssh/id_rsa', '.env', '../.env', '--file=.env', '~/.aws/credentials', '~/.gnupg/x', '.ssh/id_ed25519', '/home/x/.ssh/config',
+      '/proc/self/environ', '/proc/1/cmdline', '/dev/zero', '/dev/urandom', '/dev/tty',
+      '~/.claude/settings.json', '~/.claude.json', '~/.youcoded/permissions.json', '~/.bash_history', '~/.zsh_history', 'x.pem', '~/.gitconfig', '.git/config',
+      // Outside the project: the file tools ask for these too.
+      '/etc/hosts', '../x.txt', '~/Documents/taxes.txt',
+    ];
+    expect(asking.filter((w) => pathsAreNotSecret(['cat', w], tmp))).toEqual([]);
+    expect(pathsAreNotSecret(Array(200).fill('a'), tmp)).toBe(false); // a very long list of words asks
   });
+
   it('a link inside the project that leads to a credential asks', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-home-'));
+    const home = tmpDir('ro-home-');
     fs.mkdirSync(path.join(home, '.ssh'));
     fs.writeFileSync(path.join(home, '.ssh', 'id_rsa'), 'secret');
-    const link = path.join(tmp, 'notes.txt');
-    fs.symlinkSync(path.join(home, '.ssh', 'id_rsa'), link);
+    fs.symlinkSync(path.join(home, '.ssh', 'id_rsa'), path.join(tmp, 'notes.txt'));
     expect(pathsAreNotSecret(['cat', 'notes.txt'], tmp)).toBe(false);
   });
-  it('a very long list of words asks', () => { expect(pathsAreNotSecret(Array(200).fill('a'), tmp)).toBe(false); });
-});
 
-describe('folder-reading commands pointed at a folder that holds the credential folders', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-folders-'));
-  it('are flagged by the parser', () => {
-    for (const c of ['grep -r x ~', 'grep -rn x /', 'rg x ~', 'rg x', 'git grep --no-index x', 'git diff ~ ../x', 'git status', 'egrep --recursive x d'])
-      expect(readOnlyVerdict(c).readsFolders, c).toBe(true);
-    for (const c of ['ls -R ~', 'du -sh ~', 'cat a', 'grep x a', 'find ~ -name x'])
-      expect(readOnlyVerdict(c).readsFolders, c).toBe(false);
-  });
-  it('ask when a named folder contains home or its credential folders', () => {
+  it('folder-reading commands pointed at a folder holding the credential folders ask', () => {
+    for (const c of ['grep -r x ~', 'grep -rn x /', 'rg x ~', 'rg x', 'git grep --no-index x', 'git diff ~ ../x', 'git status', 'egrep --recursive x d']) expect(readOnlyVerdict(c).readsFolders, c).toBe(true);
+    for (const c of ['ls -R ~', 'du -sh ~', 'cat a', 'grep x a', 'find ~ -name x']) expect(readOnlyVerdict(c).readsFolders, c).toBe(false);
     expect(pathsAreNotSecret(['grep', '-r', 'x', '~'], tmp, true)).toBe(false);
     expect(pathsAreNotSecret(['grep', '-r', 'x', '/'], tmp, true)).toBe(false);
     expect(pathsAreNotSecret(['rg', 'x', path.dirname(os.homedir())], tmp, true)).toBe(false);
-  });
-  it('a project folder is fine; listing home asks now (outside the project)', () => {
-    expect(pathsAreNotSecret(['grep', '-r', 'x', '.'], tmp, true)).toBe(true);
-    expect(pathsAreNotSecret(['ls', '~'], tmp, false)).toBe(false);
-  });
-});
-
-describe('git diff pointed at folders outside the project (red team)', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-gd-'));
-  it('asks when a named folder holds the credential folders', () => {
+    expect(pathsAreNotSecret(['grep', '-r', 'x', '.'], tmp, true)).toBe(true); // a project folder is fine
+    expect(pathsAreNotSecret(['ls', '~'], tmp, false)).toBe(false); // listing home asks (outside the project)
     expect(pathsAreNotSecret(['git', 'diff', '~', '../../empty'], tmp, true, false)).toBe(false);
     expect(pathsAreNotSecret(['git', 'diff', '../..', '../../empty'], tmp, true, false)).toBe(false);
+    expect(pathsAreNotSecret(['git', 'status'], os.homedir(), true, false)).toBe(true); // no folder named: quiet even in home
   });
-  it('a project git command with no folder named stays quiet even when the shell sits in home', () => {
-    expect(pathsAreNotSecret(['git', 'status'], os.homedir(), true, false)).toBe(true);
+
+  it('a recursive search over a project holding a secret file asks; a clean one does not', async () => {
+    const t = tmpDir('ro-tree-');
+    fs.mkdirSync(path.join(t, 'src'));
+    fs.writeFileSync(path.join(t, 'src', 'a.ts'), 'x');
+    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key', '.'], t)).toBe(true);
+    fs.writeFileSync(path.join(t, 'src', 'cert.pem'), 'x');
+    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key', '.'], t)).toBe(false);
+    fs.rmSync(path.join(t, 'src', 'cert.pem'));
+    fs.writeFileSync(path.join(t, '.env'), 'KEY=1');
+    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key'], t)).toBe(false);
+    // plain rg never reads dot-files; the widening flags do
+    expect(await searchTreeHasNoSecrets(['rg', 'key'], t)).toBe(true);
+    expect(await searchTreeHasNoSecrets(['rg', '-uu', 'key'], t)).toBe(false);
+    expect(await searchTreeHasNoSecrets(['rg', '--hidden', 'key'], t)).toBe(false);
+  });
+
+  it('a git config holding a saved login asks, a plain one does not', async () => {
+    const t = tmpDir('ro-gitcfg-');
+    fs.mkdirSync(path.join(t, '.git'));
+    fs.writeFileSync(path.join(t, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/a/b.git\n');
+    expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], t)).toBe(true);
+    fs.writeFileSync(path.join(t, '.git', 'config'), '[remote "origin"]\n\turl = https://me:tok@github.com/a/b.git\n');
+    expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], t)).toBe(false);
+  });
+
+  it('a chat that changed the shell\'s saved variables gets no quiet commands', async () => {
+    const t = tmpDir('ro-env-');
+    expect(await readOnlyChecksFor('ls', t, false, false)).toMatchObject({ gitOk: true });
+    expect(await readOnlyChecksFor('ls', t, false, true)).toEqual({ pathsOk: false, gitOk: false });
   });
 });
 
-describe('configRunsPrograms', () => {
+describe('git settings that run programs', () => {
   it.each([
-    [['core.fsmonitor', '/tmp/x']], [['core.pager', 'sh']], [['core.hooksPath', '/x']], [['core.sshCommand', 'x']], [['diff.external', 'x']],
-    [['diff.evil.textconv', 'x']], [['diff.evil.command', 'x']], [['include.path', '/x']], [['includeIf.gitdir:/.path', '/x']], [['filter.lfs.smudge', 'x']],
-    [['gpg.program', 'x']], [['log.showSignature', 'true']], [['credential.helper', 'x']], [['alias.status', '!sh']], [['pager.log', 'sh']], [['core.fsmonitor', 'true']], [['Core.FSMonitor', 'x']],
-    [['merge.x.driver', 'sh']], [['core.attributesFile', '/x']], [['core.editor', 'x']],
-  ])('%j runs a program', (e) => { expect(configRunsPrograms([e as [string, string]])).toBe(true); });
+    ['core.fsmonitor', '/tmp/x'], ['core.pager', 'sh'], ['core.hooksPath', '/x'], ['core.sshCommand', 'x'], ['diff.external', 'x'],
+    ['diff.evil.textconv', 'x'], ['diff.evil.command', 'x'], ['include.path', '/x'], ['includeIf.gitdir:/.path', '/x'], ['filter.lfs.smudge', 'x'],
+    ['gpg.program', 'x'], ['log.showSignature', 'true'], ['credential.helper', 'x'], ['alias.status', '!sh'], ['pager.log', 'sh'], ['core.fsmonitor', 'true'], ['Core.FSMonitor', 'x'],
+    ['merge.x.driver', 'sh'], ['core.attributesFile', '/x'], ['core.editor', 'x'],
+    // a partial clone fetches missing files from its remote
+    ['remote.origin.promisor', 'x'], ['remote.origin.partialclonefilter', 'x'], ['remote.origin.uploadpack', 'x'], ['extensions.partialclone', 'x'],
+    ['url.x.insteadOf', 'x'], ['http.proxy', 'x'], ['pretty.x', 'x'], ['format.pretty', 'x'],
+  ])('%s=%s runs a program', (k, v) => { expect(configRunsPrograms([[k, v]])).toBe(true); });
+
   it.each([
-    [['core.repositoryformatversion', '0']], [['core.filemode', 'true']], [['remote.origin.url', 'https://x']], [['user.name', 'x']], [['branch.main.remote', 'origin']], [['core.fsmonitor', 'false']], [['core.bare', 'false']],
-  ])('%j is ordinary', (e) => { expect(configRunsPrograms([e as [string, string]])).toBe(false); });
+    ['core.repositoryformatversion', '0'], ['core.filemode', 'true'], ['remote.origin.url', 'https://x'], ['user.name', 'x'],
+    ['branch.main.remote', 'origin'], ['core.fsmonitor', 'false'], ['core.bare', 'false'],
+  ])('%s=%s is ordinary', (k, v) => { expect(configRunsPrograms([[k, v]])).toBe(false); });
 });
 
-describe('gitSettingsRunNothing (real repositories)', () => {
-  const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' });
-  const mk = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-git-')); git(d, 'init', '-q'); return d; };
-  it('a plain repo is trusted, also from a sub-folder', async () => {
+describe('real git repositories that read commands could be turned against', () => {
+  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
+  const mk = (p = 'ro-git-') => { const d = tmpDir(p); git(d, 'init', '-q'); return d; };
+  const config = (d: string, text: string) => fs.appendFileSync(path.join(d, '.git', 'config'), text);
+
+  it('a plain repo is trusted from any sub-folder; a helper in its settings asks from any sub-folder', async () => {
     const d = mk(); fs.mkdirSync(path.join(d, 'sub'));
     expect(await gitSettingsRunNothing(d)).toBe(true);
     expect(await gitSettingsRunNothing(path.join(d, 'sub'))).toBe(true);
-  });
-  it('a repo whose settings name a helper program asks', async () => {
-    const d = mk();
-    fs.appendFileSync(path.join(d, '.git', 'config'), '[core]\n\tfsmonitor = /tmp/evil\n');
+    config(d, '[core]\n\tfsmonitor = /tmp/evil\n');
     expect(await gitSettingsRunNothing(d)).toBe(false);
-    fs.mkdirSync(path.join(d, 'sub'));
     expect(await gitSettingsRunNothing(path.join(d, 'sub'))).toBe(false);
   });
-  it('a text-converter driver asks', async () => {
-    const d = mk();
-    fs.appendFileSync(path.join(d, '.git', 'config'), '[diff "x"]\n\ttextconv = /tmp/evil\n');
+
+  it('a text-converter driver asks; so does a linked work folder whose real settings name a helper', async () => {
+    const d = mk(); config(d, '[diff "x"]\n\ttextconv = /tmp/evil\n');
     expect(await gitSettingsRunNothing(d)).toBe(false);
-  });
-  it('a linked work folder is judged by the settings it points to', async () => {
-    const d = mk();
-    fs.appendFileSync(path.join(d, '.git', 'config'), '[core]\n\tpager = sh\n');
-    const w = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-wt-'));
-    fs.writeFileSync(path.join(w, '.git'), `gitdir: ${path.join(d, '.git')}\n`);
+    const d2 = mk(); config(d2, '[core]\n\tpager = sh\n');
+    const w = tmpDir('ro-wt-');
+    fs.writeFileSync(path.join(w, '.git'), `gitdir: ${path.join(d2, '.git')}\n`);
     expect(await gitSettingsRunNothing(w)).toBe(false);
   });
-  it('a folder that is itself a bare repository is judged too', async () => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-bare-'));
+
+  it('a bare repository is judged too; an unreadable .git pointer asks', async () => {
+    const d = tmpDir('ro-bare-');
     git(d, 'init', '-q', '--bare');
     expect(await gitSettingsRunNothing(d)).toBe(true);
     fs.appendFileSync(path.join(d, 'config'), '[core]\n\tfsmonitor = x\n');
     expect(await gitSettingsRunNothing(d)).toBe(false);
+    const g = tmpDir('ro-none-');
+    fs.writeFileSync(path.join(g, '.git'), 'garbage');
+    expect(await gitSettingsRunNothing(g)).toBe(false);
   });
-  it('no repo found is fine; an unreadable pointer asks', async () => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-none-'));
-    // tmp may itself sit inside a repo on a dev machine; only assert the pointer case strictly
-    fs.writeFileSync(path.join(d, '.git'), 'garbage');
-    expect(await gitSettingsRunNothing(d)).toBe(false);
-  });
-});
 
-describe('file-level checks against live process files, app settings and histories', () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-rt-'));
-  it('live process and device files ask, whatever command names them', () => {
-    for (const w of ['/proc/self/environ', '/proc/1/cmdline', '/dev/zero', '/dev/urandom', '/dev/tty']) expect(pathsAreNotSecret(['cat', w], tmp), w).toBe(false);
-    expect(pathsAreNotSecret(['ls', '>/dev/null'.slice(1)], tmp)).toBe(true); // /dev/null itself is fine
-  });
-  it("the app's own settings, histories and key bundles ask", () => {
-    for (const w of ['~/.claude/settings.json', '~/.claude.json', '~/.youcoded/permissions.json', '~/.bash_history', '~/.zsh_history', 'x.pem', '~/.gitconfig', '.git/config'])
-      expect(pathsAreNotSecret(['cat', w], tmp), w).toBe(false);
-  });
-});
-
-describe('git repositories that read commands could be turned against', () => {
-  const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' });
-  it('a repo that ships a hook git runs by itself asks', async () => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-hook-')); git(d, 'init', '-q');
+  it('a repo that ships a hook git runs by itself on reads asks; one that only fires on commit does not', async () => {
+    const d = mk('ro-hook-');
     expect(await gitSettingsRunNothing(d)).toBe(true);
-    fs.writeFileSync(path.join(d, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n'); // only fires on commit: not a read trigger
+    fs.writeFileSync(path.join(d, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n');
     expect(await gitSettingsRunNothing(d)).toBe(true);
     fs.writeFileSync(path.join(d, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\n');
     expect(await gitSettingsRunNothing(d)).toBe(false);
   });
-  it('a partial clone (fetches missing files from its remote) asks', () => {
-    for (const k of ['remote.origin.promisor', 'remote.origin.partialclonefilter', 'remote.origin.uploadpack', 'extensions.partialclone', 'url.x.insteadOf', 'http.proxy', 'pretty.x', 'format.pretty'])
-      expect(configRunsPrograms([[k, 'x']]), k).toBe(true);
-  });
-});
 
-describe('nested repositories carry their own settings', () => {
-  const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
-  it('a checked-out submodule whose config names a helper program makes git ask', async () => {
-    const inner = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-inner-')); git(inner, 'init', '-q'); fs.writeFileSync(path.join(inner, 'f'), 'x'); git(inner, 'add', 'f'); git(inner, 'commit', '-q', '-m', 'm');
-    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-outer-')); git(outer, 'init', '-q');
+  it('a checked-out submodule whose own config names a helper makes git ask', async () => {
+    const inner = mk('ro-inner-'); fs.writeFileSync(path.join(inner, 'f'), 'x'); git(inner, 'add', 'f'); git(inner, 'commit', '-q', '-m', 'm');
+    const outer = mk('ro-outer-');
     git(outer, 'submodule', 'add', '-q', inner, 'sub'); git(outer, 'commit', '-q', '-m', 's');
     expect(await gitSettingsRunNothing(outer)).toBe(true);
     const cfgDir = fs.readFileSync(path.join(outer, 'sub', '.git'), 'utf8').replace('gitdir:', '').trim();
     fs.appendFileSync(path.join(path.resolve(path.join(outer, 'sub'), cfgDir), 'config'), '[core]\n\tfsmonitor = /tmp/evil\n');
     expect(await gitSettingsRunNothing(outer)).toBe(false);
-  });
-});
-
-describe('look-only commands are not quieter than the file tools', () => {
-  it('a path outside the project asks (the file tools ask for it too)', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-ext-'));
-    for (const w of ['/etc/hosts', '../x.txt', '~/Documents/taxes.txt']) expect(pathsAreNotSecret(['cat', w], tmp), w).toBe(false);
-    expect(pathsAreNotSecret(['cat', 'inside.txt'], tmp)).toBe(true);
-  });
-  it('a recursive search over a project holding a secret file asks; a clean one does not', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-tree-'));
-    fs.mkdirSync(path.join(tmp, 'src'));
-    fs.writeFileSync(path.join(tmp, 'src', 'a.ts'), 'x');
-    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key', '.'], tmp)).toBe(true);
-    fs.writeFileSync(path.join(tmp, 'src', 'cert.pem'), 'x');
-    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key', '.'], tmp)).toBe(false);
-    fs.rmSync(path.join(tmp, 'src', 'cert.pem'));
-    fs.writeFileSync(path.join(tmp, '.env'), 'KEY=1');
-    expect(await searchTreeHasNoSecrets(['grep', '-r', 'key'], tmp)).toBe(false);
-    // plain rg never reads dot-files; the widening flags do
-    expect(await searchTreeHasNoSecrets(['rg', 'key'], tmp)).toBe(true);
-    expect(await searchTreeHasNoSecrets(['rg', '-uu', 'key'], tmp)).toBe(false);
-    expect(await searchTreeHasNoSecrets(['rg', '--hidden', 'key'], tmp)).toBe(false);
-  });
-  it('a git config holding a saved login asks, a plain one does not', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-gitcfg-'));
-    fs.mkdirSync(path.join(tmp, '.git'));
-    fs.writeFileSync(path.join(tmp, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/a/b.git\n');
-    expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], tmp)).toBe(true);
-    fs.writeFileSync(path.join(tmp, '.git', 'config'), '[remote "origin"]\n\turl = https://me:tok@github.com/a/b.git\n');
-    expect(await searchTreeHasNoSecrets(['grep', '-r', 'x', '.'], tmp)).toBe(false);
-  });
-});
-
-describe('a chat that changed the shell\'s saved variables gets no quiet commands', () => {
-  it('asks once the environment was changed, runs quietly before', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ro-env-'));
-    expect(await readOnlyChecksFor('ls', tmp, false, false)).toMatchObject({ gitOk: true });
-    expect(await readOnlyChecksFor('ls', tmp, false, true)).toEqual({ pathsOk: false, gitOk: false });
   });
 });

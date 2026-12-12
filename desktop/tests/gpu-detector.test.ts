@@ -290,7 +290,7 @@ describe('gpuDeviceName — the marker\'s device list', () => {
     expect(gpuDeviceName(devices)).toBe('AMD Radeon 8060S Graphics');
   });
   // The exact two-device reading captured from this machine's own
-  // `llama-server --list-devices` (engine-acquisition.test.ts, 2026-09-05),
+  // `llama-server --list-devices` (getting-the-model-engine.test.ts, 2026-09-05),
   // parsed into the marker shape. Note the software renderer's 124406 MiB:
   // that is system RAM, not a graphics chip.
   const REAL_GPU = { backend: 'Vulkan0', name: 'AMD Radeon 8060S Graphics (RADV STRIX_HALO)', totalMiB: 86016, freeMiB: 83633, isGpu: true };

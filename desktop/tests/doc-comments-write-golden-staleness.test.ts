@@ -291,7 +291,7 @@ describe('doc-comments write-golden staleness self-check — xlsx', () => {
     // Structural cleanup — every comment part, its rels, content-type
     // overrides and the worksheet's own <legacyDrawing> are all gone, on
     // BOTH the committed golden and the freshly-written output (mirrors
-    // xlsx-comments.test.ts's own from-scratch last-comment-cleanup pin).
+    // spreadsheet-comments.test.ts's own from-scratch last-comment-cleanup pin).
     for (const [label, bytes] of [
       ['golden', await readFile(join(GOLDEN_DIR, 'delete-last-comment-fresh.xlsx'))],
       ['fresh', await readFile(target)],

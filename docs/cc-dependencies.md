@@ -218,7 +218,7 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **After a CC update:** `cd desktop && node test-conpty/check-startup-drift.mjs --app`. If it reports a change: `--save`, then `npx vitest run tests/startup-dialogs.test.ts`, update the `EXPECTED` table there if the dialog really changed, then fix the shared parser until `startup-dialogs.test.ts` passes. Add a scenario to `startup-scenarios.mjs` for any new situation.
 
 ### Prompt card body text: line breaks (2026-11-01)
-- **Files:** `desktop/src/shared/ink-select-parser.ts` (`extractDescription`), `desktop/src/renderer/components/PromptCard.tsx` (draws `\n` as line breaks). Tests: `desktop/tests/ink-select-parser.test.ts` ("keeps Claude Code's paragraphs", "on a narrow terminal").
+- **Files:** `desktop/src/shared/ink-select-parser.ts` (`extractDescription`), `desktop/src/renderer/components/PromptCard.tsx` (draws `\n` as line breaks). Tests: `desktop/tests/terminal-questions-become-buttons.test.tsx` ("keeps Claude Code's paragraphs", "on a narrow terminal").
 - **Depends on** (CC 2.1.281 trust dialog, fixtures `tests/fixtures/startup-dialogs/*-50x30` vs `*-100x35`): a blank row between paragraphs on a wide terminal, NO blank rows on a narrow (phone-width) one; a paragraph ends in `.`/`?`/`!`/`)`/`:` and the next starts with a capital; the folder path sits on its own row starting `/`, `~/` or a drive letter.
 - **Break symptom:** a prompt card's text runs together as one paragraph again, or splits mid-sentence where a wrapped row happens to start with a capital.
 

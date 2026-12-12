@@ -3,7 +3,7 @@
  * Task 10 — the per-cwd roster cache's four states (loading/ready/failed/
  * unavailable), and the exact 'not-implemented-on-mobile' string that flips a
  * response into 'unavailable' rather than the retryable 'failed'. Pinned
- * separately from specialist-envelope.test.tsx because these are cache-shape
+ * separately from specialist-results-in-the-chat.test.tsx because these are cache-shape
  * facts, not component-rendering ones — see NOT_IMPLEMENTED_ON_MOBILE's own
  * WHY in hooks/useSpecialists.ts for why the distinction matters (a 'failed'
  * roster shows a Retry button that would never work against a host that

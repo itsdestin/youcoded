@@ -46,7 +46,7 @@ add → reply → resolve → reopen → move lifecycle, crossing from a sheet w
 parts to one that already has some), and (2026-09-28) `edit-docling`/`edit-reply-docling`/
 `delete-reply-docling`/`delete-thread-docling` (same F7/G12 reuse) plus
 `delete-last-comment-fresh` — the ONE case that starts from a brand-new, comment-free
-workbook (`../fresh-single-comment.xlsx`, built the same way `xlsx-comments.test.ts`'s own
+workbook (`../fresh-single-comment.xlsx`, built the same way `spreadsheet-comments.test.ts`'s own
 `writeMinimalXlsxTo` does, via `exceljs`) specifically to prove deleting a sheet's LAST
 comment removes every comment part/rel/content-type override/`<legacyDrawing>` — none of the
 other cases can exercise that cleanup path, since they always leave a sibling thread behind.
