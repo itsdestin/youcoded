@@ -233,6 +233,8 @@ export interface MeshSyncAttention { reason: string; path?: string; device?: str
 export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[]; chatIds: string[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
+/** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
+type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
@@ -292,6 +294,7 @@ export interface MeshChannelTypes {
   'mesh:note-switched': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
+  'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -337,6 +340,8 @@ export interface MeshBridge {
   /** Projects whose sync needs a person, read on demand; and the push that says "ask again" (no payload). Optional like the rest of the project calls. */
   syncProblems?(): Promise<MeshSyncProblemsResult>;
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
+  /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
+  restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;

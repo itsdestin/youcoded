@@ -1175,3 +1175,104 @@ describe('GitTransport downloads', () => {
     await h.cleanup();
   });
 });
+
+// THE GITHUB BACKUP AFTER THE SWITCH TO THE MESH (DECISIONS section 8): the device only PUSHES its own branch `mesh-backup/<id>`. It never pulls, never merges, never writes `main`
+// (devices that have not updated yet still sync two-way on `main`), and a refused push is loud. Real git; a local bare repository stands in for GitHub; a temp folder for everything.
+describe('GitTransport push-only backup', () => {
+  const BRANCH = `mesh-backup/${'a1'.repeat(16)}`;
+  const chat = (n: string) => `{"type":"user","message":"${n}"}\n`;
+  async function world() {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-backup-'));
+    const bare = path.join(tmp, 'remote.git');
+    execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+    const mk = async (name: string, t: GitTransport): Promise<SyncSpace> => {
+      const root = path.join(tmp, name); fs.mkdirSync(root, { recursive: true });
+      const space: SyncSpace = { id: 'project:backup', kind: 'project', root };
+      await t.init(space); await t.setRemote(space, bare); return space;
+    };
+    const put = (space: SyncSpace, rel: string, body: string) => { fs.mkdirSync(path.dirname(path.join(space.root, rel)), { recursive: true }); fs.writeFileSync(path.join(space.root, rel), body); };
+    const remoteRef = (ref: string): string => { try { return execFileSync('git', ['--git-dir', bare, 'rev-parse', '--verify', '--quiet', ref], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+    const remoteFile = (ref: string, rel: string): string => { try { return execFileSync('git', ['--git-dir', bare, 'show', `${ref}:${rel}`], { encoding: 'utf8' }); } catch { return ''; } };
+    return { tmp, bare, mk, put, remoteRef, remoteFile, done: () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) };
+  }
+
+  it('uploads to its own branch, never pulls, and leaves main exactly as another device left it', async () => {
+    const w = await world();
+    try {
+      const a = new GitTransport({ deviceName: 'A' }); const s = new GitTransport({ deviceName: 'Straggler' });
+      const A = await w.mk('a', a); const S = await w.mk('s', s);
+      w.put(A, 'Conversations/claude/transcripts/p/old.jsonl', chat('old'));
+      expect((await a.push(A, 'two-way')).pushed).toBe(true);           // the last two-way sync before the update
+      await s.pull(S);
+      const pull = vi.spyOn(a, 'pull');
+      // an old-version device keeps syncing two-way on main
+      w.put(S, 'Conversations/claude/transcripts/p/straggler.jsonl', chat('straggler'));
+      expect((await s.push(S, 'two-way')).pushed).toBe(true);
+      const mainBefore = w.remoteRef('refs/heads/main');
+      // the updated device writes a new chat and backs it up
+      w.put(A, 'Conversations/claude/transcripts/p/new.jsonl', chat('new'));
+      const r = await a.push(A, 'backup', { pushOnly: { branch: BRANCH } });
+      expect(r.pushed).toBe(true);
+      expect(w.remoteFile(BRANCH, 'Conversations/claude/transcripts/p/new.jsonl')).toBe(chat('new'));
+      expect(w.remoteFile(BRANCH, 'Conversations/claude/transcripts/p/old.jsonl')).toBe(chat('old'));
+      expect(w.remoteRef('refs/heads/main')).toBe(mainBefore);          // main untouched
+      expect(w.remoteFile('main', 'Conversations/claude/transcripts/p/straggler.jsonl')).toBe(chat('straggler'));
+      expect(pull).not.toHaveBeenCalled();                                // never pulled
+      expect(fs.existsSync(path.join(A.root, 'Conversations/claude/transcripts/p/straggler.jsonl'))).toBe(false);   // and nothing was merged in
+      // a second upload only adds to the branch (a fast-forward, not a rewrite)
+      const tip = w.remoteRef(`refs/heads/${BRANCH}`);
+      w.put(A, 'Conversations/claude/transcripts/p/new2.jsonl', chat('new2'));
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      expect(execFileSync('git', ['--git-dir', w.bare, 'merge-base', '--is-ancestor', tip, `refs/heads/${BRANCH}`]).toString()).toBe('');
+      expect(w.remoteRef('refs/heads/main')).toBe(mainBefore);
+    } finally { w.done(); }
+  });
+
+  it('a refused push is loud and coded, never merged around or forced', async () => {
+    const w = await world();
+    try {
+      const a = new GitTransport({ deviceName: 'A' });
+      const A = await w.mk('a', a);
+      w.put(A, 'Conversations/claude/transcripts/p/one.jsonl', chat('one'));
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      // someone else writes the same branch (a second copy of this device's repository): GitHub will refuse a plain push
+      const other = path.join(w.tmp, 'other'); execFileSync('git', ['clone', '-q', w.bare, other]);
+      execFileSync('git', ['-C', other, 'checkout', '-q', '-b', 'x', `origin/${BRANCH}`]);
+      fs.writeFileSync(path.join(other, 'intruder.txt'), 'x');
+      execFileSync('git', ['-C', other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A']);
+      execFileSync('git', ['-C', other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'other']);
+      execFileSync('git', ['-C', other, 'push', '-q', 'origin', `x:refs/heads/${BRANCH}`]);
+      const theirs = w.remoteRef(`refs/heads/${BRANCH}`);
+      const mainBefore = w.remoteRef('refs/heads/main');
+      const pull = vi.spyOn(a, 'pull');
+      w.put(A, 'Conversations/claude/transcripts/p/two.jsonl', chat('two'));
+      await expect(a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).rejects.toMatchObject({ syncErrorCode: 'backup-push-rejected' });
+      expect(w.remoteRef(`refs/heads/${BRANCH}`)).toBe(theirs);          // not forced over
+      expect(w.remoteRef('refs/heads/main')).toBe(mainBefore);
+      expect(pull).not.toHaveBeenCalled();                                // and no recovery merge
+      expect(fs.existsSync(path.join(A.root, 'intruder.txt'))).toBe(false);
+    } finally { w.done(); }
+  });
+
+  it('a repository that is not confirmed private receives nothing, and only a well-formed backup branch is accepted', async () => {
+    const w = await world();
+    try {
+      const a = new GitTransport({ deviceName: 'A' });
+      const A = await w.mk('a', a);
+      w.put(A, 'Conversations/claude/transcripts/p/one.jsonl', chat('one'));
+      const calls: string[] = [];
+      const verifyBeforePush = async (sp: SyncSpace) => { calls.push(sp.id); throw new Error('public'); };
+      await expect(a.push(A, 'backup', { pushOnly: { branch: BRANCH, verifyBeforePush } })).rejects.toThrow('public');
+      expect(calls).toEqual(['project:backup']);
+      expect(w.remoteRef(`refs/heads/${BRANCH}`)).toBe('');
+      expect(w.remoteRef('refs/heads/main')).toBe('');
+      // asked again on EVERY push
+      await expect(a.push(A, 'backup', { pushOnly: { branch: BRANCH, verifyBeforePush } })).rejects.toThrow('public');
+      expect(calls.length).toBe(2);
+      for (const bad of ['main', 'mesh-backup/short', `mesh-backup/${'A1'.repeat(16)}`, '../main']) {
+        await expect(a.push(A, 'backup', { pushOnly: { branch: bad } })).rejects.toThrow(/not a backup branch/);
+      }
+      expect(w.remoteRef('refs/heads/main')).toBe('');
+    } finally { w.done(); }
+  });
+});

@@ -627,7 +627,9 @@ describe('the Mesh switch is off', () => {
     // (+3: the copy-this-chat's-project facts, start and cancel; +1: the copies in progress, asked once by a window opened later)
     // (+2: the list of projects whose sync needs a person, and set-up-again for one)
     // (+1: the window tells the engine a chat switched to using its project, for one log line)
-    expect(meshChannels.length).toBe(26);
+    // (+1: restore chats from GitHub into this device's Mesh, one time)
+    expect(meshChannels.length).toBe(27);
+    expect(meshChannels.find((c) => c.name === 'mesh:restore-from-github')?.remoteAllowed).toBe(false);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

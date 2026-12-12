@@ -393,6 +393,7 @@ const IPC = {
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   MESH_SYNC_PROBLEMS: 'mesh:sync-problems',
   MESH_RESETUP_PROJECT: 'mesh:resetup-project',
+  MESH_RESTORE_FROM_GITHUB: 'mesh:restore-from-github',
   MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
   MESH_NOTE_SWITCHED: 'mesh:note-switched',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
@@ -2340,6 +2341,7 @@ contextBridge.exposeInMainWorld('claude', {
     noteSwitched: () => ipcRenderer.invoke(IPC.MESH_NOTE_SWITCHED, {}),
     syncProblems: () => ipcRenderer.invoke(IPC.MESH_SYNC_PROBLEMS, {}),
     resetupProject: (req: { project: string }) => ipcRenderer.invoke(IPC.MESH_RESETUP_PROJECT, req),
+    restoreFromGithub: () => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_GITHUB, {}),
     // WHY a push that only says "ask": the list itself is read with syncProblems()
     onSyncProblemsChanged: (cb: () => void) => {
       const listener = () => cb();

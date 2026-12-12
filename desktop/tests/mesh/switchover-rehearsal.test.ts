@@ -71,6 +71,35 @@ describe('switching one device at a time', () => {
   }, 60_000);
 });
 
+describe('a device that had GitHub sync on', () => {
+  it('a chat that exists only on GitHub is pulled by the last sync and then imported; a device not yet updated keeps its two-way sync on main, loses nothing, and its chats are imported when it updates', async () => {
+    R = rehearsal(['Desktop', 'Laptop']);
+    seedScenario(R, ['Desktop', 'Laptop']);
+    for (let i = 0; i < 2; i++) for (const n of ['Desktop', 'Laptop']) expect(R.oldSyncPass(n).ok).toBe(true);
+    // a chat only GitHub has (written from a third computer that has since gone away)
+    const onlyOnGithub = [Buffer.from('{"type":"user","message":"only on github"}\n')];
+    R.gh.main.set('github-only', { proj: 'proj', lines: onlyOnGithub });
+    expect(fs.existsSync(path.join(R.devs.Desktop.home, '.claude', 'projects', 'proj', 'github-only.jsonl'))).toBe(false);
+    await R.switchDevice('Desktop');
+    expect(R.devs.Desktop.driver.state().phase).toBe('mesh');
+    const inv = (await R.inventories(['Desktop']))[0];
+    const c = inv.chats.find((x) => x.chatId === 'claude-code:github-only')!;
+    expect(c.mesh?.versions, 'the chat only GitHub had is in the Mesh').toHaveLength(1);
+    // the not-yet-updated Laptop still syncs two-way on main: it pulls, pushes, and the switched Desktop's backup never touches main
+    const mainBefore = [...R.gh.main.keys()].sort().join();
+    const laterChat = [Buffer.from('{"type":"user","message":"laptop writes more"}\n')];
+    R.putChat('Laptop', 'laptop-new', laterChat);
+    expect(R.oldSyncPass('Laptop').ok).toBe(true);
+    expect(R.laneBranchPush('Desktop').ok).toBe(true);
+    expect([...R.gh.main.keys()].sort().join()).toBe(`${mainBefore},laptop-new`.split(',').sort().join());   // only the Laptop added to main
+    expect(R.gh.backups.size).toBe(1);
+    // the Laptop updates later: its own import brings every chat it holds, the one from GitHub and its own
+    await R.switchDevice('Laptop');
+    const inv2 = (await R.inventories(['Laptop']))[0];
+    for (const id of ['claude-code:github-only', 'claude-code:laptop-new']) expect(inv2.chats.find((x) => x.chatId === id)?.mesh?.versions, id).toHaveLength(1);
+  }, 120_000);
+});
+
 describe('after all four are updated and paired', () => {
   it('the Mesh on every device holds every chat (nothing missing), and chats only one device had are good', async () => {
     await oldWorld();

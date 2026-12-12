@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AMBER_AFTER_MS, backupBranch, chatsOverUploadCap, laneStatus, mayPush, newBackupId, runRestore } from '../../src/main/mesh/switchover/lane';
 import { importSinkFromReplicator, mineByChatFromReplicator } from '../../src/main/mesh/switchover/import';
+import { execFileSync } from 'node:child_process';
+import { fetchRestoreTrees, restoreFromGithub } from '../../src/main/mesh/switchover/restore-github';
 import { ChatFeed } from '../../src/main/mesh/chat-feed';
 import { ccChat, homeIn, putCc, putMirror, snapshot } from './switchover-kit';
 import { repWorld } from './replicator-world';
@@ -76,5 +78,63 @@ describe('the one-time restore', () => {
     expect(r.complete).toBe(true); expect(r.notOnDevice).toBe(0);
     const v = []; for (const w of A.rep.versions()) if (A.rep.describe(w)?.chatId === 'claude-code:held') v.push((await A.store.head(await A.rep.localId(w))).lines);
     expect(v).toEqual([l.length]);
+  });
+});
+
+describe('the one-time restore straight from GitHub (local bare repository, never the real GitHub)', () => {
+  const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
+  const BR1 = `mesh-backup/${'a1'.repeat(16)}`; const BR2 = `mesh-backup/${'b2'.repeat(16)}`;
+  /** main holds the old two-way sync's chats; two backup branches hold what two updated devices wrote after the switch; an unrelated branch must be ignored. */
+  function githubWith(): { url: string; base: Buffer[]; newest: Buffer[] } {
+    const dir = tmp('gh-remote-'); const bare = path.join(dir, 'remote.git'); const work = path.join(dir, 'work');
+    execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', bare]); fs.mkdirSync(work);
+    git(work, 'init', '-q', '--initial-branch=main');
+    const base = ccChat('x', 2); const newest = [...base, ...ccChat('x-newer', 2)];
+    const put = (id: string, lines: Buffer[]): void => { const f = path.join(work, 'Conversations', 'claude', 'transcripts', 'project', `${id}.jsonl`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Buffer.concat(lines)); };
+    put('shared', base); put('only-main', ccChat('om', 1)); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 'main'); git(work, 'remote', 'add', 'origin', bare); git(work, 'push', '-q', 'origin', 'main');
+    git(work, 'checkout', '-q', '-b', 'b1'); put('shared', newest); put('written-after-switch', ccChat('ws', 1)); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 'b1'); git(work, 'push', '-q', 'origin', `b1:refs/heads/${BR1}`);
+    git(work, 'checkout', '-q', 'main'); git(work, 'checkout', '-q', '-b', 'b2'); put('second-device', ccChat('sd', 1)); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 'b2'); git(work, 'push', '-q', 'origin', `b2:refs/heads/${BR2}`);
+    git(work, 'checkout', '-q', 'main'); git(work, 'checkout', '-q', '-b', 'stray'); put('not-a-backup', ccChat('na', 1)); git(work, 'add', '-A'); git(work, 'commit', '-q', '-m', 's'); git(work, 'push', '-q', 'origin', 'stray:refs/heads/someone-elses-branch');
+    return { url: bare, base, newest };
+  }
+
+  it('reads main and every backup branch (and nothing else) and the newest copy of a chat wins', async () => {
+    const gh = githubWith();
+    const trees = await fetchRestoreTrees({ remoteUrl: gh.url, workDir: tmp('restore-work-') });
+    expect(trees.map((t) => t.label)).toEqual(['main', BR1, BR2]);
+    W = await repWorld(['A'], { bound: true }); const A = W.devs.A;
+    const h = homeIn(tmp('restore-home-'));
+    const sink = importSinkFromReplicator({ rep: A.rep, store: A.store, setId: W.setId, self: A.id.deviceId });
+    const r = await runRestore({ sink, chatRoots: [{ runtime: 'claude-code', dir: h.folders.claudeProjectsDir! }], markerDir: tmp('restore-marker-'), mineByChat: mineByChatFromReplicator({ rep: A.rep, store: A.store, self: A.id.deviceId }), trees });
+    expect(r.complete).toBe(true); expect(r.notOnDevice).toBe(4);         // shared, only-main, written-after-switch, second-device; the stray branch's chat is not read
+    const versions = async (id: string): Promise<number[]> => { const v = []; for (const x of A.rep.versions()) if (A.rep.describe(x)?.chatId === id) v.push((await A.store.head(await A.rep.localId(x))).lines); return v.sort((a, b) => a - b); };
+    expect(await versions('claude-code:shared')).toEqual([gh.newest.length]);   // main held the short copy; the backup branch held the newer one: ONE chat, the newer copy
+    expect(await versions('claude-code:written-after-switch')).toEqual([5]);
+    expect(await versions('claude-code:second-device')).toEqual([5]);
+    expect(await versions('claude-code:only-main')).toEqual([5]);
+    expect(await versions('claude-code:not-a-backup')).toEqual([]);
+  });
+
+  it('reading main alone would have missed the newest chat: the same restore with only main stops short', async () => {
+    const gh = githubWith();
+    const trees = (await fetchRestoreTrees({ remoteUrl: gh.url, workDir: tmp('restore-work-') })).filter((t) => t.label === 'main');
+    W = await repWorld(['A'], { bound: true }); const A = W.devs.A;
+    const sink = importSinkFromReplicator({ rep: A.rep, store: A.store, setId: W.setId, self: A.id.deviceId });
+    await runRestore({ sink, chatRoots: [{ runtime: 'claude-code', dir: homeIn(tmp('restore-home-')).folders.claudeProjectsDir! }], markerDir: tmp('restore-marker-'), mineByChat: mineByChatFromReplicator({ rep: A.rep, store: A.store, self: A.id.deviceId }), trees });
+    const lens: number[] = []; for (const x of A.rep.versions()) if (A.rep.describe(x)?.chatId === 'claude-code:shared') lens.push((await A.store.head(await A.rep.localId(x))).lines);
+    expect(lens).toEqual([gh.base.length]);
+  });
+
+  it('an unreachable GitHub is an error, never "nothing to restore"', async () => {
+    await expect(fetchRestoreTrees({ remoteUrl: path.join(tmp('nowhere-'), 'missing.git'), workDir: tmp('restore-work-') })).rejects.toThrow();
+  });
+
+  it('restoreFromGithub fetches, restores through the running pieces and removes its scratch folder', async () => {
+    const gh = githubWith(); const work = tmp('restore-whole-');
+    W = await repWorld(['A'], { bound: true }); const A = W.devs.A;
+    const sink = importSinkFromReplicator({ rep: A.rep, store: A.store, setId: W.setId, self: A.id.deviceId });
+    const r = await restoreFromGithub({ remoteUrl: gh.url, workDir: work, parts: { sink, chatRoots: [{ runtime: 'claude-code', dir: homeIn(tmp('restore-home-')).folders.claudeProjectsDir! }], markerDir: tmp('restore-marker-'), mineByChat: mineByChatFromReplicator({ rep: A.rep, store: A.store, self: A.id.deviceId }) } });
+    expect(r.complete).toBe(true); expect(r.notOnDevice).toBe(4);
+    expect(fs.existsSync(work)).toBe(false);
   });
 });

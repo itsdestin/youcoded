@@ -10,15 +10,15 @@ vi.mock('../../src/main/sync-spaces/git-transport', () => ({
   GitTransport: class {
     async init(): Promise<void> {} async ignoredDirs(): Promise<string[] | null> { return null; } async hasRemote(): Promise<boolean> { return true; } async setRemote(): Promise<void> {}
     async pull(): Promise<unknown> { log.push('pull'); return { updated: false, conflictCopies: [], contacted: true }; }
-    async push(): Promise<unknown> { log.push('push'); return { pushed: false, contacted: true, oversize: [] }; }
+    async push(_s: unknown, _m: string, opts?: { pushOnly?: { branch: string } }): Promise<unknown> { log.push(opts?.pushOnly ? `push-only:${opts.pushOnly.branch}` : 'push'); return { pushed: false, contacted: true, oversize: [] }; }
     async maybeGc(): Promise<void> {} async gitDirSizeBytes(): Promise<number> { return 0; } async repair(): Promise<unknown> { return {}; }
   },
 }));
 import { startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { SpaceSyncEngine } from '../../src/main/sync-spaces/engine';
-import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
+import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
-import { activeMeshUi, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
+import { activeMeshUi, meshOffState, setMeshStartFailed, setSwitchBlocked } from '../../src/main/mesh/active';
 import { setOldChatSyncOff } from '../../src/main/conversations/old-sync-flag';
 import { fakeSafeStorage, tmp } from './helpers';
 
@@ -63,7 +63,30 @@ describe('stopping the old sync', () => {
       const i = log.indexOf('engine-stopped');
       expect(i).toBeGreaterThan(0); expect(log.slice(0, i).includes('pull')).toBe(true);        // a real sync of the live engine came first
       expect(log.slice(i).includes('pull')).toBe(false);                                         // and nothing pulled after
+      // GitHub stays as a one-way backup: a fresh engine runs push-only to this device's own branch, and never pushes `main` again
+      await vi.waitFor(() => expect(log.slice(i).some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}$/.test(l))).toBe(true));
+      expect(log.slice(i).includes('push')).toBe(false);
+      expect(isOldSyncPullOff()).toBe(true);
+      expect(await syncSpacesEnable(false).catch(() => null)).not.toBeInstanceOf(OldSyncPausedError);   // turning it off stays allowed; turning on is refused (above)
+      await expect(syncSpacesEnable(true)).rejects.toBeInstanceOf(OldSyncPausedError);
       expect(stop).toHaveBeenCalled();
     } finally { await h?.stop(); }
+  });
+
+  it('a last sync that cannot finish stays on old sync and says so, then tries again by itself and switches once GitHub is reachable', async () => {
+    // GitHub sync is on, but the engine has not started yet (as when the app opens with no network at the first moment): the last sync cannot reach GitHub
+    await start(); await stopSyncSpaces();                                                       // a fresh settings read with GitHub sync on, and the engine stopped
+    const d = tmp('profile-'); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled":true}');
+    await decideSwitchover({ userData: d, retryMs: 40 });
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
+    expect(h).toBeNull(); expect(activeMeshUi()).toBeNull();
+    expect(meshOffState()).toEqual({ on: true, switchBlocked: 'last-sync-failed' });            // visible, not quiet
+    expect(isOldSyncPullOff()).toBe(false);                                                      // old sync was never stopped
+    await start();                                                                               // GitHub becomes reachable: no restart, no click
+    try {
+      await vi.waitFor(() => expect(activeMeshUi()).not.toBeNull(), { timeout: 20_000 });
+      expect(isOldSyncPullOff()).toBe(true);
+      await vi.waitFor(() => expect(meshOffState()).toEqual({ on: false }));                      // the stuck note is gone once the switch went through
+    } finally { await stopMeshForQuit(3000); }
   });
 });

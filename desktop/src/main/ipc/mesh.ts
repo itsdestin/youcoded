@@ -41,6 +41,8 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => (typeof req?.version === 'string' ? ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : '', req.version) : ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : '')), OFF) }),
   // Sync problems (owner deck project-copy-3 Q-1): window-only; the change push (IPC.MESH_SYNC_PROBLEMS_CHANGED) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_SYNC_PROBLEMS, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.syncProblems(), { ok: true as const, projects: [], canResetup: false }) }),
+  // Restore from GitHub (main + every mesh-backup branch) on a fresh device. Window-only.
+  defineChannel({ name: IPC.MESH_RESTORE_FROM_GITHUB, kind: 'handle', remoteAllowed: false, handler: async () => (activeMeshUi() ? (await import('../mesh/switchover/restore-github')).restoreFromGithubNow() : OFF) }),
   defineChannel({ name: IPC.MESH_RESETUP_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.resetupProject(typeof req?.project === 'string' ? req.project : ''), { ok: false as const, failure: { reason: 'off' } }) }),
   // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
