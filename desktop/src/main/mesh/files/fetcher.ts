@@ -288,7 +288,8 @@ export class ProjectFetcher {
         await ensureDir(path.dirname(file));
         // the room: what is already on disk counts (the partial file is part of the room this copy takes)
         let haveBytes = 0; for (const i of have) haveBytes += Math.min(FETCH_CHUNK_BYTES, total - i * FETCH_CHUNK_BYTES);
-        const need = Math.ceil((2 * total + f.bytes) * 1.05); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
+        // WHY the shared formula: one number for the card and for this check (see bytesNeeded)
+        const need = bytesNeeded({ bytes: f.bytes, historyBytes: total }); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
         if (free + haveBytes < need) { result = { reason: 'not-enough-space', needBytes: need, freeBytes: free }; throw new Stop(); }
         if (have.size === 0 && !(await fs.promises.stat(file).then(() => true, () => false /* benign: nothing there yet */))) await fs.promises.writeFile(file, Buffer.alloc(0), { flag: 'wx', mode: 0o600 });
         const save = async (got: ReadonlySet<number>): Promise<void> => { await writeFileDurable(stateFile, Buffer.from(JSON.stringify({ version: 1, project: f.project, tip: b.head.tip!, total, sha, parts, have: encodeHave(got, parts) } satisfies PartialState))); };
