@@ -324,8 +324,6 @@ export class ProjectFetcher {
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
       if (adopted.refused) { result = { reason: 'refused-unsafe' }; throw new Stop(); }
-      // WHY its own reason: files that execute (a tool's settings folder, an editor's task files ...) make continuous sync hold the WHOLE update until the person says yes, and a first copy is such an update; "verify-failed" would be a wrong thing to say
-      if (adopted.head !== began!.head.tip && adopted.held.length > 0) { result = { reason: 'held-files', paths: adopted.held.slice(0, 20) }; throw new Stop(); }
       if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
       this.progress(job, 'placing', total, total, emit);
@@ -351,7 +349,7 @@ export class ProjectFetcher {
       let syncing = true;
       try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
       catch (cause) { syncing = false; reportFailure({ what: 'switch on sync for a project that was just copied here (the files are here; sync is off for it)', cause, where: 'mesh.fetch' }); }
-      result = { held: adopted.held, syncing };
+      result = { held: [], syncing };   // (files that execute are applied like any other; the field stays for the screens' type)
     } catch (e) {
       if (!(e instanceof Stop)) {
         const code = (e as NodeJS.ErrnoException).code;

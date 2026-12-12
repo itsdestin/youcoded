@@ -46,7 +46,7 @@ describe('project files over the real services', () => {
     fs.writeFileSync(path.join(sb.root, 'f.txt'), 'one\nFROM-B\nthree\n');
     // WHY the long failure text: when this does not converge the next reader needs each device's files, heads and who said hello, not just "not true"
     const explain = async (): Promise<string> => {
-      const one = async (n: string, root: string, p: typeof pa, id: string) => { const st = await p.status(); return `${n}(${id.slice(0, 6)}): files=${JSON.stringify(files(root).map((f) => `${f}=${JSON.stringify(fs.readFileSync(path.join(root, f), 'utf8'))}`))} head=${await p.head()} heardFrom=${JSON.stringify(Object.entries(st.peers).map(([k, v]) => `${k.slice(0, 6)}:${String(v).slice(0, 7)}`))} held=${JSON.stringify(st.held)} refused=${JSON.stringify(st.refused)} diverged=${JSON.stringify(st.diverged)} stats=${JSON.stringify(p.stats)}`; };
+      const one = async (n: string, root: string, p: typeof pa, id: string) => { const st = await p.status(); return `${n}(${id.slice(0, 6)}): files=${JSON.stringify(files(root).map((f) => `${f}=${JSON.stringify(fs.readFileSync(path.join(root, f), 'utf8'))}`))} head=${await p.head()} heardFrom=${JSON.stringify(Object.entries(st.peers).map(([k, v]) => `${k.slice(0, 6)}:${String(v).slice(0, 7)}`))} refused=${JSON.stringify(st.refused)} diverged=${JSON.stringify(st.diverged)} stats=${JSON.stringify(p.stats)}`; };
       return `${await one('A', sa.root, pa, A.svc.status().deviceId)}\n${await one('B', sb.root, pb, B.svc.status().deviceId)}\nlog tail: ${W.logs.slice(-8).join(' | ')}`;
     };
     try { await W.until(async () => { await round(); return files(sa.root).length === 2 && files(sb.root).length === 2; }, 'both versions exist on both devices', 120_000, 500); }

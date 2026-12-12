@@ -18,7 +18,7 @@
 //   2. git's own strict object check runs on import (fetch.fsckObjects);
 //   3. the WHOLE tree of the tip is scanned (inbound.ts): unsafe names, links, size, collisions -> REFUSED, named, never merged;
 //   4. a tip that shares no root commit with our history is DIVERGED, ignored, never merged;
-//   5. a tip that adds or changes a file that executes is HELD until the user approves it (approve()); nothing of it is merged meanwhile;
+//   5. (files that execute are applied like any other file: no hold, no approval; owner, 2026-12-11)
 //   6. secrets are kept in history but never written to the folder (skip-worktree), duplicate conflict copies likewise;
 //   7. the folder is written only after a journal says what is about to happen, no existing file is overwritten without being kept, and a
 //      crash at any point is finished or rolled forward by recover() (never half-applied).
@@ -34,7 +34,7 @@ import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { formatMbWhole } from '../../../shared/format-bytes';
 import { consolidateHistory, dirBytes, dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
@@ -54,7 +54,6 @@ export interface FilesLink {
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
 export type FilesEvent =
   | { type: 'refused'; project: string; sender: string; tip: string; issues: Issue[] }
-  | { type: 'held'; project: string; sender: string; tip: string; paths: string[] }
   | { type: 'dropped'; project: string; sender: string; paths: string[] }
   | { type: 'diverged'; project: string; sender: string; tip: string }
   | { type: 'bundle-rejected'; project: string; sender: string; why: string }
@@ -113,8 +112,6 @@ export class ProjectRootGone extends Error { constructor(readonly why: 'missing'
 interface State {
   peerHeads: Record<string, string>;
   refused: Record<string, string>;
-  held: Record<string, { sender: string; paths: string[] }>;
-  approved: string[];
   diverged: Record<string, string>;
   noted: string[];
   /** Set by rejoinWithoutBase(): this device made a fresh history from its folder (the old one was lost). Other devices' histories share nothing with it, and are joined with an EMPTY base: nothing is ever deleted. */
@@ -122,7 +119,7 @@ interface State {
   /** The first other device's history has been taken in (our own is not sent before that: it would be refused as unrelated there). */
   rejoined?: boolean;
 }
-const emptyState = (): State => ({ peerHeads: {}, refused: {}, held: {}, approved: [], diverged: {}, noted: [] });
+const emptyState = (): State => ({ peerHeads: {}, refused: {}, diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
 /** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask, and the least gap between two re-sends to one peer. */
 const WANT_AFTER_MS = 30_000;
@@ -683,7 +680,7 @@ export class MeshProject {
       if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
       const held = (await this.hist.has(u.tip))
         || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
-        || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip || !!this.state.held[u.tip];
+        || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip;
       if (held) { this.unheldTips.delete(key); continue; }
       if (u.asked >= WANT_TRIES) {
         // WHY loud (review of the live content change): a device told of an update it never received asks a bounded number of times; when that has not helped it must say so, not drop the matter silently
@@ -878,7 +875,6 @@ export class MeshProject {
         continue;
       }
       if (this.state.diverged[sender] || this.state.refused[tip]) continue;
-      if (this.state.held[tip] && !this.state.approved.includes(tip)) continue;
       // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
       let scan = this.scanCache.get(tip);
       if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
@@ -905,17 +901,7 @@ export class MeshProject {
         this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
         continue;
       }
-      // 5. files that execute need the user's say-so
-      // WHY not for a first copy (owner decision, Q-7/E-9): the older sync (sync-spaces) carries a project's assistant-settings, editor-task and hook files like any other file, with no hold; copying a project to this device does the same.
-      // Continuous sync after the copy still holds a later CHANGE to such a file until it is approved (design 5.7); that stricter rule is the carrier's own and is unchanged.
-      if (!this.state.approved.includes(tip) && !this.firstCopy) {
-        const paths = await this.execChanges(head, bases, tip, scan);
-        if (paths.length) {
-          this.state.held[tip] = { sender, paths }; await this.saveState();
-          this.emit({ type: 'held', project: this.o.projectId, sender: sender.slice(0, 8), tip, paths });
-          continue;
-        }
-      }
+      // WHY no hold for files that execute (owner, 2026-12-11: continuous sync "should literally be the same as enabling the existing sync feature for a project"): they are applied like any other file; the whole-tree scan above still refuses unsafe names and links.
       if (scan.dropped.length && !this.state.noted.includes(tip)) {
         this.state.noted.push(tip); await this.saveState();
         this.emit({ type: 'dropped', project: this.o.projectId, sender: sender.slice(0, 8), paths: scan.dropped });
@@ -943,46 +929,10 @@ export class MeshProject {
     // WHY what we believed about the peers is forgotten: it named OLD heads of ours; with nothing remembered the next round says hello again, so each peer learns our new history and answers with its own
     this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
 
-  /** Paths that execute which the tip adds or changes against what we already have. Compared with every merge base (a path the tip changed
-   *  against ANY shared ancestor counts) and skipped when our own head already holds exactly the same bytes. */
-  private async execChanges(head: string | null, bases: string[], tip: string, scan: Scan): Promise<string[]> {
-    if (scan.exec.length === 0) return [];
-    const execPaths = new Set(scan.exec.map((e) => e.path));
-    const changed = new Set<string>();
-    const baseTrees = bases.length ? await Promise.all(bases.map(async (b) => (await this.hist.meta(b)).tree)) : [EMPTY_TREE];
-    const tipTree = (await this.hist.meta(tip)).tree;
-    for (const bt of baseTrees) {
-      const out = (await this.sgit.run(['diff-tree', '-r', '--name-only', '--diff-filter=AMT', '-z', '--no-renames', bt, tipTree])).out;
-      for (const p of out.split('\0').filter(Boolean)) if (execPaths.has(p) && execRule(p)) changed.add(p);
-    }
-    const headEntries = head ? await this.hist.treeEntries(head) : new Map();
-    const tipEntries = await this.hist.treeEntries(tip);
-    return [...changed].filter((p) => headEntries.get(p)?.oid !== tipEntries.get(p)?.oid).sort();
-  }
-
-  /** The user's yes for one held tip (the unlock-protected confirmation belongs to the caller). Merged on the next pump. */
-  approve(tip: string): Promise<void> {
-    return this.serial(async () => {
-      await this.loadState();
-      if (!this.state.held[tip]) throw new Error('that update is not waiting for approval');
-      if (!this.state.approved.includes(tip)) this.state.approved.push(tip);
-      await this.saveState();
-    });
-  }
-  /** The user's no: this exact update is ignored from now on (a newer one that still changes those files is held again). */
-  decline(tip: string): Promise<void> {
-    return this.serial(async () => {
-      await this.loadState();
-      delete this.state.held[tip];
-      this.state.refused[tip] = 'declined by the user';
-      await this.saveState();
-    });
-  }
-  /** Held updates and refusals, for a screen to show. */
-  async status(): Promise<{ held: Array<{ tip: string; sender: string; paths: string[] }>; refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> {
+  /** Refusals and divergences, for a screen to show. */
+  async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> {
     await this.loadState();
     return {
-      held: Object.entries(this.state.held).filter(([t]) => !this.state.approved.includes(t)).map(([tip, v]) => ({ tip, ...v })),
       refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
       attention: [...this.attention.values()],
     };
@@ -1335,23 +1285,20 @@ export class MeshProject {
 
   /** The other half: a whole bundle that was downloaded from `sender` is brought in through the SAME checks an arriving update gets (the carrier repository, the whole-tree scan, the
    *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
-  private firstCopy = false;
-  adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; held: string[]; refused: string | null; dirty: string[] }> {
+  adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; refused: string | null; dirty: string[] }> {
     return this.serial(async () => {
       await this.loadState(); await this.checkMr();
       const seen: FilesEvent[] = [];
       const prev = this.o.onEvent; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = (e) => { seen.push(e); prev?.(e); };
-      this.firstCopy = true;
       try {
         const ok = await this.importBundle(sender, file, tip);
-        if (!ok) { const r = seen.find((e) => e.type === 'bundle-rejected'); return { head: null, held: [], refused: r && 'why' in r ? r.why : 'the copy could not be read', dirty: [] }; }
+        if (!ok) { const r = seen.find((e) => e.type === 'bundle-rejected'); return { head: null, refused: r && 'why' in r ? r.why : 'the copy could not be read', dirty: [] }; }
         await this.integrateLocked();
-      } finally { this.firstCopy = false; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = prev; }
+      } finally { (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = prev; }
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
-      const held = seen.flatMap((e) => (e.type === 'held' ? e.paths : []));
       const dirty = head ? await this.dirtyFiles() : [];
-      return { head, held, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
+      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
     });
   }
 

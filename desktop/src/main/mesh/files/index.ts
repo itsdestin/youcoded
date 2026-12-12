@@ -8,8 +8,7 @@
 //   3. For each project that is turned on for THIS device: `const p = files.register(space, { projectId }); await files.init(space); await p.hello();`
 //      and give the sync engine `files` as that space's SyncTransport (instead of GitTransport). Never both for one project.
 //   4. The engine's existing timers then call push()/pull(), which run one `pump` (snapshot, import, merge, send). Wait about 2 s after the last edit.
-//   5. Show `FilesEvent`s (refused, held, diverged, unsafe-outgoing...) to the user; `p.status()` lists what is waiting, `p.approve(tip)` / `p.decline(tip)`
-//      answer a held update after the unlock prompt.
+//   5. Show `FilesEvent`s (refused, diverged, unsafe-outgoing...) to the user; `p.status()` lists what is refused or diverged.
 export { MeshFilesTransport } from './transport';
 export { MeshProject } from './project';
 export { KIND_TIP, KIND_CHUNK, FILES_KINDS } from './wire';
