@@ -2612,6 +2612,8 @@ export function registerIpcHandlers(
       chatEnded: async (_sessionId, version) => { const ui = activeMeshUi(); const chat = ui?.chatOfVersion(version); if (!ui || !chat) return null; const facts = await ui.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.chatId === chat); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
       chatOfVersion: (version) => activeMeshUi()?.chatOfVersion(version) ?? null,
       info: (line) => log('INFO', 'Mesh', line),
+      // (a window id that is not a desktop window, e.g. a phone's, counts as shown: nothing is known about it)
+      windowVisible: (id) => { const w = BrowserWindow.fromId(id); return !w || w.isDestroyed() || (w.isVisible() && !w.isMinimized()); },
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);

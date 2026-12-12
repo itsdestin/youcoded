@@ -64,6 +64,7 @@ import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
+import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -1348,15 +1349,7 @@ export class MeshService {
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
-      openWatch: async (chat, windowId) => {
-        for (let i = 0; i < 6; i++) {
-          const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined);
-          if (r?.ok) return true;
-          if (r && r.reason !== 'runs-here' && r.reason !== 'no-such-chat' && r.reason !== 'not-available' && r.reason !== 'copy-not-here-yet') return false;
-          await new Promise((res) => this.#clock.setTimeout(() => res(null), 800));
-        }
-        return false;
-      },
+      openWatch: (chat, windowId) => openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800))),
     });
     this.bg('finish the sessions of chats that moved to another device (a kill left a note)', this.#handOver.resume());
   }

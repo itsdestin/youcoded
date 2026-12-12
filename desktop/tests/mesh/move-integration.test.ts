@@ -86,7 +86,7 @@ describe('/fast and /effort of a watched chat', () => {
 });
 
 describe('a window watching a chat that moves to another device', () => {
-  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number } = {}, chatEnded?: (id: string) => Promise<'complete' | 'deleted' | null>) {
+  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number; windowVisible?: (id: number) => boolean } = {}, chatEnded?: (id: string) => Promise<'complete' | 'deleted' | null>) {
     const w = await watchWorld(['host', 'watcher']);
     const host = w.devs.host; const watcher = w.devs.watcher;
     host.chat.hosted.set('chat-1', 'claim-1');
@@ -135,11 +135,16 @@ describe('a window watching a chat that moves to another device', () => {
     await vi.waitFor(() => expect(tries).toBe(6), { timeout: 10_000 }); await settle();
     await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });   // the old entry was replaced by the re-opened one
   });
-  it('the app missing (not-available) is not waited for', async () => {
-    let tries = 0;
-    const x = await world(async () => { tries++; return { ok: false, reason: 'not-available' }; });
-    x.host.watching.router.chatMoved('chat-1'); await settle();
-    expect(tries).toBe(1);
+  it('the slow looks wait while the window is hidden and use up no tries, then go on when it is shown', async () => {
+    let tries = 0; let shown = false; let asked = 0;
+    const x = await world(async () => { tries++; return tries <= 4 ? { ok: false as const, reason: 'device-offline' } : { ok: true as const }; }, { repointSlowTries: 10, repointSlowWaitMs: 20, windowVisible: () => { asked++; return shown; } });
+    x.host.watching.router.chatMoved('chat-1');
+    await vi.waitFor(() => expect(tries).toBe(3), { timeout: 10_000 });                 // the quick looks run whatever the window shows
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(3), { timeout: 10_000 });      // the window was asked about again and again, and nothing more was tried
+    expect(tries).toBe(3);
+    shown = true;
+    await vi.waitFor(() => expect(tries).toBe(5), { timeout: 10_000 });
+    await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });
   });
   // Destin (questions-4 Q-6): a chat the person ended on one device closes in every window; one that was NOT ended keeps its tab.
   it.each([['complete', 'not-hosted'], ['deleted', 'not-hosted'], ['complete', 'gone'], ['deleted', 'gone']] as const)('a chat that was %s closes the tab (state %s), with no look for it elsewhere', async (ended, why) => {

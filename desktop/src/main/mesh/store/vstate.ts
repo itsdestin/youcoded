@@ -31,7 +31,7 @@ export interface VState {
   replyEndsCache: number[] | null;
   /** Line count when summary.json was last written; bounds how much open() has to catch up. */
   summarySavedAt: number;
-  summary: { title: string | null; model: string | null; cwd: string | null; lastAppendMs: number | null; lastLineMs?: number | null; lines: number };
+  summary: { title: string | null; model: string | null; cwd: string | null; lastAppendMs: number | null; lastLineMs?: number | null; lineRule?: number; lines: number };
   /** First line whose body failed its chain check (not persisted: the scrub rediscovers it). */
   badLine: number | null;
   /** Rolling scrub high-water mark: lines [0, mark) were verified in this pass. */

@@ -7,6 +7,8 @@ import { ChatStore } from './store';
 import { StoreError } from './errors';
 import { ccConversation, cc, nativeConversation, awkward, native } from './fixtures';
 import { CHAT, V, openWith, refChains, tmpRoot, listFiles } from './testkit';
+import { realFs } from './fsio';
+import { readSideFor, writeSideFor } from './sidefile';
 import { defaultChainSeeds, type ChainSeedFn } from './chain';
 
 let t: Awaited<ReturnType<typeof tmpRoot>>;
@@ -217,6 +219,37 @@ describe('reply ends, summary, conversation reads', () => {
     await s.append(V(1), 0, 0, [stamped('2026-04-05T06:07:08.000Z'), note, note]);
     expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:07:08.000Z'));
     await s.close();
+  });
+  // The real key orders (measured on Claude Code transcripts): an assistant line has its type AFTER the long message, right before uuid and timestamp; a user line has the type before the message.
+  const assistantReal = (ts: string): Buffer => Buffer.from(JSON.stringify({ parentUuid: 'p', isSidechain: false, message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(3000) }] }, requestId: 'r', type: 'assistant', uuid: 'u1', timestamp: ts, sessionId: 's' }) + '\n');
+  const userReal = (ts: string): Buffer => Buffer.from(JSON.stringify({ parentUuid: null, isSidechain: false, promptId: 'p', type: 'user', message: { role: 'user', content: 'y'.repeat(3000) }, uuid: 'u2', timestamp: ts, sessionId: 's' }) + '\n');
+  const attachmentReal = (ts: string): Buffer => Buffer.from(JSON.stringify({ parentUuid: 'p', isSidechain: false, attachment: { type: 'hook_success' }, type: 'attachment', uuid: 'u3', timestamp: ts, sessionId: 's' }) + '\n');
+  it('an assistant reply counts (its type sits after the message), the newest message wins whatever the file order, and a bookkeeping line written later does not', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.030Z'), assistantReal('2026-04-05T06:03:00.000Z'), attachmentReal('2026-04-05T06:20:00.000Z')]);
+    expect((await s.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:03:00.030Z'));
+    await s.close();
+  });
+  it('two stores given the same lines in different batches end with the same time', async () => {
+    const lines = [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.000Z'), attachmentReal('2026-04-05T06:20:00.000Z')];
+    const one = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 }); await one.append(V(1), 0, 0, lines);
+    const whole = (await one.summary(V(1))).lastLineMs; await one.close();
+    const other = await openWith(t.dir, V(2), { now: () => 1_800_000_000_000 }); await other.append(V(2), 0, 0, [lines[0]]); await other.append(V(2), 0, 1, [lines[1]]); await other.append(V(2), 0, 2, [lines[2]]);
+    expect(whole).not.toBeNull(); expect((await other.summary(V(2))).lastLineMs).toBe(whole);
+    await other.close();
+  });
+  it('a time saved by an older rule is recomputed on open, not kept', async () => {
+    const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
+    await s.append(V(1), 0, 0, [userReal('2026-04-05T06:00:00.000Z'), assistantReal('2026-04-05T06:03:00.000Z'), attachmentReal('2026-04-05T06:20:00.000Z')]);
+    await s.close();
+    const dir = path.join(t.dir, 'versions'); const sp = path.join(dir, fs.readdirSync(dir)[0], 'summary.json'); const key = fs.readdirSync(dir)[0];
+    const r = await readSideFor(realFs, sp, { role: 'summary', key });
+    if (r.kind !== 'ok') throw new Error('summary not readable');
+    const old: Record<string, unknown> = { ...(r.value as Record<string, unknown>), lastLineMs: Date.parse('2026-04-05T06:20:00.000Z') }; delete old.lineRule;   // as saved by the earlier rule, bookkeeping included
+    await writeSideFor(realFs, sp, { role: 'summary', key }, old);
+    const s2 = await ChatStore.open(t.dir);
+    expect((await s2.summary(V(1))).lastLineMs).toBe(Date.parse('2026-04-05T06:03:00.000Z'));
+    await s2.close();
   });
   it('a chat stored before the line time existed gets it from its last held lines when it is opened', async () => {
     const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });

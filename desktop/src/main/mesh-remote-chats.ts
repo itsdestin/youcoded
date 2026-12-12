@@ -63,6 +63,8 @@ export interface RemoteChatsDeps {
   info?(line: string): void;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
+  /** Is this window shown right now? Absent = always. WHY (review E5): the slow looks read the chat lists on the main process; a hidden or minimised window does not need them until it is shown again. */
+  windowVisible?(windowId: number): boolean;
   /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
   repointSlowTries?: number; repointSlowWaitMs?: number;
   /** A line for the app log (no message text ever goes in it). */
@@ -333,6 +335,8 @@ export class RemoteChats {
       for (let i = 0; i < total; i++) {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
         if (i === fast) this.giveUpRepoint(e, 'tries-used-up');   // say so once; keep looking below
+        // WHY the slow looks wait while the window is hidden (review E5) and do not use up their tries meanwhile: nothing is lost, the tab only comes back when it is looked at
+        if (i >= fast && this.#d.windowVisible) { while (!this.#d.windowVisible(w) && this.#by.get(e.sessionId) === e) await new Promise((res) => setTimeout(res, this.#d.repointSlowWaitMs ?? 10_000)); if (this.#by.get(e.sessionId) !== e) return; }
         const r = await reopen(e.version, w);
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the

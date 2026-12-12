@@ -36,6 +36,14 @@ function toolIds(runtime: RuntimeKind, o: Parsed): { opens: string[]; answers: s
   }
   return { opens, answers };
 }
+/** WHY a big line is judged by its two ends (review E3): a line over 64 KiB is nearly always a tool result or a long reply, and parsing megabytes of bookkeeping or attachments on the main process buys nothing. Only lines that say they are a message
+ *  (a user or assistant line, or a native one) are parsed; the type is near the start of a user line and right before `uuid`/`timestamp` at the end of an assistant line (real key orders). Short lines are judged by their whole text. */
+const MESSAGE_KIND = /"type"\s*:\s*"(?:user|assistant|user-message|assistant-text|tool-use|tool-result)"/;
+function mightMatter(line: Uint8Array): boolean {
+  const buf = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
+  if (buf.length <= 65_536) return MIGHT_MATTER.test(buf.toString('latin1'));
+  return MESSAGE_KIND.test(buf.subarray(0, 1024).toString('latin1')) || MESSAGE_KIND.test(buf.subarray(buf.length - 4096).toString('latin1'));
+}
 const MIGHT_MATTER = /tool_use|tool_result|tool-use|tool-result|"type"\s*:\s*"user(-message)?"/;
 
 /** The number of lines to keep so the copy ends with its last real user prompt that comes after every tool call has its result (0: none). One forward walk in batches.
@@ -54,12 +62,12 @@ export async function keepThroughLastPrompt(store: Pick<ChatStore, 'read' | 'hea
     for (let i = 0; i < got.length; i++) {
       const line = got[i];
       // a cheap look at the text first; most lines are neither a prompt nor carry a tool block, and a line is parsed once for both questions
-      if (!MIGHT_MATTER.test(Buffer.from(line.buffer, line.byteOffset, Math.min(line.byteLength, 65_536)).toString('latin1')) && line.byteLength <= 65_536) continue;
+      if (!mightMatter(line)) continue;
       const o = parseLine(line); if (!o) continue;
       const ids = toolIds(runtime, o);
       for (const id of ids.opens) open.add(id); for (const id of ids.answers) open.delete(id);
       if (open.size === 0 && isPromptObject(runtime, o)) best = from + i + 1;
-      if (Date.now() - sliceStart > 8) { await new Promise<void>((r) => setImmediate(r)); sliceStart = Date.now(); }
+      if (Date.now() - sliceStart > 8 || line.byteLength > 1_000_000) { await new Promise<void>((r) => setImmediate(r)); sliceStart = Date.now(); }
     }
   }
   return best;

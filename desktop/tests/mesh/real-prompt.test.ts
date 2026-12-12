@@ -48,4 +48,9 @@ describe('the cut for a chat with no finished reply', () => {
     const evicting = { head: async () => ({ lines: lines.length, evictedLines: 2 }) as never, read: async (_l: Buffer, _s: number, a: number, b: number) => (a < 2 ? 'evicted' : lines.slice(a, b)) as never };
     expect(await keepThroughLastPrompt(evicting as never, Buffer.alloc(0), 'claude-code')).toBe(4);
   });
+  it('a long assistant line (type after the message, over 64 KiB) with a call still open is seen as one', async () => {
+    const big = nl({ parentUuid: 'p', isSidechain: false, message: { id: 'mb', role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(70_000) }, { type: 'tool_use', id: 'big1', name: 'Bash', input: {} }] }, type: 'assistant', uuid: 'u9', timestamp: '2026-04-05T06:00:00.000Z' });
+    expect(await keep([u1, big, u2])).toBe(1);
+    expect(await keep([u1, big, result('big1'), u2])).toBe(4);
+  });
 });

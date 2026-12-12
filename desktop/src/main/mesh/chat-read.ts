@@ -183,7 +183,8 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     });
   }
   // WHY the message time first (live run 16): lastUsedMs is when lines ARRIVED on this device (the storage rules need exactly that), and every start re-delivers lines, so every chat would sort as just used
-  return out.sort((a, b) => (b.lastMessageMs ?? b.lastUsedMs ?? 0) - (a.lastMessageMs ?? a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));
+  // WHY a chat with no message time yet sorts BELOW every chat that has one, by arrival among themselves (review E4): arrival is "now" after every start, so mixing the two put such chats on top each time. This list cannot use a local file's time (it must not touch the disk); the screen's own list does.
+  return out.sort((a, b) => (b.lastMessageMs ?? 0) - (a.lastMessageMs ?? 0) || (b.lastUsedMs ?? 0) - (a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));
 }
 
 /** Lines [from, to) of one version as the raw bytes the writer's chat file holds (each ends in a newline), each checked against the chain by the store. Throws 'evicted' / 'unknown version' by name. */

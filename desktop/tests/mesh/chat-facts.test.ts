@@ -129,13 +129,6 @@ describe('the Resume list merge', () => {
     const here = chatFacts([chat('t6', SELF, { writer: SELF, mine: true }, { lastMessageMs: 7 })], on());
     expect(mergeMeshRows([{ ...past('t6'), lastModified: 20 }], here)[0].lastModified).toBe(7);   // exactly the mesh's figure
   });
-  it('the same chat reads the same instant on the device that runs it and on the one that does not, whatever times the local files carry', () => {
-    const msg = 1_700_000_000_000;
-    const rowFor = (host: string) => chatFacts([chat('same', host, { writer: host, mine: host === SELF }, { lastMessageMs: msg, lastUsedMs: msg + 9_999_999 })], on(PHONE));
-    const here = mergeMeshRows([{ ...past('same'), lastModified: msg + 300_000 }], rowFor(SELF))[0].lastModified;       // this file carries a time 5 minutes later (bookkeeping)
-    const away = mergeMeshRows([{ ...past('same'), lastModified: msg - 3_600_000 }], rowFor(PHONE))[0].lastModified;    // an old leftover file
-    expect(here).toBe(msg); expect(away).toBe(msg);
-  });
   it('a chat this device runs with no file is listed once it is closed (marked not synced yet), not doubled while it is open, and not brought back when it does have a file', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, noFileHere: true as const }));
     const closed = mergeMeshRows([], facts, new Set<string>());

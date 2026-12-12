@@ -940,7 +940,7 @@ export class ChatStore {
     if (st.replyEndsCache) st.replyEndsCache.push(...confirmedNow);
     const changed = sum.title !== st.summary.title || sum.model !== st.summary.model || sum.cwd !== st.summary.cwd;
     // WHY the line's own time is kept next to the arrival time (review S4): arrival is when the lines reached THIS device, so a freshly paired device would show every chat as just used
-    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: newestTime(lastLineTime(fresh, this.now()), st.summary.lastLineMs), lines: st.count };
+    st.summary = { title: sum.title, model: sum.model, cwd: sum.cwd, lastAppendMs: this.now(), lastLineMs: newestTime(lastLineTime(fresh, this.now()), st.summary.lastLineMs), lineRule: LINE_RULE, lines: st.count };
     st.summaryDirty = true;
     // the appended lines carried no time (only bookkeeping): look back through what is held, bounded and not on every append
     if (st.summary.lastLineMs == null) await this.fillLineTime(st);
@@ -1088,7 +1088,7 @@ export class ChatStore {
     let from = 0;
     if (r.kind === 'ok' && r.value && typeof r.value === 'object') {
       const m = r.value;
-      st.summary = { title: m.title ?? null, model: m.model ?? null, cwd: m.cwd ?? null, lastAppendMs: m.lastAppendMs ?? null, lastLineMs: typeof m.lastLineMs === 'number' ? m.lastLineMs : null, lines: Number(m.lines) || 0 };
+      st.summary = { title: m.title ?? null, model: m.model ?? null, cwd: m.cwd ?? null, lastAppendMs: m.lastAppendMs ?? null, lastLineMs: m.lineRule === LINE_RULE && typeof m.lastLineMs === 'number' ? m.lastLineMs : null, lineRule: LINE_RULE, lines: Number(m.lines) || 0 };
       from = st.summary.lines <= st.count ? st.summary.lines : 0;
     }   // absent or damaged: everything is recomputed below
     if (from === 0) st.summary = { title: null, model: null, cwd: null, lastAppendMs: st.summary.lastAppendMs, lines: 0 };
@@ -1125,12 +1125,16 @@ export class ChatStore {
     // WHY not tried again until 64 more lines exist (review M2): a chat whose lines carry no time at all would otherwise be read again on every open and every append
     if (this.lineTimeTriedAt.get(st) !== undefined && st.count - (this.lineTimeTriedAt.get(st) as number) < 64) return;
     this.lineTimeTriedAt.set(st, st.count);
-    const from = Math.max(st.evictedLines, st.count - 64); const got: Buffer[] = [];
-    try { got.push(...await this.readRange(st, from, st.count, false)); }
-    catch (e) { if (!(e instanceof StoreError && e.code === 'corrupt')) throw e; /* a hole in the held lines: the lines before it are not tried */ }
-    const t = lastLineTime(got, this.now());
+    // WHY one line at a time, from the end, with a byte limit (review E3): a line can be megabytes (a tool result), and 64 of them read at once would hold hundreds of MB. Nothing past about 4 MiB is looked at.
+    let best: number | null = null; let bytes = 0;
+    for (let n = st.count - 1; n >= Math.max(st.evictedLines, st.count - 64) && bytes < 4 * 1024 * 1024; n--) {
+      let one: Buffer;
+      try { one = (await this.readRange(st, n, n + 1, false))[0]; } catch (e) { if (e instanceof StoreError && e.code === 'corrupt') continue; throw e; }
+      bytes += one.length;
+      best = newestTime(best, lastLineTime([one], this.now()));
+    }
     // WHY saved (marked for the next summary write): found once, not again on every open
-    if (t !== null) { st.summary.lastLineMs = t; st.summaryDirty = true; }
+    if (best !== null) { st.summary.lastLineMs = best; st.summaryDirty = true; }
   }
   private readonly lineTimeTriedAt = new WeakMap<VState, number>();
 
@@ -1524,25 +1528,34 @@ export class ChatStore {
 }
 
 const YEAR_2000 = 946_684_800_000;
+/** Bump when the rule that makes `lastLineMs` changes: summaries saved by an older rule are recomputed, not kept (they would otherwise be held up by the max rule for ever). */
+const LINE_RULE = 2;
 const newestTime = (a: number | null, b: number | null | undefined): number | null => (a === null ? (b ?? null) : b == null ? a : Math.max(a, b));
-const MESSAGE_TYPE_RE = /"type":"(user|assistant|user-message|assistant-text)"/;
 const TIME_RE = /"timestamp":(?:"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"|(\d{12,14}))/g;
-/** The recorded time of the newest of these lines that has a `timestamp`, looking back at most `back` lines (default 64), or null. WHY so far back (review M2): real transcripts END in bookkeeping lines with no time (snapshots, queue and mode lines), so
- *  the last 3 lines held none for most chats. WHY no full parse (review S4): a line can be megabytes. Claude Code writes its time after the message, a median 7 KiB and at most about 65 KiB from the end of a long line and never in the first KiB, so the last
- *  64 KiB of each line are searched (native lines put it early: their first 1 KiB too); a line where nothing is found is skipped. Times before 2000 or more than a day after `now` are not believed. */
+// WHY two ways to know a line is a message (live run 16, review E1; key orders measured on real Claude Code transcripts): an ASSISTANT line is `parentUuid, isSidechain, message{...}, ..., type, uuid, timestamp`: the type sits right before the time, after the (long)
+// message. A USER line is `parentUuid, isSidechain, promptId, type, message, uuid, timestamp`: the type is near the start. Native lines put `type` first. Bookkeeping lines (attachment, system) also carry times, written later, and must not count.
+const MESSAGE_IN_HEAD = /"type":"(user|assistant|user-message|assistant-text)"/;
+const MESSAGE_BEFORE_TIME = /"type":"(?:user|assistant)","uuid":"[^"]*","timestamp":"(\d{4}-\d\d-\d\dT[0-9:.]+Z)"/g;
+const believed = (t: number, now: number): boolean => Number.isFinite(t) && t >= YEAR_2000 && t <= now + 86_400_000;
+/** The newest recorded time among the message lines of `lines` (at most the last 64), or null. WHY the MAX of all, not the first found (review E2): file order is not time order (parallel assistant lines differ by milliseconds) and two devices batch the same lines differently; only a maximum is the same everywhere.
+ *  WHY no full parse (review S4): a line can be megabytes, so only its last 64 KiB (and first 1 KiB) are looked at; a line where nothing is found is skipped. Times before 2000 or more than a day after `now` are not believed. */
 function lastLineTime(lines: Buffer[], now: number, back = 64): number | null {
-  const TAIL = 65_536;
+  const TAIL = 65_536; let best: number | null = null;
   for (let i = lines.length - 1; i >= 0 && i >= lines.length - back; i--) {
     const b = lines[i];
-    // WHY only a person's or the assistant's own line counts (live run 16): bookkeeping lines (attachments, system notes) carry times too, written minutes after the last message, and would make a chat read as used later than its last message. The type key sits near the start of a line.
-    if (!MESSAGE_TYPE_RE.test(b.subarray(0, 1024).toString('latin1'))) continue;
-    const windows = [b.subarray(Math.max(0, b.length - TAIL)).toString('latin1'), b.length > TAIL ? b.subarray(0, 1024).toString('latin1') : ''];
-    for (const w of windows) {
-      if (!w) continue;
-      let found: number | null = null;
-      for (const m of w.matchAll(TIME_RE)) { const t = m[1] ? Date.parse(m[1]) : Number(m[2]); if (Number.isFinite(t) && t >= YEAR_2000 && t <= now + 86_400_000) found = t; }
-      if (found !== null) return found;
+    const head = b.subarray(0, 1024).toString('latin1');
+    const tail = b.length > 1024 ? b.subarray(Math.max(0, b.length - TAIL)).toString('latin1') : head;
+    let found: number | null = null;
+    // an assistant (or other) line whose type sits next to its time
+    for (const m of tail.matchAll(MESSAGE_BEFORE_TIME)) { const t = Date.parse(m[1]); if (believed(t, now)) found = found === null ? t : Math.max(found, t); }
+    // a line whose type is in the head: its time is the last one in the tail (user lines), or in the head itself (native lines)
+    if (found === null && MESSAGE_IN_HEAD.test(head)) {
+      for (const w of b.length > TAIL ? [tail, head] : [tail]) {
+        for (const m of w.matchAll(TIME_RE)) { const t = m[1] ? Date.parse(m[1]) : Number(m[2]); if (believed(t, now)) found = found === null ? t : Math.max(found, t); }
+        if (found !== null) break;
+      }
     }
+    if (found !== null) best = best === null ? found : Math.max(best, found);
   }
-  return null;
+  return best;
 }
