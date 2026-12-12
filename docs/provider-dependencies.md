@@ -20,7 +20,7 @@ normalized usage fills absent cache fields. `chatgpt-model.ts` reduces those
 chunks to allowlisted usage at consumer demand, then removes raw parts from the
 outward stream. It does not clone/tee HTTP bodies or add wire fields. Auth owns
 actual-send and 401 resend identity; async-local middleware context associates
-the successful stream with its transport attempt. Tests in `chatgpt-auth.test.ts`
+the successful stream with its transport attempt. Tests in `chatgpt-sign-in.test.ts`
 exercise fake SSE through the actual installed SDK. Storage limits, local CLI,
 privacy and measured hashing costs: `native-runtime.md` → ChatGPT request diagnostics.
 

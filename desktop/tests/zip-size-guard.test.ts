@@ -1,7 +1,7 @@
 // Pins F3 (implementation review, both docx/xlsx read paths):
 // `decompressBounded`'s own byte-counting decompression-time backstop,
 // underneath the declared-size-only `checkNamedEntriesWithinCeiling` checks
-// pinned by docx-comments.test.ts's/xlsx-comments.test.ts's own
+// pinned by word-document-comments.test.ts's/xlsx-comments.test.ts's own
 // "decompression-bomb-shaped archive" describe blocks (both readers now open
 // only NAMED parts — §4.3's 2026-09-27 threaded-comments rewrite retired the
 // old whole-archive `checkTotalWithinCeiling` scan along with exceljs). See
@@ -80,7 +80,7 @@ describe('zip-size-guard — decompressBounded', () => {
   // rather than hand-crafting corrupted DEFLATE bytes real zlib would choke
   // on — the exact shape being pinned is "what code does a stream `error`
   // event map to", independent of what real-world byte corruption looks
-  // like) — see docx-comments.test.ts's/xlsx-comments.test.ts's own tests
+  // like) — see word-document-comments.test.ts's/xlsx-comments.test.ts's own tests
   // for the format-level mapping this backs (`'invalid-docx'`/`'invalid-
   // xlsx'`, never `'archive-too-large'`).
   it("a genuine stream error reports 'decompress-failed', never 'archive-too-large'", async () => {

@@ -34,7 +34,7 @@ describe('Desktop CI selected coverage', () => {
     expect(config.jobs.browser.name).toBe('browser diagnostics (${{ matrix.os }})');
     const browser = step(config.jobs.browser, 'Browser diagnostics');
     expect(browser.env.DEBUG).toBe('pw:protocol,pw:browser*');
-    expect(browser.run).toBe('npx vitest run tests/assistant-browser.test.ts tests/assistant-browser-host.test.ts tests/assistant-browser-live.test.ts tests/assistant-browser-native.test.ts tests/aria-props.test.ts tests/desktop-ci.test.ts --maxWorkers=1');
+    expect(browser.run).toBe('npx vitest run tests/assistant-web-browser.test.ts tests/assistant-browser-host.test.ts tests/assistant-web-browser-live.test.ts tests/assistant-browser-native.test.ts tests/aria-props.test.ts tests/desktop-ci.test.ts --maxWorkers=1');
     expect(browser.shell).toBeUndefined();
     expect(config.jobs.browser.strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-latest', 'macos-latest']);
   });

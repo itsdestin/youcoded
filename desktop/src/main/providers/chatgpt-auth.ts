@@ -14,7 +14,7 @@
  *
  * Design: docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md
  * (workspace repo) §2 data on disk, §3 the state machine, §4.1/4.3–4.6 the
- * request path. Tests: tests/chatgpt-auth.test.ts (every clause of §8's row).
+ * request path. Tests: tests/chatgpt-sign-in.test.ts (every clause of §8's row).
  *
  * WHAT IS ON DISK (all in Electron's userData — never in ~/.youcoded, which
  * syncs across devices and could not decrypt the blob elsewhere anyway)

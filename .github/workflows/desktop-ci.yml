@@ -259,7 +259,7 @@ jobs:
       - name: Browser diagnostics
         env:
           DEBUG: 'pw:protocol,pw:browser*'
-        run: npx vitest run tests/assistant-browser.test.ts tests/assistant-browser-host.test.ts tests/assistant-browser-live.test.ts tests/assistant-browser-native.test.ts tests/aria-props.test.ts tests/desktop-ci.test.ts --maxWorkers=1
+        run: npx vitest run tests/assistant-web-browser.test.ts tests/assistant-browser-host.test.ts tests/assistant-web-browser-live.test.ts tests/assistant-browser-native.test.ts tests/aria-props.test.ts tests/desktop-ci.test.ts --maxWorkers=1
       - name: Dead-code check (knip)
         run: npm run knip
       - name: Lint (oxlint)

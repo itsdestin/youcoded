@@ -382,7 +382,7 @@ export class SessionManager extends EventEmitter {
       // as "last value wins" is exactly the failure mode that would silently
       // un-approve SendUserLink the moment a second server's own
       // `--allowedTools` occurrence landed after it. SendUserLink's config
-      // path and tool name are pushed FIRST so session-manager.test.ts's own
+      // path and tool name are pushed FIRST so starting-and-closing-chats.test.ts's own
       // "first --mcp-config/--allowedTools value" assertions keep working
       // unchanged.
       const mcpConfigPaths: string[] = [];
@@ -453,7 +453,7 @@ export class SessionManager extends EventEmitter {
       // started/stopped from ipc-handlers.ts's own `doc-comments-mcp-
       // attached`/`session-exit` listeners, not here — see that file's own
       // comment for why (a real chokidar watcher on `resolvedCwd` would
-      // otherwise leak into every session-manager.test.ts case, which shares
+      // otherwise leak into every starting-and-closing-chats.test.ts case, which shares
       // one `cwd` across dozens of tests with no listeners attached).
     }
 

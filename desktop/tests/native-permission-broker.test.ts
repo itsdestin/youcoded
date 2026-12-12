@@ -326,7 +326,7 @@ describe('PermissionBroker — grantScope', () => {
 // permanently hung turn with no error and no way to tell it from a slow model.
 // The heartbeat makes every such failure self-correcting: main keeps saying
 // "this ask is still open" until someone answers it. The renderer side is
-// idempotent-on-repeat (chat-reducer.test.ts → "re-delivered by the heartbeat").
+// idempotent-on-repeat (chat-state.test.ts → "re-delivered by the heartbeat").
 describe('PermissionBroker — pending-ask heartbeat', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

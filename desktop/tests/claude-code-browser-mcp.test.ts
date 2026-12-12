@@ -1,7 +1,7 @@
 // The Claude Code half of the Browser: the deployed relay script, spoken to
 // exactly as Claude Code speaks to it (newline JSON-RPC on stdio), relaying to
 // the app's socket server. The browser itself is faked here; the live browser
-// path is assistant-browser-live.test.ts.
+// path is assistant-web-browser-live.test.ts.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';

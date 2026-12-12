@@ -13,7 +13,7 @@ import { tmpdir } from 'os';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Keep FirstRunManager's saved state out of the real ~/.claude (see
-// first-run-chatgpt.test.ts for the same pattern).
+// chatgpt-first-run.test.tsx for the same pattern).
 vi.mock('os', async (importOriginal) => {
   const real = await importOriginal<typeof import('os')>();
   const pathMod = await import('path');
