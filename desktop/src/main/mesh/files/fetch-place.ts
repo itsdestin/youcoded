@@ -72,8 +72,13 @@ export async function freeBytesNear(somewhere: string): Promise<number> {
   }
 }
 
-/** The room a copy needs: the files, the history kept beside them, the downloaded copy while it is being unpacked (about the history's size) and 5 % to spare. */
-export function bytesNeeded(o: { bytes: number; historyBytes: number }): number { return Math.ceil((o.bytes + 2 * o.historyBytes) * 1.05); }
+/** The room a copy needs. WHY this formula (measured, store-share.ts): the history is on disk ONCE after the copy (the check area borrows it instead of keeping its own
+ *  copy), so the lasting cost is the files plus one history. The PEAK is higher while the copy is being checked: the downloaded file and the check area's
+ *  unpacked copy are both there (2 x history) until the file is deleted and the check area's duplicate is dropped, and that happens BEFORE the files are
+ *  written (project.ts, tidyStore in candidates), so the peak is the larger of the two moments and not their sum. 10 % to spare (was 5 %: pack index files, folder
+ *  blocks of many small files and the briefly-unpacked check copy are not in the byte counts); still an over-estimate. If the shrink cannot run on a folder
+ *  (it then keeps the old layout) the real peak can reach files + 2 x history; that case ends in a clear "cannot write" failure, never a damaged project. */
+export function bytesNeeded(o: { bytes: number; historyBytes: number }): number { return Math.ceil(Math.max(2 * o.historyBytes, o.bytes + o.historyBytes) * 1.1); }
 
 export interface StaysResult { stays: Stay[]; total: number; cut: boolean; /** with `count`: the files that would travel and their size */ files: number; bytes: number }
 /**

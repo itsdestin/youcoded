@@ -35,6 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { dropUnreadableRefs, materialize, link as linkQuarantine, shrinkQuarantine, packLoose, SHARED_ALTERNATE, isLinked } from './store-share';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
@@ -85,6 +86,8 @@ export interface ProjectOptions {
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
+  /** Test knob: the quarantine is left alone below this many bytes of its own (default 256 KiB). */
+  tidyMinBytes?: number;
   now?: () => number;
   /** Test only: let the inner GitTransport run against a planted repository config. */
   unsafeRepoForTests?: boolean;
@@ -209,13 +212,16 @@ export class MeshProject {
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
       await this.inner.init(this.o.space);
-      const bad = await inspectSyncRepo(this.mrDir, this.root);
+      const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
       if (bad) throw untrustedRepoError(bad);
       if (!(await this.lstatOrNull(path.join(this.mrDir, 'HEAD')))) {
         await fs.promises.mkdir(this.mrDir, { recursive: true });
         await this.mgit.run(['init', '--bare', '--initial-branch=main', this.mrDir]);
         await this.mgit.run(['config', 'core.symlinks', 'false']);
       }
+      // WHY here: the quarantine reads the history's objects instead of keeping its own copy of them (store-share.ts says why that is safe). A folder that
+      // cannot do it keeps working exactly as before, only larger; an older project is shrunk by the next tidy pass.
+      if (!(await linkQuarantine(this.mrDir, this.histDir))) this.log('the quarantine could not be linked to the history; it keeps its own copy');
       await ensureDir(this.meshDir);
       await this.loadState();
       await this.recoverLocked();
@@ -823,7 +829,11 @@ export class MeshProject {
         this.emit({ type: 'refused', project: this.o.projectId, sender: sender.slice(0, 8), tip, issues: scan.issues.slice(0, 20) });
         continue;
       }
-      if (!(await this.hist.has(tip))) await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}/${tip}:refs/remotes/mesh/${sender}/${tip}`]);
+      if (!(await this.hist.has(tip))) {
+        await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}/${tip}:refs/remotes/mesh/${sender}/${tip}`]);
+        // WHY right now: the verified update is in the history, so the quarantine's duplicate goes before the working files are written (the disk's peak is lower)
+        await this.tidyStore(true);
+      }
       if (!(await this.hist.has(tip))) continue;
       // 4. unrelated history is never merged, except after a re-setup (rejoin): then it is joined against an EMPTY base, which can only add files, never delete or replace one
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
@@ -965,16 +975,34 @@ export class MeshProject {
   }
 
   private mrSig = '';
+  private lastTidy = -Infinity;
+  /** Keep the project's disk use near one copy of the history: drop the quarantine's duplicates and gather loose history files into a pack.
+   *  Never throws (a failed tidy leaves the layout it found, which works), at most once a minute unless `force`. Runs inside the queue, so no other
+   *  operation is touching either store at the same time. */
+  private async tidyStore(force: boolean): Promise<void> {
+    const t = this.now(); if (!force && t - this.lastTidy < 60_000) return;
+    this.lastTidy = t;
+    try {
+      await this.checkMr();
+      const r = await shrinkQuarantine({ sgit: this.sgit, mgit: this.mgit, mrDir: this.mrDir, histDir: this.histDir, minBytes: this.o.tidyMinBytes });
+      if (!r.ok) this.log(`store not shrunk: ${r.why}`); else if (r.after < r.before) this.log(`store shrunk by ${r.before - r.after} bytes`);
+      await packLoose(this.sgit);
+    } catch (e) {
+      this.log(`store tidy failed (nothing changed that matters): ${(e as Error).message.slice(0, 160)}`);
+    }
+  }
   /** The carrier repository is inside the project folder, which may have come from anywhere: it gets the same trust check as sync.git, before
    *  any call that reads it: an unexpected setting (a helper program, an include, an alternate object store) refuses the project loudly. */
   private async checkMr(): Promise<void> {
     let sig = 'none';
     try {
       const cs = await fs.promises.stat(path.join(this.mrDir, 'config')); const hs = await this.lstatOrNull(path.join(this.mrDir, 'hooks'));
-      sig = `${cs.mtimeMs}:${cs.size}:${hs ? hs.mtimeMs : 'nohooks'}`;
+      // WHY the borrowing file is part of the signature: a changed alternates file must be looked at again, not trusted from the last look
+      const as = await this.lstatOrNull(path.join(this.mrDir, 'objects', 'info', 'alternates'));
+      sig = `${cs.mtimeMs}:${cs.size}:${hs ? hs.mtimeMs : 'nohooks'}:${as ? `${as.mtimeMs}:${as.size}` : 'noalt'}`;
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     if (sig === this.mrSig) return;
-    const bad = await inspectSyncRepo(this.mrDir, this.root);
+    const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
     if (bad) throw untrustedRepoError(bad);
     this.mrSig = sig;
   }
@@ -1181,6 +1209,7 @@ export class MeshProject {
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
       const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked(snap.held ? this.heldPaths : undefined) : { updated: false, copies: [] as string[] };
+      await this.tidyStore(false);   // WHY after the merge and before sending: an older project's second copy shrinks on its own here
       const head = await this.head();
       // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
       const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
@@ -1224,13 +1253,22 @@ export class MeshProject {
    *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
   repair(): Promise<import('../../sync-spaces/types').RepairOutcome | void> {
     return this.serial(async () => {
+      // WHY first: see materialize(); the quarantine must hold its own copy before the history can be replaced
+      let copied = false;
+      try { copied = await materialize(this.mgit, this.mrDir); } catch (e) { this.log(`repair: could not copy the borrowed history first: ${(e as Error).message.slice(0, 120)}`); }
       const r = await this.inner.repair(this.o.space);
+      if (!copied) {
+        try { const n = await dropUnreadableRefs(this.mgit); if (n) this.log(`repair: ${n} carrier reference(s) lost their objects and were dropped`); }
+        catch (e) { this.log(`repair: could not tidy the carrier references: ${(e as Error).message.slice(0, 120)}`); }
+      }
       this.resetCaches();
       await this.loadState();
       if (await this.head()) return r;
       await this.checkMr();
       const mrHead = (await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
-      if (SHA.test(mrHead)) {
+      // WHY the object check: the quarantine no longer keeps its own copy of our history (it reads it from the history that was just replaced), so the head may be unreachable now
+      if (SHA.test(mrHead) && (await this.mgit.run(['cat-file', '-e', `${mrHead}^{commit}`], { ok: true })).code !== 0) this.log('the carrier copy no longer holds the history; peers will send it again');
+      else if (SHA.test(mrHead)) {
         await this.sgit.run(['fetch', '--quiet', this.mrDir, '+refs/heads/main:refs/remotes/mesh/self']);
         await this.sgit.run(['update-ref', 'refs/heads/main', mrHead]);
         await this.sgit.run(['read-tree', mrHead]);

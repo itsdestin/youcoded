@@ -52,6 +52,7 @@ describe('space', () => {
     expect(await freeBytesNear(path.join(root, 'a', 'b', 'c'))).toBeGreaterThan(0);
   });
   it('the room needed is the files, the history twice (kept, and the download while it unpacks) and a margin', () => {
-    expect(bytesNeeded({ bytes: 100, historyBytes: 50 })).toBe(Math.ceil(200 * 1.05));
+    expect(bytesNeeded({ bytes: 100, historyBytes: 50 })).toBe(Math.ceil(150 * 1.1));   // files + one history is the larger moment
+    expect(bytesNeeded({ bytes: 10, historyBytes: 50 })).toBe(Math.ceil(100 * 1.1));   // a small project with a big history: two histories at once
   });
 });

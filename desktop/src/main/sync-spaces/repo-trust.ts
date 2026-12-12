@@ -74,13 +74,22 @@ export function findUntrustedConfigEntry(entries: Array<[string, string]>, root:
 
 /** Inspect an existing sync repo folder. Returns null when it is trusted (or
  *  does not exist yet), otherwise a short internal reason for the log. */
-export async function inspectSyncRepo(gd: string, root: string): Promise<string | null> {
+export async function inspectSyncRepo(gd: string, root: string, opts: { allowedAlternates?: string } = {}): Promise<string | null> {
   // Async on purpose: this runs on the app's main thread (tests/main-blocking-calls).
   const exists = (p: string) => fs.promises.lstat(p).then(() => true, () => false);
   let st: fs.Stats;
   try { st = await fs.promises.lstat(gd); } catch { return null; } // nothing there yet: init will create it
   if (st.isSymbolicLink() || !st.isDirectory()) return 'sync.git is not a plain folder';
+  // WHY an exception for one exact line: the mesh project quarantine (mesh-remote.git) borrows the project's own history objects through
+  // `alternates` (mesh/files/store-share.ts). Only the app's own relative line is accepted; any other content still counts as "not ours".
+  const alt = path.join('objects', 'info', 'alternates');
   for (const f of FORBIDDEN_FILES) {
+    if (f === alt && opts.allowedAlternates !== undefined) {
+      let txt: string | null = null;
+      try { txt = await fs.promises.readFile(path.join(gd, f), 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return `unexpected ${f}`; }
+      if (txt === null || txt.trim() === opts.allowedAlternates) continue;
+      return `unexpected ${f}`;
+    }
     if (await exists(path.join(gd, f))) return `unexpected ${f}`;
   }
   const cfg = path.join(gd, 'config');
