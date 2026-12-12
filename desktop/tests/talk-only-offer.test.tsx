@@ -87,7 +87,7 @@ describe('the "(Not Available)" mark', () => {
     render(<SessionCardMeta session={past({ missingProject: true, projectPath: '/home/x/a-rather-long-project-name' })} showProject />);
     const name = screen.getByText('a-rather-long-project-name');
     expect(name.className).toContain('truncate');
-    expect(name.className).toContain('min-w-[12ch]');
+    expect(name.style.minWidth).toBe('12ch'); // inline: 12ch has no scale class (design lint)
     expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);
   });
   it('a card whose project is here has no mark', () => {
