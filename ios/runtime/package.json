@@ -8,6 +8,6 @@
     "just-bash": "3.6.1",
     "just-git": "1.10.0",
     "pyodide": "314.0.8",
-    "unkernel": "0.3.0-261207-8a09fc1"
+    "unkernel": "0.3.0-261211-8c60aa6"
   }
 }
