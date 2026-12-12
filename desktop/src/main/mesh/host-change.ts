@@ -91,6 +91,9 @@ export class HostChange {
       // WHY +1 (a moved chat arrived on the other device WITHOUT its last reply, so the assistant there did not know it and the watcher showed the last question unanswered): the store gives a reply end as the
       // 0-based position of its LAST LINE, but the takeover point is a COUNT of lines kept. Using the position as the count cut the finished reply's own final line off, every time.
       atLines = ends.length ? Math.max(...ends) + 1 : 0;
+      // WHY (live run 12): with no finished reply the point was line 0, so the new host held nothing and the chat could be opened nowhere. The point is then the end of the last WHOLE line the copy holds (the store keeps whole lines only),
+      // so the new device gets the person's own messages and resumes from there (an unanswered last message is an ordinary cut-off turn). A copy with no line at all has nothing to continue: no host change, refused with the general error.
+      if (ends.length === 0) { atLines = (await this.#d.store.head(copy.local)).lines; if (atLines === 0) throw new Error('nothing-to-continue'); }
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
     }
     // WHY 'host-removed' whenever no parent is left: a removal without a cut-off voids the removed host's own entries, so there may be no host entry to name. entries.ts refuses a

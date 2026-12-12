@@ -89,6 +89,16 @@ describe('the Resume list merge', () => {
     const facts = chatFacts([chat('open', SELF, { writer: SELF, mine: true })], on());
     expect(mergeMeshRows([], facts)).toEqual([]);
   });
+  it('a chat that runs on one device and exists as a longer copy elsewhere is described by the host\'s own copy, the same on every device', () => {
+    // the live-run shape: the host (SELF) holds 38 lines / 230,230 bytes, the other device's copy has 46 lines / 324,612 bytes
+    const own = version({ version: 'own', writer: SELF, mine: true, lines: 38, bytes: 230_230 });
+    const other = version({ version: 'other', writer: PHONE, lines: 46, bytes: 324_612 });
+    const row = chat('d7247ebb', SELF, null, { versions: [other, own], lines: 46 });          // the longer copy sorts first
+    const onHost = chatFacts([row], on())[0];
+    const elsewhere = chatFacts([{ ...row, versions: [other, { ...own, mine: false, writerName: 'Laptop' }] }], { self: PHONE, online: new Set([SELF]), names })[0];
+    expect(onHost).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });
+    expect(elsewhere).toMatchObject({ bytesHere: 230_230, bytesTotal: 230_230 });          // the same figures on both devices
+  });
   it('a chat this device runs with no file is listed once it is closed (marked not synced yet), and not doubled while it is open', () => {
     const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on());
     const closed = mergeMeshRows([], facts, new Set<string>());

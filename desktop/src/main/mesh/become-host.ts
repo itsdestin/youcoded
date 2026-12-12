@@ -35,7 +35,7 @@ export interface BecomeHostDeps {
   hostChange: { decision(chat: string): Promise<Decision & DecisionTools> };
   ctl: { entries(chat: string): Promise<ParsedEntry[]> };
   rep: Pick<Replicator, 'versions' | 'describe' | 'localId' | 'createVersion'>;
-  store: Pick<ChatStore, 'head' | 'hashAt' | 'read' | 'summary'>;
+  store: Pick<ChatStore, 'head' | 'hashAt' | 'read' | 'summary' | 'replyEnds'>;
   /** The chat folders of the app on this device (the same list the chat feed reads). */
   roots: ChatRootLike[];
   /** Where a chat's file goes when it has none here: the project folder name. Default: the runtime's own rule applied to the project the chat was started in. Null: not known. */
@@ -95,7 +95,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   if (!mv || mv.deleted || mv.host !== self || !mv.hostEntry) return { outcome: 'not-host-by-takeover' };
   const T = (await d.ctl.entries(chat)).find((e) => e.idHex === mv.hostEntry);
   if (!T || T.body?.kind !== 'takeover' || (T.body as TakeoverBody).to !== self) return { outcome: 'not-host-by-takeover' };
-  const { atLines, atHash } = T.body as TakeoverBody;
+  let { atLines, atHash } = T.body as TakeoverBody;
   const token = `${self}:${T.idHex}`;
 
   // the copies of this chat this device holds, and which of them carry the takeover point
@@ -105,6 +105,12 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     if (!desc || desc.chatId !== chat) continue;
     let local: Buffer; try { local = await d.rep.localId(wire); } catch { continue; /* benign: announced but not set up here yet: it holds nothing to read */ }
     copies.push({ wire, local, writer: toHex(desc.writer), parent: desc.parent, token: desc.token, lines: (await d.store.head(local)).lines });
+  }
+  // WHY (live run 12, a takeover signed before the chat had any finished reply: its point is line 0, so nothing was ever placed and the chat could be opened nowhere): when this device holds NO copy of its own and the other
+  // device's copy has no finished reply at all, the point is the end of that copy's last whole line, which is what a takeover signed today would say (host-change.ts takeOver). A chat WITH finished replies keeps the signed point.
+  if (atLines === 0 && !copies.some((c) => c.writer === self)) {
+    const donor = copies.filter((c) => c.writer !== self && c.lines > 0).sort((a, b) => b.lines - a.lines)[0];
+    if (donor && (await d.store.replyEnds(donor.local)).confirmed.length === 0) { const h = await d.store.hashAt(donor.local, 0, donor.lines); if (h) { atLines = donor.lines; atHash = h; } }
   }
   const hasPoint = async (c: { local: Buffer; lines: number }): Promise<boolean> => c.lines >= atLines && (atLines === 0 ? true : (await d.store.hashAt(c.local, 0, atLines)) === atHash);
   const matching: typeof copies = []; for (const c of copies) if (await hasPoint(c)) matching.push(c);

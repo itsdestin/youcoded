@@ -1095,6 +1095,8 @@ export class MeshService {
         const v0 = this.#feed?.versionOf(chat); if (v0) this.#summarizedReplies.set(chat, (await store.summary(await rep.localId(Buffer.from(v0, 'hex')))).replyEnds);   // (the replies the chat already had when it was placed are not this host's to announce)
         this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) });
       } else if (r.outcome === 'already-placed') { if (r.beside) await this.#feed?.rebind(chat); this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) }); }
+      // WHY told again once the file is there (live run 12): the first tell (start of onControlChanged) comes BEFORE placing, so a Resume row that said "not synced yet" would stay so until some other change; the windows ask again now
+      if (r.outcome === 'placed' || r.outcome === 'already-placed') this.o.onChatsChange?.();
     };
     const p = this.#hostChain.then(run, run);
     this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */

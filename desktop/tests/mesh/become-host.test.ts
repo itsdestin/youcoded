@@ -8,6 +8,8 @@ import { FaultFs, InjectedCrash } from '../../src/main/mesh/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import type { BesideInfo } from '../../src/main/mesh/become-host';
 import { serviceWorld } from './service-world';
+import { ChatStore } from '../../src/main/mesh/store';
+import { vi } from 'vitest';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); memo.clear(); });
@@ -403,4 +405,44 @@ describe('Continue here: a kill at every disk step of placing the chat', () => {
     }
     expect(strays, 'at least one torn kill left a temporary file that the next start swept').toBeGreaterThan(0);
   }, 1_800_000);
+
+describe('a chat with no finished reply', () => {
+  const first = (n: number): Buffer[] => once(`first${n}`, () => [cc.user(`only question ${n}`, { sessionId: SESSION }), cc.user(`second message ${n}`, { sessionId: SESSION })]);
+  it('is taken over at the end of its last whole line: B gets the person\'s own messages as a file the app can resume', async () => {
+    const hist = [...first(1)];
+    const tells: boolean[] = []; let bDev: Dev | null = null;   // whether B's file was there at each time the windows were told
+    const { A, B } = await three(hist, { onChatsChange: () => tells.push(!!bDev && fs.existsSync(fileOf(bDev))) });
+    bDev = B;
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'placed', lines: hist.length });
+    expect(fs.existsSync(fileOf(B))).toBe(true);
+    await W.until(() => tells.includes(true), 'the windows are told again once the file is there', 5000);
+    expect(fs.readFileSync(fileOf(B)).equals(cat(hist))).toBe(true);
+  }, 120_000);
+  it('a takeover already signed at line 0 (the broken shape of live run 12: host is B, nothing placed) is repaired at the next start and the file appears', async () => {
+    const hist = [...first(3)];
+    const { A, B } = await three(hist);
+    A.carrier.setOnline(false);
+    // sign the takeover the way the old rule did: no finished reply -> point 0 (the spy makes the store report an end at position -1, so the point is 0 and the new rule is not used)
+    const spy = vi.spyOn(ChatStore.prototype, 'replyEnds').mockResolvedValue({ confirmed: [-1], pending: null });
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    spy.mockRestore();
+    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'nothing-to-place' });
+    expect(fs.existsSync(fileOf(B))).toBe(false);
+    await W.stop('B');
+    const B2 = await W.boot('B');
+    await W.until(() => fs.existsSync(fileOf(B2)), 'the file is placed after the restart', 60_000);
+    expect(fs.readFileSync(fileOf(B2)).equals(cat(hist))).toBe(true);
+    expect(B2.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'placed' });
+  }, 180_000);
+  it('with finished replies and a partial reply is cut at the last finished reply as before', async () => {
+    const hist = [...done(1), ...unfinished(2)];
+    const { A, B } = await three(hist);
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; lines: number };
+    expect(st.outcome).toBe('placed'); expect(st.lines).toBeLessThanOrEqual(hist.length - unfinished(2).length);
+  }, 120_000);
+});
 });

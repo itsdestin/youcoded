@@ -19,6 +19,21 @@ describe('the takeover point', () => {
     const take = [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number };
     expect(take.atLines).toBe(4); // user, answer, user, answer: the finished reply is kept, the unanswered question is not
   });
+  it('a chat with no finished reply is taken over at the end of its last whole line (the person\'s own messages), never at line 0', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, u2]); B.setOwn([u1, u2]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    const take = [...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number };
+    expect(take.atLines).toBe(2);
+  });
+  it('a chat whose copy holds no line at all is refused and no takeover is written', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([]); B.setOwn([]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await expect(B.hc.takeOver(CHAT, { reason: 'chip', knowing: true })).rejects.toThrow('nothing-to-continue');
+    expect([...B.entries.values()].some((e) => e.body?.kind === 'takeover')).toBe(false);
+  });
   it('the reply-end rule of the real store really is a 0-based position of the last line (what the takeover relies on)', () => {
     let rs: ReplyState | null = null; const ends: number[] = [];
     [u1, a1, u2].forEach((l, i) => { const s = replyEndStep('claude-code', rs, analyseLine('claude-code', l), i); rs = s.rs; ends.push(...s.confirmed); });

@@ -29,7 +29,8 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
     if (r.deleted) continue;
     const sep = r.chatId.indexOf(':');
     if (sep < 1) continue;
-    const main = r.versions[0];
+    // WHY the copy of the device the chat runs on, when it has one (review of live run 12): the row opens THAT copy, so its size and state must describe it, not the longest copy a device happens to hold. Every device picks the same version (the host's), so every device shows the same figures.
+    const main = r.versions.find((v) => v.writer === r.hostDevice) ?? r.versions[0];
     const isThis = r.hostDevice === d.self;
     const hostOn = isThis || d.online.has(r.hostDevice);
     const holdersOn = (!isThis && d.online.has(r.hostDevice)) || (main?.heldBy ?? []).some((h) => d.online.has(h));
