@@ -1,0 +1,148 @@
+name: iPhone cable copy
+
+# TEST TOOLING. Builds the iPhone app signed for ONE registered test iPhone, so it can be installed over a USB
+# cable from the development laptop with no TestFlight wait and nobody tapping Update (Destin, 2026-12-11, asked
+# what would let development run without him; every TestFlight build needed his hands on the phone).
+#
+# A build is requested by changing ios/CABLE_BUILD on the branch below. The finished app is kept as a workflow
+# file for 3 days, ENCRYPTED: this repository is public, anyone signed in to GitHub can download its workflow
+# files, and the app carries the test iPhone's hardware ID inside its signing profile.
+#
+# What this needs in the `macos-signing` environment, beyond what ios-testflight.yml documents:
+#   IOS_TEST_DEVICE_UDID  (variable)  the test iPhone's hardware ID
+#   IOS_CABLE_PASSPHRASE  (secret)    the phrase the app file is encrypted with; the laptop holds the same phrase
+# The phone itself needs Developer Mode on (Settings > Privacy & Security), or iOS refuses to open the app.
+#
+# Remove this workflow, and the test iPhone's registration, with the rest of the test tooling before a public
+# release.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['session/89-iphone-app']
+    paths: ['ios/CABLE_BUILD']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-cable
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and sign a cable copy
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: macos-signing
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # WHY 100000 is added: iOS may refuse to install a build numbered below the one already on the phone, and
+      # TestFlight builds use this repository's other run counter. TestFlight itself installs any build over any.
+      YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
+      IOS_TEST_DEVICE_UDID: ${{ vars.IOS_TEST_DEVICE_UDID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            ios/runtime/package-lock.json
+      # The same Xcode as the TestFlight build, so a cable copy behaves like the build testers get.
+      - name: Use the Xcode the TestFlight build uses
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$XCODE" ] || { echo "No Xcode 26 on this machine; installed:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the page, the backend bundle and the Xcode project
+        run: |
+          set -euo pipefail
+          export YOUCODED_IOS_BUILD_NUMBER=$((100000 + YOUCODED_IOS_BUILD_NUMBER))
+          echo "YOUCODED_IOS_BUILD_NUMBER=$YOUCODED_IOS_BUILD_NUMBER" >> "$GITHUB_ENV"
+          bash ios/build-resources.sh
+      - name: Register the test iPhone, archive and sign
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}
+          IOS_CABLE_PASSPHRASE: ${{ secrets.IOS_CABLE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          for k in APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID IOS_TEST_DEVICE_UDID IOS_CABLE_PASSPHRASE; do
+            [ -n "${!k:-}" ] || { echo "$k is missing from the macos-signing environment" >&2; exit 1; }
+          done
+          KEY="$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077 && printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY")
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
+
+          # Apple signs a development copy only for iPhones registered on the team. Registering is asked on every
+          # run and "already registered" (409) is the normal answer. The hardware ID is never printed.
+          KEY="$KEY" node -e '
+            const crypto = require("crypto"), fs = require("fs");
+            const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+            const now = Math.floor(Date.now() / 1000);
+            const head = b64({ alg: "ES256", kid: process.env.APPLE_API_KEY_ID, typ: "JWT" });
+            const body = b64({ iss: process.env.APPLE_API_ISSUER, iat: now, exp: now + 600, aud: "appstoreconnect-v1" });
+            const sig = crypto.sign("sha256", Buffer.from(head + "." + body),
+              { key: fs.readFileSync(process.env.KEY), dsaEncoding: "ieee-p1363" }).toString("base64url");
+            fetch("https://api.appstoreconnect.apple.com/v1/devices", {
+              method: "POST",
+              headers: { authorization: "Bearer " + head + "." + body + "." + sig, "content-type": "application/json" },
+              body: JSON.stringify({ data: { type: "devices", attributes:
+                { name: "YouCoded test iPhone", platform: "IOS", udid: process.env.IOS_TEST_DEVICE_UDID } } }),
+            }).then(async (r) => {
+              if (r.status === 201) return console.log("Test iPhone registered.");
+              const text = (await r.text()).split(process.env.IOS_TEST_DEVICE_UDID).join("<the test iPhone>");
+              if (r.status === 409) return console.log("Test iPhone already registered.");
+              console.error("Apple refused to register the test iPhone: HTTP " + r.status + " " + text.slice(0, 600));
+              process.exit(1);
+            });'
+
+          # Unsigned archive, signed at export: the same shape as ios-testflight.yml, for the same reason.
+          xcodebuild archive \
+            -project ios/YouCoded.xcodeproj -scheme YouCoded -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/YouCoded.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO | tail -40
+          if grep -rq 'CODE_SIGN_ENTITLEMENTS\|entitlements:' ios/project.yml; then
+            echo "ios/project.yml now declares entitlements; an unsigned archive would lose them. Sign the archive instead." >&2; exit 1
+          fi
+
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>debugging</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>thinning</key><string>&lt;none&gt;</string>
+          </dict></plist>
+          PLIST
+          sed -i '' 's/^          //' "$RUNNER_TEMP/export.plist"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/YouCoded.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -40
+
+          IPA="$(ls "$RUNNER_TEMP"/export/*.ipa | head -1)"
+          mkdir -p "$RUNNER_TEMP/cable"
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:IOS_CABLE_PASSPHRASE -in "$IPA" -out "$RUNNER_TEMP/cable/YouCoded.ipa.enc"
+          echo "Cable copy $YOUCODED_IOS_BUILD_NUMBER built ($(du -h "$IPA" | cut -f1))."
+      - name: Keep the encrypted app for the laptop to fetch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: cable-copy
+          path: ${{ runner.temp }}/cable/YouCoded.ipa.enc
+          retention-days: 3
+          compression-level: 0
