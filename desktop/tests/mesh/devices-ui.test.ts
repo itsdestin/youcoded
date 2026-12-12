@@ -626,7 +626,8 @@ describe('the Mesh switch is off', () => {
     // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip), upload-attachment, the two move calls (facts, move) and watch-call (the window's door to a watched chat's own device)
     // (+3: the copy-this-chat's-project facts, start and cancel; +1: the copies in progress, asked once by a window opened later)
     // (+2: the list of projects whose sync needs a person, and set-up-again for one)
-    expect(meshChannels.length).toBe(25);
+    // (+1: the window tells the engine a chat switched to using its project, for one log line)
+    expect(meshChannels.length).toBe(26);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

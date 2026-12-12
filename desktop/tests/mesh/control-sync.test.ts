@@ -42,4 +42,23 @@ describe('the control log decides host and title', () => {
     expect((await rowOn(A))).toBeTruthy();
     expect(W.logs.join('\n')).not.toContain('garden beds');
   }, 120_000);
+
+  it('a chat with no generated title shows its first message on the other device too, even when that message arrived after the chat was first seen; a real title replaces it', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet();
+    await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+    const d = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
+    const file = path.join(d, `${SESSION}.jsonl`);
+    // first seen with a reply only (no first message to name it by yet)
+    fs.writeFileSync(file, cc.block('m0', 'end_turn', 'text', { sessionId: SESSION }));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => !!(await rowOn(B)), 'B lists the chat', 5_000);
+    fs.appendFileSync(file, Buffer.concat([cc.user('plan the garden beds', { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => ((await rowOn(B))?.title ?? '').includes('plan the garden beds'), 'B shows the first message as the name', 5_000);
+    await A.svc.renameChat(CHAT, 'Garden plan');
+    await W.until(async () => (await rowOn(B))?.title === 'Garden plan', 'a real title replaces it', 5_000);
+  });
 });
