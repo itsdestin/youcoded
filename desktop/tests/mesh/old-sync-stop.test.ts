@@ -10,11 +10,11 @@ vi.mock('../../src/main/sync-spaces/git-transport', () => ({
   GitTransport: class {
     async init(): Promise<void> {} async ignoredDirs(): Promise<string[] | null> { return null; } async hasRemote(): Promise<boolean> { return true; } async setRemote(): Promise<void> {}
     async pull(): Promise<unknown> { log.push('pull'); return { updated: false, conflictCopies: [], contacted: true }; }
-    async push(_s: unknown, _m: string, opts?: { pushOnly?: { branch: string } }): Promise<unknown> { log.push(opts?.pushOnly ? `push-only:${opts.pushOnly.branch}` : 'push'); return { pushed: false, contacted: true, oversize: [] }; }
+    async push(_s: unknown, _m: string, opts?: { pushOnly?: { branch: string } }): Promise<unknown> { log.push(opts?.pushOnly ? `push-only:${opts.pushOnly.branch}:${(_s as { id: string }).id}` : 'push'); return { pushed: false, contacted: true, oversize: [] }; }
     async maybeGc(): Promise<void> {} async gitDirSizeBytes(): Promise<number> { return 0; } async repair(): Promise<unknown> { return {}; }
   },
 }));
-import { startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff } from '../../src/main/sync-spaces/service';
+import { getManagedRoots, syncBackupSpacesNow, startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff } from '../../src/main/sync-spaces/service';
 import { SpaceSyncEngine } from '../../src/main/sync-spaces/engine';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
@@ -64,7 +64,7 @@ describe('stopping the old sync', () => {
       expect(i).toBeGreaterThan(0); expect(log.slice(0, i).includes('pull')).toBe(true);        // a real sync of the live engine came first
       expect(log.slice(i).includes('pull')).toBe(false);                                         // and nothing pulled after
       // GitHub stays as a one-way backup: a fresh engine runs push-only to this device's own branch, and never pushes `main` again
-      await vi.waitFor(() => expect(log.slice(i).some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}$/.test(l))).toBe(true));
+      await vi.waitFor(() => expect(log.slice(i).some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:personal$/.test(l))).toBe(true));
       expect(log.slice(i).includes('push')).toBe(false);
       expect(isOldSyncPullOff()).toBe(true);
       expect(await syncSpacesEnable(false).catch(() => null)).not.toBeInstanceOf(OldSyncPausedError);   // turning it off stays allowed; turning on is refused (above)
@@ -88,5 +88,18 @@ describe('stopping the old sync', () => {
       expect(isOldSyncPullOff()).toBe(true);
       await vi.waitFor(() => expect(meshOffState()).toEqual({ on: false }));                      // the stuck note is gone once the switch went through
     } finally { await stopMeshForQuit(3000); }
+  });
+
+  it('a project created after the switch still reaches the backup branch', async () => {
+    fs.writeFileSync(stateFile(), JSON.stringify({ enabled: true, remotes: { personal: 'https://example.invalid/p.git', 'project:Later': 'https://example.invalid/later.git' } }));
+    await start();
+    await setOldSyncPullOff(true, true);                                                        // the switch is done; the backup runs push-only
+    await vi.waitFor(() => expect(log.some((l) => l.endsWith(':personal'))).toBe(true));
+    expect(log.some((l) => l.endsWith(':project:Later'))).toBe(false);
+    const first = log.findIndex((l) => l.startsWith('push-only'));
+    expect(getManagedRoots()!.createProject('Later').ok).toBe(true);                            // made after the switch
+    await syncBackupSpacesNow();
+    await vi.waitFor(() => expect(log.some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:project:Later$/.test(l))).toBe(true));
+    expect(log.slice(first).includes('pull')).toBe(false);                                      // nothing pulled once the backup took over
   });
 });

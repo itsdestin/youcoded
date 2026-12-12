@@ -284,7 +284,7 @@ export async function setOldSyncPullOff(off: boolean, backupPush = false): Promi
   oldPullOff = off;
   backupMode = off && backupPush;
   setOldChatSyncOff(off);
-  setBackupRunning(false);
+  setBackupRunning(false); stopBackupSweep();
   if (off) {
     teardownHub();
     const e = engine; engine = null;
@@ -425,6 +425,22 @@ async function runDiscovery(): Promise<void> {
   }
 }
 
+let backupSweepTimer: ReturnType<typeof setInterval> | null = null;
+let backupSweepEngine: SpaceSyncEngine | null = null;
+let backupSweepProvision: ((space: SyncSpace) => Promise<void>) | null = null;
+function stopBackupSweep(): void { if (backupSweepTimer) clearInterval(backupSweepTimer); backupSweepTimer = null; backupSweepEngine = null; backupSweepProvision = null; }
+/** Backup mode: add any active space (a project made since the last look) to the push-only engine and upload it. Also called by the timer. */
+export async function syncBackupSpacesNow(): Promise<void> {
+  const e = backupSweepEngine; const provision = backupSweepProvision;
+  if (!e || !provision || engine !== e) return;
+  const live = new Set(e.liveSpaceIds());
+  for (const space of await activeSpaces()) {
+    if (live.has(space.id) || engine !== e) continue;
+    try { await e.addSpace(space); await provision(space); void e.syncSpace(space); }
+    catch (err: any) { broadcast({ type: 'error', spaceId: space.id, message: String(err?.message ?? err), errorCode: typeof err?.syncErrorCode === 'string' ? err.syncErrorCode : undefined }); }
+  }
+}
+
 async function startEngine(log: (m: string) => void, pushOnly = false): Promise<void> {
   const transport = makeTransport();
   // Provision-on-demand hook for the engine: every sync cycle for a remote-less
@@ -432,9 +448,8 @@ async function startEngine(log: (m: string) => void, pushOnly = false): Promise<
   // so a failed enable — gh missing, not signed in — self-heals once the user
   // fixes the cause, instead of staying remote-less until an app restart.
   const ensureProvisioned = async (space: SyncSpace) => {
-    // WHY no repository is created in backup mode: the backup only uploads to repositories the two-way sync already made; a space without one is reported (the engine throws) rather than silently getting a new repository.
-    const url = pushOnly ? manager!.remoteFor(space.id) : await manager!.ensureRemote(space);
-    if (!url) throw new Error(`${space.id} is not connected to a backup repository`);
+    // WHY the same in backup mode: old sync gave every project its own private repository, so a project made after the switch needs one too or it would quietly be missing from the backup.
+    const url = await manager!.ensureRemote(space);
     await transport.setRemote(space, url);
   };
   // Capture this start's instance locally: if a disable (or another start)
@@ -490,7 +505,14 @@ async function startEngine(log: (m: string) => void, pushOnly = false): Promise<
   // below the check is synchronous, so it can't be re-raced.
   if (engine !== e) return;
   // Backup mode stops here: no cross-device project discovery, no hub socket, no lease wiring (all of that is the two-way sync, which is over).
-  if (pushOnly) { setBackupRunning(true); return; }
+  if (pushOnly) {
+    setBackupRunning(true);
+    // WHY a sweep: discovery is off here, so a project created after the switch would never be added to the engine and would quietly miss the backup. Same spaces old sync backed up (Personal + every active project), added as they appear.
+    backupSweepEngine = e; backupSweepProvision = ensureProvisioned;
+    if (backupSweepTimer) clearInterval(backupSweepTimer);
+    backupSweepTimer = setInterval(() => { void syncBackupSpacesNow(); }, 120_000); (backupSweepTimer as any).unref?.();
+    return;
+  }
 
   // Cross-device discovery: await a fresh Personal pull so the registry is
   // current, register this device's own projects, then reconcile.
@@ -574,6 +596,7 @@ function teardownHub(): void {
 
 export async function stopSyncSpaces(): Promise<void> {
   if (backupTimer) clearInterval(backupTimer);
+  stopBackupSweep();
   teardownHub();
   try {
     await engine?.stop();
