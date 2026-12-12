@@ -185,7 +185,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [
         { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }] },
-        { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', path: 'ab12cd34', at }] },
+        { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', path: 'ab12cd34', at }, { reason: 'history-rebuilt', at }, { reason: 'trash-failed', path: 'old-notes.txt', at }] },
         { project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }] },
       ] };
     },

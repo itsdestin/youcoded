@@ -41,7 +41,7 @@ describe('the channels', () => {
 
 describe('the words', () => {
   it('one plain sentence per reason; an unknown code gets the general line and no invented cause; no banned words', () => {
-    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing']) {
+    for (const r of ['file-over-limit', 'update-never-arrived', 'project-root-gone:history-gone', 'project-root-gone:missing', 'project-root-gone:unreadable', 'project-root-gone:empty', 'project-root-gone:other', 'transfer-stopped', 'large-deletion-sent-after-wait', 'file-kept-changing', 'history-rebuilt', 'trash-failed']) {
       expect(problemLine(r)).not.toBe(problemWords.general);
       expect(problemLine(r)).not.toMatch(/folder|host|mesh|relay/i);
     }

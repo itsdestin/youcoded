@@ -266,6 +266,10 @@ export const problemWords = {
   refused: 'Another device keeps refusing updates for this project. Sync for it has stopped.',
   largeDeletion: 'A large deletion was sent after a wait, so your other devices could check it.',
   keptChanging: 'A file kept changing, so it was not synced yet. It will be tried again by itself.',
+  // DRAFT: the engine rebuilt a damaged history by itself; it clears itself
+  historyRebuilt: 'Sync for this project had a problem and was repaired. It is catching up with your other devices by itself.',
+  // DRAFT: a file another device deleted could not be moved to the trash, so it stayed
+  trashFailed: 'A file deleted on another device could not be moved to the trash, so it was left in place here.',
   general: "This project's sync needs a look.",
 } as const;
 /** The sentence for one reason code. */
@@ -278,6 +282,8 @@ export function problemLine(reason: string): string {
   if (reason === 'project-root-gone:unreadable') return P.rootUnreadable;
   if (reason === 'project-root-gone:empty') return P.rootEmpty;
   if (reason.startsWith('project-root-gone')) return P.rootOther;
+  if (reason === 'history-rebuilt') return P.historyRebuilt;
+  if (reason === 'trash-failed') return P.trashFailed;
   if (reason.startsWith('transfer-stopped')) return P.refused;
   if (reason.startsWith('large-deletion')) return P.largeDeletion;
   if (reason.startsWith('file-kept-changing')) return P.keptChanging;
