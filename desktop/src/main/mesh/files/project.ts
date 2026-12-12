@@ -251,6 +251,8 @@ export class MeshProject {
     if (this.loaded) return;
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
+    // WHY (review): an older state file may still carry the removed hold's `held` / `approved` keys; they mean nothing now and are not carried forward
+    delete (this.state as unknown as Record<string, unknown>).held; delete (this.state as unknown as Record<string, unknown>).approved;
     this.loaded = true;
     // WHY again here: the list is memory only, but the waiting is saved; after a restart the person must still be told why local work is not being sent
     if (this.state.rejoin && !this.state.rejoined) this.noteAttention('history-rebuilt');
@@ -1196,7 +1198,7 @@ export class MeshProject {
     }
     return out;
   }
-  private readonly unrelatedSince = new Map<string, number>();
+  private readonly unrelatedSince = new Map<string, { last: number; waited: number }>();
   /** An unrelated tip that is not (yet) a divergence: the device has a newer tip (this one is stale), or the device says it is rebuilding right now (waited for at most 10 minutes, then it is a divergence, said loudly). WHY the bound (review): a quiet skip for ever is a result nobody sees. A placeholder (all zeros) or no entry says nothing about a newer tip, so it never makes a tip look stale. */
   private waitsForRebuild(sender: string, tip: string): boolean {
     const cur = this.state.peerHeads[sender];
@@ -1205,8 +1207,12 @@ export class MeshProject {
     // no current tip known (nothing reported yet, or only the all-zero placeholder an ask leaves) or a rebuilding device: waited for, but only for a bounded time
     const unknown = !cur || /^0+$/.test(cur);
     if (!unknown && !this.activeRejoiningPeers().includes(sender)) { this.unrelatedSince.delete(`${sender}:${tip}`); return false; }
-    const k = `${sender}:${tip}`; const first = this.unrelatedSince.get(k) ?? this.now(); this.unrelatedSince.set(k, first);
-    return this.now() - first < REJOIN_FLAG_MS;
+    // WHY only time the sender is ONLINE counts (review): a rebuild on a device that is away for hours has made no progress we could have seen; the ten minutes are ten minutes of waiting
+    // while it is connected, so a slow rebuild on a long-offline peer is never turned into a permanent divergence by the clock alone.
+    const k = `${sender}:${tip}`; const t = this.now(); const w = this.unrelatedSince.get(k) ?? { last: t, waited: 0 };
+    if (!this.o.online || this.o.online(sender)) w.waited += Math.min(t - w.last, REJOIN_FLAG_MS);
+    w.last = t; this.unrelatedSince.set(k, w);
+    return w.waited < REJOIN_FLAG_MS;
   }
   private readonly piecesTimers = new Set<string>();
   private piecesLater(peer: string, ms: number): void {

@@ -77,4 +77,21 @@ describe('devices that rebuilt their history', () => {
     (w as unknown as { tick: number }).tick += 400;
     expect(A.waitsForRebuild(B, other)).toBe(false);
   }, 120_000);
+
+  it('time a peer spends offline does not count towards the ten minutes: a slow rebuild on a device that was away is waited for until it has been online that long', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'x.txt', 'x\n'); await settle(w);
+    const A = w.devs.get('A')!.project as unknown as { waitsForRebuild(s: string, t: string): boolean; onTip(s: string, b: unknown): Promise<void> };
+    const W = w as unknown as { offline: Set<string>; tick: number };
+    const B = w.hexOf('B'); const tip = '3'.repeat(40);
+    await A.onTip(B, { project: 'p1', tip: '0'.repeat(40), count: 0, ack: true });   // nothing known yet: an unrelated tip is waited for
+    expect(A.waitsForRebuild(B, tip)).toBe(true);
+    W.offline.add('B');
+    for (let i = 0; i < 6; i++) { W.tick += 200; expect(A.waitsForRebuild(B, tip), 'offline time is not counted').toBe(true); }   // 40 minutes away
+    W.offline.delete('B');
+    expect(A.waitsForRebuild(B, tip)).toBe(true);
+    W.tick += 100; expect(A.waitsForRebuild(B, tip)).toBe(true);                         // 200 s online
+    W.tick += 100; expect(A.waitsForRebuild(B, tip)).toBe(true);                         // 400 s online
+    W.tick += 200; expect(A.waitsForRebuild(B, tip)).toBe(false);                        // past ten minutes online: a divergence
+  }, 120_000);
 });
