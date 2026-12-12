@@ -63,7 +63,7 @@ describe('the switch-over start-up', () => {
   it('the refusal is one constant: with it flipped, a device with GitHub sync on begins the switch', async () => {
     const d = tmp('profile-'); switchOn(d); githubSyncOn();
     const dec = await decideSwitchover({ userData: d, switchWithGithubOn: true });
-    expect(dec.block).toBeNull(); expect(dec.phase).toBe('finishing-old');
+    expect(dec.block).toBeNull(); expect(dec.oldTwoWay).toBe(true); expect(dec.mesh).toBe(false); // old sync keeps running until the Mesh start saves the first step
   });
 
   it('an unreadable saved phase starts neither sync and says so', async () => {

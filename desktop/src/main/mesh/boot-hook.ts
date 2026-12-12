@@ -55,6 +55,12 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
+  // WHY asked before anything is written: a device with no real secret store REFUSES and creates NOTHING (not even the switch-over phase file); the same check runs again inside the start.
+  try {
+    const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
+    try { if (!(sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os')) safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage); else insecureTestSealer({ testMode: true }); }
+    catch (e) { if (e instanceof MeshKeyStoreRefused) { log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true); return null; } throw e; }
+  } catch { /* benign: any other failure is met again, and reported, by the start itself */ }
   const { runSwitchover } = await import('./switchover/boot');
   return runSwitchover({ userData: i.userData, packaged: i.packaged }, () => startMeshNow(i));
 }
