@@ -261,6 +261,13 @@ describe('Join your devices', () => {
     expect(screen.queryByText('Combine your devices?')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Combine everything' })).toBeNull();
   });
+  it('the real engine counts chats only (projects: null): two empty sides still skip the question', async () => {
+    const combine = { together: [{ name: 'Desktop' }], theirs: { chats: 0, projects: null }, mine: { chats: 0, projects: null } };
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+    await openDevices();
+    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29']));
+    expect(screen.queryByText('Combine your devices?')).toBeNull();
+  });
   it('the wording follows the real counts: "Both sides" only when both hold something, and an uncounted side is never called empty', async () => {
     const one = { together: [{ name: 'Desktop' }], theirs: { chats: 5, projects: 0 }, mine: { chats: 0, projects: 0 } };
     current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine: one } });

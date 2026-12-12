@@ -41,8 +41,9 @@ export function holdingsText(h: MeshHoldings | null): string {
   return `${chats}, ${h.projects === 1 ? '1 project' : `${h.projects} projects`}`;
 }
 
-/** Does a side hold anything to combine? Unknown (null: not counted yet) counts as "maybe", so nothing is ever claimed empty without being counted. */
-const holdsAny = (h: MeshHoldings | null): boolean => !h || h.chats > 0 || h.projects === null || h.projects > 0;
+/** Does a side hold anything to combine? A side that was not counted at all (null) counts as "maybe", so nothing is ever claimed empty without being counted.
+ *  WHY a project count of null does NOT count as "maybe" (two-computer test: the question still appeared with "0 chats" on both sides): the engine reports `projects: null` whenever it does not count projects (every real device), and the screen then names only the chats; so only the chats and a counted project number decide. */
+const holdsAny = (h: MeshHoldings | null): boolean => !h || h.chats > 0 || (h.projects ?? 0) > 0;
 /** True only when BOTH sides were counted and both are empty: then there is nothing to combine and the question is never asked. */
 export function nothingToCombine(mine: MeshHoldings | null, theirs: MeshHoldings | null): boolean {
   return !!mine && !!theirs && !holdsAny(mine) && !holdsAny(theirs);
