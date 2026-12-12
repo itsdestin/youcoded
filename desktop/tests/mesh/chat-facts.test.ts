@@ -89,6 +89,16 @@ describe('the Resume list merge', () => {
     const facts = chatFacts([chat('open', SELF, { writer: SELF, mine: true })], on());
     expect(mergeMeshRows([], facts)).toEqual([]);
   });
+  it('a chat this device runs with no file is listed once it is closed (marked not synced yet), and not doubled while it is open', () => {
+    const facts = chatFacts([chat('closed-one', SELF, { writer: SELF, mine: true })], on());
+    const closed = mergeMeshRows([], facts, new Set<string>());
+    expect(closed.map((r) => r.sessionId)).toEqual(['closed-one']);
+    expect(closed[0]).toMatchObject({ notSyncedYet: true, mesh: { isThisDevice: true, transcriptHere: false } });
+    expect(mergeMeshRows([], facts, new Set(['closed-one']))).toEqual([]);                 // open right now: left out as always
+    const placed = facts.map((f) => ({ ...f, placedAs: 'fresh' }));
+    expect(mergeMeshRows([], placed, new Set(['fresh']))).toEqual([]);                      // open under its placed name
+    expect(mergeMeshRows([past('closed-one')], facts, new Set<string>())).toHaveLength(1);   // it has a row: not doubled
+  });
   it('a chat placed beside an older file of the same chat is ONE row, on the placed file (moved away and back)', () => {
     const facts = chatFacts([chat('old', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
     const out = mergeMeshRows([past('old', { size: 10 }), past('fresh', { size: 30 })], facts);

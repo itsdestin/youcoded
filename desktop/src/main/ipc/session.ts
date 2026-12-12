@@ -143,14 +143,14 @@ const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>()
  * is byte for byte today's and nothing of the Mesh is loaded. With it on, the merge module is loaded on first use; a failure there is reported and the plain list still shows
  * (a person never loses their own chats because another device's could not be read).
  */
-function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
+function withMeshChats(rows: Promise<PastSession[]>, openIds?: ReadonlySet<string>): Promise<PastSession[]> {
   const ui = activeMeshUi();
   if (!ui) return rows;
   return rows.then(async (list) => {
     try {
       const facts = await ui.chatFacts();
       if (!facts) return list;
-      const merged = (await import('../mesh/browse-rows')).mergeMeshRows(list, facts);
+      const merged = (await import('../mesh/browse-rows')).mergeMeshRows(list, facts, openIds);
       // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
       return (await import('../mesh/project-here')).markMissingProjects(merged, Date.now, (d) => ui.localFolder(d));
     } catch (cause) {
@@ -487,14 +487,14 @@ const sessionEntries: MainChannelDef[] = [
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries);
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
-        }));
+        }), activeIds);
       }
       return withMeshChats(browseOnce([...activeIds].sort().join(','), async () => {
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
         return listPastSessions(activeIds, nativeEntries);
-      }));
+      }), activeIds);
     },
   }),
   defineChannel({

@@ -15,7 +15,7 @@ const localFact = (s: PastSession): MeshChatFact => ({
   runtime: s.provider === 'native' ? 'native' : 'claude-code', device: '', deviceName: '', isThisDevice: true, deviceOnline: true, contents: 'here', bytesHere: s.size, bytesTotal: s.size, heldOn: null,
 });
 
-export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null): PastSession[] {
+export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null, openIds?: ReadonlySet<string>): PastSession[] {
   if (!facts) return rows;
   const byId = new Map(facts.map((f) => [f.sessionId, f]));
   // WHY (one chat, one row): a chat taken over onto this device is bound to a file with a FRESH name when it was placed beside an older file of the same chat (moved away and back).
@@ -32,8 +32,11 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null)
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
-    // WHY a chat this device runs and has no row for is skipped: it is open right now (the Resume list leaves open chats out), or it has no transcript yet.
-    if (have.has(f.sessionId) || f.isThisDevice) continue;
+    // WHY a chat this device runs and has no row for is skipped ONLY while it is open right now (the Resume list leaves open chats out). Before (live run 12) it was skipped always, so a chat taken over here whose transcript
+    // was never written (a takeover before any finished reply) and then closed had no row on the one device it runs on, and nothing else could reach it. Callers that cannot say what is open (no set given) keep the old skip.
+    if (have.has(f.sessionId)) continue;
+    const openNow = !openIds || openIds.has(f.sessionId) || (!!f.placedAs && openIds.has(f.placedAs));
+    if (f.isThisDevice && openNow) continue;
     out.push({
       sessionId: f.sessionId, name: f.title ?? 'Untitled',
       projectSlug: defaultProjectFolder(f.runtime, f.cwd) ?? '', projectPath: f.cwd ?? '',
@@ -41,6 +44,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null)
       provider: f.runtime === 'native' ? 'native' : 'claude',
       ...(f.model && f.runtime === 'claude-code' ? { lastUsedModel: { modelId: f.model, providerType: 'claude-code', providerLabel: 'Claude Code' } } : {}),
       ...(f.flags ? { flags: { ...f.flags } } : {}),
+      // WHY notSyncedYet for a chat of this device: there is no transcript file to resume from yet (the card's existing wording)
+      ...(f.isThisDevice ? { notSyncedYet: true } : {}),
       mesh: { ...f, transcriptHere: false },
     });
   }
