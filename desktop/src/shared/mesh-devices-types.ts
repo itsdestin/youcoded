@@ -219,7 +219,8 @@ export interface MeshFetchFailure { reason: MeshFetchReason; /** the other devic
  */
 /** `device` (first 8 hex digits of another device's id) is set for entries about a device and is never a file name. */
 export interface MeshSyncAttention { reason: string; path?: string; device?: string; at: number }
-export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[] }
+/** `chatIds`: the chats that belong to this project (exact chat ids, as `MeshChatFact.chatId`), so a row from another device can be marked by id and never by name. */
+export interface MeshSyncProblemProject { project: string; name: string; folder: string; items: MeshSyncAttention[]; chatIds: string[] }
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };

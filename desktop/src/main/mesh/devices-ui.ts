@@ -364,7 +364,11 @@ export class MeshDevicesUi {
     const svc = this.#svc;
     try {
       const rows = await svc.projectAttention();
-      return { ok: true, canResetup: true, projects: rows.filter((r) => r.attention.length > 0).map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention })) };
+      // WHY the chat ids from a second engine read, and only when something is wrong: a quiet app pays nothing. A failed read leaves the list without ids (this device's rows still match by location), never a wrong mark.
+      const withProblem = rows.filter((r) => r.attention.length > 0);
+      const chats = new Map<string, string[]>();
+      if (withProblem.length > 0) { try { for (const c of await svc.projectChats()) chats.set(c.id, c.chatIds); } catch (cause) { reportFailure({ what: 'read which chats belong to the projects with sync problems', cause, where: 'mesh.syncProblems' }); } }
+      return { ok: true, canResetup: true, projects: withProblem.map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention, chatIds: chats.get(r.id) ?? [] })) };
     } catch (cause) { reportFailure({ what: 'read which projects have sync problems', cause, where: 'mesh.syncProblems' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** "Set up sync again" for one project: the engine re-creates sync from the files as they are. The engine throws when it cannot (the folder is not here, it is another project's, the history is fine). */

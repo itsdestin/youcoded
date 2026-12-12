@@ -72,13 +72,14 @@ export function SyncProblemsDialog({ open, onClose, only, startConfirm }: { open
 };
 
 /** The quiet mark: a small amber dot and two words under the project, pressed to open the list. Draws nothing unless this project has a problem. */
-export function SyncProblemMark({ projectPath }: { projectPath: string }) {
-  const { folders } = useSyncProblems();
+export function SyncProblemMark({ projectPath, chatId }: { projectPath: string; /** the row's chat id: a row from another device is marked when ITS chat belongs to a local project with a problem (exact id, never a name) */ chatId?: string }) {
+  const { folders, chatIds, projects } = useSyncProblems();
   const name = pathKey(projectPath);
   const [open, setOpen] = useState<false | 'list' | 'confirm'>(false);
   // WHY two screen openers (photo-only build, no-ops otherwise): `shoot` opens the list and its set-up-again question by name
   // (only the rows that draw a mark register, or the last row in the list would take the name and draw nothing)
-  const has = folders.has(name);
+  const byChat = !!chatId && chatIds.has(chatId);
+  const has = byChat || folders.has(name);
   useScreenOpen('chat/resume/sync-problems', () => setOpen('list'), undefined, has);
   useScreenOpen('chat/resume/sync-problems-confirm', () => setOpen('confirm'), undefined, has);
   if (!has) return null;
@@ -88,7 +89,7 @@ export function SyncProblemMark({ projectPath }: { projectPath: string }) {
         data-sync-problem-mark onClick={(e) => { e.stopPropagation(); setOpen('list'); }}>
         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{W.mark}
       </button>
-      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={name} startConfirm={open === 'confirm'} />}
+      {open && <SyncProblemsDialog open onClose={() => setOpen(false)} only={byChat ? pathKey(projects.find((p) => p.chatIds?.includes(chatId!))?.folder ?? '') : name} startConfirm={open === 'confirm'} />}
     </>
   );
 }

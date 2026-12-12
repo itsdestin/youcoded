@@ -5,8 +5,8 @@ import { useSyncExternalStore } from 'react';
 import type { MeshSyncProblemProject } from '../../shared/mesh-devices-types';
 
 // `folders` (normalised full locations) is built once per answer (not per render) so a thousand rows share one Set
-interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; folders: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
-const EMPTY: Snapshot = { projects: [], canResetup: false, folders: new Set(), deviceNames: new Map() };
+interface Snapshot { projects: readonly MeshSyncProblemProject[]; canResetup: boolean; folders: ReadonlySet<string>; /** chats (exact ids) that belong to a project with a problem */ chatIds: ReadonlySet<string>; /** device id prefix (8 hex digits) -> the device's name, for the sentences that name a device */ deviceNames: ReadonlyMap<string, string> }
+const EMPTY: Snapshot = { projects: [], canResetup: false, folders: new Set(), chatIds: new Set(), deviceNames: new Map() };
 let snap: Snapshot = EMPTY;
 const subs = new Set<() => void>();
 let started = false;
@@ -31,7 +31,7 @@ export async function refreshSyncProblems(): Promise<void> {
     if (r.projects.some((p) => p.items.some((i) => i.device))) {
       try { for (const d of (await mesh.state())?.devices ?? []) deviceNames.set(d.id.slice(0, 8), d.name); } catch (cause) { console.warn('[sync-problems] could not read the device names', cause); }
     }
-    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(r.projects.map((p) => pathKey(p.folder))), deviceNames });
+    set({ projects: r.projects, canResetup: r.canResetup, folders: new Set(r.projects.map((p) => pathKey(p.folder))), chatIds: new Set(r.projects.flatMap((p) => p.chatIds ?? [])), deviceNames });
   } catch (cause) { console.warn('[sync-problems] could not read the list', cause); set(EMPTY); }
 }
 

@@ -11,7 +11,7 @@ import { problemLine, problemWords } from '../src/renderer/components/mesh/mesh-
 import { resetSyncProblems, refreshSyncProblems } from '../src/renderer/state/sync-problems';
 import type { MeshSyncProblemProject } from '../src/shared/mesh-devices-types';
 
-const proj = (id: string, name: string, reason: string, path?: string): MeshSyncProblemProject => ({ project: id, name, folder: `/home/x/${name}`, items: [{ reason, ...(path ? { path } : {}), at: 1 }] });
+const proj = (id: string, name: string, reason: string, path?: string, chatIds: string[] = []): MeshSyncProblemProject => ({ project: id, name, folder: `/home/x/${name}`, items: [{ reason, ...(path ? { path } : {}), at: 1 }], chatIds });
 const install = (projects: MeshSyncProblemProject[], over: Record<string, unknown> = {}) => {
   const listeners = new Set<() => void>();
   const mesh = { syncProblems: vi.fn(async () => ({ ok: true, projects, canResetup: true })), resetupProject: vi.fn(async () => ({ ok: true })), onSyncProblemsChanged: (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); }, ...over };
@@ -29,10 +29,10 @@ describe('the channels', () => {
   });
   it('the Devices layer reads the engine\'s lists (only projects with something to say), says "error" when the engine throws, and hands a set-up to the engine', async () => {
     const resetupProject = vi.fn(async () => undefined);
-    const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-over-limit', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], resetupProject } as never);
-    expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-over-limit', at: 1 }] }] });
+    const has = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => [{ id: 'a', folder: '/h/notes', attention: [{ reason: 'file-over-limit', at: 1 }] }, { id: 'b', folder: '/h/quiet', attention: [] }], projectChats: async () => [{ id: 'a', folder: '/h/notes', chatIds: ['claude-code:c1'], recorded: [] }], resetupProject } as never);
+    expect(await has.syncProblems()).toEqual({ ok: true, canResetup: true, projects: [{ project: 'a', name: 'notes', folder: '/h/notes', items: [{ reason: 'file-over-limit', at: 1 }], chatIds: ['claude-code:c1'] }] });
     expect(await has.resetupProject('a')).toEqual({ ok: true }); expect(resetupProject).toHaveBeenCalledWith('a');
-    const bad = new MeshDevicesUi({ inSet: () => true, projectAttention: async () => { throw new Error('x'); }, resetupProject: async () => { throw new Error('x'); } } as never);
+    const bad = new MeshDevicesUi({ inSet: () => true, projectChats: async () => [], projectAttention: async () => { throw new Error('x'); }, resetupProject: async () => { throw new Error('x'); } } as never);
     expect(await bad.syncProblems()).toEqual({ ok: false, failure: { reason: 'error' } });
     expect(await bad.resetupProject('a')).toEqual({ ok: false, failure: { reason: 'error' } });
     expect(await bad.resetupProject('')).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
@@ -116,6 +116,19 @@ describe('the mark and the list', () => {
     expect(screen.getAllByText('Sync problem')).toHaveLength(1);
     expect(screen.getByTestId('same')).toHaveTextContent('Sync problem');
     expect(screen.getByTestId('other')).not.toHaveTextContent('Sync problem');
+  });
+  it('a row from another device is marked by its chat id (exact), not by name; a same-named project without that chat is not marked', async () => {
+    install([proj('a', 'notes', 'file-over-limit', undefined, ['claude-code:c1'])]);
+    render(<>
+      <div data-testid="mine"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c1" /></div>
+      <div data-testid="samename"><SyncProblemMark projectPath="/home/phone/notes" chatId="claude-code:c2" /></div>
+      <div data-testid="nochat"><SyncProblemMark projectPath="/home/phone/notes" /></div>
+    </>);
+    await screen.findByText('Sync problem');
+    expect(screen.getAllByText('Sync problem')).toHaveLength(1);
+    expect(screen.getByTestId('mine')).toHaveTextContent('Sync problem');
+    fireEvent.click(screen.getByText('Sync problem'));
+    expect(await screen.findByText('A file over 50 MB was not synced. It stays on the device it is on.')).toBeInTheDocument();
   });
   it('no button when the engine cannot do it', async () => {
     install([proj('c', 'finances', 'project-root-gone:history-gone')], { syncProblems: vi.fn(async () => ({ ok: true, projects: [proj('c', 'finances', 'project-root-gone:history-gone')], canResetup: false })) });

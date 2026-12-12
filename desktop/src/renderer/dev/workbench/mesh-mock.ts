@@ -180,13 +180,13 @@ export function createMeshMock(variant: string | null): MeshBridge {
     syncProblems: async () => {
       const v = new URLSearchParams(location.search).get('problems');
       const at = Date.now();
-      if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }] })) };
-      if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }] }] };
+      if (v === 'many') return { ok: true as const, canResetup: true, projects: Array.from({ length: 1000 }, (_, i) => ({ project: `p${i}`, name: `project-${i}`, folder: `/home/destin/project-${i}`, items: [{ reason: 'file-over-limit', path: `big-${i}.mov`, at }], chatIds: [] })) };
+      if (v === 'stopped') return { ok: true as const, canResetup: true, projects: [{ project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] }] };
       if (v !== 'some') return { ok: true as const, canResetup: false, projects: [] };
       return { ok: true as const, canResetup: true, projects: [
-        { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }] },
-        { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', device: 'phone', at }, { reason: 'history-rebuilt', at }, { reason: 'trash-failed', path: 'old-notes.txt', at }, { reason: 'repair-postponed', at }] },
-        { project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }] },
+        { project: 'pa', name: 'youcoded', folder: '/home/destin/youcoded', items: [{ reason: 'file-over-limit', path: 'raw-video.mov', at }], chatIds: [] },
+        { project: 'pb', name: 'notes', folder: '/home/destin/notes', items: [{ reason: 'update-never-arrived', device: 'phone', at }, { reason: 'history-rebuilt', at }, { reason: 'trash-failed', path: 'old-notes.txt', at }, { reason: 'repair-postponed', at }], chatIds: [] },
+        { project: 'pc', name: 'finances', folder: '/home/destin/finances', items: [{ reason: 'project-root-gone:history-gone', at }], chatIds: [] },
       ] };
     },
     resetupProject: async () => ({ ok: true as const }),

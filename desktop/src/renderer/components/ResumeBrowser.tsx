@@ -1549,7 +1549,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               crowding in beside them read as part of that control cluster. */}
           <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
           {/* Sync problem mark (owner deck project-copy-3 Q-1): a quiet line under the project, only for a project the engine says needs a person (on this device's own rows too: the engine's list is per device); draws nothing when sync is off */}
-          <SyncProblemMark projectPath={s.projectPath} />
+          <SyncProblemMark projectPath={s.projectPath} chatId={s.mesh?.chatId} />
           {/* Welcome back: said before Resume is pressed, not after. */}
           {wb && !clone && needsModel.has(s.sessionId) && (
             <p className="text-2xs text-fg-muted mt-1">Its last model isn't set up here — Resume will ask you to pick one.</p>
