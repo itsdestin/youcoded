@@ -1060,9 +1060,10 @@ export class MeshProject {
     const hid = path.join(this.root, '.youcoded'); const mb = (b: number): string => formatMbWhole(b);
     const [hist, quar, held] = await Promise.all([dirBytes(path.join(hid, 'sync.git')), dirBytes(path.join(hid, 'mesh-remote.git')), dirBytes(path.join(hid, 'deleted'))]);
     const mf = path.join(hid, 'mesh-files'); const prepared = await dirBytes(path.join(mf, 'out')); const rest = await dirBytes(mf) - prepared;
-    // WHY two short lines: the service's logger keeps only the first 80 characters of a note
+    // WHY three short lines: the service's logger keeps 80 characters of a note and the project's name takes about 47 of them, so a line must fit in about 33
     this.log(`disk: history ${mb(hist)}, check ${mb(quar)}`);
-    this.log(`disk: prepared ${mb(prepared)}, held ${mb(held)}, other ${mb(Math.max(0, rest))}`);
+    this.log(`disk: prepared ${mb(prepared)}`);
+    this.log(`disk: held ${mb(held)}, other ${mb(Math.max(0, rest))}`);
   }
   /** Keep the project's disk use near one copy of the history: drop the quarantine's duplicates and gather loose history files into a pack.
    *  Never throws (a failed tidy leaves the layout it found, which works), at most once a minute unless `force`. Runs inside the queue, so no other

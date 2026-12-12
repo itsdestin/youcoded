@@ -131,6 +131,18 @@ describe('a slow or failing system trash', () => {
     for (const n of ['a', 'b', 'c', 'd']) expect(w.read('B', `${n}.txt`)).toBeNull();
   }, 120_000);
 
+  it('a slow but working system trash (it takes a moment per file): every deletion of a batch still arrives, each through the trash, none stalls the next', async () => {
+    const taken: string[] = [];
+    const slow = async (abs: string): Promise<void> => { await Promise.resolve(); await new Promise((r) => setImmediate(r)); taken.push(path.basename(abs)); fs.rmSync(abs); };
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { trash: slow } as never);
+    for (const n of ['a', 'b', 'c', 'keep']) w.write('A', `${n}.txt`, `${n}\n`);
+    await settle(w);
+    for (const n of ['a', 'b', 'c']) w.rm('A', `${n}.txt`);
+    await settle(w);
+    expect(taken.sort()).toEqual(['a.txt', 'b.txt', 'c.txt']); expect(w.read('B', 'keep.txt')).toBe('keep\n');
+    for (const n of ['a', 'b', 'c']) expect(w.read('B', `${n}.txt`)).toBeNull();
+  }, 60_000);
+
   it('a trash call that finishes after the holding place took the file leaves it in ONE place only', async () => {
     const root = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'late-')); const bin = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'bin-'));
     try {

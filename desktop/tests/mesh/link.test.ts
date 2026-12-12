@@ -127,7 +127,7 @@ describe('link: restart and saved state', () => {
     const w = await world(['A', 'B']);
     await send(w.devs.A, 'one');
     const stateFile = path.join(w.devs.B.dir, 'link-state.bin');
-    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one']); expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1); }, { timeout: 60_000, interval: 10 });
+    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one']); expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1); }, { timeout: 20_000, interval: 10 });
     const older = fs.readFileSync(stateFile); const olderCount = w.devs.B.saves.n;
     await send(w.devs.A, 'two');
     await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two']); expect(w.devs.B.saves.n).toBeGreaterThan(olderCount); }, { timeout: 60_000, interval: 10 });
@@ -157,16 +157,21 @@ describe('link: restart and saved state', () => {
     await send(w.devs.A, 'two');
     await send(w.devs.A, 'three');
     // the state file must be NEWER than `old` (a later save), or there is nothing to roll back to
-    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two', 'three']); expect(w.devs.B.saves.n).toBeGreaterThan(savedAtOld); expect(fs.readFileSync(stateFile).equals(old)).toBe(false); }, { timeout: 60_000, interval: 10 });
+    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['one', 'two', 'three']); expect(w.devs.B.saves.n).toBeGreaterThan(savedAtOld); expect(fs.readFileSync(stateFile).equals(old)).toBe(false); }, { timeout: 20_000, interval: 10 });
+    // WHY every save is finished first (the cause of this test's hang and of a false "rolled back" at the end): 'two' and 'three' arrive back to back and each one saves; a save still running when the link is stopped
+    // rewrites the state file and the counter AFTER this test has put the old copy back. The restore then looked newer (nothing to roll back: the wait below never ended) or the counter ran ahead of the new link's file.
+    // (In the app the old process is gone before a new one starts, so no save of an earlier link can land late.)
+    await w.devs.B.link.persist();
     w.devs.B.link.stop();
     fs.writeFileSync(stateFile, old); // a backup restore of just this file
     const b2 = await w.remake('B');                 // start() has read the state when it returns
-    await vi.waitFor(() => { expect(b2.events).toContain('rolled-back'); expect(b2.got).toEqual(['two', 'three']); }, { timeout: 60_000, interval: 10 });
+    await vi.waitFor(() => { expect(b2.events).toContain('rolled-back'); expect(b2.got).toEqual(['two', 'three']); }, { timeout: 20_000, interval: 10 });
     expect(b2.events).toContain('rolled-back');
     // frames the old state knew are refused as replays; the ones applied after the backup are re-delivered (handlers must be idempotent)
     expect(b2.got).toEqual(['two', 'three']);
     expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(2);
     // and the counter has moved past the recorded one, so the NEXT restart is clean
+    await b2.link.persist();                        // (the re-read frames were saved again: finished before the next link starts)
     b2.link.stop();
     const b3 = await w.remake('B');
     await settle();
