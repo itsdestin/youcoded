@@ -139,12 +139,25 @@ describe('Claude direct-control startup', () => {
     const manager = new SessionManager({ claudeControls: control, detectClaudeMods: async () => true }); managers.push(manager);
     const info = manager.createSession({ name: 'handoff-before-spawn', cwd: tmpDir, skipPermissions: false });
     await vi.waitFor(() => expect(control.prepare).toHaveBeenCalled());
+    // WHY: no spawn was sent yet, so no terminal exists and stop is provable at once instead of timing out.
     const stopped = manager.stopSessionForHandoff(info.id);
+    expect(await stopped).toEqual({ status: 'stopped' });
     prepared({ args: ['--plugin-dir', '/private/test-plugin'], env: {} });
     await vi.waitFor(() => expect(control.closeSession).toHaveBeenCalledWith(info.id));
     expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(false);
-    handlers.disconnect();
-    expect(await stopped).toEqual({ status: 'unknown' });
+    expect(manager.listSessions()).toHaveLength(0);
+  });
+
+  it('still waits for PTY exit proof once spawn was sent but spawned has not arrived', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const manager = new SessionManager({ claudeControls: control, detectClaudeMods: async () => true }); managers.push(manager);
+    const info = manager.createSession({ name: 'spawn-in-flight', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+    const stopped = manager.stopSessionForHandoff(info.id);
+    expect(mockWorker.send).toHaveBeenCalledWith({ type: 'stop-for-handoff' }, expect.any(Function));
+    expect(manager.listSessions()).toHaveLength(1);
+    handlers.message({ type: 'exit', exitCode: 0 });
+    expect(await stopped).toEqual({ status: 'stopped' });
   });
 
   it('forwards addressed Stop capture before its receipt and drops both after session destruction', async () => {

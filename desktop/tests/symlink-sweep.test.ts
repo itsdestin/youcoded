@@ -145,6 +145,21 @@ describe('sweepProjectSymlinks', () => {
     expect(second).toEqual({ removed: 0, failed: 0 });
   });
 
+  // A user's own non-.jsonl link inside a slug dir (memory -> synced folder) survives.
+  it('leaves a non-.jsonl link inside a slug dir alone', () => {
+    const homeSlug = slugDir('home-mem');
+    const memTarget = path.join(targetsDir, 'shared-memory');
+    fs.mkdirSync(memTarget, { recursive: true });
+    const memLink = path.join(homeSlug, 'memory');
+    fs.symlinkSync(memTarget, memLink, 'junction');
+    const jl = path.join(homeSlug, 's.jsonl');
+    fs.symlinkSync(memTarget, jl, 'junction');
+    const res = sweepProjectSymlinks(projectsDir);
+    expect(res).toEqual({ removed: 1, failed: 0 });
+    expect(fs.existsSync(memLink)).toBe(true);
+    expect(fs.existsSync(jl)).toBe(false);
+  });
+
   // Missing projectsDir is a benign no-op (never-fetched machine / fresh install).
   it('returns zero counts when the projects dir does not exist', () => {
     const res = sweepProjectSymlinks(path.join(tmp, 'does-not-exist'));
@@ -234,5 +249,41 @@ describe('sweepProjectSymlinks', () => {
 
     expect(res).toEqual({ removed: 0, failed: 0 });
     expect(fs.existsSync(path.join(projectsDir, 'stray.txt'))).toBe(true);
+  });
+});
+
+import { sweepProjectSymlinksOnce } from '../src/main/conversations/symlink-sweep';
+
+describe('sweepProjectSymlinksOnce', () => {
+  it('runs once; a link made after the first run survives later launches', async () => {
+    const homeSlug = path.join(projectsDir, 'home');
+    fs.mkdirSync(homeSlug, { recursive: true });
+    const memTarget = path.join(targetsDir, 'shared-memory');
+    fs.mkdirSync(memTarget, { recursive: true });
+    const legacy = path.join(homeSlug, 's.jsonl');
+    fs.symlinkSync(memTarget, legacy, 'junction');
+    const marker = path.join(tmp, 'sweep.done');
+
+    const first = await sweepProjectSymlinksOnce(projectsDir, marker);
+    expect(first).toEqual({ removed: 1, failed: 0, skipped: false });
+    expect(fs.existsSync(marker)).toBe(true);
+
+    // User later links an old slug at a renamed project's slug, and a memory folder.
+    const slugLink = path.join(projectsDir, 'old-slug');
+    fs.symlinkSync(memTarget, slugLink, 'junction');
+    const memLink = path.join(homeSlug, 'memory');
+    fs.symlinkSync(memTarget, memLink, 'junction');
+
+    const second = await sweepProjectSymlinksOnce(projectsDir, marker);
+    expect(second.skipped).toBe(true);
+    expect(fs.existsSync(slugLink)).toBe(true);
+    expect(fs.existsSync(memLink)).toBe(true);
+  });
+
+  it('does not stamp the marker when the sweep failed, so it retries', async () => {
+    const marker = path.join(tmp, 'sub', 'missing-dir', 'sweep.done');
+    const res = await sweepProjectSymlinksOnce(projectsDir, marker);
+    expect(res.skipped).toBe(false); // marker write fails benignly (no parent dir)
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });

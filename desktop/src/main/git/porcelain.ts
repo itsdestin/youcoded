@@ -10,6 +10,8 @@ export interface PorcelainEntry {
   unstaged: boolean;
   untracked: boolean;
   kind: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
+  // WHY: lets Discard bring a renamed file's old path back; only set for rename/copy lines.
+  origPath?: string;
 }
 
 // git status --porcelain=v2 -z --branch. NUL-delimited record shapes:
@@ -35,7 +37,8 @@ export function parsePorcelainV2(text: string): { branch: string | null; files: 
       // (v2 format is fixed-width up to the path).
       const fieldCount = line.startsWith('2 ') ? 9 : 8;
       const p = line.split(' ').slice(fieldCount).join(' ');
-      if (line.startsWith('2 ')) i++; // original path, not another status entry
+      // original path, not another status entry
+      const origPath = line.startsWith('2 ') ? records[++i] : undefined;
       const staged = xy[0] !== '.';
       const unstaged = xy[1] !== '.';
       const kind =
@@ -43,7 +46,7 @@ export function parsePorcelainV2(text: string): { branch: string | null; files: 
         : xy.includes('A') ? 'added'
         : xy.includes('D') ? 'deleted'
         : 'modified';
-      files.push({ path: p, staged, unstaged, untracked: false, kind });
+      files.push(origPath !== undefined ? { path: p, staged, unstaged, untracked: false, kind, origPath } : { path: p, staged, unstaged, untracked: false, kind });
     } else if (line.startsWith('u ')) {
       // Fix (2026-07-22 bug): unmerged lines used to be SKIPPED entirely, so a
       // repo mid-merge showed its conflicted files as clean in the git panel.

@@ -381,6 +381,35 @@ describe('where the Browser may go', () => {
     expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
     expect(() => normaliseAddress('javascript:alert(1)')).toThrow(/Only http and https/);
   });
+
+  // WHY: host:port addresses were mistaken for "scheme:" and refused.
+  it('accepts host:port addresses without a scheme', () => {
+    expect(normaliseAddress('localhost:3000')).toBe('http://localhost:3000/');
+    expect(normaliseAddress('example.com:8080/x')).toBe('https://example.com:8080/x');
+    expect(normaliseAddress('http://localhost:3000')).toBe('http://localhost:3000/');
+    expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
+  });
+});
+
+describe('typed local addresses open over http', () => {
+  it.each([
+    ['localhost:3000', 'http://localhost:3000/'],
+    ['localhost', 'http://localhost/'],
+    ['app.localhost:3000', 'http://app.localhost:3000/'],
+    ['127.0.0.1:8080', 'http://127.0.0.1:8080/'],
+    ['127.5.5.5', 'http://127.5.5.5/'],
+    ['[::1]:5173', 'http://[::1]:5173/'],
+    ['0.0.0.0:80/x', 'http://0.0.0.0/x'],
+    ['example.com:8080', 'https://example.com:8080/'],
+    ['example.com', 'https://example.com/'],
+    ['localhost.evil.com', 'https://localhost.evil.com/'],
+    ['192.168.1.5:3000', 'https://192.168.1.5:3000/'],
+    ['printer.local', 'https://printer.local/'],
+    ['https://localhost:3000', 'https://localhost:3000/'],
+    ['http://example.com', 'http://example.com/'],
+  ])('%s -> %s', (typed, opened) => {
+    expect(normaliseAddress(typed)).toBe(opened);
+  });
 });
 
 describe('final steps ask every time', () => {

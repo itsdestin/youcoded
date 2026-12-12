@@ -1,4 +1,5 @@
 import PartySocket from "partysocket";
+import { roomEndMessage, ROOM_PASS_FAILED_MESSAGE } from "./room-end";
 
 // Injected by Vite's `define` config when VITE_PARTYKIT_HOST is set;
 // falls back to the production URL at build time.
@@ -32,12 +33,6 @@ interface PartySocketSubset {
 type RoomQuery = Record<string, string | undefined | null>;
 type PartySocketCtor = new (options: { host: string; room?: string; party?: string; query?: RoomQuery | (() => Promise<RoomQuery>) }) => PartySocketSubset;
 
-// Closes after which trying again cannot help, so the socket must stop retrying (its default is to retry forever).
-// WHY (2026-11-09 final review F-3): the server now ends rooms on purpose. 4001 another of this player's devices
-// took the seat, 4002 the room is full, 4010 the room reached its 6-hour limit, 4011 nobody played for 30 minutes,
-// 4012/4013 this app sent too much, 4014 not signed in. Retrying a 4010/4011 would quietly open a NEW empty room
-// under the same code and leave the player waiting in it.
-const FINAL_CLOSE_CODES = new Set([4001, 4002, 4010, 4011, 4012, 4013, 4014]);
 let socketFactoryOverride: PartySocketCtor | null = null;
 export function __setPartySocketFactory(factory: PartySocketCtor | null): void {
   socketFactoryOverride = factory;
@@ -61,6 +56,10 @@ export interface PartyClientOptions {
   onOpen?: () => void;
   onClose?: (info: CloseInfo) => void;
   onError?: (error: Event) => void;
+  /** The room is over for a reason the player should be told: the server ended it on purpose (idle, 6-hour
+   *  limit, taken over by another device, ...) or no pass could be had to join. Called once, with plain words;
+   *  the connection has already stopped retrying. A win or a normal leave never reaches this. */
+  onEnded?: (message: string) => void;
   /** Fires if the socket hasn't opened after `slowConnectMs`. Used so the UI
    * can swap the bare "Connecting…" spinner for a friendlier "taking longer
    * than usual" message + probe the server to classify the cause. */
@@ -80,18 +79,46 @@ const WS_OPEN = 1;
 export class PartyClient {
   private socket: PartySocketSubset;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
+  // Set when this app closed the connection itself (leaving, cancelling), so that is never reported as an ending.
+  private closedByUs = false;
 
   constructor(options: PartyClientOptions) {
     const SocketCtor: PartySocketCtor = socketFactoryOverride ?? PartySocket;
     // The name the room calls this player, learned with each pass (see below).
     let roomName: string | null = null;
+    // WHY a count and a flag: one failed pass lookup is often a blink (the library retries it), so only
+    // repeated failures in a row mean the player is signed out or offline. `ended` makes sure the player is
+    // told once, and never after they left on their own.
+    let passFailures = 0;
+    let ended = false;
+    // WHY (2026-12-11 fresh review): the three-strikes stop is for the FIRST join only. Once the game has been
+    // open, a short Wi-Fi drop makes the lookups fail too, and giving up then would end a live match whose room
+    // is still waiting; after an open the library keeps retrying, as it always did.
+    let everOpened = false;
+    const end = (message: string) => {
+      if (ended) return;
+      ended = true;
+      this.socket.close();
+      options.onEnded?.(message);
+    };
     // WHY a pass per connection (2026-11-09 final review F-3): the server only opens a room to a signed-in
     // player holding a one-time pass for that game and room. The pass comes from the app's backend, which holds
     // the sign-in (window.claude.arcade.roomTicket); the socket library calls this again for every reconnection,
     // because a pass works once. A failed lookup (signed out, offline) is an error the library retries.
     const passQuery = async (): Promise<RoomQuery> => {
-      const res: any = await (window as any).claude.arcade.roomTicket(options.party ?? '', options.room);
-      if (!res?.ok || !res.value?.ticket) throw new Error(res?.message || 'Could not get a pass for this room.');
+      let res: any;
+      try {
+        res = await (window as any).claude.arcade.roomTicket(options.party ?? '', options.room);
+      } catch (e) {
+        res = { ok: false, message: e instanceof Error ? e.message : undefined };
+      }
+      if (!res?.ok || !res.value?.ticket) {
+        // WHY three: the library waits longer between each try, so this is a few seconds of "still
+        // cannot get in", not a single hiccup. Stopping here is what ends the endless "Joining…".
+        if (!this.closedByUs && !everOpened && ++passFailures >= 3) end(ROOM_PASS_FAILED_MESSAGE);
+        throw new Error(res?.message || 'Could not get a pass for this room.');
+      }
+      passFailures = 0;
       roomName = typeof res.value.username === 'string' ? res.value.username : null;
       return { ticket: res.value.ticket };
     };
@@ -129,6 +156,7 @@ export class PartyClient {
     }
 
     this.socket.addEventListener("open", () => {
+      everOpened = true;
       if (this.slowTimer) {
         clearTimeout(this.slowTimer);
         this.slowTimer = null;
@@ -136,7 +164,10 @@ export class PartyClient {
       options.onOpen?.();
     });
     this.socket.addEventListener("close", (event: CloseEvent) => {
-      if (FINAL_CLOSE_CODES.has(event.code)) this.socket.close();
+      // WHY end() instead of a bare close: a server-ended room (any 4000-range code: 4010/4011 would otherwise reopen a NEW
+      // empty room under the same code) must stop retrying AND tell the game screen why, in words.
+      const why = this.closedByUs ? null : roomEndMessage(event.code);
+      if (why) end(why);
       // Forward code/reason so the caller can show *why* the socket dropped
       options.onClose?.({ code: event.code, reason: event.reason });
     });
@@ -150,6 +181,7 @@ export class PartyClient {
   }
 
   close(): void {
+    this.closedByUs = true;
     if (this.slowTimer) {
       clearTimeout(this.slowTimer);
       this.slowTimer = null;

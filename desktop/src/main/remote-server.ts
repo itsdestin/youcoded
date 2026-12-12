@@ -921,6 +921,8 @@ export class RemoteServer {
       ws.on('message', holdEarly);
       const replayEarly = () => { ws.off('message', holdEarly); for (const r of early) ws.emit('message', r); };
       if (slowStart) await new Promise(r => setTimeout(r, slowStart));
+      // WHY: the phone may have hung up during the slowdown; signing in a dead socket would leave a ghost client behind.
+      if (ws.readyState !== WebSocket.OPEN) return;
 
       try {
         const msg = JSON.parse(raw.toString());
@@ -983,6 +985,10 @@ export class RemoteServer {
         const verdict = msg.password && typeof msg.password === 'string'
           ? await this.verifyQueue.run(() => this.config.verifyPassword(msg.password))
           : false;
+        // WHY: the phone may have hung up while the password was being checked. Pairing now would create a device row whose
+        // secret can never be delivered, and a client whose close already fired would never be removed (or would evict a live
+        // connection from the same device).
+        if (ws.readyState !== WebSocket.OPEN) return;
         if (verdict === 'busy') {
           ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', retryAfterMs: 30_000 }));
           ws.close(4001, 'Busy');

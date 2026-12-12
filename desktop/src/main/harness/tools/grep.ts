@@ -445,7 +445,10 @@ export const GrepTool = defineTool({
           return;
         }
         // rg exit 1 = no matches (not an error); 2 = real error.
-        if (code === 2) {
+        // WHY: rg also exits 2 when it merely hit one unreadable folder but still
+        // printed real matches. Only treat exit 2 as a failure when nothing was
+        // printed, so a locked-down folder doesn't hide hits from the search.
+        if (code === 2 && totalChars === 0) {
           let msg = grepErrorMessage(err, resolvedTarget, ctx.cwd);
           // Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8
           // Max — see guards.ts's WHY block above shellCwdMissHint): only worth

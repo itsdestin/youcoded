@@ -436,3 +436,19 @@ describe('installGh', () => {
     expect(called).toBe(1);
   });
 });
+
+describe('pollForToken cancel handling', () => {
+  test('reports cancelled when aborted during an in-flight request', async () => {
+    const ac = new AbortController();
+    const fetchFn: any = () => { ac.abort(); return Promise.reject(new Error('aborted')); };
+    await expect(pollForToken('d', { intervalMs: 0, expiresAt: Date.now() + 1e6, fetchFn, sleepFn: async () => {}, signal: ac.signal }))
+      .rejects.toThrow('cancelled');
+  });
+  test('cancels immediately during the sleep', async () => {
+    const ac = new AbortController();
+    const sleepFn = () => new Promise<void>(() => {});
+    const p = pollForToken('d', { intervalMs: 5000, expiresAt: Date.now() + 1e6, sleepFn, signal: ac.signal });
+    ac.abort();
+    await expect(p).rejects.toThrow('cancelled');
+  });
+});

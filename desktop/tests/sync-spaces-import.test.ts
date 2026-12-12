@@ -270,6 +270,30 @@ describe('importProjectFolder', () => {
     expect(fs.readFileSync(path.join(s.claudeDir, 'projects', ccProjectSlug(dest), 'session1.jsonl'), 'utf8')).toBe('{}');
   });
 
+  it('remaps the transcript dir when the source is reached through a symlinked parent', async () => {
+    if (process.platform === 'win32') return; // symlink creation needs privileges there
+    const claudeDir = path.join(tmp, '.claude');
+    const projectsRoot = path.join(tmp, 'YouCoded', 'Projects');
+    fs.mkdirSync(projectsRoot, { recursive: true });
+    const realParent = path.join(tmp, 'realdocs');
+    fs.mkdirSync(path.join(realParent, 'proj'), { recursive: true });
+    fs.writeFileSync(path.join(realParent, 'proj', 'a.txt'), 'x');
+    const linkParent = path.join(tmp, 'linkdocs');
+    fs.symlinkSync(realParent, linkParent);
+    // CC slugs the REAL path, so the transcripts live under the real path's slug
+    const slugDir = path.join(claudeDir, 'projects', ccProjectSlug(path.join(realParent, 'proj')));
+    fs.mkdirSync(slugDir, { recursive: true });
+    fs.writeFileSync(path.join(slugDir, 's.jsonl'), '{}');
+    const result = await importProjectFolder({
+      sourcePath: path.join(linkParent, 'proj'), name: 'proj',
+      projectsRoot, youcodedRoot: path.join(tmp, 'YouCoded'), liveCwds: [], claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    const dest = path.join(projectsRoot, 'proj');
+    expect(fs.existsSync(slugDir)).toBe(false);
+    expect(fs.readFileSync(path.join(claudeDir, 'projects', ccProjectSlug(fs.realpathSync.native(dest)), 's.jsonl'), 'utf8')).toBe('{}');
+  });
+
   it('refuses (ok:false) when a guard fails, without touching the source', async () => {
     const s = await setup();
     const result = await importProjectFolder({
@@ -338,6 +362,23 @@ describe('importProjectFolder', () => {
     const dest = path.join(s.projectsRoot, 'budget-app');
     expect(fs.readFileSync(path.join(dest, 'docs', 'plan.md'), 'utf8')).toBe('the plan');
     expect(fs.existsSync(s.source)).toBe(false);
+  });
+
+  it('cross-drive import keeps relative symlinks relative (not pointing at the deleted source)', async () => {
+    const s = await setup();
+    fs.symlinkSync(path.join('..', 'docs', 'plan.md'), path.join(s.source, 'docs', 'link.md'));
+    const realRename = fs.promises.rename;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === s.source) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+      return realRename(from, to);
+    });
+    const result = await importProjectFolder({
+      sourcePath: s.source, name: 'budget-app',
+      projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,
+      liveCwds: [], claudeDir: s.claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    expect(fs.readlinkSync(path.join(s.projectsRoot, 'budget-app', 'docs', 'link.md'))).toBe(path.join('..', 'docs', 'plan.md'));
   });
 
   it('cross-drive import refuses, touching nothing, when the destination appeared after the check', async () => {

@@ -179,7 +179,6 @@ export class IntegrationInstaller {
   }
 
   async uninstall(slug: string): Promise<IntegrationState> {
-    const manifest = this.readManifest();
     // Best-effort plugin removal. If the catalog lookup fails we still clear
     // the manifest so the UI isn't stuck with an "installed" label.
     try {
@@ -199,6 +198,9 @@ export class IntegrationInstaller {
       /* ignore — clear state below regardless */
     }
 
+    // WHY: re-read here, after the awaits above. A copy read at the start could
+    // be stale, and writing it back would erase another integration's install.
+    const manifest = this.readManifest();
     delete manifest[slug];
     this.writeManifest(manifest);
     return { slug, installed: false, connected: false };

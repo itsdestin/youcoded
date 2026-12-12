@@ -180,7 +180,8 @@ export class ModelDownloader {
           onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: i + 1 });
 
         const received = await this.downloadFile(
-          hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit
+          hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit,
+          quant.files.length === 1 ? quant.totalSizeBytes : undefined
         );
 
         const expected = quant.sha256ByFile[filePath];
@@ -220,7 +221,7 @@ export class ModelDownloader {
           const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
             onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: parts });
           const received = await this.downloadFile(
-            hfResolveUrl(repo, vision.path), partialPath, entry.abort.signal, emit
+            hfResolveUrl(repo, vision.path), partialPath, entry.abort.signal, emit, vision.size
           );
           if (vision.sha256) {
             emit(received, 'verifying');
@@ -266,7 +267,8 @@ export class ModelDownloader {
    *  checked every read turn inside fetchToFile — K3). */
   private async downloadFile(
     url: string, partialPath: string, signal: AbortSignal,
-    emit: (receivedInFile: number) => void
+    emit: (receivedInFile: number) => void,
+    expectedBytes?: number
   ): Promise<number> {
     const { bytes } = await fetchToFile({
       fetchImpl: this.fetchImpl, url, dest: partialPath, signal, openWrite: this.openWrite,
@@ -275,6 +277,7 @@ export class ModelDownloader {
         empty: () => 'Empty download response.',
       },
       onProgress: (received) => emit(received),
+      keepCompleteOn416: { expectedBytes },
     });
     return bytes;
   }

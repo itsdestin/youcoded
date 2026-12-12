@@ -544,6 +544,7 @@ export default function ModelPicker({
   // closed (the pill's model name, a prefill), and a request lost during a phone's drop
   // left the list empty until the panel was opened (2026-09-11 phone pass sweep).
   const reconnectReloadRef = useRef(false);
+  const staleLoadRef = useRef(false);
   useOnRemoteReconnect(() => { reconnectReloadRef.current = true; setReload((n) => n + 1); });
 
   useEffect(() => {
@@ -551,8 +552,12 @@ export default function ModelPicker({
     // to show the model's name, and a prefill has to resolve). After that, only
     // an open, a finished download or a remote reconnect is worth re-asking for —
     // closing the panel is not.
-    if (everLoadedRef.current && !open && !reconnectReloadRef.current) return;
+    // WHY staleLoadRef: closing the panel cancels a fetch still in flight; without this the
+    // answer was thrown away and nothing asked again, leaving the pill without its name.
+    if (everLoadedRef.current && !open && !reconnectReloadRef.current && !staleLoadRef.current) return;
     reconnectReloadRef.current = false;
+    staleLoadRef.current = false;
+    let settled = false;
     everLoadedRef.current = true;
     let cancelled = false;
     // WHY no per-call `.catch(() => [])` (error inventory 2026-09-10, false message 9):
@@ -566,6 +571,7 @@ export default function ModelPicker({
       window.claude.providers.catalog(),
     ]).then(([list, cat]: [any, any]) => {
       if (cancelled) return;
+      settled = true;
       const providerRows: ProviderRow[] = Array.isArray(list) ? list : [];
       const catalogRows: CatalogRow[] = Array.isArray(cat) ? cat : [];
       setProviders(providerRows);
@@ -591,10 +597,11 @@ export default function ModelPicker({
     }).catch((e: unknown) => {
       // See the WHY above the Promise.all: the reason is kept so the panel can say
       // it could not load, instead of saying no providers are set up.
-      if (!cancelled) setLoadError(plainMessage(e));
+      if (!cancelled) { settled = true; setLoadError(plainMessage(e)); }
       setLoaded(true);
     });
-    return () => { cancelled = true; };
+    // WHY: a fetch cancelled before it answered must be redone by the next run.
+    return () => { cancelled = true; if (!settled) staleLoadRef.current = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reload]);
 

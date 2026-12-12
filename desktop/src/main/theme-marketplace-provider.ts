@@ -540,7 +540,7 @@ export class ThemeMarketplaceProvider {
     slug: string,
   ): Promise<import('../shared/theme-marketplace-types').PublishState> {
     const { resolvePublishState } = await import('../renderer/state/publish-state-resolver');
-    const { computeThemeContentHash } = await import('./theme-content-hash');
+    const { computeThemeContentHashes, localHashFor } = await import('./theme-content-hash');
 
     if (!SAFE_SLUG_RE.test(slug)) {
       return { kind: 'unknown', reason: 'invalid slug' };
@@ -552,34 +552,45 @@ export class ThemeMarketplaceProvider {
       return { kind: 'unknown', reason: 'theme not found on disk' };
     }
 
-    // Resolve author: prefer the local manifest (it's the source of truth for
-    // who authored the theme). Fall back to the github-client's authed login
-    // (app token or gh — Phase 3) so a manifest with no author still gets a
-    // reasonable answer.
-    let author: string;
+    // WHY: two different "authors" are needed. The manifest author is free text
+    // (display name, "claude", may contain spaces) and is what the registry
+    // stores, so it is used to match the registry entry. The pull request,
+    // however, is opened under the publisher's GitHub login, so the PR search
+    // must use that login. Searching by the display name found no PR and made a
+    // published theme look like an unpublished draft.
+    let manifestAuthor = '';
     try {
       const manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf-8'));
-      if (typeof manifest.author === 'string' && manifest.author.length > 0) {
-        author = manifest.author;
-      } else {
-        const { getGithubClient } = await import('./github-client');
-        const client = getGithubClient();
-        if (!client) return { kind: 'unknown', reason: 'GitHub not connected' };
-        author = await client.fetchAuthedLogin();
-      }
+      if (typeof manifest.author === 'string') manifestAuthor = manifest.author;
     } catch {
       return { kind: 'unknown', reason: 'GitHub not connected' };
     }
 
+    let login = '';
+    try {
+      const { getGithubClient } = await import('./github-client');
+      const client = getGithubClient();
+      if (client) login = await client.fetchAuthedLogin();
+    } catch { /* benign: falls back to the manifest author below */ }
+
+    // WHY: the manifest author is only a fallback for the PR search when the
+    // login can't be fetched; with neither we keep the old "not connected" answer.
+    const prAuthor = login || manifestAuthor;
+    if (!prAuthor) return { kind: 'unknown', reason: 'GitHub not connected' };
+    const author = manifestAuthor || login;
+
     // All four lookups are independent — parallelize.
-    const [index, openPR, recentlyMergedPR, localHash] = await Promise.all([
+    const [index, openPR, recentlyMergedPR, localHashes] = await Promise.all([
       this.fetchRegistry().catch(() => null),
-      this.prLookup.findOpenPR(slug, author),
-      this.prLookup.findRecentlyMergedPR(slug, author),
-      computeThemeContentHash(themeDir),
+      this.prLookup.findOpenPR(slug, prAuthor),
+      this.prLookup.findRecentlyMergedPR(slug, prAuthor),
+      computeThemeContentHashes(themeDir),
     ]);
 
     const registryEntry = index?.themes.find(t => t.slug === slug && t.author === author) ?? null;
+    // WHY: compare with the hash made the same way the registry's was (see theme-content-hash.ts), so a theme
+    // published before the hash fix does not suddenly read as edited.
+    const localHash = localHashFor(registryEntry?.contentHash, localHashes);
 
     return resolvePublishState({ registryEntry, openPR, recentlyMergedPR, localHash });
   }

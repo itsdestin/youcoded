@@ -17,7 +17,7 @@ import type { ToolContext } from '../src/main/harness/tools/types';
  *  also carries a line of body filler so it clears the "no text layer"
  *  threshold the way a real page does (a bare heading alone would not). */
 const FILLER = 'Body text follows the heading, as it does on any real page of a document.';
-function makePdf(pageTexts: string[]): string {
+function makePdf(pageTexts: string[], filler = true): string {
   const objs: string[] = [];
   const add = (s: string) => {
     objs.push(s);
@@ -27,7 +27,7 @@ function makePdf(pageTexts: string[]): string {
   const pagesRef = 1 + pageTexts.length * 2 + 1; // font + (stream+page)*N + this /Pages object
   const pageIds: number[] = [];
   for (const text of pageTexts) {
-    const content = text ? `BT /F1 10 Tf 72 700 Td (${text}) Tj 0 -30 Td (${FILLER}) Tj ET` : '';
+    const content = text ? `BT /F1 10 Tf 72 700 Td (${text}) Tj${filler ? ` 0 -30 Td (${FILLER}) Tj` : ''} ET` : '';
     const stream = add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
     pageIds.push(add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 612 792] /Contents ${stream} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`));
   }
@@ -59,9 +59,9 @@ function makeCtx(cwd: string, supportsVision = false): ToolContext {
   };
 }
 
-function writePdf(name: string, pageTexts: string[]): string {
+function writePdf(name: string, pageTexts: string[], filler = true): string {
   const p = path.join(dir, name);
-  fs.writeFileSync(p, makePdf(pageTexts), 'latin1');
+  fs.writeFileSync(p, makePdf(pageTexts, filler), 'latin1');
   return p;
 }
 
@@ -118,6 +118,21 @@ describe('Read: PDF text layer (ledger G-6)', () => {
     expect(r.text).toContain('Third page here');
     // 3 pages ≤ the default window, so nothing was omitted and no bound is declared.
     expect(r.bounds).toBeUndefined();
+  });
+
+  it('returns short real text instead of calling the page a scan', async () => {
+    writePdf('short.pdf', ['Meeting at 3pm'], false);
+    const r = await ReadTool.execute({ file_path: 'short.pdf' }, ctx);
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toContain('Meeting at 3pm');
+    expect(r.text).not.toContain('scanned');
+  });
+
+  it('still treats a lone page number as no text layer', async () => {
+    writePdf('num.pdf', ['3'], false);
+    const r = await ReadTool.execute({ file_path: 'num.pdf' }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('no text layer');
   });
 
   it('records the read in readRegistry exactly as a text read does', async () => {

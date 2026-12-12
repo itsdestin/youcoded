@@ -241,19 +241,21 @@ describe('the small singles', () => {
     expect(await phone('arcade:status', undefined)).toEqual({ reply: true, payload: { ok: false, status: 0, message: 'Game scores are unavailable on this host.' } });
   });
 
-  it('zoom keeps each door\'s own window: the computer zooms its main window, a phone the first open window', async () => {
+  it('zoom keeps each door\'s own window: the computer zooms its main window (or any open one once it closes), a phone the first open window', async () => {
     const mk = (start: number) => { let level = start; return { level: () => level, win: { isDestroyed: () => false, webContents: { getZoomLevel: () => level, setZoomLevel: (l: number) => { level = l; } } } as any }; };
     // No window anywhere: both answer 100.
     bindWindow({ getMainWindow: () => null });
     expect(await phone('zoom:get', undefined)).toEqual({ reply: true, payload: 100 });
     expect(await findChannel('zoom:get')!.handler(undefined, desktopCtx())).toBe(100);
-    // The main window is gone (its last session was torn off) but another window is open: the phone still zooms, the computer's door still answers 100.
+    // The main window is gone (its last session was torn off) but another window is open: the phone still zooms, and so
+    // does the computer's door — it falls back to the open window instead of answering a dead window's 100.
     const survivor = mk(0);
     windows.push({ id: 5, sends: [], isDestroyed: () => false, ...({ webContents: survivor.win.webContents } as any) });
     bindWindow({ getMainWindow: () => ({ isDestroyed: () => true }) as any });
     expect(await phone('zoom:in', undefined)).toEqual({ reply: true, payload: Math.round(Math.pow(1.2, 0.5) * 100) });
     expect(survivor.level()).toBe(0.5);
-    expect(await findChannel('zoom:in')!.handler(undefined, desktopCtx())).toBe(100);
+    expect(await findChannel('zoom:in')!.handler(undefined, desktopCtx())).toBe(Math.round(Math.pow(1.2, 1) * 100));
+    expect(survivor.level()).toBe(1);
     // The main window is alive: the computer's door zooms it (clamped at the top), reset answers 100.
     const main = mk(4.9);
     bindWindow({ getMainWindow: () => main.win });

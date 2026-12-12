@@ -48,8 +48,9 @@ export type ListenFn = (handler: CallbackHandler) => Promise<ListenerLike>;
 export interface OpenRouterSignInDeps {
   openExternal: (url: string) => Promise<void>;
   /** Check the new key and save it. Answers what the check found; a
-   *  'rejected' key must NOT have been saved. */
-  acceptKey: (key: string) => Promise<{ verdict?: 'verified' | 'rejected' | 'unchecked'; message: string }>;
+   *  'rejected' key must NOT have been saved. `stillWanted` turns false once the
+   *  person cancelled or the sign-in timed out; the key must not be saved then. */
+  acceptKey: (key: string, stillWanted: () => boolean) => Promise<{ verdict?: 'verified' | 'rejected' | 'unchecked'; message: string }>;
   /** Called once when the browser's trip ends (signed in, or it failed and the page says to look in the app).
    *  WHY (Destin, final review Q-12): on the phone this brings YouCoded back in front of the browser. Never called
    *  for Cancel or a timeout, because then the person is already in the app or has walked away. */
@@ -238,8 +239,12 @@ export class OpenRouterSignIn {
     let key: unknown;
     try { key = (await res.json())?.key; } catch { /* handled below */ }
     if (typeof key !== 'string' || !key.trim()) return { error: "OpenRouter finished the sign-in but sent no key. Try again." };
+    // WHY: Cancel or the timeout may have ended the round while the key was on the wire.
+    // A cancelled sign-in must not quietly connect the provider afterwards.
+    if (this.round !== round) return 'cancelled';
     try {
-      const check = await this.deps.acceptKey(key.trim());
+      const check = await this.deps.acceptKey(key.trim(), () => this.round === round);
+      if (this.round !== round) return 'cancelled';
       if (check.verdict === 'rejected') return { error: `OpenRouter made a key but then refused it: ${check.message}` };
     } catch (e) {
       return { error: `The sign-in worked, but the key couldn't be saved: ${e instanceof Error ? e.message : String(e)}` };

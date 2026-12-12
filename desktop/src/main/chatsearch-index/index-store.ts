@@ -123,6 +123,25 @@ function readChunk(p: string, from: number, max: number): string {
   }
 }
 
+/** Byte position just past the first newline at or after `from`, or -1 if none before EOF. */
+function findNextNewlineEnd(p: string, from: number, size: number): number {
+  const fd = fs.openSync(p, 'r');
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    let pos = from;
+    while (pos < size) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, size - pos), pos);
+      if (n <= 0) break;
+      const i = buf.subarray(0, n).indexOf(0x0a);
+      if (i !== -1) return pos + i + 1;
+      pos += n;
+    }
+    return -1;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Bring the turns index up to date and return per-conversation stats.
  *
@@ -159,6 +178,8 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
   // Conversations needing a full re-read have their existing lines dropped.
   const rewrite = new Set<string>();
   const appended: IndexTurn[] = [];
+  // WHY: skipping an oversized line yields no turns but the new offset must still be saved.
+  let skippedOversized = false;
 
   for (const conv of opts.conversations) {
     const prev = state.conversations[conv.id];
@@ -199,6 +220,16 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
         ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile)
         : extractCcUserTurns(chunk, conv.id, startTurn);
 
+    // WHY: a single line bigger than one chunk (e.g. a pasted image's base64)
+    // leaves no newline in the chunk, so consumedBytes is 0 and the offset would
+    // never move — every later message in this chat would go unindexed. Skip
+    // past that one oversized line so indexing resumes right after it.
+    let advance = consumedBytes;
+    if (consumedBytes === 0 && chunk.length > 0 && !chunk.includes('\n') && st.size - from > MAX_CHUNK_BYTES) {
+      const end = findNextNewlineEnd(conv.transcriptPath, from + MAX_CHUNK_BYTES, st.size);
+      if (end !== -1) { advance = end - from; skippedOversized = true; }
+    }
+
     appended.push(...turns);
     for (const t of turns) {
       if (!firstTurnTs) firstTurnTs = t.ts;
@@ -206,7 +237,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     }
 
     const next = {
-      offset: from + consumedBytes,
+      offset: from + advance,
       size: st.size,
       turnCount: startTurn - 1 + turns.length,
       firstTurnTs,
@@ -216,7 +247,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     stats.set(conv.id, statsOf(next));
   }
 
-  if (appended.length === 0 && rewrite.size === 0) return stats;
+  if (appended.length === 0 && rewrite.size === 0 && !skippedOversized) return stats;
 
   // Rewrite the whole turns file when any conversation was re-read from zero;
   // otherwise append. Appending is the common path — a full rewrite only happens
@@ -235,7 +266,8 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     atomicWriteFileSync(file, [...kept, ...newLines].join('\n') + '\n');
   } else {
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(file, newLines.join('\n') + '\n', 'utf8');
+    // Empty append just ensures the file exists for the size stat below.
+    fs.appendFileSync(file, newLines.length > 0 ? newLines.join('\n') + '\n' : '', 'utf8');
   }
 
   // Record the turns file's post-write size so the next cycle can detect and

@@ -60,6 +60,8 @@ const defaultGetToken = async (): Promise<string | null> => {
   catch { return null; }
 };
 
+const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export class ThemePRLookup {
   private openCache = new Map<string, CacheEntry>();
   private mergedCache = new Map<string, CacheEntry>();
@@ -85,7 +87,7 @@ export class ThemePRLookup {
   /** Returns the first open PR matching (slug, author), or null if none / on error. */
   async findOpenPR(slug: string, author: string): Promise<PRRef | null> {
     return this.cached(this.openCache, `${author}/${slug}`, async () =>
-      this.searchFirst(`repo:${REPO} is:pr state:open author:${author} ${slug}`));
+      this.searchFirst(`repo:${REPO} is:pr state:open author:${author} ${slug}`, slug));
   }
 
   /**
@@ -100,7 +102,7 @@ export class ThemePRLookup {
       // ISO timestamp for "5 minutes ago" — the search API supports the same
       // merged:>=<ISO8601> qualifier gh's --search forwarded to it.
       const cutoff = new Date(this.now() - MERGED_WINDOW_MIN * 60_000).toISOString();
-      return this.searchFirst(`repo:${REPO} is:pr is:merged author:${author} merged:>=${cutoff} ${slug}`);
+      return this.searchFirst(`repo:${REPO} is:pr is:merged author:${author} merged:>=${cutoff} ${slug}`, slug);
     });
   }
 
@@ -119,25 +121,34 @@ export class ThemePRLookup {
   }
 
   /** GET /search/issues for the query; first hit as a PRRef, null on anything else. */
-  private async searchFirst(query: string): Promise<PRRef | null> {
+  private async searchFirst(query: string, slug: string): Promise<PRRef | null> {
     try {
       const token = await this.getToken();
+      const headers = {
+        // Anonymous when no token — search allows it (rate-limited).
+        ...(token ? { Authorization: `token ${token}` } : {}),
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'YouCoded',
+      };
       const res = await this.fetchFn(
-        `https://api.github.com/search/issues?q=${encodeURIComponent(query)}&per_page=1`,
-        {
-          method: 'GET',
-          headers: {
-            // Anonymous when no token — search allows it (rate-limited).
-            ...(token ? { Authorization: `token ${token}` } : {}),
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'YouCoded',
-          },
-        },
+        `https://api.github.com/search/issues?q=${encodeURIComponent(query)}&per_page=20`,
+        { method: 'GET', headers },
       );
       const json: any = await res.json().catch(() => null);
-      const first = Array.isArray(json?.items) ? json.items[0] : null;
-      if (first && typeof first.number === 'number') {
-        return { number: first.number, url: String(first.html_url ?? '') };
+      const items: any[] = Array.isArray(json?.items) ? json.items : [];
+      // WHY: GitHub's text search splits on hyphens, so slug "ocean" also finds
+      // the "ocean-night" PR. Only accept a PR whose branch is exactly the one
+      // we create for this slug, so a theme never shows another theme's PR.
+      const branchOk = new RegExp(`^(theme/${escapeRe(slug)}|update-theme/${escapeRe(slug)}-\\d+)$`);
+      for (const item of items) {
+        if (typeof item?.number !== 'number') continue;
+        const pullUrl = item.pull_request?.url;
+        if (typeof pullUrl !== 'string') continue;
+        // A failed branch lookup throws into the outer catch (degrades to null, as before).
+        const pr: any = await (await this.fetchFn(pullUrl, { method: 'GET', headers })).json();
+        if (typeof pr?.head?.ref === 'string' && branchOk.test(pr.head.ref)) {
+          return { number: item.number, url: String(item.html_url ?? '') };
+        }
       }
       return null;
     } catch {

@@ -478,6 +478,25 @@ describe('a malformed request is dropped, never crashes the watcher', () => {
   });
 });
 
+describe('a request body with a bad id is dropped, never writes outside .pending/', () => {
+  it('a "../" id and a null body write nothing outside and leave no claimed file', async () => {
+    await newRoot();
+    const realRoot = await fs.promises.realpath(root);
+    await start('sess-badid', root);
+    const dir = pendingDirOf(realRoot);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const fileId = randomUUID();
+    await fs.promises.writeFile(path.join(dir, `${fileId}.json`), JSON.stringify({ id: '../../../victim', token: 'nope' }));
+    const nullId = randomUUID();
+    await fs.promises.writeFile(path.join(dir, `${nullId}.json`), 'null');
+    // settle (negative assertion): no file may be written outside the queue folder.
+    await new Promise((r) => setTimeout(r, 600));
+    expect(fs.existsSync(path.join(realRoot, 'victim.result.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, `${fileId}.claimed`))).toBe(false);
+    expect(fs.existsSync(path.join(dir, `${nullId}.claimed`))).toBe(false);
+  });
+});
+
 describe('the applier never trusts a request\'s own projectRoot field (finding #1, CRITICAL)', () => {
   it('a forged projectRoot pointing at a DECOY project with a different same-path file is ignored — the watcher\'s own verified root wins', async () => {
     await newRoot();

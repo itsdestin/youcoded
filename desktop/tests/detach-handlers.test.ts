@@ -262,3 +262,31 @@ describe('live tear-off: the new window follows the cursor until release', () =>
     expect(w2.focused).toBe(false);
   });
 });
+
+describe('a move that cannot happen leaves no empty window (phone-started or stale chats)', () => {
+  it('moves a chat nobody owns (started from a phone) out to the new window', () => {
+    const src = fakeWindow(1);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    expect(created).toHaveLength(1);
+    expect(created[0].win.closed).toBe(false);
+    expect(registry.getOwner('s1')).toBe(created[0].win.id);
+  });
+
+  it('closes the new window when the chat belongs to someone else', () => {
+    const src = fakeWindow(1);
+    const other = fakeWindow(2);
+    registry.assignSession('s1', other.id);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    expect(created[0].win.closed).toBe(true);
+    expect(registry.getOwner('s1')).toBe(other.id);
+  });
+
+  it('a double click does not leave a second empty window', () => {
+    const src = fakeWindow(1);
+    registry.assignSession('s1', src.id);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    call(IPC.WINDOW_OPEN_DETACHED, { sessionId: 's1' }, src.id);
+    expect(created[0].win.closed).toBe(false);
+    expect(created[1].win.closed).toBe(true);
+  });
+});

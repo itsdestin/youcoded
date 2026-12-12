@@ -152,7 +152,7 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
           placeholder={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
           aria-label={draftInTerminal ? 'Feedback is being typed in terminal view' : fb.label}
           onChange={(e) => setFeedback(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.shiftKey) { e.preventDefault(); sendFeedback(); } }}
         />
         <Button size="sm" disabled={!canSend} onClick={sendFeedback}>
           Send

@@ -74,6 +74,9 @@ export interface ShellRun {
   tail: string[];
   /** The unterminated final line, if any. */
   partial: string;
+  /** Raw end of the previous pipe chunk held back because it may be half of a
+   *  colour/title code or a lone \r (CRLF split across chunks). */
+  rawCarry?: string;
   /** Where the previous BashOutput read ended (byte offset into the log). */
   lastReadBytes: number;
   /** persistent_env was requested on the call that got handed off: unlink the
@@ -480,7 +483,13 @@ export class ShellRegistry extends EventEmitter {
     // half of a handed-off log carries colour codes while everything after it
     // is clean, and the model's first BashOutput reads `\x1b[1m\x1b[30m RUN`.
     if (spec.seedLog && !spec.logStream) this.writeLog(run, stripAnsi(normalizeNewlines(spec.seedLog)));
-    if (spec.recent) this.ingest(run, spec.recent, false);
+    if (spec.recent) {
+      this.ingest(run, spec.recent, false);
+      // WHY: seedLog already wrote this text to the log, so a trailing \r or half colour
+      // code held back from it must not be glued onto the first live chunk (it would
+      // add a stray blank line at the hand-off seam).
+      run.rawCarry = '';
+    }
     this.runs.set(shellId, run);
     // D2: record the start at once; the process-identity stamp follows (async) so
     // a later restart can tell a surviving group from a reused pid (D3).
@@ -490,6 +499,11 @@ export class ShellRegistry extends EventEmitter {
         if (stamp && run.status === 'running') { run.procStart = stamp; this.persist(run, true); }
       });
     }
+    // WHY: decode as a stream so a multi-byte character (accent, CJK, emoji) cut by a
+    // pipe chunk boundary stays whole, instead of becoming two replacement marks in the
+    // log, tail and notice. Optional call: already-decoded handed-off streams and test doubles.
+    spec.child.stdout?.setEncoding?.('utf8');
+    spec.child.stderr?.setEncoding?.('utf8');
     spec.child.stdout?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.stderr?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.on('error', (err) => {
@@ -547,6 +561,14 @@ export class ShellRegistry extends EventEmitter {
   }
 
   private ingest(run: ShellRun, raw: string, live: boolean): void {
+    // WHY: a pipe chunk can end inside a colour code (ESC[3 | 1m) or between the \r
+    // and \n of a Windows line ending. Stripping each chunk alone left junk like "[3"
+    // in the log and turned CRLF into two newlines. Hold that unfinished end back
+    // and glue it to the next chunk (capped so odd output cannot grow it unbounded).
+    raw = (run.rawCarry ?? '') + raw;
+    const cut = /(?:\x1b\[[0-9;?]*[ -/]*|\x1b\][^\x07\x1b]*\x1b?|\x1b|\r)$/.exec(raw);
+    run.rawCarry = cut && cut[0].length <= 512 ? cut[0] : '';
+    if (run.rawCarry) raw = raw.slice(0, raw.length - run.rawCarry.length);
     const text = stripAnsi(normalizeNewlines(raw));
     if (live) this.writeLog(run, text);
     const lines = (run.partial + text).split('\n');
@@ -580,6 +602,10 @@ export class ShellRegistry extends EventEmitter {
       if (code !== null) run.exitCode = code;
       else if (signal) run.signal = signal;
     }
+    // WHY: output is over, so a held-back lone \r is a real line break; an unfinished
+    // colour code is dropped rather than shown as junk.
+    if (run.rawCarry === '\r') this.ingest(run, '\n', true);
+    run.rawCarry = '';
     // WHY: lineSeq counts every line ever pushed so the capped-log fallback can tell new ring lines from old.
     if (run.partial) { run.tail.push(run.partial); run.lineSeq++; run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
     const logClosed = new Promise<void>((res) => {

@@ -13,15 +13,40 @@ function turnFullText(turn: AssistantTurn): string {
   return parts.join('\n\n');
 }
 
-// Parse ```language\n...\n``` fenced code blocks out of markdown text.
-// Returns the blocks with their language labels. Doesn't care about exact
-// whitespace — good enough for user-facing copy.
+// Parse fenced code blocks out of markdown text, returning each block with its
+// language label. WHY a line scanner instead of one regex: a fence can be 4+
+// backticks or tildes (Claude uses ```` to wrap an example that itself contains
+// ``` fences) and can be indented under list items. A closing fence must use the
+// same character, be at least as long as the opener, and carry nothing after it,
+// so inner shorter fences stay part of the block instead of cutting it short.
 function extractCodeBlocks(markdown: string): { language: string; content: string }[] {
   const blocks: { language: string; content: string }[] = [];
-  const re = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(markdown)) !== null) {
-    blocks.push({ language: match[1] || 'text', content: match[2] });
+  const lines = markdown.split('\n');
+  const openRe = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+  let i = 0;
+  while (i < lines.length) {
+    const open = openRe.exec(lines[i]);
+    // Backtick fences can't have backticks in the info string (that's inline code).
+    if (!open || (open[2][0] === '`' && open[3].includes('`'))) { i++; continue; }
+    const indent = open[1].length;
+    const fenceChar = open[2][0];
+    const fenceLen = open[2].length;
+    const language = /^[a-zA-Z0-9_-]*/.exec(open[3].trim())![0] || 'text';
+    const closeRe = new RegExp('^[ \\t]*' + (fenceChar === '`' ? '`' : '~') + '{' + fenceLen + ',}[ \\t]*$');
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (closeRe.test(lines[j])) { end = j; break; }
+    }
+    // Never-closed fence (e.g. still streaming): offer nothing rather than guess.
+    if (end === -1) break;
+    // Drop the opening fence's indentation from each body line.
+    const body = lines.slice(i + 1, end).map(l => {
+      let k = 0;
+      while (k < indent && (l[k] === ' ' || l[k] === '\t')) k++;
+      return l.slice(k);
+    });
+    blocks.push({ language, content: body.length ? body.join('\n') + '\n' : '' });
+    i = end + 1;
   }
   return blocks;
 }

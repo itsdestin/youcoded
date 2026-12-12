@@ -36,6 +36,14 @@ export async function ensureProject(
   if (sidecar && 'projectId' in sidecar) {
     projectId = sidecar.projectId;
     name = sidecar.name;
+    // WHY: a folder copied together with its hidden .youcoded folder carries the
+    // original's id. If the original's indexed path still exists, this is a copy,
+    // not a move — give it a fresh id so it doesn't take over the original's entry.
+    const owner = idx.projects.find((p) => p.id === projectId);
+    if (owner && owner.path !== canonicalRoot) {
+      const ownerStillThere = await fs.access(owner.path).then(() => true, () => false);
+      if (ownerStillThere) projectId = newProjectId();
+    }
   } else {
     projectId = newProjectId();
     name = basename(projectRoot);

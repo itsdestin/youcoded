@@ -20,4 +20,15 @@ describe('known-models registry', () => {
       expect(e.maxContextWindow).toBeGreaterThan(0);
     }
   });
+  it('Qwen 3.5 70B/122B/35B-A3B/14B/24B are not mistaken for the tiny-model entry', () => {
+    for (const id of ['Qwen3.5-122B-A10B-Q4_K_M', 'Qwen3.5-70B']) {
+      expect(matchKnownModel(id)?.label).toMatch(/large/);
+      expect(matchKnownModel(id)?.maxToolPresentation).toBe('full');
+    }
+    for (const id of ['Qwen3.5-35B-A3B', 'Qwen3.5-14B', 'Qwen3.5-24B']) {
+      expect(matchKnownModel(id)?.label ?? '').not.toMatch(/small/);
+    }
+    expect(matchKnownModel('Qwen3.5-2B-Q8_0')?.label).toMatch(/small/);
+    expect(matchKnownModel('Qwen3.5-4B')?.label).toMatch(/small/);
+  });
 });

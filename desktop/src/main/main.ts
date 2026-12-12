@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, screen, webContents, dialog, net } from 'electron';
+import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
@@ -31,6 +32,7 @@ import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
 import { bindWindow } from './ipc/window';
+import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
 import { bindBuddy } from './ipc/buddy';
 import { registerIpcHandlers, cachedBuddyHelperStatus, refreshBuddyHelperStatus, setBuddyHelperLostHandler } from './ipc-handlers';
@@ -48,7 +50,7 @@ import { VITE_DEV_PORT } from '../shared/ports';
 import { wireDevLoadRecovery } from './dev-load-recovery';
 import { log, rotateLog } from './logger';
 import { startPluginOffSwitch } from './plugin-blocklist';
-import { applyWindowsUserToolsToEnv } from './prerequisite-installer';
+import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
 import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
 import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
@@ -100,7 +102,7 @@ import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/in
 import { startOutboxDrain, stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
 // One-time cleanup of the legacy sync-service's slug-symlink aggregation.
-import { sweepProjectSymlinks } from './conversations/symlink-sweep';
+import { sweepProjectSymlinksOnce } from './conversations/symlink-sweep';
 import { startTagRegistry } from './conversations/tag-registry-service';
 // Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
 // shutdown" list. Its own file (userData, never synced) — see T1's WHY there.
@@ -108,7 +110,7 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 // Welcome back (design §4, plan T3): the in-app quit warning's request/answer
 // state machine. Extracted so it can be unit-tested without a BrowserWindow —
 // see close-request-manager.ts's header WHY.
-import { createCloseRequestManager, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
+import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { createAuthStore } from './marketplace-auth-store';
 import { registerMarketplaceApiHandlers } from './marketplace-api-handlers';
@@ -219,6 +221,9 @@ if (process.platform === 'win32') {
     // reads .bashrc — Claude Code and Terminal sessions could not find node.
     extraPaths.unshift(`${home}/.youcoded/node/bin`);
   }
+  // WHY: the GitHub CLI is installed into the YouCoded tools folder. Menu
+  // launchers never read .bashrc, so without this `gh` vanishes after relaunch.
+  extraPaths.push(userLocalToolsBinDir());
   process.env.PATH = `${extraPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH}`;
 }
 
@@ -252,6 +257,7 @@ let welcomeBackStore: WelcomeBackStore | undefined;
 const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
+const updatePromptTracker = createUpdatePromptTracker(closeRequests);
 // Plan 2b Task 8: the conversation-lease client + this install's device identity.
 // Constructed inside createWindow (before registerIpcHandlers) but referenced
 // again in the app-ready sync block, so they live at module scope. The holder
@@ -914,7 +920,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   const forgetPage = () => {
     // WHY: page-specific work dies on reload, but session ownership must survive.
     closeRequests.dropFor(wid);
-    if (win === mainWindow) closeRequests.dropFor(UPDATE_REQUEST_KEY); // its Restart-to-update prompt died with the page
+    updatePromptTracker.forget(wid); // its Restart-to-update prompt, if this window was showing it, died with the page
     pendingAcquire.suspend(wid);
     nativeRuntime?.fills.forget(`w${wid}`);
     cancelWindowHandoffs(wid);
@@ -925,6 +931,8 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     if (details?.isMainFrame && !details.isSameDocument) forgetPage();
   });
   win.webContents.on('render-process-gone', forgetPage);
+  // WHY: a window closed with the update question open must not leave it pending forever.
+  win.on('closed', () => updatePromptTracker.forget(wid));
   // The close: the last window's unsaved files, then the sessions prompt (window-close-gate.ts).
   const closeGate = createCloseGate({
     buddy: !!opts?.buddy,
@@ -1190,7 +1198,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     if (skip) return; // an auto-approved ask never reached any window
     const ownerId = windowRegistry.getOwner(sessionId);
     const win = ownerId != null ? windowFromWcId(ownerId) : null;
-    const target = win && !win.isDestroyed() ? win : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+    const target = win && !win.isDestroyed() ? win : survivingMainWindow(mainWindow, windowRegistry, windowFromWcId);
+    // WHY: window 1 may be closed while another window is open; fall back to a surviving main window so an ownerless session's hook still lands.
     for (const wid of hookWindowTargets(args[0] as { type?: string }, target ? target.webContents.id : null, windowRegistry.getSubscribers(sessionId))) {
       const w = windowFromWcId(wid);
       const deliver = () => { if (w && !w.isDestroyed()) w.webContents.send(channel, ...args); };
@@ -1300,8 +1309,10 @@ function bindWindowPlumbing() {
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
     ask: async (count) => {
-      const win = mainWindow;
-      if (!win || win.isDestroyed() || !canDeliverToRenderer(win.webContents)) return { close: false };
+      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
+      const win = pickLiveWindow(null, mainWindow);
+      if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+      updatePromptTracker.shownIn(win.webContents.id);
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
     shuttingDown: () => !!shuttingDown,
@@ -1788,7 +1799,7 @@ void app.whenReady().then(async () => {
   // WHY (2026-10-01 one-core R3-8): every buddy:* channel is a table entry (main/ipc/buddy.ts), including the consent gate
   // (design section 5: a decline means no buddy at all, enforced where the buddy is shown, not in the settings screen) and
   // the desktop capture. They lean on the window manager and registry built here, handed over once.
-  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => mainWindow });
+  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId) });
 
   // Wire the attention:report / attention:get-summary channels. Renderers push per-session states; module-scope
   // attentionReports + debouncedBroadcastAttention aggregate and fan out the summary. The Map and debouncer are module-scope so
@@ -1927,19 +1938,19 @@ void app.whenReady().then(async () => {
     .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
 
   // One-time symlink sweep: the legacy SyncService.aggregateConversations()/
-  // rewriteProjectSlugs() (deleted this release) left ~hundreds of symlinks/junctions
-  // in ~/.claude/projects/. Deleting the creators does NOT remove links already on
-  // disk — this sweep does. lstat-only, removes ONLY symlinks/junctions, never real
-  // files. Idempotent (0 removals after the first run), so no once-marker is needed.
-  // Detached so ~hundreds of lstats never block startup. The 2a reconciler's own
-  // symlink-skip (conversations/reconciler.ts) stays as a harmless defense.
+  // rewriteProjectSlugs() (deleted) left ~hundreds of symlinks/junctions in
+  // ~/.claude/projects/. Deleting the creators does NOT remove links already on
+  // disk — this sweep does. lstat-only; removes slug-level links and *.jsonl links
+  // inside a slug dir, never real files. WHY a marker (userData): it must not keep
+  // deleting links the user makes later. Detached so lstats never block startup.
+  // The 2a reconciler's own symlink-skip (conversations/reconciler.ts) stays as defense.
   setImmediate(() => {
-    try {
-      const { removed, failed } = sweepProjectSymlinks(path.join(os.homedir(), '.claude', 'projects'));
-      log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed });
-    } catch (e) {
-      log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) });
-    }
+    sweepProjectSymlinksOnce(
+      path.join(os.homedir(), '.claude', 'projects'),
+      path.join(app.getPath('userData'), 'legacy-symlink-sweep.done'),
+    )
+      .then(({ removed, failed, skipped }) => { if (!skipped) log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed }); })
+      .catch(e => log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) }));
   });
 
   // Tag registry (design §"Storage & sync layout") — same Personal sync space,
@@ -1992,7 +2003,7 @@ wireBrowserSessionCleanup(sessionManager);
 // describing a window that runShutdown() is about to tear down anyway.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? mainWindow : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }

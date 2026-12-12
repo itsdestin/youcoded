@@ -1431,11 +1431,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
-  const claudeCode = { status: async () => claudeCodeStatus,
+  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
+  // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
+  let claudeSignInFailed: string | null = null;
+  const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
     // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
       if (claudeSignInTimer) clearTimeout(claudeSignInTimer);
-      if (signInPin !== 'waiting') {
+      claudeSignInFailed = null;
+      if (signInPin === 'failed') {
+        claudeSignInTimer = setTimeout(() => { claudeSignInFailed = 'Claude Code ended the sign-in before it finished.'; }, 300);
+      } else if (signInPin !== 'waiting') {
         claudeSignInTimer = setTimeout(() => { claudeCodeStatus = { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-12-17T08:29:49.037Z' }; }, 2500);
       }
       return true;

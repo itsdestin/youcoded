@@ -62,4 +62,75 @@ describe('joining a room with a pass', () => {
     expect(sockets[0].closed).toBe(1);
     expect(closes).toEqual([1006, 4011]);
   });
+
+  it('tells the game screen why, in words, for each way the server ends a room', () => {
+    const want: Record<number, string> = {
+      4001: 'This game was opened on another of your devices, so it ended here.',
+      4002: 'This game already has two players.',
+      4010: 'This game reached its 6-hour limit and ended.',
+      4011: 'This game ended because nobody played for 30 minutes.',
+      4012: 'The game server ended this game because a message was too large.',
+      4013: 'The game server ended this game because too many messages were sent too quickly.',
+      4014: "This game ended because you aren't signed in to YouCoded.",
+      4099: 'The game server ended this game.',
+    };
+    for (const [code, text] of Object.entries(want)) {
+      const ended: string[] = [];
+      new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+      sockets[sockets.length - 1].emit('close', { code: Number(code), reason: 'x' });
+      expect(ended).toEqual([text]);
+    }
+  });
+
+  it('says nothing for an ordinary drop or a normal close, and nothing after the player left', () => {
+    const ended: string[] = [];
+    const c = new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+    sockets[0].emit('close', { code: 1006, reason: '' });
+    sockets[0].emit('close', { code: 1000, reason: '' });
+    c.close();
+    sockets[0].emit('close', { code: 4011, reason: 'late' });
+    expect(ended).toEqual([]);
+  });
+
+  it('ends the join with a message after repeated failures to get a pass, and not after one', async () => {
+    roomTicket.mockResolvedValue({ ok: false, status: 401, message: 'not signed in' });
+    const ended: string[] = [];
+    new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+    const query = sockets[0].options.query;
+    await expect(query()).rejects.toThrow();
+    await expect(query()).rejects.toThrow();
+    expect(ended).toEqual([]);
+    await expect(query()).rejects.toThrow();
+    expect(ended).toEqual(["Couldn't join the game. Check that you're online and signed in to YouCoded."]);
+    expect(sockets[0].closed).toBe(1);
+  });
+
+  it('a pass that works resets the failure count', async () => {
+    const ended: string[] = [];
+    new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+    const query = sockets[0].options.query;
+    roomTicket.mockResolvedValueOnce({ ok: false, message: 'x' }).mockResolvedValueOnce({ ok: false, message: 'x' });
+    await expect(query()).rejects.toThrow();
+    await expect(query()).rejects.toThrow();
+    await query();
+    roomTicket.mockResolvedValueOnce({ ok: false, message: 'x' }).mockResolvedValueOnce({ ok: false, message: 'x' });
+    await expect(query()).rejects.toThrow();
+    await expect(query()).rejects.toThrow();
+    expect(ended).toEqual([]);
+  });
+
+  // WHY (2026-12-11 fresh review): a game already under way must ride out a short Wi-Fi drop, during which the
+  // pass lookups fail too; only a first join that never got in is ended after three failures.
+  it('keeps retrying a game that was already open, however many lookups fail during a drop', async () => {
+    const ended: string[] = [];
+    new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+    const query = sockets[0].options.query;
+    await query();
+    sockets[0].emit('open', {});
+    sockets[0].emit('close', { code: 1006, reason: '' });
+    roomTicket.mockResolvedValue({ ok: false, message: 'offline' });
+    for (let i = 0; i < 5; i++) await expect(query()).rejects.toThrow();
+    expect(ended).toEqual([]);
+    expect(sockets[0].closed).toBe(0);
+  });
 });

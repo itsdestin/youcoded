@@ -34,6 +34,9 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const compactSurface = useMemo<CompactSurface>(() => ({ tools }), [tools]);
   const [viewedSession, setViewedSession] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  // WHY: an empty list before the first load and an empty list after the last session closed look the same, so
+  // track whether the directory has answered at least once.
+  const [directoryLoaded, setDirectoryLoaded] = useState(false);
   // WHY the shared hook (#S-1): it PULLS the summary on mount, then listens. The buddy used to only
   // listen, so every dot was grey until something changed somewhere.
   const summary = useAttentionSummary();
@@ -72,6 +75,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         }
       }
       setSessions(all);
+      setDirectoryLoaded(true);
     };
     void load();
     const unsub = window.claude.detach.onDirectoryUpdated(load);
@@ -90,10 +94,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   useEffect(() => {
     // The remembered session is gone (closed, or never set): move to another, or to the welcome screen.
     if (viewedSession && sessions.some((s) => s.id === viewedSession)) return;
-    if (viewedSession && sessions.length === 0) return; // directory not loaded yet
+    // WHY: only wait while the directory has not loaded; after that, an empty list means the last session closed
+    // and the buddy must fall back to its welcome screen.
+    if (viewedSession && sessions.length === 0 && !directoryLoaded) return; // directory not loaded yet
     const next = sessions[0]?.id ?? null;
     if (next !== viewedSession) select(next);
-  }, [sessions, viewedSession, select]);
+  }, [sessions, viewedSession, select, directoryLoaded]);
 
   // The main window's colours, keyed for SessionStrip.
   const statuses = useMemo(() => {

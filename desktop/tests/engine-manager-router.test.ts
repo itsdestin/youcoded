@@ -1638,6 +1638,24 @@ describe('engine:set-config', () => {
       expect(engineSection().speed).toEqual({ speculative: true });
     });
 
+    it('a context length changed WHILE a restart is running still gets applied afterwards', async () => {
+      const { reply } = await bootWithStream();
+      const m = mgr as any;
+      const realApplySpeed = m.applySpeed.bind(m);
+      let injected = false;
+      m.applySpeed = async () => {
+        // The user changes the context length mid-restart.
+        if (!injected) { injected = true; await mgr!.setConfig({ contextSize: 8_192 }); }
+        return realApplySpeed();
+      };
+      await mgr!.setConfig({ speed: { speculative: false } });
+      await reply.finish();
+      await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
+      await settled();
+      expect(m.needsReload).toBe(false);
+      expect(fs.readFileSync(presetPath(), 'utf8')).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
+    });
+
     it('a context length and a switch in ONE patch cost one restart and NO reload', async () => {
       const { reply } = await bootWithStream();
       urls.length = 0;

@@ -90,10 +90,26 @@ export function hostPortKey(raw: string): string {
   } catch { return raw; }
 }
 
+/** True when a scheme-less typed address points at this computer itself:
+ *  localhost, *.localhost, 127.x.x.x, [::1] or 0.0.0.0. */
+function isThisComputer(schemeless: string): boolean {
+  let host: string;
+  try { host = new URL(`http://${schemeless}`).hostname.toLowerCase().replace(/\.$/, ''); } catch { return false; } // benign: bad input is reported by the caller's own parse
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '0.0.0.0'
+    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
 /** Only http(s) may be opened. Returns the normalised URL or throws a plain message. */
 export function normaliseAddress(input: string): string {
   let s = input.trim();
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = `https://${s}`;
+  // WHY: "localhost:3000" and "example.com:8080" look like "scheme:" but the digits
+  // after the colon make them a host and port. Treat those as scheme-less so https://
+  // is added instead of the address being refused as a non-web scheme.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[^/?#:]+:\d+(?:[/?#]|$)/.test(s);
+  // WHY: a typed local address (a dev server on this computer) has no certificate, so
+  // https:// would fail; it gets http://. Real websites keep https://. Narrow on purpose:
+  // only this computer's own addresses, not home-network ranges or .local names.
+  if (!hasScheme) s = `${isThisComputer(s) ? 'http' : 'https'}://${s}`;
   let u: URL;
   try { u = new URL(s); } catch { throw new Error(`"${input}" isn't a web address.`); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {

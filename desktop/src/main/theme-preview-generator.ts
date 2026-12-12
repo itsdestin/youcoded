@@ -7,8 +7,25 @@ import { sanitizeCSS } from '../renderer/themes/theme-validator';
 const PREVIEW_WIDTH = 800;
 const PREVIEW_HEIGHT = 500;
 
-// WHY: fs.existsSync blocks the main thread; access() answers the same question off it.
-const exists = (p: string) => fs.promises.access(p).then(() => true, () => false);
+// WHY: a theme's manifest names its own wallpaper/pattern files, and a hand-made
+// theme could name one outside its folder (a ../ path, an absolute path, or a
+// link pointing elsewhere). Resolve the name against the theme folder, follow
+// links, and refuse anything that lands outside. null = treated exactly like a
+// missing file (the preview just renders without that image).
+async function resolveInsideTheme(themeDir: string, rel: string): Promise<string | null> {
+  const isInside = (root: string, target: string) => {
+    const r = path.relative(root, target);
+    return r !== '' && r !== '..' && !r.startsWith(`..${path.sep}`) && !path.isAbsolute(r);
+  };
+  const full = path.resolve(themeDir, rel);
+  if (!isInside(path.resolve(themeDir), full)) return null;
+  try {
+    const [rootReal, fullReal] = await Promise.all([fs.promises.realpath(themeDir), fs.promises.realpath(full)]);
+    return isInside(rootReal, fullReal) ? fullReal : null;
+  } catch {
+    return null; // benign: a missing file is simply "no such asset", as before
+  }
+}
 
 /**
  * Generates a preview PNG for a theme by rendering a mock YouCoded UI
@@ -171,8 +188,8 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
       const url = new URL(assetRelPath);
       assetRelPath = decodeURIComponent(url.pathname.replace(/^\//, ''));
     }
-    const wallpaperPath = path.join(themeDir, assetRelPath);
-    if (await exists(wallpaperPath)) {
+    const wallpaperPath = await resolveInsideTheme(themeDir, assetRelPath);
+    if (wallpaperPath) {
       const ext = path.extname(wallpaperPath).toLowerCase();
       const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
       const b64 = (await fs.promises.readFile(wallpaperPath)).toString('base64');
@@ -206,8 +223,8 @@ async function buildPreviewHTML(manifest: Record<string, any>, themeDir: string)
       const url = new URL(patternRelPath);
       patternRelPath = decodeURIComponent(url.pathname.replace(/^\//, ''));
     }
-    const patternFullPath = path.join(themeDir, patternRelPath);
-    if (await exists(patternFullPath)) {
+    const patternFullPath = await resolveInsideTheme(themeDir, patternRelPath);
+    if (patternFullPath) {
       const svgB64 = (await fs.promises.readFile(patternFullPath)).toString('base64');
       patternDataUri = `data:image/svg+xml;base64,${svgB64}`;
     }

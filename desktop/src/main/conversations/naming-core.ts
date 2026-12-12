@@ -20,6 +20,15 @@
 // byte regardless of order.
 import { laterOf, ts } from './store-core';
 
+// WHY: .slice counts UTF-16 units, so a cut through an emoji leaves half of it
+// (a broken character everywhere the name is shown and synced). Back off one
+// unit when the cut would split a pair.
+function cutText(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const c = s.charCodeAt(max - 1);
+  return s.slice(0, c >= 0xd800 && c <= 0xdbff ? max - 1 : max);
+}
+
 export const NAMING_SCHEMA_VERSION = 1;
 
 const EPOCH = '1970-01-01T00:00:00.000Z';
@@ -95,9 +104,9 @@ export function parseNamingRecord(json: string): NamingRecord | null {
     schema: NAMING_SCHEMA_VERSION,
     id: raw.id,
     provider: raw.provider,
-    manual: str(raw.manual).slice(0, MANUAL_NAME_MAX),
+    manual: cutText(str(raw.manual), MANUAL_NAME_MAX),
     manualAt: when(raw.manualAt),
-    auto: str(raw.auto).slice(0, AUTO_NAME_MAX),
+    auto: cutText(str(raw.auto), AUTO_NAME_MAX),
     autoAt: when(raw.autoAt),
     replies: count(raw.replies),
     reviewed: count(raw.reviewed),
@@ -160,7 +169,7 @@ export function effectiveName(
  * silently hand the conversation back to automatic naming.
  */
 export function normalizeManualName(raw: string): string {
-  return String(raw ?? '').replace(/\s+/g, ' ').trim().slice(0, MANUAL_NAME_MAX);
+  return cutText(String(raw ?? '').replace(/\s+/g, ' ').trim(), MANUAL_NAME_MAX);
 }
 
 /** Clean one generated line into a single-line title. Strips one layer of
@@ -173,7 +182,7 @@ export function sanitizeAutoName(raw: string): string {
     const last = t[t.length - 1];
     if ((first === '"' && last === '"') || (first === "'" && last === "'")) t = t.slice(1, -1).trim();
   }
-  return t.replace(/\s+/g, ' ').trim().slice(0, AUTO_NAME_MAX);
+  return cutText(t.replace(/\s+/g, ' ').trim(), AUTO_NAME_MAX);
 }
 
 /** Reduce filesystem path tokens to their basename without Node APIs, so this
@@ -326,7 +335,7 @@ export function basicNameFrom(firstMessage: string): string {
   let name = words.slice(0, BASIC_NAME_WORDS).join(' ');
   const trimmedWords = dropped || words.length > BASIC_NAME_WORDS;
   if (name.length > BASIC_NAME_MAX) {
-    const cut = name.slice(0, BASIC_NAME_MAX);
+    const cut = cutText(name, BASIC_NAME_MAX);
     const lastSpace = cut.lastIndexOf(' ');
     // Same word-boundary rule as session-browser's cleanTitle: back off to the
     // last space, unless that leaves a stub, in which case hard-cut.

@@ -173,8 +173,8 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
   const abs = resolveAbsolute(path, cwd);
 
   const matched = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], abs),
-    [sessionArts, abs],
+    () => matchSessionArtifact(sessionArts ?? [], abs, cwd),
+    [sessionArts, abs, cwd],
   );
   const tracked = matched;
   const record = tracked ?? standInRecord(abs);

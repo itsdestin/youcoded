@@ -156,7 +156,8 @@ function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSign
   if (phase === 'checking' || phase === 'waiting') return null;
   // Red like the other sign-in notices (review R-4/R-9).
   if (phase === 'offline') return { tone: 'danger', text: 'No internet connection. Connect, then try again.', actions: <Button size="sm" onClick={again}>Try again</Button> };
-  if (phase === 'failed') return { tone: 'danger', text: "Signing in didn't finish.", actions: <Button size="sm" onClick={again}>Try again</Button> };
+  // WHY "failed": same words as the chat's sign-in card (Destin, overnight review deck 2026-12-11).
+  if (phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', actions: <Button size="sm" onClick={again}>Try again</Button> };
   if (!expired || phase === 'signed-in') return null;
   // A phone or browser connected to the computer cannot start the sign-in (round 1 Q-remote).
   if (!canSignIn) return { tone: 'danger', text: `${expiredText} Sign in again from your host computer.` };
@@ -963,7 +964,7 @@ function ConnectOpenRouterModal({
                 autoFocus
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void save(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(); }}
                 placeholder="Paste your OpenRouter API key"
                 className="w-full"
               />
@@ -1205,7 +1206,7 @@ export function SearchProvidersBlock({ withHeader = true, card = false }: { with
                       autoFocus
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void save(row.id); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(row.id); }}
                       placeholder={`Paste your ${row.label} API key`}
                       aria-label={`${row.label} API key`}
                     />

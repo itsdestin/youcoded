@@ -36,6 +36,12 @@ describe('matchProjectByPath', () => {
     expect(matchProjectByPath(projects, 'C:\\Users\\d\\proj')).toBe(projects[0]);
   });
 
+  it('matches a canonical indexed path when the folder name has capitals or a trailing slash', () => {
+    const projects = [P('c:/Users/Destin/MyProj')];
+    expect(matchProjectByPath(projects, 'C:\\Users\\Destin\\MyProj')).toBe(projects[0]);
+    expect(matchProjectByPath(projects, 'C:\\Users\\Destin\\MyProj\\')).toBe(projects[0]);
+  });
+
   // Both of these hand the caller its projects[0] fallback rather than a wrong
   // project — a conversation can live in a folder that was never saved as a
   // project, and the welcome screen has no focused conversation at all.

@@ -79,8 +79,22 @@ export function formatCellNumber(value: any, numFmt?: string): string {
   const { text, isNumber, date } = cellRawValue(value);
   if (date) return formatDate(date, numFmt);
   if (!isNumber) return text;
-  const n = Number(text);
-  if (!numFmt || numFmt === 'General') return generalNumber(n);
+  const n0 = Number(text);
+  if (!numFmt || numFmt === 'General') return generalNumber(n0);
+
+  // WHY: Excel formats are "positive;negative;zero". A negative number uses the
+  // second section (if any) and is shown without its own sign, so we re-add the
+  // sign: parentheses if that section has them, otherwise a leading "-" placed
+  // BEFORE the currency symbol ("-$1,234.50", not "$-1,234.50"). A literal "-"
+  // inside the section is dropped from our rendering because we add it ourselves,
+  // so "[Red]-0.00" and "-$#,##0" still show one minus sign, never none.
+  const sections = splitFormatSections(numFmt);
+  const neg = n0 < 0;
+  const n = neg ? -n0 : n0;
+  if (neg && sections.length > 1) numFmt = sections[1];
+  else numFmt = sections[0];
+  const parens = neg && sections.length > 1 && /\(/.test(numFmt) && /\)/.test(numFmt);
+  const wrapNeg = (out: string): string => (!neg ? out : parens ? `(${out})` : `-${out}`);
 
   const isPct = numFmt.includes('%');
   const scaled = isPct ? n * 100 : n;
@@ -99,7 +113,25 @@ export function formatCellNumber(value: any, numFmt?: string): string {
   const cur = numFmt.match(/[$€£¥]/);
   if (cur) s = cur[0] + s;
   if (isPct) s = s + '%';
-  return s;
+  return wrapNeg(s);
+}
+
+// Split a number format on top-level ";" — ignoring ";" inside "quoted" text,
+// [bracketed] colors/conditions and backslash-escaped characters.
+function splitFormatSections(fmt: string): string[] {
+  const out: string[] = [];
+  let cur = '', inQuote = false, inBracket = false;
+  for (let i = 0; i < fmt.length; i++) {
+    const c = fmt[i];
+    if (c === '\\' && i + 1 < fmt.length) { cur += c + fmt[++i]; continue; }
+    if (c === '"' && !inBracket) inQuote = !inQuote;
+    else if (!inQuote && c === '[') inBracket = true;
+    else if (!inQuote && c === ']') inBracket = false;
+    else if (c === ';' && !inQuote && !inBracket) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
 }
 
 // Map an ExcelJS cell's style into CSS. Returns background (fill), text color +

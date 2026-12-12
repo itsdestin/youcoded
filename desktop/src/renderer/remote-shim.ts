@@ -81,6 +81,14 @@ let connectionGeneration = 0;
 let hasConnectedBefore = false;
 /** Set from auth:ok, so an id names the device it came from. */
 let myDeviceId = '';
+// WHY: messageId and connectionGeneration restart at 0 on every page load, so a reloaded phone
+// page re-sent ids like "<device>:1:5" that the host still remembered as answered (it keeps them
+// 10 minutes) and then hid a real failure reply. A random per-page tag makes every page's ids unique.
+const pageNonce = Math.random().toString(36).slice(2, 10);
+/** Builds a request id; the first ':' part stays the device id, which the host reads. */
+export function makeRequestId(generation: number): string {
+  return `${myDeviceId || 'anon'}:${generation}:${++messageId}:${pageNonce}`;
+}
 const pending = new Map<string, PendingRequest>();
 const listeners = new Map<string, Set<Callback>>();
 let connectionState: RemoteConnectionState = 'disconnected';
@@ -817,7 +825,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
 function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const id = `${myDeviceId || 'anon'}:${connectionGeneration}:${++messageId}`;
+    const id = makeRequestId(connectionGeneration);
     const timeout = setTimeout(() => {
       const entry = pending.get(id);
       if (!entry) return;
@@ -1870,7 +1878,7 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
-  const id = `${myDeviceId || 'anon'}:${generation}:${++messageId}`;
+  const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Still no answer after a few seconds: say so, without touching the connection.
   const slowTimer = setTimeout(() => {
@@ -3037,7 +3045,7 @@ export function installShim(): void {
         invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
       stage: (projectRoot: string, relPath: string) => invoke('git:stage', { projectRoot, relPath }),
       unstage: (projectRoot: string, relPath: string) => invoke('git:unstage', { projectRoot, relPath }),
-      commit: (projectRoot: string, message: string) => invoke('git:commit', { projectRoot, message }),
+      commit: (projectRoot: string, message: string, relPath?: string) => invoke('git:commit', { projectRoot, message, relPath }),
       discard: (projectRoot: string, relPath: string) => invoke('git:discard', { projectRoot, relPath }),
       watch: (projectRoot: string) => invoke('git:watch', { projectRoot }),
       unwatch: (projectRoot: string) => invoke('git:unwatch', { projectRoot }),

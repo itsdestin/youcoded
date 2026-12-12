@@ -10,9 +10,10 @@ describe('canonicalize', () => {
     });
   }
 
-  it('handles NFC-vs-NFD Unicode normalization', () => {
-    const nfc = 'café.md'; // single codepoint é
-    const nfd = 'café.md'; // e + combining acute
-    expect(canonicalize(nfc, null)).toBe(canonicalize(nfd, null));
+  it('keeps the on-disk Unicode form so ids resolve back to real files', () => {
+    const nfd = 'Resume/cafe\u0301 notes.md'; // e + combining acute, as a Mac writes it
+    expect(canonicalize(nfd, null)).toBe(nfd);
+    expect(canonicalize(nfd, '/proj')).toBe(nfd);
+    expect(canonicalize('/proj/' + nfd, '/proj')).toBe(nfd);
   });
 });

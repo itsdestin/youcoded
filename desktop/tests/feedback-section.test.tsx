@@ -269,3 +269,14 @@ describe('ThumbsSummary (the card)', () => {
     expect(container.textContent).toBe('3');
   });
 });
+
+describe('FeedbackSection plugin switch', () => {
+  it('drops the unposted comment draft when pluginId changes', () => {
+    const { rerender } = render(<FeedbackSection pluginId="p1" installed />);
+    const box = screen.getByPlaceholderText(/ask a question/i) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'half-typed' } });
+    expect(box.value).toBe('half-typed');
+    rerender(<FeedbackSection pluginId="p2" installed />);
+    expect((screen.getByPlaceholderText(/ask a question/i) as HTMLTextAreaElement).value).toBe('');
+  });
+});

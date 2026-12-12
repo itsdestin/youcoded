@@ -186,3 +186,15 @@ describe('ruleMatches — chains, wildcard boundaries and code-running grants st
     expect(ruleMatches(grant('git status*'), 'git status\rRemove-Item ~')).toBe(false);
   });
 });
+
+describe('ruleMatches — safety rule 2 compares whole words, not substrings', () => {
+  it.each([
+    ['add-feature', 'git push -f origin add-feature'],
+    ['add-docs', 'git push -d origin add-docs'],
+  ])('branch %s still vetoes %s', (branch, cmd) => {
+    const rule: PermissionRule =
+      { tool: 'Bash', pattern: `git push*origin ${branch}`, action: 'allow', match: 'glob' };
+    expect(ruleMatches(rule, cmd)).toBe(false);
+    expect(ruleMatches(rule, `git push origin ${branch}`)).toBe(true);
+  });
+});

@@ -41,7 +41,9 @@ vi.mock('../src/main/artifacts/project-watcher', () => ({
 vi.mock('../src/main/artifacts/write-authorization', () => ({ authorizeArtifactWrite: m.authorizeArtifactWrite }));
 vi.mock('../src/main/artifacts/import-file', () => ({ importFile: m.importFile }));
 vi.mock('../src/main/artifacts/sidecar-cleanup', () => ({ noteProjectActive: m.noteProjectActive }));
-vi.mock('../src/main/artifacts/read-service', () => ({
+vi.mock('../src/main/artifacts/read-service', async (importOriginal) => ({
+  // WHY: the real containment check is pure path math, so the save path's root guard runs for real here.
+  isWithinRoot: (await importOriginal<typeof import('../src/main/artifacts/read-service')>()).isWithinRoot,
   listSessionFiles: m.listSessionFiles, listProjectFiles: m.listProjectFiles, listAllFiles: m.listAllFiles, listFolder: m.listFolder,
   readArtifactText: m.readArtifactText, readArtifactBytes: m.readArtifactBytes, searchArtifactContent: m.searchArtifactContent,
   checkArtifactExistence: m.checkArtifactExistence, resolveArtifactPath: m.resolveArtifactPath,
@@ -370,6 +372,17 @@ describe('save', () => {
     expect(m.appendVersion).not.toHaveBeenCalled();
     expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith(root);
     expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'doc.md', kind: 'edit', by: 'user' });
+  });
+
+  it('keeps the original file permissions (executable bit, private mode) when saving', async () => {
+    const f = path.join(root, 'run.sh');
+    fs.writeFileSync(f, 'old');
+    fs.chmodSync(f, 0o755);
+    expect((await save({ artifactId: 'run.sh', content: 'new' })).ok).toBe(true);
+    expect(fs.statSync(f).mode & 0o777).toBe(0o755);
+    fs.chmodSync(f, 0o600);
+    await save({ artifactId: 'run.sh', content: 'newer' });
+    expect(fs.statSync(f).mode & 0o777).toBe(0o600);
   });
 
   it('returns the authorizer refusal untouched and writes nothing', async () => {

@@ -49,6 +49,11 @@ export interface FetchToFileOptions {
     network?(e: unknown): string;
   };
   openWrite?: OpenWrite;
+  /** Models only (overnight fix, merged onto the shared helper 2026-12-11). When the
+   *  server answers 416 to a resume and says the file is exactly the size already on
+   *  disk (Content-Range `*\/<total>`, else `expectedBytes`), keep the file and return
+   *  its size instead of starting over; the caller's checksum then decides. */
+  keepCompleteOn416?: { expectedBytes?: number };
 }
 
 /** Download `url` into `dest`, resuming a partial file. Resolves with the final file
@@ -74,6 +79,13 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
   };
 
   let res = await request(start);
+  if (res.status === 416 && o.keepCompleteOn416 && start > 0) {
+    // WHY: a model .partial that is already the whole file (the app quit during the final
+    // checksum pass) makes the server answer 416. Throwing it away would re-download tens
+    // of GB; keep it and let the checksum decide instead.
+    const total = Number(/\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? o.keepCompleteOn416.expectedBytes);
+    if (total === start) { await res.body?.cancel().catch(() => {}); return { bytes: start }; } // benign: releasing an empty 416 body; nothing to report if it is already closed
+  }
   if (res.status === 416) {
     // The partial file is already the whole file (or longer). Start clean — ONCE: a
     // server that answers 416 even with no Range header falls through to the HTTP

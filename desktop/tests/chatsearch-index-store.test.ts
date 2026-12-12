@@ -218,6 +218,15 @@ describe('refreshTurns', () => {
     expect(reported).toBe(readState(dir, 'claude').conversations.big.offset); // matches what was actually consumed
   });
 
+  it('skips a single line larger than one chunk and keeps indexing after it', async () => {
+    const huge = 'x'.repeat(8 * 1024 * 1024 + 1000);
+    const p = writeTranscript('t/huge.jsonl', ccLine(huge) + ccLine('after the huge line'));
+    await refreshTurns({ dir, provider: 'claude', conversations: [{ id: 'h', transcriptPath: p }] });
+    await refreshTurns({ dir, provider: 'claude', conversations: [{ id: 'h', transcriptPath: p }] });
+    expect(readTurns().length).toBe(1);
+    expect(fs.readFileSync(turnsPath(dir, 'claude'), 'utf8')).toContain('after the huge line');
+  });
+
   it('indexes a native session, skipping its header line', async () => {
     const header = JSON.stringify({ v: 1, sessionId: 'n1', harnessId: 'assistant', cwd: '/x', createdAt: 1 }) + '\n';
     const msg = JSON.stringify({

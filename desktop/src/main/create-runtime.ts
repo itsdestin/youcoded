@@ -219,9 +219,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // WHY (Destin, final review Q-12): on the phone, bring YouCoded back from the browser when OpenRouter's
     // sign-in ends. returnToApp does nothing unless the Android app started this backend (no host socket).
     onBrowserDone: returnToApp,
-    acceptKey: async (key) => {
+    acceptKey: async (key, stillWanted) => {
       const check = await providerRegistry.testConnection('openrouter', key);
-      if (check.verdict !== 'rejected') await providerRegistry.setKey('openrouter', key, 'browser');
+      // WHY: the check is a network trip; if Cancel or the timeout landed during it, do not save.
+      if (check.verdict !== 'rejected' && stillWanted()) await providerRegistry.setKey('openrouter', key, 'browser');
       return check;
     },
   });

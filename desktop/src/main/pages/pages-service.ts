@@ -645,6 +645,9 @@ class PagesService {
   private async pruneAgainst(pages: PageSummary[]): Promise<void> {
     const store = this.deps.connections;
     if (!store || pages.length === 0) return;
+    // WHY: a listing that may be missing a page (half-written page.json, an unmounted project drive)
+    // would make that page's approvals and saved keys look orphaned. Skip; the next clean listing prunes.
+    if (this.store.lastListPossiblyIncomplete) return;
     const livePageKeys = new Set<string>();
     const usedKeyIds = new Set<string>();
     for (const p of pages) {

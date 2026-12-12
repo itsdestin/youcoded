@@ -84,6 +84,19 @@ describe('scanSkills', () => {
     expect(skill?.description).toBe('Walks the user through first-run setup.');
   });
 
+  it('reads the description from a SKILL.md saved with Windows (CRLF) line endings', () => {
+    const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
+    write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
+    write(path.join(root, 'skills', 'setup-wizard', 'SKILL.md'),
+      '---\r\nname: setup-wizard\r\ndescription: Does a thing\r\n---\r\n\r\nBody\r\n');
+    write(path.join(root, 'skills', 'block-one', 'SKILL.md'),
+      '---\r\nname: block-one\r\ndescription: >\r\n  Folded text\r\n  continues.\r\n---\r\n\r\nBody\r\n');
+
+    const skills = scanSkills();
+    expect(skills.find((s: any) => s.id === 'test-plugin:setup-wizard')?.description).toBe('Does a thing');
+    expect(skills.find((s: any) => s.id === 'test-plugin:block-one')?.description).toBe('Folded text continues.');
+  });
+
   it('falls back to the generic description when a plugin skill has no SKILL.md', () => {
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');

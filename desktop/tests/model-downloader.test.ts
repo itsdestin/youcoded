@@ -439,6 +439,24 @@ describe('ModelDownloader — the vision folder', () => {
     const projectorCall = fetchImpl.mock.calls.find((c) => String(c[0]).includes('mmproj'));
     expect((projectorCall![1] as any).headers.Range).toBe('bytes=6-');
   });
+
+  it('keeps a complete .partial when the server answers 416, instead of re-downloading', async () => {
+    const q: QuantOption = {
+      quant: 'Q4', description: 'x', files: ['S-Q4.gguf'], totalSizeBytes: PART1.length,
+      sha256ByFile: { 'S-Q4.gguf': sha(PART1) },
+    };
+    fs.writeFileSync(path.join(dir, 'S-Q4.gguf.partial'), PART1);
+    const calls: any[] = [];
+    const f = (async (_u: any, init?: any) => {
+      calls.push(init?.headers?.Range);
+      return init?.headers?.Range ? new Response(null, { status: 416 }) : new Response(new Blob([new Uint8Array(PART1)]).stream(), { status: 200 });
+    }) as typeof fetch;
+    const dl = new ModelDownloader(dir, f);
+    const id = await dl.start('o/S-GGUF', q, () => {});
+    await dl.wait(id);
+    expect(calls).toEqual([`bytes=${PART1.length}-`]); // no restart from zero
+    expect(fs.readFileSync(path.join(dir, 'S-Q4.gguf'))).toEqual(PART1);
+  });
 });
 
 describe('ModelDownloader when the disk fills up', () => {

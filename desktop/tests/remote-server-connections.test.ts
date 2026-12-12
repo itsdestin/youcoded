@@ -334,6 +334,23 @@ describe('RemoteServer — pairing', () => {
       expect(again.last()!.deviceId).not.toBe(deviceId);
     });
 
+    // WHY: a phone that hangs up while its password is being checked must not leave a paired-device row or a ghost client.
+    it('a phone that hangs up during the password check is not paired or added', async () => {
+      const { server, config } = await makeServer();
+      let finish!: (ok: boolean) => void;
+      config.verifyPassword.mockImplementationOnce(() => new Promise<boolean>(r => { finish = r; }));
+      const ws = new FakeSocket();
+      (server as any).handleConnection(ws, { socket: { remoteAddress: '127.0.0.1' } });
+      ws.emit('message', JSON.stringify({ type: 'auth', password: 'correct-horse' }));
+      await new Promise(r => setImmediate(r));
+      ws.readyState = 3; ws.emit('close');
+      finish(true);
+      await new Promise(r => setImmediate(r));
+      expect((server as any).clients.size).toBe(0);
+      expect((server as any).devices.list().length).toBe(0);
+      expect(ws.sent).toEqual([]);
+    });
+
     it('refuses the wrong password and does not create a device', async () => {
       const { server } = await makeServer();
       const ws = await connect(server, { password: 'wrong' });

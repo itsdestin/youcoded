@@ -805,6 +805,17 @@ export class EngineSupervisor extends EventEmitter {
     const startupExitListener = () => { exitedDuringStartup = true; };
     child.once('exit', startupExitListener);
 
+    // WHY: if the program can't be launched at all (file deleted, quarantined by
+    // antivirus, not executable), Node emits 'error' on the child and never
+    // 'exit'. With no listener that error crashes the whole app. Catch it, keep
+    // the real reason, and stop the startup wait right away. Stays attached for
+    // the child's life so a later stray error can't crash the app either.
+    let spawnError = '';
+    child.on('error', (err) => {
+      spawnError = err?.message ?? String(err);
+      exitedDuringStartup = true;
+    });
+
     const deadline = Date.now() + readyDeadlineMs;
     while (Date.now() < deadline && !exitedDuringStartup) {
       try {
@@ -842,6 +853,9 @@ export class EngineSupervisor extends EventEmitter {
       // fall back to a general (non-committal, non-guessing) message when the
       // child died silently. See docs/error-message-standards.md.
       const detail = outputTail.trim();
+      if (spawnError && !detail) {
+        throw new Error(`The local engine could not be launched: ${spawnError}`);
+      }
       throw new Error(
         detail
           ? `The local engine exited during startup. Engine output:\n${detail}`

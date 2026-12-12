@@ -42,7 +42,10 @@ const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as c
 type CategoryChip = typeof categoryChips[number];
 
 function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, filterStore, onSelect, onSelectCommand, provider, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
-  const { drawerSkills, drawerCommands, favorites, setFavorite, loadError, retryLoad } = useSkills();
+  const { drawerSkills, drawerCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  // WHY: the command list was fetched once at app start, before any chat
+  // existed, so project commands never showed. Re-fetch each time it opens.
+  useEffect(() => { if (open) refreshCommands?.(); }, [open, refreshCommands]);
   // Mounted under every session whether or not it is showing, so only OPENING
   // it asks the marketplace to load (audit W16); the plugin-name badges fill
   // in a beat after the first open.

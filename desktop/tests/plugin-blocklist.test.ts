@@ -152,6 +152,18 @@ describe('LocalSkillProvider off-switch', () => {
     expect(packages['tab-tidy'].turnedOff).toBeUndefined();
   });
 
+  it('retries registering a restored plugin whose first registration failed', async () => {
+    await p.enforceBlocklist(answer({ blocked: [{ id: 'tab-tidy' }] }) as unknown as typeof fetch);
+    reg.register.mockRejectedValueOnce(new Error('settings locked'));
+    await p.enforceBlocklist(answer({ blocked: [] }) as unknown as typeof fetch);
+    expect(packages['tab-tidy'].turnedOff).toBe(true); // failed: still marked off
+    reg.register.mockClear();
+    const r = await p.enforceBlocklist(answer({ blocked: [] }) as unknown as typeof fetch);
+    expect(reg.register).toHaveBeenCalledWith({ id: 'tab-tidy', installPath: pluginDir(), version: '1.0.0' });
+    expect(r.turnedOn).toEqual(['tab-tidy']);
+    expect(packages['tab-tidy'].turnedOff).toBeUndefined();
+  });
+
   it('refuses install and update, hides it from the store, and marks it in the Library', async () => {
     await p.enforceBlocklist(answer({ blocked: [{ id: 'tab-tidy' }] }) as unknown as typeof fetch);
     expect(await p.install('tab-tidy')).toEqual({ status: 'failed', error: 'This plugin was turned off because it was found to be unsafe.' });
