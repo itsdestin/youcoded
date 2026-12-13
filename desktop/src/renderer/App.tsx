@@ -1368,6 +1368,8 @@ function AppInner() {
     });
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
+      // WHY (two-computer run 10): a chat that moved away from this window ends its old tab first and opens the new watch tab after; the end-of-tab event then arrives a second time, naming the new tab. The old tab is already gone: only its typed-but-unsent text is carried over (never overwriting, never sent).
+      if (focusSessionId && !sessionsRef.current.some((x) => x.id === id)) { carryDraft(inputBarRef.current, id, focusSessionId); return; }
       forgetNativeStartup(id);
       // WHY (Mesh move that waits for a reply to end): a tab that is gone (closed here or on another device) must not still be moved or continued by a timer that was set before it closed, or the chat the person just closed comes back.
       cancelPendingMove(id);

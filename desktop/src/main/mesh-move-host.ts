@@ -59,7 +59,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       if (!s) return { windowId: null };
       const windowId = d.ownerOf(s);
       await d.destroySession(s);
-      return { windowId };
+      return { windowId, sessionId: s };
     },
     async canStart(a) {
       // WHY the sign-in question comes FIRST (two-computer run 4: with the app's hook relay missing, a device with no sign-in was told "cannot start this kind of chat" and never the real reason): an unsigned device always gets the sign-in answer.

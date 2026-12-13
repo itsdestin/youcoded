@@ -23,3 +23,26 @@ describe('showing a moved chat again on the device that runs it now', () => {
     expect(ok).toBe(false); expect(asks).toBe(1);
   });
 });
+
+describe('openWatchRetrying names the new tab', () => {
+  it('tells the id of the tab that opened, once, and nothing when it never opens', async () => {
+    const told: string[] = []; let asks = 0;
+    expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const, sessionId: 'watch-1' }), async () => undefined, 6, () => false, (s) => told.push(s))).toBe(true);
+    expect(told).toEqual(['watch-1']);
+    const none: string[] = [];
+    expect(await openWatchRetrying(async () => ({ ok: false as const, reason: 'device-offline' }), async () => undefined, 6, () => false, (s) => none.push(s))).toBe(false);
+    expect(none).toEqual([]);
+  });
+});
+
+describe('the end-of-tab event of the old tab names the new tab', () => {
+  it('endedInto sends the usual session-destroyed push to that window with the new tab as the third value', async () => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const sent: Array<{ w: number; channel: string; args: unknown[] }> = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (w, channel, args) => { sent.push({ w, channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+    rc.endedInto(3, 'old-tab', 'watch-1');
+    expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_DESTROYED, args: ['old-tab', 0, 'watch-1'] }]);
+  });
+});

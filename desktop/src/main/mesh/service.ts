@@ -1421,9 +1421,9 @@ export class MeshService {
       moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
-      openWatch: (chat, windowId) => {
+      openWatch: (chat, windowId, endedSessionId) => {
         const going = this.#openWatching.get(chat); if (going) return going;
-        const run = openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), 6, () => this.#closedForGood).finally(() => { this.#openWatching.delete(chat); });
+        const run = openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), 6, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }).finally(() => { this.#openWatching.delete(chat); });
         this.#openWatching.set(chat, run); return run;
       },
     });

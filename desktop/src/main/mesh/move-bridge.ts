@@ -16,7 +16,7 @@ export interface MoveHostApp {
   /** Is a reply being written in this chat's live session right now (the computer's own record of the session, not a window's guess)? */
   replyRunning(chat: string): boolean;
   /** End this chat's live session cleanly (its background commands and helpers stop with it). Resolves the window that showed it (null: none or not known). Nothing is thrown when no session exists. */
-  endSession(chat: string): Promise<{ windowId: number | null }>;
+  endSession(chat: string): Promise<{ windowId: number | null; /** the session that ended (the window's old tab) */ sessionId?: string }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
   canStart(a: MoveStart): Promise<StartRefusal | null>;
   /** Only the sign-in part of canStart: 'signed-out' when a Claude chat could not run on this device for lack of a working Claude sign-in (assistant chats carry their own sign-in: null). The one question every takeover asks. */

@@ -516,6 +516,10 @@ if (r.state === 'sent') {
    * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window gets the close WITH that session named, so it keeps the same chat selected and
    * carries what was typed in the old tab (renderer/state/swap-tab.ts). A tab with a send still unconfirmed is NOT closed: that message could not be carried, and two tabs is a loud, harmless state while a lost message is not.
    */
+  /** The window's own tab of a chat that moved away has ended (the hand-over); the chat now shows in `focusSessionId`. The same end-of-tab event a watch tab gets, with the new tab named: the window keeps the typed-but-unsent text (run 10). */
+  endedInto(windowId: number, endedSessionId: string, focusSessionId: string): void {
+    this.#d.toWindow(windowId, IPC.SESSION_DESTROYED, [endedSessionId, 0, focusSessionId]);
+  }
   closeWatchesOf(chatId: string, focusSessionId?: string): void {
     for (const e of [...this.#by.values()]) {
       if (this.#d.chatOfVersion?.(e.version) !== chatId) continue;

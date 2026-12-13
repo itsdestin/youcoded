@@ -24,7 +24,8 @@ export interface HandOverDeps {
   hold(chat: string, to: string): void;
   release(chat: string): void;
   /** Show the chat, in that window, as a chat another device runs. True when it opened. */
-  openWatch(chat: string, windowId: number | null): Promise<boolean>;
+  /** `endedSessionId`: the old tab this device just ended (so the window can carry its typed text to the new tab). */
+  openWatch(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean>;
   /** Chats this device's own window is moving away itself right now. */
   initiated(chat: string): boolean;
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
@@ -106,13 +107,13 @@ export class HandOver {
       // WHY these INFO lines (live bug: the losing device logged nothing, so a stale tab could not be traced): ids cut short, never chat words
       this.#d.log?.('handover-asked', { chat: shortChat(chat), to: to.slice(0, 8), hasSession: app?.hasSession(chat) ? 'yes' : 'no' });
       if (app?.hasSession(chat)) {
-        let windowId: number | null;
-        try { ({ windowId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
+        let windowId: number | null; let endedId: string | undefined;
+        try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
         catch { this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
-        else if (await this.#d.openWatch(chat, windowId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
+        else if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
         else this.#d.log?.('handover-open-failed');
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });

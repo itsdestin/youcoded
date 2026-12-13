@@ -213,3 +213,14 @@ describe('a hold renewal that finds a reply running on the device the chat runs 
     expect(w.takeOvers).toEqual([]);
   });
 });
+
+// run 10 (draft carry): the window that did not press Move must learn the id of the new watch tab, so its old tab's typed text can go there.
+describe('the window that lost the chat is told the old tab and the new tab', () => {
+  it('the hand-over passes the id of the session it ended to the watch opener', async () => {
+    const { a } = app(); const ended: string[] = []; const asked: Array<[number | null, string | undefined]> = [];
+    const withId: MoveHostApp = { ...a, endSession: async () => { await a.endSession(CHAT); return { windowId: 1, sessionId: 'old-tab' }; } };
+    const h = new HandOver({ dir: tmp('handover-'), app: () => withId, initiated: () => false, hold: () => undefined, release: () => undefined, openWatch: async (_c, w, s) => { asked.push([w, s]); return true; } });
+    await h.learned(CHAT, B); void ended;
+    expect(asked).toEqual([[1, 'old-tab']]);
+  });
+});
