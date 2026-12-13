@@ -55,4 +55,10 @@ describe('UserMessage with a recording', () => {
     expect(container.textContent).not.toContain('Written copy');
     expect(container.textContent).not.toContain('Recordings/');
   });
+  // Review 2026-12-13 item 8: only a message that carries a recording has a written copy added by the app; look-alike words someone typed stay.
+  it('leaves a typed or pasted look-alike line visible when the message carries no recording', () => {
+    const typed = 'Here is the format: [Written copy of the attached recording: hello]';
+    const { container } = render(<UserMessage message={{ id: 'u3', role: 'user', content: typed, timestamp: 1 } as any} sessionId="s" showTimestamps={false} />);
+    expect(container.textContent).toContain('[Written copy of the attached recording: hello]');
+  });
 });

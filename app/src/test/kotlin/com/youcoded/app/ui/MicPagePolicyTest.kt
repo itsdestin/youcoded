@@ -22,6 +22,9 @@ class MicPagePolicyTest {
         assertFalse(MicPagePolicy.allows("https://example.com", audio, osAllowed = true))
         assertFalse(MicPagePolicy.allows("$page.evil.com", audio, osAllowed = true))
         assertFalse(MicPagePolicy.allows("", audio, osAllowed = true))
+        // A sandboxed preview or Page frame has no origin of its own (review 2026-12-13): it arrives as "null" and is refused.
+        assertFalse(MicPagePolicy.allows("null", audio, osAllowed = true))
+        assertFalse(MicPagePolicy.allows("http://127.0.0.1:9950", audio, osAllowed = true))
     }
 
     @Test fun `a request for anything besides the microphone, such as the camera, is refused`() {

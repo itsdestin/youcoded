@@ -3415,6 +3415,7 @@ export function installShim(): void {
       stopVideo: (sessionId: string, mediaId: string) => invoke('media:stop-video', { sessionId, mediaId }),
       // Recordings (task 10): only the Android app's OWN backend takes them; a paired phone or a browser is refused by the host and never shows the menu item.
       saveRecording: (sessionId: string, wavBase64: string) => invoke('recording:save', { sessionId, wavBase64 }),
+      deleteRecording: (sessionId: string, path: string) => invoke('recording:delete', { sessionId, path }),
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
       prefsGet: () => invoke('media:prefs-get'),
       prefsSet: (patch: Record<string, unknown>) => invoke('media:prefs-set', { readAloud: patch }),

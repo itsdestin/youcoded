@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { saveRecording, MAX_RECORDING_BYTES } from '../src/main/media/recording-store';
+import { saveRecording, deleteRecording, MAX_RECORDING_BYTES } from '../src/main/media/recording-store';
 import { slicesToWav } from '../src/renderer/recording/wav';
 
 let root: string; let home: string; let proj: string;
@@ -47,5 +47,38 @@ describe('saveRecording', () => {
   });
   it('says so when the chat has no folder', async () => {
     expect(await saveRecording({ cwd: undefined, homeDir: home, wavBase64: wav(), now: () => when })).toEqual({ ok: false, error: 'This chat is not open on this computer.' });
+  });
+});
+
+// Review 2026-12-13, item 9: a Recordings folder that is a link to somewhere else must not become a way to write outside the project.
+describe('the Recordings folder', () => {
+  it('is refused when it is a link', async () => {
+    const elsewhere = path.join(root, 'elsewhere'); await fs.mkdir(elsewhere);
+    await fs.symlink(elsewhere, path.join(proj, 'Recordings'));
+    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
+    expect(r.ok).toBe(false);
+    expect(await fs.readdir(elsewhere)).toEqual([]);
+  });
+});
+
+// Item 14: a recording taken out of the message box before sending is removed again, but only a file the recorder itself named, in this chat's folder.
+describe('deleteRecording', () => {
+  it('removes a recording the app made in this chat\'s folder', async () => {
+    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
+    if (!r.ok) throw new Error();
+    expect(await deleteRecording({ cwd: proj, homeDir: home, filePath: r.path })).toEqual({ ok: true });
+    await expect(fs.stat(r.path)).rejects.toThrow();
+  });
+  it('refuses anything else: another file, another folder, a link, a name the recorder never makes', async () => {
+    await fs.mkdir(path.join(proj, 'Recordings'));
+    const mine = path.join(proj, 'Recordings', 'notes.wav'); await fs.writeFile(mine, 'x');
+    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: mine })).ok).toBe(false);
+    const outside = path.join(root, 'Recording 2026-12-13 14.05.09.wav'); await fs.writeFile(outside, 'x');
+    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: outside })).ok).toBe(false);
+    const target = path.join(root, 'precious.txt'); await fs.writeFile(target, 'x');
+    const link = path.join(proj, 'Recordings', 'Recording 2026-12-13 14.05.09.wav'); await fs.symlink(target, link);
+    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: link })).ok).toBe(false);
+    expect(await fs.readFile(target, 'utf8')).toBe('x');
+    expect((await deleteRecording({ cwd: undefined, homeDir: home, filePath: link })).ok).toBe(false);
   });
 });

@@ -6,7 +6,7 @@
 import * as os from 'os';
 import { IPC } from '../../shared/backend-contract';
 import { getMediaSupport } from '../media/service';
-import { saveRecording } from '../media/recording-store';
+import { saveRecording, deleteRecording } from '../media/recording-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('media is not ready'); return s; };
@@ -30,6 +30,14 @@ export const mediaChannels: MainChannelDef[] = [
     handler: (p, ctx) => saveRecording({
       cwd: typeof p?.sessionId === 'string' ? (ctx.desktop?.sessionManager.getSession(p.sessionId)?.cwd ?? ctx.remote?.sessionCwd(p.sessionId)) : undefined,
       homeDir: os.homedir(), wavBase64: p?.wavBase64,
+    }),
+  }),
+  // A recording taken out of the message box before sending is removed again (review 2026-12-13). Same policy as save; main only deletes a file the recorder named in this chat's folder.
+  defineChannel({
+    name: IPC.RECORDING_DELETE, kind: 'handle', remoteAllowed: false,
+    handler: (p, ctx) => deleteRecording({
+      cwd: typeof p?.sessionId === 'string' ? (ctx.desktop?.sessionManager.getSession(p.sessionId)?.cwd ?? ctx.remote?.sessionCwd(p.sessionId)) : undefined,
+      homeDir: os.homedir(), filePath: p?.path,
     }),
   }),
   // Read aloud's voice setting (design §11): computer and the Android app only. A paired phone is refused: it cannot change the computer's settings.

@@ -71,7 +71,8 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
   }
 
   // WHY (card 267 task 10): a model that cannot hear sound is sent a written copy of your recording after your words; your own bubble shows the recording, not that copy.
-  text = stripWrittenCopies(text);
+  // Only when the message really carries a recording: a line someone typed or pasted that merely looks like it stays visible.
+  if (attachments.some(isRecordingPath) || splitRecordingRuns(content).some((r) => r.type === 'recording')) text = stripWrittenCopies(text);
 
   // Detect filepaths in a plain-text segment and render each as a clickable
   // pill that opens in the artifact viewer, same as assistant messages.

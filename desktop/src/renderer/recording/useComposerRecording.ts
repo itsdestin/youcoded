@@ -1,7 +1,7 @@
 // The composer's side of recordings (card 267 task 10): the recorder wired to the attachments row and the toasts, and the written copies added to a message
 // as it is sent. Its own file so InputBar (already at its size limit) only calls it.
 import { useCallback, useRef } from 'react';
-import { useRecorder, type RecordingProblem, type SavedRecording } from './useRecorder';
+import { useRecorder, type RecordingProblem, type RecorderDeps, type SavedRecording } from './useRecorder';
 import { deliveryFor, writtenCopyBlock } from './copy';
 
 interface Attachment { path: string; name: string; isImage: boolean }
@@ -26,20 +26,32 @@ export function useComposerRecording(o: {
   addAttachment: (a: Attachment) => void; onToast?: (m: string) => void;
   /** Whether the chat's model is known to take sound. Nothing says so today, so it is left undefined and every chat gets the written copy. */
   modelHearsSound?: boolean;
+  /** True while voice typing is listening: a recording must not start then. */
+  blocked?: boolean;
+  deps?: RecorderDeps;
 }) {
   const copies = useRef(new Map<string, string>());
+  // The files THIS composer just made: only these are deleted when taken out of the message box (never a file the person attached themselves).
+  const made = useRef(new Set<string>());
   const delivery = deliveryFor({ provider: o.provider ?? 'claude-code', modelHearsSound: o.modelHearsSound });
   const live = useRef(o); live.current = o;
   const onAttach = useCallback((r: SavedRecording) => {
+    made.current.add(r.path);
     if (r.writtenCopy) copies.current.set(r.path, r.writtenCopy);
     live.current.addAttachment({ path: r.path, name: r.name, isImage: false });
   }, []);
   const onProblem = useCallback((k: RecordingProblem, d?: string) => live.current.onToast?.(recordingProblemCopy(k, d)), []);
-  const rec = useRecorder({ sessionId: o.sessionId, delivery, onAttach, onProblem });
+  const rec = useRecorder({ sessionId: o.sessionId, delivery, onAttach, onProblem, deps: o.deps, blocked: o.blocked });
+  /** A recording taken out of the message box before it was sent: its file goes too. */
+  const discardRecording = useCallback((path: string) => {
+    if (!made.current.delete(path)) return;
+    copies.current.delete(path);
+    void (window as any).claude?.media?.deleteRecording?.(live.current.sessionId, path)?.catch?.(() => {});
+  }, []);
   /** The message with the written copy of every attached recording after it (only for the chats that are not sent the sound itself). */
   const withWrittenCopies = useCallback((text: string, files: readonly Attachment[]): string => {
     const blocks = files.map((f) => copies.current.get(f.path)).filter((w): w is string => !!w).map(writtenCopyBlock);
     return blocks.length ? `${text.replace(/\s+$/, '')}${text.trim() ? '\n\n' : ''}${blocks.join('\n\n')}` : text;
   }, []);
-  return { rec, withWrittenCopies };
+  return { rec, withWrittenCopies, discardRecording };
 }

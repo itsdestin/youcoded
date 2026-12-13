@@ -93,7 +93,7 @@ describe('the phone policy for the media channels (Destin: paired phones and rem
     expect(mediaChannels.map((c) => [c.name, !!c.desktopOnly])).toEqual([
       ['media:answer', false], ['media:info', false], ['media:read', false],
       ['media:open-file', true], ['media:reveal-file', true], ['media:save-as', true], ['media:stop-video', false], ['media:clear-unconfirmed', false],
-      ['recording:save', false], ['media:prefs-get', false], ['media:prefs-set', false],
+      ['recording:save', false], ['recording:delete', false], ['media:prefs-get', false], ['media:prefs-set', false],
     ]);
     // the voice setting is the computer's own: a paired phone is refused (design section 11)
     expect(mediaChannels.filter((c) => c.name.startsWith('media:prefs')).map((c) => c.remoteAllowed)).toEqual([false, false]);

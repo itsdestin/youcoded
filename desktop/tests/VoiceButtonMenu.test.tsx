@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 function mic(extra: Record<string, unknown> = {}) {
   const h = { onStart: vi.fn(), onStop: vi.fn(), onDownload: vi.fn(), onRecheck: vi.fn(), onClearError: vi.fn(), onAttachRecording: vi.fn() };
   render(<EscCloseProvider><VoiceButton phase="idle" readiness={{ state: 'ready', engine: 'x' }} level={0} seconds={0} error={null} {...h} {...extra} /></EscCloseProvider>);
-  return { ...h, button: screen.getByRole('button', { name: 'Speak your message' }) };
+  return { ...h, button: screen.getByRole('button', { name: /Speak your message|Stop listening/ }) };
 }
 
 describe('the microphone menu', () => {
@@ -63,5 +63,28 @@ describe('the microphone menu', () => {
     const m = mic({ onAttachRecording: undefined });
     fireEvent.contextMenu(m.button);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  // Review 2026-12-13, MUST 1: one microphone user at a time.
+  it('while voice typing is listening, Attach a recording is greyed out and does nothing', () => {
+    const m = mic({ phase: 'listening' });
+    fireEvent.contextMenu(m.button);
+    const item = screen.getByRole('menuitem', { name: /Attach a recording/ });
+    expect(item).toBeDisabled();
+    fireEvent.click(item);
+    expect(m.onAttachRecording).not.toHaveBeenCalled();
+  });
+  // Item 11: a long-press that ended without a click (menu closed another way) must not swallow the next real tap.
+  it('a long-press whose click never came does not swallow the next tap', () => {
+    vi.useFakeTimers();
+    const m = mic();
+    fireEvent.pointerDown(m.button, { pointerType: 'touch' });
+    act(() => { vi.advanceTimersByTime(600); });
+    fireEvent.pointerUp(m.button, { pointerType: 'touch' });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.pointerDown(m.button, { pointerType: 'mouse' });
+    fireEvent.click(m.button);
+    expect(m.onStart).toHaveBeenCalledTimes(1);
   });
 });

@@ -246,7 +246,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return true;
   }, []);
   // Recordings (card 267 task 10): the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
-  const { rec, withWrittenCopies } = useComposerRecording({ sessionId, provider, onToast, addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
+  const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
   const voiceCanStart = voice.supported && voice.readiness?.state === 'ready' && voice.phase === 'idle';
   // Round-2 alternatives for WHERE the listening feedback lives (see VoiceStyle).
@@ -765,7 +765,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   const removeAttachment = useCallback((path: string) => {
     setAttachments((prev) => prev.filter((a) => a.path !== path));
-  }, []);
+    discardRecording(path); // a recording taken out before it was sent has no other use: its file goes too
+  }, [discardRecording]);
 
 
   // Returns true when the message was consumed (input can clear), false when

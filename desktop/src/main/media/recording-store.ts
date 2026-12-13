@@ -25,12 +25,11 @@ export async function saveRecording(a: SaveRecordingArgs): Promise<RecordingSave
   if (!wav) return { ok: false, error: 'That is not a recording the app made.' };
   if (wav.dataBytes === 0) return { ok: false, error: 'There was nothing in that recording.' };
 
-  const home = path.resolve(a.homeDir);
-  const cwd = path.resolve(a.cwd);
-  // WHY: a chat with no project (its folder is the home folder) must not fill the home folder (same rule as Generated Media).
-  const dir = cwd === home ? path.join(home, 'Music', 'YouCoded') : path.join(cwd, 'Recordings');
+  const dir = recordingsDir(a.cwd, a.homeDir);
   try {
     await fs.mkdir(dir, { recursive: true });
+    // WHY (review 2026-12-13): a Recordings folder that is a link to somewhere else would let a save land outside the project, so it is refused, not followed.
+    if (!(await isPlainFolder(dir))) return { ok: false, error: 'The Recordings folder is not an ordinary folder, so the recording was not saved.' };
     const d = (a.now ?? (() => new Date()))();
     const stem = `Recording ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
     for (let n = 1; n < 1000; n++) {
@@ -45,6 +44,35 @@ export async function saveRecording(a: SaveRecordingArgs): Promise<RecordingSave
   } catch (e) {
     return { ok: false, error: `The recording could not be saved: ${(e as NodeJS.ErrnoException).code ?? 'unknown error'}.` };
   }
+}
+
+/** Where a chat's recordings live. WHY: a chat with no project (its folder is the home folder) must not fill the home folder (same rule as Generated Media). */
+function recordingsDir(cwdIn: string, homeDir: string): string {
+  const home = path.resolve(homeDir);
+  const cwd = path.resolve(cwdIn);
+  return cwd === home ? path.join(home, 'Music', 'YouCoded') : path.join(cwd, 'Recordings');
+}
+async function isPlainFolder(dir: string): Promise<boolean> {
+  const st = await fs.lstat(dir);
+  return st.isDirectory() && !st.isSymbolicLink();
+}
+
+const NAME = /^Recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}( \(\d+\))?\.wav$/;
+export interface DeleteRecordingArgs { cwd: string | undefined; homeDir: string; filePath: unknown }
+/** Removes a recording the composer made and then took out of the message box. WHY so narrow: it is only ever a file with the recorder's own name, directly in this
+ *  chat's recordings folder, and a real file (never a link), so this channel cannot delete anything else. */
+export async function deleteRecording(a: DeleteRecordingArgs): Promise<{ ok: boolean }> {
+  if (!a.cwd || typeof a.filePath !== 'string' || !NAME.test(path.basename(a.filePath))) return { ok: false };
+  try {
+    const dir = recordingsDir(a.cwd, a.homeDir);
+    if (!(await isPlainFolder(dir))) return { ok: false };
+    const file = path.join(await fs.realpath(dir), path.basename(a.filePath));
+    if (path.resolve(a.filePath) !== file) return { ok: false };
+    const st = await fs.lstat(file);
+    if (!st.isFile() || st.isSymbolicLink()) return { ok: false };
+    await fs.unlink(file);
+    return { ok: true };
+  } catch { return { ok: false }; }
 }
 
 /** The data length of a 44-byte-header WAV in exactly the format the page writes, or null. */

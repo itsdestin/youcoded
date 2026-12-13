@@ -162,6 +162,8 @@ export interface MediaChannelTypes {
   /** Saves a recording (a 16 kHz mono 16-bit WAV, as base64) in the chat's project folder. Computer and the Android app only: a paired phone has no
    *  microphone on this computer's behalf, so it is refused there and the menu item is not drawn. */
   'recording:save': { request: { sessionId: string; wavBase64: string }; response: RecordingSaveResult };
+  /** Removes a recording the composer made and then took out of the message box (only the recorder's own file in this chat's folder). Same policy as recording:save. */
+  'recording:delete': { request: { sessionId: string; path: string }; response: { ok: boolean } };
   /** Removes a "may have been charged" charge from this chat's total. */
   'media:clear-unconfirmed': { request: { sessionId: string; chargeId: string }; response: MediaFileActionResult };
 }
@@ -178,6 +180,7 @@ export interface MediaBridge {
   stopVideo: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   /** Recordings (task 10). `recordingAvailable` is false on a paired phone or a remote browser, where the mic menu has no Attach a recording. */
   saveRecording: (sessionId: string, wavBase64: string) => Promise<RecordingSaveResult>;
+  deleteRecording: (sessionId: string, path: string) => Promise<{ ok: boolean }>;
   recordingAvailable: boolean;
   prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>;
   prefsSet: (patch: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }>;

@@ -11,7 +11,8 @@ const openMic = vi.fn(async (onChunk: any, onLost: any) => { emit = onChunk; los
 const saveRecording = vi.fn(async (_s: string, b64: string) => ({ ok: true as const, path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: wavSeconds(Uint8Array.from(Buffer.from(b64, 'base64'))) }));
 const transcribe = vi.fn(async () => ({ ok: true as const, text: 'tidy the budget' }));
 const onAttach = vi.fn(); const onProblem = vi.fn();
-beforeEach(() => { closed = 0; finished = 0; vi.clearAllMocks(); (window as any).claude = { media: { saveRecording, recordingAvailable: true }, voice: {} }; });
+const deleteRecording = vi.fn(async () => ({ ok: true as const }));
+beforeEach(() => { closed = 0; finished = 0; vi.clearAllMocks(); (window as any).claude = { media: { saveRecording, deleteRecording, recordingAvailable: true }, voice: {} }; });
 afterEach(() => { delete (window as any).claude; });
 const deps = () => ({ openMic: openMic as any, transcribe: transcribe as any, now: () => 0 });
 const speak = (n: number) => { for (let i = 0; i < n; i++) act(() => emit(slice(), 0.2)); };
@@ -83,5 +84,60 @@ describe('useRecorder', () => {
     await act(async () => { await result.current.start(); }); speak(20);
     await act(async () => { await result.current.stop(); });
     expect(onAttach).not.toHaveBeenCalled(); expect(onProblem).toHaveBeenCalledWith('save', 'This chat is not open on this computer.');
+  });
+
+  // Review 2026-12-13, MUST 1: voice typing and a recording must never hold the microphone together.
+  it('does not start while voice typing is listening', async () => {
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: deps(), blocked: true }));
+    await act(async () => { await result.current.start(); });
+    expect(openMic).not.toHaveBeenCalled(); expect(result.current.phase).toBe('idle');
+  });
+  // MUST 2: Cancel (or leaving the chat) while the microphone is still opening must not leave it open.
+  it('a cancel while the microphone is still opening closes it when it opens', async () => {
+    let release!: (h: any) => void;
+    const slow = vi.fn(() => new Promise((r) => { release = r; }));
+    const { result } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: { ...deps(), openMic: slow as any } }));
+    let started!: Promise<void>;
+    act(() => { started = result.current.start(); });
+    act(() => { result.current.cancel(); });
+    await act(async () => { release({ close: () => { closed++; }, finish: async () => { finished++; } }); await started; });
+    expect(closed).toBe(1); expect(result.current.phase).toBe('idle'); expect(saveRecording).not.toHaveBeenCalled();
+  });
+  it('leaving the page while the microphone is still opening closes it when it opens', async () => {
+    let release!: (h: any) => void;
+    const slow = vi.fn(() => new Promise((r) => { release = r; }));
+    const { result, unmount } = renderHook(() => useRecorder({ sessionId: 's1', delivery: 'recording', onAttach, onProblem, deps: { ...deps(), openMic: slow as any } }));
+    let started!: Promise<void>;
+    act(() => { started = result.current.start(); });
+    unmount();
+    await act(async () => { release({ close: () => { closed++; }, finish: async () => { finished++; } }); await started; });
+    expect(closed).toBe(1);
+  });
+  // Item 5: the recording belongs to the chat it was started in.
+  it('switching to another chat while recording cancels it and saves nothing', async () => {
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    rerender({ id: 's2' });
+    expect(closed).toBe(1); expect(result.current.phase).toBe('idle');
+    expect(saveRecording).not.toHaveBeenCalled(); expect(onAttach).not.toHaveBeenCalled();
+  });
+  it('a recording that finishes saving after the chat was switched is not attached to the other chat, and its file is removed', async () => {
+    let finishSave!: () => void;
+    saveRecording.mockImplementationOnce(() => new Promise((r) => { finishSave = () => r({ ok: true, path: '/p/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 } as any); }) as any);
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    let stopped!: Promise<void>;
+    act(() => { stopped = result.current.stop(); });
+    await vi.waitFor(() => expect(saveRecording).toHaveBeenCalled());
+    rerender({ id: 's2' });
+    await act(async () => { finishSave(); await stopped; });
+    expect(onAttach).not.toHaveBeenCalled();
+    expect(deleteRecording).toHaveBeenCalledWith('s1', '/p/Recordings/Recording 2026-12-13 14.05.09.wav');
+  });
+  it('saves into the chat the recording was started in', async () => {
+    const { result, rerender } = renderHook(({ id }) => useRecorder({ sessionId: id, delivery: 'recording', onAttach, onProblem, deps: deps() }), { initialProps: { id: 's1' } });
+    await act(async () => { await result.current.start(); }); speak(20);
+    await act(async () => { await result.current.stop(); });
+    expect(saveRecording.mock.calls[0][0]).toBe('s1'); rerender({ id: 's1' });
   });
 });

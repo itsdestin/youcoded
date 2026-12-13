@@ -100,10 +100,10 @@ interface Props {
 }
 
 /** Four bars whose height follows the microphone level, plus m:ss elapsed. */
-function MenuItem({ icon, label, onPick }: { icon: React.ReactNode; label: string; onPick: () => void }) {
+function MenuItem({ icon, label, onPick, disabled = false }: { icon: React.ReactNode; label: string; onPick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" role="menuitem" onClick={onPick}
-      className="w-full flex items-center gap-2.5 px-3 py-1.5 text-xs text-fg-2 hover:text-fg hover:bg-well text-left whitespace-nowrap">
+    <button type="button" role="menuitem" onClick={onPick} disabled={disabled} aria-disabled={disabled || undefined}
+      className="w-full flex items-center gap-2.5 px-3 py-1.5 text-xs text-fg-2 hover:text-fg hover:bg-well text-left whitespace-nowrap disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-2 disabled:cursor-default">
       <span className="shrink-0 text-fg-dim">{icon}</span>{label}
     </button>
   );
@@ -139,11 +139,11 @@ export function VoiceMeter({ level, seconds }: { level: number; seconds: number 
  *  One line, no second line of advice (review N-1: "just a single line with 'No
  *  sound detected - device may be muted' is fine") — the card after Stop carries
  *  the fuller advice. */
-export function VoiceListeningStrip({ level, seconds, micSilent, onStop, label = 'Listening' }: { level: number; seconds: number; micSilent: boolean; onStop: () => void; label?: string }) {
+export function VoiceListeningStrip({ level, seconds, micSilent, onStop, label = 'Listening', extraAction }: { level: number; seconds: number; micSilent: boolean; onStop: () => void; label?: string; extraAction?: React.ReactNode }) {
   return (
     <StatusStrip
       tone={micSilent ? 'warn' : 'ok'}
-      action={<Button variant="secondary" size="sm" onClick={onStop}>Stop</Button>}
+      action={extraAction ? <span className="inline-flex items-center gap-1">{extraAction}<Button variant="secondary" size="sm" onClick={onStop}>Stop</Button></span> : <Button variant="secondary" size="sm" onClick={onStop}>Stop</Button>}
     >
       <span className="inline-flex items-center gap-3">
         {micSilent ? 'No sound detected — device may be muted' : label} <VoiceMeter level={level} seconds={seconds} />
@@ -465,8 +465,9 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         }}
         // Long-press (a finger on a phone): half a second opens the menu; a shorter press is the ordinary tap.
         onPointerDown={onAttachRecording ? (e) => {
-          if (e.pointerType === 'mouse') return;
+          // WHY reset first, for every kind of press (review 2026-12-13): a long-press whose click never came (menu closed another way) must not swallow the next tap.
           longPressed.current = false;
+          if (e.pointerType === 'mouse') return;
           pressTimer.current = window.setTimeout(() => { pressTimer.current = null; longPressed.current = true; openMenu(); }, 500);
         } : undefined}
         onPointerUp={onAttachRecording ? () => { if (pressTimer.current !== null) { window.clearTimeout(pressTimer.current); pressTimer.current = null; } } : undefined}
@@ -496,7 +497,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
           <ScreenMark name="chat/voice/menu" />
           {/* MOCKUP wording, set by Destin on the deck: "Speech to text" and "Attach a recording" (the picture said "Type what I say" / "Send my recording"). */}
           <MenuItem icon={<PanelIcon name="pencil" size={14} />} label="Speech to text" onPick={() => { setMenu(false); handleClick(true); }} />
-          <MenuItem icon={<span className="w-3.5 h-3.5 inline-flex"><SpeakerGlyph /></span>} label="Attach a recording" onPick={() => { setMenu(false); onAttachRecording(); }} />
+          <MenuItem icon={<span className="w-3.5 h-3.5 inline-flex"><SpeakerGlyph /></span>} label="Attach a recording" disabled={phase !== 'idle'} onPick={() => { setMenu(false); onAttachRecording(); }} />
           {/* MOCKUP wording: "Voice hints". Right-click used to open this editor directly; it is kept as the menu's last item. */}
           {preview && <MenuItem icon={<PanelIcon name="editdoc" size={14} />} label="Voice hints" onPick={openVocabulary} />}
         </OverlayPanel>,
