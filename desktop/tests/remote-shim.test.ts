@@ -1101,6 +1101,19 @@ describe('remote-shim — conversation status', () => {
       ws.receive({ type: 'session:destroyed', payload: { sessionId: 's3', exitCode: 1 } });
       expect(got).toEqual([['s1', 0, 's2'], ['s3', 1, null]]);
     });
+
+    // A chat taken to another device: the old tab and the tab that shows it now, as their OWN event (the third value above is the desktop's focus, a different thing).
+    it('a chat handed over to another device reaches session:handed-over listeners with both ids, and a malformed push is ignored', async () => {
+      const ws = await firstConnect();
+      const got: any[] = [];
+      const destroyed: any[] = [];
+      claude().on.sessionHandedOver((...args: any[]) => got.push(args));
+      claude().on.sessionDestroyed((...args: any[]) => destroyed.push(args));
+      ws.receive({ type: 'session:handed-over', payload: { oldId: 'x1', newId: 'w9' } });
+      ws.receive({ type: 'session:handed-over', payload: { oldId: 'x1' } });
+      expect(got).toEqual([['x1', 'w9']]);
+      expect(destroyed).toEqual([]);
+    });
   });
 
   // WHY (2026-10-14, Android clean rebuild): the Android app's own bridge is the desktop backend itself, so a

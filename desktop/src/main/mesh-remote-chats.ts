@@ -518,7 +518,8 @@ if (r.state === 'sent') {
    */
   /** The window's own tab of a chat that moved away has ended (the hand-over); the chat now shows in `focusSessionId`. The same end-of-tab event a watch tab gets, with the new tab named: the window keeps the typed-but-unsent text (run 10). */
   endedInto(windowId: number, endedSessionId: string, focusSessionId: string): void {
-    this.#d.toWindow(windowId, IPC.SESSION_DESTROYED, [endedSessionId, 0, focusSessionId]);
+    // WHY its own event (not a second session:destroyed with a third value): see IPC.SESSION_HANDED_OVER
+    this.#d.toWindow(windowId, IPC.SESSION_HANDED_OVER, [endedSessionId, focusSessionId]);
   }
   closeWatchesOf(chatId: string, focusSessionId?: string): void {
     for (const e of [...this.#by.values()]) {

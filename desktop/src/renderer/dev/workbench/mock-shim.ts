@@ -197,7 +197,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'chatsearch.resolve', 'chatsearch.read',
   'defaults.get', 'defaults.set', 'detach.openDetached',
   'tags.list', 'tags.create', 'tags.update', 'tags.delete',
-  'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
+  'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionHandedOver', 'on.sessionRenamed',
   'on.sessionMetaChanged',
   'theme.list', 'theme.readFile', 'theme.writeFile', 'theme.onReload',
   'firstRun.getState', 'terminal.getScreenText',
@@ -990,6 +990,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const subs = {
     created: new Set<(s: any) => void>(),
     destroyed: new Set<(id: string, exitCode: number, focusSessionId?: string | null) => void>(),
+    handedOver: new Set<(oldId: string, newId: string) => void>(),
     renamed: new Set<(id: string, name: string) => void>(),
     meta: new Set<(id: string, meta: any) => void>(),
     // Scripted replies: transcript/hook subscribers a played reply emits into.
@@ -3675,6 +3676,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
     sessionCreated: (cb) => { subs.created.add(cb); return () => { subs.created.delete(cb); }; },
     sessionDestroyed: (cb) => { subs.destroyed.add(cb); return () => { subs.destroyed.delete(cb); }; },
+    sessionHandedOver: (cb) => { subs.handedOver.add(cb); return () => { subs.handedOver.delete(cb); }; },
     sessionRenamed: (cb) => { subs.renamed.add(cb); return () => { subs.renamed.delete(cb); }; },
     sessionMetaChanged: (cb) => { subs.meta.add(cb); return () => { subs.meta.delete(cb); }; },
 

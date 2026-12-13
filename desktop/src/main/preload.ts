@@ -81,6 +81,7 @@ const IPC = {
   TERMINAL_REPAINT: 'session:terminal-repaint',
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
+  SESSION_HANDED_OVER: 'session:handed-over',
   SESSION_MOVED: 'session:moved',
   PTY_OUTPUT: 'pty:output',
   HOOK_EVENT: 'hook:event',
@@ -1245,13 +1246,19 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // The third argument (the desktop's focus, batch 2 §3) only ever comes from the remote
-    // shim; a desktop window never receives it.
+    // The third argument names the tab that now shows the chat. It comes from the remote shim (the desktop's focus, batch 2 §3) AND from the main process when a chat is
+    // taken to another device (the new watch tab) or a watch tab is replaced by this device's own session.
+    // WHY passed through (two-computer run 13): this handler used to drop it ("a desktop window never receives it"), so a window that lost a chat to a move never carried the typed text and stayed on the moved chat's tab.
     sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
       // exitCode piped in so the chat reducer can classify this as a clean
       // exit vs. 'session-died'. Default to 0 when absent (older bridges).
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, focusSessionId?: string | null) => cb(id, exitCode, focusSessionId);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
+      return handler;
+    },
+    sessionHandedOver: (cb: (oldId: string, newId: string) => void) => {
+      const handler = (_e: IpcRendererEvent, oldId: string, newId: string) => cb(oldId, newId);
+      ipcRenderer.on(IPC.SESSION_HANDED_OVER, handler);
       return handler;
     },
     ptyOutput: (cb: (sessionId: string, data: string) => void) => {

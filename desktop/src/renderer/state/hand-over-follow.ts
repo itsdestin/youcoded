@@ -38,3 +38,6 @@ export function createHandOverFollow(): HandOverFollow {
     },
   };
 }
+
+/** The replacement tab a `session:destroyed` names. WHY only on a computer's own window: for a phone or the web the third value is the DESKTOP's focused tab (batch 2 §3), which has nothing to do with a moved chat; those learn of a move from `session:handed-over`. */
+export function tabNamedByDestroy(remote: boolean, third: string | null | undefined): string | null { return remote ? null : (third ?? null); }
