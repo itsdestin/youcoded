@@ -214,7 +214,7 @@ export const copyWords = {
   // DRAFT: the hint for a reason the engine names that is not "off" (it stays general: only the engine's own named reasons have their own sentence below)
   unavailableHint: 'This project cannot be copied right now.',
   confirmTitle: 'Enable sync for this project?',
-  missing: (deviceName: string) => `This chat's project is on ${deviceName}, but is not stored on this device.`,
+  missing: (deviceName: string) => `This chat's project folder is on ${deviceName}, but is not stored on this device.`,
   why: 'To read and change its files here, the project must first be copied over.',
   after: 'After the first-time download, the project and all of its files will stay in sync between your devices.',
   stays: 'Secret files, files over 50 MB, and files the project can rebuild stay on the other device.',
