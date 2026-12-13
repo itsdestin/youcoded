@@ -49,7 +49,6 @@ let doors: ReturnType<typeof openDoors>;
 const phone = (type: string, payload?: any) => doors.overRemote(type, payload);
 const computer = (channel: string, payload?: any) => doors.overIpc(channel, payload);
 const b64 = (s: string) => Buffer.from(s).toString('base64');
-const uploadCount = () => (fs.existsSync(uploadDir()) ? fs.readdirSync(uploadDir()).length : 0);
 
 beforeAll(() => {
   const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -275,10 +274,12 @@ describe('a phone uploading a file', () => {
   });
 
   it('a file over the cap is refused and nothing is written; one under the cap is accepted', async () => {
-    const before = uploadCount();
-    const refused = await phone('file:upload', { name: 'big.bin', data: Buffer.alloc(MAX_UPLOAD_BYTES + 1024, 1).toString('base64') });
+    // WHY by name, not by the folder's file count: the upload folder is one shared place and other test files upload into
+    // it at the same time, so a count moved under this test on a busy machine (13 became 12) without any bug.
+    const bigName = `refused-big-${process.pid}.bin`;
+    const refused = await phone('file:upload', { name: bigName, data: Buffer.alloc(MAX_UPLOAD_BYTES + 1024, 1).toString('base64') });
     expect(refused).toEqual({ error: UPLOAD_TOO_LARGE_SENTENCE });
-    expect(uploadCount()).toBe(before);
+    expect(fs.existsSync(uploadDir()) ? fs.readdirSync(uploadDir()).filter((f) => f.includes(bigName)) : []).toEqual([]);
     const ok = await phone('file:upload', { name: 'ok.bin', data: Buffer.alloc(1024 * 1024, 1).toString('base64') });
     expect(typeof ok.path).toBe('string');
     await fs.promises.rm(ok.path, { force: true });
