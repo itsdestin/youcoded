@@ -204,7 +204,7 @@ export class ProjectFetcher {
    * clones, and nothing can make two devices write the same git folder. Nothing is written over an existing `.git`. The bundle is fetched into a fresh repository, so nothing in it can run (no hooks, no config
    * are taken from it), and `read-tree` only builds the index from the commit: the files the copy just placed are not touched.
    */
-  private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal): Promise<void> {
+  private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal, onProgress: (done: number, total: number) => void): Promise<void> {
     const gitDest = path.join(dest, '.git');
     if (signal.aborted || (await fs.promises.lstat(gitDest).then(() => true, () => false /* benign: no repository here yet */))) return;
     const b = await this.#o.client.begin(holder, project, chat, signal, true);
@@ -221,7 +221,10 @@ export class ProjectFetcher {
     const temp = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-git-${b.id.slice(0, 16)}`);
     try {
       await ensureDir(path.dirname(file));
-      const dl = await this.#o.client.download(holder, b.id, b.head, file, () => undefined, signal);
+      // WHY the numbers go to the same strip (run 3: "about 4 minutes of placing with no visible change"): the history is a second download of about the size of the files, and
+      // showing its bytes under "placing" lets the strip move instead of standing still. At most four updates a second, and the last one always goes out.
+      let lastAt = 0;
+      const dl = await this.#o.client.download(holder, b.id, b.head, file, (done, tot) => { if (done === tot || Date.now() - lastAt > 250) { lastAt = Date.now(); onProgress(done, tot); } }, signal);
       if (!dl.ok) { this.#o.log?.('fetch-repo-skipped', { why: String(dl.reason) }); return; }
       await fs.promises.rm(temp, { recursive: true, force: true });
       const git = new CarrierGit({ gitDir: temp, cwd: dest, timeoutMs: 6 * 60 * 60 * 1000 });
@@ -410,7 +413,7 @@ export class ProjectFetcher {
       try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
       catch (cause) { syncing = false; reportFailure({ what: 'switch on sync for a project that was just copied here (the files are here; sync is off for it)', cause, where: 'mesh.fetch' }); }
       // 7. the project's own git repository, once (best effort: the files and the sync are already whole, so a failure here only leaves the history behind and is logged)
-      if (syncing) await this.copyRepo(dest, f.project, chat, f.holder, ctl.signal).catch((cause) => this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 300) }));
+      if (syncing) await this.copyRepo(dest, f.project, chat, f.holder, ctl.signal, (done, tot) => this.progress(job, 'placing', done, tot, emit)).catch((cause) => this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 300) }));
       result = { held: [], syncing };   // (files that execute are applied like any other; the field stays for the screens' type)
     } catch (e) {
       if (!(e instanceof Stop)) {
