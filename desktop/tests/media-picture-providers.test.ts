@@ -6,6 +6,7 @@ import { makePicture as orPicture } from '../src/main/media/providers/openrouter
 import { makePicture as oaiPicture } from '../src/main/media/providers/openai';
 import { makePicture as gPicture } from '../src/main/media/providers/google';
 import { MediaProviderError, MediaAbortError } from '../src/main/media/errors';
+import { sendOnce, sendOnceBytes, PAID_REQUEST_TIMEOUT_MS } from '../src/main/media/providers/common';
 import { pngBytes, jpegBytes, b64 } from './media-image-fixtures';
 
 const json = (status: number, body: unknown) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -291,5 +292,27 @@ describe('google makePicture (follow-up)', () => {
     const ab = new AbortController(); ab.abort(); const g = fx(json(200, {}));
     const x: any = await gPicture({ ...base, signal: ab.signal, model, fetch: g as any }).catch((y) => y);
     expect(x.sent).toBe(false); expect(g).not.toHaveBeenCalled();
+  });
+});
+
+describe('a paid request that never gets an answer', () => {
+  // A service that accepts the request and then says nothing until it is told to stop.
+  const silent = () => vi.fn((_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => {
+    init.signal?.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+  }));
+  it.each([['picture and sound text', sendOnce], ['sound bytes', sendOnceBytes]] as const)('%s: gives up after the limit and reports "may have been charged" (sent)', async (_n, send) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const f = silent();
+      const settled = (send as any)(f, 'https://x.test', { method: 'POST' }, 'k').then(() => null, (e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(PAID_REQUEST_TIMEOUT_MS - 1000);
+      expect(f).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      const e: any = await settled;
+      expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+  it('is generous: longer than the slowest picture the services take (about two minutes)', () => {
+    expect(PAID_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000);
   });
 });

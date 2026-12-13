@@ -51,15 +51,6 @@ describe('the record folds humanUserUuid', () => {
     const a = rec(); a.note(S, 'transcript:event', um('h1', {}));
     expect(rec().facts(S)!.humanUserUuid).toBeUndefined();
   });
-  it('events while a replay is running never set it; after replay-complete they do', () => {
-    const r = rec();
-    r.beginReplay(S);
-    r.note(S, 'transcript:event', um('old1', {}));
-    expect(r.facts(S)!.humanUserUuid).toBeUndefined();
-    r.note(S, 'transcript:event', { type: 'replay-complete', sessionId: S, uuid: 'rc', timestamp: 2, data: {} });
-    r.note(S, 'transcript:event', um('new1', {}));
-    expect(r.facts(S)!.humanUserUuid).toBe('new1');
-  });
   it('turnUserUuid is untouched: a notice-opened turn still carries the notice uuid, and Stop still confirms it', () => {
     const r = rec();
     r.note(S, 'transcript:event', um('n1', { injected: 'specialist-report' }));

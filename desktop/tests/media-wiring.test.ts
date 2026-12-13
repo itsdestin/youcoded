@@ -45,7 +45,13 @@ describe('media:info and media:read resolve in main, by session id', () => {
     const i = await support.info('n1', 'm_0123456789abcdef');
     expect(i).toMatchObject({ ok: true, info: { name: 'p.png', maker: 'Google Nano Banana 2.1', costUsd: 0.04, width: 8, onThisComputer: true } });
     const r: any = await support.read('n1', 'm_0123456789abcdef');
-    expect(r.ok).toBe(true); expect(Buffer.from(r.base64, 'base64').length).toBe(r.sizeBytes); expect(r.mime).toBe('image/png');
+    // The desktop window gets the bytes themselves (copied by Electron, no base64 text built in main); only a remote door (phone, browser) needs base64.
+    expect(r.ok).toBe(true); expect(r.bytes).toBeInstanceOf(Uint8Array); expect(r.bytes.length).toBe(r.sizeBytes); expect(r.base64).toBeUndefined(); expect(r.mime).toBe('image/png');
+  });
+  it('a phone or remote browser still gets base64 (its door carries text only)', async () => {
+    await makeFile();
+    const r: any = await support.read('n1', 'm_0123456789abcdef', { remote: true });
+    expect(r.ok).toBe(true); expect(Buffer.from(r.base64, 'base64').length).toBe(r.sizeBytes); expect(r.bytes).toBeUndefined();
   });
   it('a made sound tells its length and whether its price is only about', async () => {
     const f = path.join(home, 's.wav'); await fs.writeFile(f, Buffer.from('RIFF'));

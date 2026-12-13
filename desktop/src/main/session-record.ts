@@ -143,7 +143,7 @@ export interface SessionFacts {
   /**
    * The uuid of the newest message the PERSON typed (media Full Auto gate, card 267 §4). WHY a second fact beside turnUserUuid: Stop
    * confirmation reads turnUserUuid, which an injected notice legitimately sets (it opens a turn); "a new message from him exists"
-   * must ignore notices. Live only: a record starts without one and replayed events never set it.
+   * must ignore notices. Live only: a record starts without one; nothing replays old events through the record today.
    */
   humanUserUuid?: string;
 }
@@ -211,8 +211,6 @@ interface Rec {
   mediaJobs: MediaJobFact[];
   /** The `permission_mode` the newest hook event carried (Claude Code's own word), or null. Read beside the scraped mode by the media Full Auto gate. */
   hookPermissionMode: string | null;
-  /** false while a transcript replay is running: replayed human messages must not count as new ones (humanUserUuid). */
-  humanLive: boolean;
   queueSnapshot?: import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
@@ -351,7 +349,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, humanLive: true, modelEverLoaded: false,
+      runningTools: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -688,12 +686,6 @@ export class SessionRecords {
    *  WHY the name and not just "open": any open call's id (a Bash call's) must not be usable to claim a media call. */
   toolNameOf(sessionId: string, toolUseId: string): string | undefined { return this.records.get(sessionId)?.runningTools.get(toolUseId); }
   hookPermissionModeOf(sessionId: string): string | null { return this.records.get(sessionId)?.hookPermissionMode ?? null; }
-  /**
-   * A transcript replay is about to run into this record: until its `replay-complete` is noted, human messages do not count as new
-   * (media Full Auto gate). WHY an explicit call: today the transcript watcher starts at the end of an existing file and the native host emits
-   * only new events, so nothing replays through the record; this keeps the gate correct if a path that does is ever added.
-   */
-  beginReplay(sessionId: string): void { const rec = this.records.get(sessionId); if (rec) rec.humanLive = false; }
 
   openPrompts(sessionId: string): Array<{ promptId: string; title: string; at: number }> {
     const rec = this.records.get(sessionId);
@@ -863,7 +855,9 @@ export class SessionRecords {
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
         // WHY before the turn facts and separate from turnUserUuid: see SessionFacts.humanUserUuid.
-        if (rec.humanLive && isHumanUserMessage(ev)) f.humanUserUuid = ev.uuid;
+        // WHY no replay guard: nothing replays old transcript events through this record (the watcher starts at the end of the file, the native host
+        // emits only new ones), so an unwired `beginReplay` switch was removed as dead. If a replay path is ever added, gate it here.
+        if (isHumanUserMessage(ev)) f.humanUserUuid = ev.uuid;
         f.working = true;
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
         f.attention = 'ok';
@@ -920,7 +914,6 @@ export class SessionRecords {
         f.attention = 'error';
         return;
       case 'replay-complete':
-        rec.humanLive = true;
         if (d.sessionIdle === true) this.endTurn(rec);
         return;
       // The compaction's own line ends the spinner (the "Compacted" note is drawn from it).

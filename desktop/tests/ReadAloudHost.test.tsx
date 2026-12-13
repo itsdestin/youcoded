@@ -6,6 +6,7 @@ import { ReadAloudHost } from '../src/renderer/components/read-aloud/ReadAloudHo
 import UserMessage from '../src/renderer/components/UserMessage';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { readAloud } from '../src/renderer/components/read-aloud/instance';
+import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChip';
 
 beforeEach(() => {
   (window as any).claude = { tts: {
@@ -53,6 +54,22 @@ describe('Read aloud in the message menu', () => {
     // the timestamp is not read out
     expect(readAloud().get().key).toBe(el.dataset.readKey);
     expect(readAloud().get().sessionId).toBe('s1');
+    await act(async () => { await readAloud().stop(); });
+  });
+});
+
+describe('a message that is not being read', () => {
+  it('does not redraw when the reading of ANOTHER message plays, pauses or stops', async () => {
+    let renders = 0;
+    const Bubble = () => { renders++; return <span>{useIsReading('mine') ? 'reading' : 'quiet'}</span>; };
+    render(<Bubble />);
+    const before = renders;
+    await act(async () => { readAloud().showFrozen('someone-else', 's1'); });
+    await act(async () => { readAloud().toggle(); });
+    await act(async () => { await readAloud().stop(); });
+    expect(renders).toBe(before);
+    await act(async () => { readAloud().showFrozen('mine', 's1'); });
+    expect(screen.getByText('reading')).toBeTruthy();
     await act(async () => { await readAloud().stop(); });
   });
 });

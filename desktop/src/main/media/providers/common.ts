@@ -10,6 +10,21 @@ export function redact(text: string, key: string): string {
   return key ? text.split(key).join('[key]') : text;
 }
 
+/** WHY 5 minutes: pictures are the slowest paid request and take about 60-120 s at the services' worst (high-quality image models); 300 s is 2.5x
+ *  that, so a real slow answer is never cut off, while a service that accepted the call and went silent no longer holds the chat's limit forever.
+ *  Speech and video-start requests answer in far less. A timeout is reported exactly like Stop after sending: "may have been charged". */
+export const PAID_REQUEST_TIMEOUT_MS = 300_000;
+
+/** The caller's signal plus the whole-request timeout, and a way to stop the timer once the body is read. */
+function withTimeout(signal: AbortSignal | null | undefined): { signal: AbortSignal; done: () => void } {
+  const ac = new AbortController();
+  const onAbort = () => ac.abort();
+  if (signal?.aborted) ac.abort(); else signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => ac.abort(), PAID_REQUEST_TIMEOUT_MS);
+  (timer as { unref?: () => void }).unref?.();
+  return { signal: ac.signal, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); } };
+}
+
 /** Sends exactly once. Abort handling (see MediaAbortError): an already-aborted signal never sends
  *  (sent:false); an abort during fetch or while reading the body is sent:true. Any other network failure
  *  becomes 'unknown' with only the error's own text — no guessed cause. */
@@ -17,21 +32,24 @@ export async function sendOnce(
   fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
 ): Promise<{ status: number; text: string }> {
   if (init.signal?.aborted) throw new MediaAbortError(false);
-  let res: Response;
+  const t = withTimeout(init.signal);
   try {
-    // WHY redirect:'error': a 307/308 would make fetch re-send the paid POST (and its key) to another URL.
-    res = await fetchImpl(url, { ...init, redirect: 'error' });
-  } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
-    const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
-    throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
-  }
-  let text: string;
-  try { text = await res.text(); } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
-    throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
-  }
-  return { status: res.status, text };
+    let res: Response;
+    try {
+      // WHY redirect:'error': a 307/308 would make fetch re-send the paid POST (and its key) to another URL.
+      res = await fetchImpl(url, { ...init, signal: t.signal, redirect: 'error' });
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
+      throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
+    }
+    let text: string;
+    try { text = await res.text(); } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
+    }
+    return { status: res.status, text };
+  } finally { t.done(); }
 }
 
 /** A 2xx reply that carries an `error` object and no picture is a failure (OpenRouter and others can
@@ -117,21 +135,24 @@ export async function sendOnceBytes(
   fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
 ): Promise<{ status: number; bytes: Buffer; text: string }> {
   if (init.signal?.aborted) throw new MediaAbortError(false);
-  let res: Response;
+  const t = withTimeout(init.signal);
   try {
-    res = await fetchImpl(url, { ...init, redirect: 'error' });
-  } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
-    const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
-    throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
-  }
-  let bytes: Buffer;
-  try { bytes = Buffer.from(await res.arrayBuffer()); } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
-    throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
-  }
-  // The text view is only for error replies; a success body is never decoded.
-  return { status: res.status, bytes, text: res.status >= 200 && res.status < 300 ? '' : bytes.toString('utf8') };
+    let res: Response;
+    try {
+      res = await fetchImpl(url, { ...init, signal: t.signal, redirect: 'error' });
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
+      throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
+    }
+    let bytes: Buffer;
+    try { bytes = Buffer.from(await res.arrayBuffer()); } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
+    }
+    // The text view is only for error replies; a success body is never decoded.
+    return { status: res.status, bytes, text: res.status >= 200 && res.status < 300 ? '' : bytes.toString('utf8') };
+  } finally { t.done(); }
 }
 
 /** Reads a WAV's real layout by walking its chunks (a header is not always 44 bytes: LIST etc. may precede

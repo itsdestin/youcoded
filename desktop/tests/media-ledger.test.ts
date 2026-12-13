@@ -292,13 +292,6 @@ describe('limits, bounce, files, pruning', () => {
     await l.setBounce('c1', 'u-1');
     expect((await fresh()).view('c1').bounceUuid).toBe('u-1');
   });
-  it('clearAllAllowChat resets Allow for this chat (the not-surviving-restart choice)', async () => {
-    const l = await fresh();
-    await l.setAllowChat('c1', true); await l.setAllowChat('c2', true);
-    await l.clearAllAllowChat();
-    expect(l.view('c1').allowChat).toBe(false);
-    expect(l.view('c2').allowChat).toBe(false);
-  });
   it('prunes idle spend entries after 180 days but keeps the files index and busy chats', async () => {
     let now = Date.UTC(2026, 0, 1);
     const l = await fresh({ now: () => now });

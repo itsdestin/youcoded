@@ -36,9 +36,10 @@ const cache = new Map<string, Entry>();
 const bridge = () => (window as any).claude?.media as { info: (s: string, m: string) => Promise<MediaInfoResult>; read: (s: string, m: string) => Promise<MediaReadResult> } | undefined;
 const keyOf = (sessionId: string, mediaId: string) => `${sessionId}:${mediaId}`;
 
-function blobUrl(mime: string, base64: string): { url: string; bytes: number; peaks?: number[] } {
+function blobUrl(mime: string, data: { bytes?: Uint8Array; base64?: string }): { url: string; bytes: number; peaks?: number[] } {
+  // WHY bytes first: the desktop door hands them over ready; base64 is only the phone / remote-browser door (see MediaReadResult).
   // WHY Uint8Array.from over the decoded string and not an index loop: the engine runs it natively, and a few megabytes of audio no longer hold the page for a visible moment.
-  const arr = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const arr: Uint8Array<ArrayBuffer> = (data.bytes as Uint8Array<ArrayBuffer> | undefined) ?? Uint8Array.from(atob(data.base64 ?? ''), (c) => c.charCodeAt(0));
   // WHY here: the bytes are in hand now and nowhere else; a sound's wave costs one pass over them and is kept with the entry (nothing re-reads the audio later).
   const peaks = mime.startsWith('audio/') ? wavPeaks(arr) ?? undefined : undefined;
   return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length, ...(peaks ? { peaks } : {}) };
@@ -58,7 +59,7 @@ async function load(sessionId: string, mediaId: string, entry: () => Entry | und
   if (!read || !read.ok) {
     return { state: 'ready', media: { info: info.info, missing: read && /too large/i.test(read.error) ? 'too-large' : 'not-here' } };
   }
-  const made = blobUrl(read.mime, read.base64);
+  const made = blobUrl(read.mime, read);
   const e2 = entry(); if (e2) { e2.url = made.url; e2.bytes = made.bytes; } else URL.revokeObjectURL(made.url); // evicted while loading: nobody will ever show it
   return { state: 'ready', media: { info: info.info, src: made.url, ...(made.peaks ? { peaks: made.peaks } : {}) } };
 }

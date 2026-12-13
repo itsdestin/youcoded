@@ -119,6 +119,18 @@ describe('a cloud reading', () => {
     expect(ledger.view(S).charges.filter((x) => x.state === 'reserved' || x.state === 'sent')).toEqual([]);
   });
 
+  it('Stop pressed while the limit card is open clears the card and reads and charges nothing', async () => {
+    await ledger.init();
+    const c = await ledger.reserve(S, 4.999, 'g1'); if (!c.ok) throw new Error('setup'); await ledger.markSent(S, c.chargeId); await ledger.settle(S, c.chargeId, 4.999);
+    const p = reader.speak(req({ sentences: long(12) }), settings());
+    await vi.waitFor(() => expect(asks.openAskId(S)).toBeTruthy());
+    await reader.stop('r1');
+    expect(await p).toMatchObject({ ok: false, kind: 'stopped' });
+    expect(asks.openAskId(S)).toBeFalsy(); // the card is gone
+    expect(sound).not.toHaveBeenCalled();
+    expect(ledger.view(S).charges.filter((x) => x.state === 'reserved' || x.state === 'sent')).toEqual([]);
+  });
+
   it('a refusal on the first part releases the charge', async () => {
     sound.mockRejectedValue(new MediaProviderError('refused', 'The request was refused.', 'HTTP 400'));
     const r = await reader.speak(req(), settings());
@@ -155,6 +167,34 @@ describe('a cloud reading', () => {
     await vi.advanceTimersByTimeAsync(1500);
     // the file write behind the settling runs on the real clock, so wait on the record itself
     await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
+  });
+});
+
+describe('a paused cloud reading survives any pause length', () => {
+  it('pause past idleMs, then Play: the next part is asked for and the reading carries on (no "already read")', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    reader = make({ idleMs: 1000 });
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    expect(first.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1500); // the person paused for longer than the idle time
+    await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
+    const next: any = await reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    expect(next).toMatchObject({ ok: true, from: first.to + 1 });
+    // the first stretch is settled once; the continuation is its own charge, never the same one twice
+    expect(ledger.view(S).charges.length).toBe(2);
+    expect(sound).toHaveBeenCalledTimes(2);
+  });
+  it('only the place the ended reading stopped at may continue; any other part-way start is still refused', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    reader = make({ idleMs: 1000 });
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
+    const bad: any = await reader.speak(req({ sentences, from: first.to + 3 }), settings());
+    expect(bad.ok).toBe(false);
+    expect(sound).toHaveBeenCalledTimes(1);
   });
 });
 

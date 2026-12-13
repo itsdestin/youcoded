@@ -172,7 +172,7 @@ export class MediaRunner {
       offer = offers.find((o) => o.maker.id === prefs.lastMaker.picture) ?? offers.find((o) => o.maker.id === DEFAULT_MAKER_ID) ?? offers[0];
     }
 
-    let edit: { bytes: Uint8Array; mime: string; path: string; mediaId?: string } | null = null;
+    let edit: { bytes: Uint8Array; mime: string; path: string; mediaId?: string; external?: boolean } | null = null;
     if (args.editImage) {
       const r = await readEditImage(args.editImage, req.cwd);
       if ('error' in r) return err(r.error);
@@ -189,7 +189,7 @@ export class MediaRunner {
     }
 
     // 3 + 4. RESERVE, then the money card (shared with video)
-    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'picture', SHAPE_WORDS[args.aspect], edit);
+    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'picture', SHAPE_WORDS[args.aspect], edit, !!edit?.external);
     if ('result' in reserved) return reserved.result;
     offer = reserved.offer; const chargeId = reserved.chargeId;
     const ledger = this.d.ledger;
@@ -230,7 +230,7 @@ export class MediaRunner {
   /** Steps 3 and 4 for every kind: reserve against the limit, then (unless Allow for this chat / Full Auto passed) the money card. The offer may change if he picks another maker. */
   private async approveAndReserve(
     req: MediaRunRequest, chatKey: string, held: HeldCharge, skipCard: boolean, offers: Offer[], first: Offer, prompt: string,
-    media: 'picture' | 'sound' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null,
+    media: 'picture' | 'sound' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null, forceCard = false,
   ): Promise<{ offer: Offer; chargeId: string } | { result: MediaRunResult }> {
     const { sessionId, signal } = req;
     let offer = first;
@@ -239,8 +239,10 @@ export class MediaRunner {
     let chargeId = charge.chargeId;
     held.chatKey = chatKey; held.chargeId = chargeId;
     const ledger = this.d.ledger;
-    const allowed = () => this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat;
-    if (!skipCard && !allowed()) {
+    // WHY forceCard ignores Allow for this chat AND Full Auto: a picture from OUTSIDE the project would be uploaded off this computer, and the
+    // person never agreed to THAT file. The card names it, so each such upload is a fresh yes.
+    const allowed = () => !forceCard && (this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat);
+    if (forceCard || (!skipCard && !allowed())) {
       const outcome = await this.d.asks.ask(sessionId, {
         fact: {
           kind: 'approve', media, prompt: prompt.slice(0, 300), makerId: offer.maker.id, shape,
@@ -309,7 +311,10 @@ export class MediaRunner {
     try { await this.d.jobs.reserve(row); }
     catch { await this.safeRelease(chatKey, chargeId); return err('Not done: this app could not note the video before starting it. Nothing was charged.'); }
     // WHY before the POST, as for pictures: a crash after this point is "may have been charged" (the dead app's `sent` charge), never a lost charge.
-    await this.d.ledger.markSent(chatKey, chargeId);
+    // WHY discard on failure: run() releases the held charge, but the provisional job row is owned by this live process and would otherwise
+    // read as a video "being made" for this chat until the app restarts.
+    try { await this.d.ledger.markSent(chatKey, chargeId); }
+    catch (e) { await this.d.jobs.discard(chatKey, mediaId).catch(() => {}); throw e; }
     held.chargeId = null;
     let job: VideoJob;
     try {
@@ -624,11 +629,13 @@ function parseVideoArgs(a: Record<string, unknown>): ParsedVideoArgs | { error: 
   return { prompt, aspect, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.duration_sec === 'number' ? { durationSec: a.duration_sec } : {}) };
 }
 
-async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Array; mime: string; path: string } | { error: string }> {
+async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Array; mime: string; path: string; external: boolean } | { error: string }> {
   // Local import: the guard module pulls in the file tools' path rules; only the editing path needs it.
   const { checkPathGuard, resolveP } = await import('../harness/tools/guards');
   const verdict = checkPathGuard(p, cwd);
   if (verdict.kind === 'deny') return { error: `edit_image: ${verdict.reason}` };
+  // WHY remembered: 'external' (outside the project) used to be accepted silently; the caller now makes the money card unskippable for it.
+  const external = verdict.kind === 'external';
   const abs = resolveP(p, cwd);
   let buf: Buffer;
   try {
@@ -639,5 +646,5 @@ async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Arra
   } catch (e) { return { error: `edit_image: ${abs} could not be read (${(e as NodeJS.ErrnoException).code ?? 'unknown'}).` }; }
   const info = readImageInfo(buf);
   if (!info) return { error: `edit_image: ${abs} is not a PNG, JPEG or WebP picture.` };
-  return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mime: info.mime, path: abs };
+  return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mime: info.mime, path: abs, external };
 }

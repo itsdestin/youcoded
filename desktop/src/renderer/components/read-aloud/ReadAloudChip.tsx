@@ -43,8 +43,12 @@ const BTN = 16;
 
 /** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over its top-right. */
 export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
+  // WHY the split: every assistant bubble draws this; the gate watches one true/false, so it redraws only when THIS bubble starts or stops being
+  // read. The inner chip (which needs the playing flag) exists only for the one bubble being read.
+  return useIsReading(bubbleKey) ? <ReadAloudChipBody /> : null;
+}
+function ReadAloudChipBody() {
   const r = useReadAloud(readAloud());
-  if (r.phase !== 'reading' || r.key !== bubbleKey) return null;
   const store = readAloud();
   return (
     <div style={{ top: `-${Math.round(CHIP_H / 3)}px`, height: `${CHIP_H}px` }} className="absolute right-10 flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
@@ -57,8 +61,10 @@ export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
 export function useIsReading(bubbleKey: string): boolean {
-  const r = useReadAloud(readAloud());
-  return r.phase === 'reading' && r.key === bubbleKey;
+  // WHY a primitive snapshot (performance rule: slice subscriptions): the store's state object is replaced on every change (download percent,
+  // play/pause), but `readingKey() === bubbleKey` is a boolean, so React skips the redraw unless that answer changes.
+  const store = readAloud();
+  return React.useSyncExternalStore(store.subscribe, () => store.readingKey() === bubbleKey, () => false);
 }
 
 /** The photo: `?readAloud=1&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the

@@ -367,14 +367,6 @@ export class MediaLedger {
       return { write: true, result: undefined };
     });
   }
-  /** For the "does not survive a restart" choice: cleared at spawn. */
-  clearAllAllowChat(): Promise<void> {
-    return this.run((s) => {
-      let changed = false;
-      for (const e of Object.values(s.chats)) if (e.allowChat) { e.allowChat = false; changed = true; }
-      return { write: changed, result: undefined };
-    });
-  }
   /**
    * The values the limit card's dropdown offers: the next 10 whole-dollar $5 multiples above
    * max(spent + open, limit). Display copy; main stores the list it showed with the ask.

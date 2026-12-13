@@ -84,7 +84,9 @@ interface MediaInfo {
   jobDetail?: string;
 }
 export type MediaInfoResult = { ok: true; info: MediaInfo } | { ok: false; error: string };
-export type MediaReadResult = { ok: true; mime: string; base64: string; sizeBytes: number } | { ok: false; error: string };
+/** WHY two shapes: the desktop window's door copies bytes as they are (nothing is turned into a 53 MB text in main), while a phone or remote browser
+ *  door carries JSON text only, so it gets base64. Exactly one of `bytes` / `base64` is present. */
+export type MediaReadResult = { ok: true; mime: string; sizeBytes: number; bytes?: Uint8Array; base64?: string } | { ok: false; error: string };
 
 export type MediaFileActionResult = { ok: true; canceled?: boolean } | { ok: false; error: string };
 

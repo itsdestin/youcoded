@@ -89,6 +89,13 @@ describe('the picture', () => {
     expect(screen.getByText('valley-sunset.png')).toBeInTheDocument();
     expect(screen.getByText(/· Nano Banana 2\.1 · \$0\.03/)).toBeInTheDocument(); // as approved: no company word in the box
   });
+  it('drawn from ready-made bytes (the desktop door) the same as from base64 (the phone door)', async () => {
+    media.read.mockResolvedValue({ ok: true, mime: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]), sizeBytes: 4 });
+    const { container } = draw(tool({ response: SAVED }));
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toMatch(/^blob:media-/));
+    const blob = (URL.createObjectURL as any).mock.calls[0][0] as Blob;
+    expect(blob.size).toBe(4); expect(blob.type).toBe('image/png');
+  });
   it('on a phone the box has no Open or View in folder (they act on the computer\'s files)', async () => {
     platform.openInOs = false;
     const { container } = draw(tool({ response: SAVED }));

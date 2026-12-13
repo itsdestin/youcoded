@@ -43,6 +43,8 @@ interface Reading {
   reservedUsd: number;
   /** The only place the next request may start: 0 at first, then the end of the last part served plus one. */
   nextFrom: number;
+  /** True when the idle timer (not Stop, not the last part) ended it: the page may still be paused. */
+  idled?: boolean;
   inFlight: boolean; ended: boolean; timer: ReturnType<typeof setTimeout> | null; sentences: readonly string[];
 }
 
@@ -73,6 +75,11 @@ export class CloudReadAloud {
   private stopped = new Map<string, number>();
   /** Readings whose set-up (account, limit, charge) is still running. */
   private beginning = new Set<string>();
+  /** WHY: Stop must reach a set-up that is waiting on the limit card, so the card clears instead of staying up for the 10-minute timeout. */
+  private beginAborts = new Map<string, AbortController>();
+  /** WHY: a reading ended by the idle timer while the person had it paused. Where it stopped is remembered so Play can carry on from exactly
+   *  there as a fresh, separately-charged reading (the first stretch is already settled; nothing is charged twice). */
+  private idledAt = new Map<string, { from: number; at: number }>();
   constructor(private readonly d: CloudReadDeps) {}
 
   /** What a cloud read would use right now (maker, voice, paying account), or null when no service has an account. */
@@ -108,10 +115,14 @@ export class CloudReadAloud {
     if (!r) {
       // WHY refused, not queued: two set-ups of one reading would hold two charges.
       if (this.beginning.has(req.readId)) return BUSY;
-      if (req.from !== 0) return OUT_OF_PLACE;
+      // WHY only the remembered place may start part-way: a pause longer than the idle time ended the old reading, and Play asks for the next part.
+      const idled = this.idledAt.get(req.readId);
+      if (req.from !== 0 && !(idled && idled.from === req.from)) return OUT_OF_PLACE;
+      this.idledAt.delete(req.readId);
       this.beginning.add(req.readId);
       let begun: Reading | Extract<TtsSpeakResult, { ok: false }>;
-      try { begun = await this.begin(req, settings); } finally { this.beginning.delete(req.readId); }
+      const ac = new AbortController(); this.beginAborts.set(req.readId, ac);
+      try { begun = await this.begin(req, settings, ac.signal); } finally { this.beginning.delete(req.readId); this.beginAborts.delete(req.readId); }
       if ('ok' in begun) return begun;
       r = begun;
       // Stop may have come in while the set-up awaited: let the held charge go and ask for nothing.
@@ -120,14 +131,18 @@ export class CloudReadAloud {
     return this.next(req, r);
   }
 
-  private pruneStopped() { const cut = Date.now() - STOPPED_KEEP_MS; for (const [id, at] of this.stopped) if (at < cut) this.stopped.delete(id); }
+  private pruneStopped() {
+    const cut = Date.now() - STOPPED_KEEP_MS;
+    for (const [id, at] of this.stopped) if (at < cut) this.stopped.delete(id);
+    for (const [id, v] of this.idledAt) if (v.at < cut) this.idledAt.delete(id);
+  }
   private async releaseUnused(readId: string, r: Reading) {
     this.clear(readId, r);
     await this.d.ledger.release(r.chatKey, r.chargeId).catch(() => {});
   }
 
   /** Steps 0, 2, 3: find the account, estimate, reserve against the limit (the limit card shows if it would pass). */
-  private async begin(req: TtsSpeakRequest, settings: ReadAloudSettings): Promise<Reading | Extract<TtsSpeakResult, { ok: false }>> {
+  private async begin(req: TtsSpeakRequest, settings: ReadAloudSettings, signal?: AbortSignal): Promise<Reading | Extract<TtsSpeakResult, { ok: false }>> {
     const sentences = req.sentences;
     if (!Array.isArray(sentences) || sentences.length === 0 || sentences.some((s) => typeof s !== 'string')) return { ok: false, error: 'There is nothing to read.', kind: 'failed' };
     const pick = req.sample
@@ -150,14 +165,14 @@ export class CloudReadAloud {
       if (!c.ok) return { ok: false, error: 'This sample would pass the spending limit.', kind: 'limit' };
       chargeId = c.chargeId;
     } else {
-      const c = await this.d.runner.reserveOrAskLimit({ sessionId: req.sessionId!, tool: 'make_sound', args: {}, cwd: '' }, chatKey, offer as never, text, 'sound');
+      const c = await this.d.runner.reserveOrAskLimit({ sessionId: req.sessionId!, tool: 'make_sound', args: {}, cwd: '', signal }, chatKey, offer as never, text, 'sound');
       if ('result' in c) return { ok: false, error: 'Not read: the chat has reached its spending limit for image, video and audio generation.', kind: c.result.outcome?.kind === 'stopped' ? 'stopped' : 'limit' };
       chargeId = c.chargeId;
     }
     // WHY written before the request leaves: a crash after this point is "may have been charged", never a lost charge.
     try { await this.d.ledger.markSent(chatKey, chargeId); }
     catch (e) { await this.d.ledger.release(chatKey, chargeId).catch(() => {}); return { ok: false, error: `Not read: ${(e as Error)?.message ?? String(e)}. Nothing was charged.`, kind: 'failed' }; }
-    const r: Reading = { chatKey, chargeId, rowId: pick.row.id, maker: pick.maker, voice: pick.voice, key: pick.key, spentUsd: 0, reservedUsd: offer.est.usd, nextFrom: 0, inFlight: false, ended: false, timer: null, sentences };
+    const r: Reading = { chatKey, chargeId, rowId: pick.row.id, maker: pick.maker, voice: pick.voice, key: pick.key, spentUsd: 0, reservedUsd: offer.est.usd, nextFrom: req.from, inFlight: false, ended: false, timer: null, sentences };
     this.readings.set(req.readId, r);
     return r;
   }
@@ -223,6 +238,7 @@ export class CloudReadAloud {
 
   async stop(readId: string): Promise<void> {
     this.stopped.set(readId, Date.now());
+    this.beginAborts.get(readId)?.abort();
     const r = this.readings.get(readId);
     if (!r) return;
     r.ended = true;
@@ -234,6 +250,7 @@ export class CloudReadAloud {
     const r = this.readings.get(readId);
     if (!r) return;
     this.clear(readId, r);
+    if (r.idled && r.nextFrom < r.sentences.length) this.idledAt.set(readId, { from: r.nextFrom, at: Date.now() });
     try {
       if (r.spentUsd > 0) await this.d.ledger.settle(r.chatKey, r.chargeId, r.spentUsd);
       else await this.d.ledger.markUnconfirmed(r.chatKey, r.chargeId);
@@ -244,7 +261,7 @@ export class CloudReadAloud {
   /** WHY a timer only while a reading is open (performance rule 2): it ends a reading whose page went away. */
   private touch(readId: string, r: Reading) {
     if (r.timer) clearTimeout(r.timer);
-    r.timer = setTimeout(() => { r.ended = true; if (!r.inFlight) void this.end(readId); }, this.d.idleMs ?? IDLE_MS);
+    r.timer = setTimeout(() => { r.ended = true; r.idled = true; if (!r.inFlight) void this.end(readId); }, this.d.idleMs ?? IDLE_MS);
     (r.timer as { unref?: () => void }).unref?.();
   }
 }

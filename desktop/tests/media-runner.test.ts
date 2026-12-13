@@ -331,6 +331,31 @@ describe('editing a picture', () => {
     await answer('approve'); await p;
     expect(providers.google.makePicture.mock.calls[0][0].inputImage).toMatchObject({ mime: 'image/png' });
   });
+  it('a picture outside the project always gets the card naming the file, even under Allow for this chat', async () => {
+    const outside = path.join(home, 'elsewhere'); await fs.mkdir(outside);
+    const src = path.join(outside, 'tax.png'); await fs.writeFile(src, pngBytes(64, 64));
+    await ledger.init(); await ledger.setAllowChat(S, true);
+    const p = call({ prompt: 'x', edit_image: src }); await waitCard();
+    expect(open().kind).toBe('approve'); expect(open().edit).toMatchObject({ name: 'tax.png' });
+    expect(providers.google.makePicture).not.toHaveBeenCalled(); // nothing is uploaded before he says yes
+    await answer('decline'); await p;
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('a picture outside the project is not sent on its own in Full Auto either: the card still shows', async () => {
+    const outside = path.join(home, 'elsewhere'); await fs.mkdir(outside);
+    const src = path.join(outside, 'tax.png'); await fs.writeFile(src, pngBytes(64, 64));
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call({ prompt: 'x' }); human = 'h2';
+    const p = call({ prompt: 'x', edit_image: src }); await waitCard();
+    expect(open().edit).toMatchObject({ name: 'tax.png' });
+    await answer('decline'); await p;
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('a picture inside the project still follows Allow for this chat with no card', async () => {
+    const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
+    await ledger.init(); await ledger.setAllowChat(S, true);
+    const r = await call({ prompt: 'x', edit_image: 'in.png' });
+    expect(r.text).toMatch(/^Saved/); expect(facts.filter(Boolean)).toEqual([]);
+  });
   it('a file that is not a picture is refused before anything is reserved', async () => {
     await fs.writeFile(path.join(cwd, 'x.txt'), 'hi');
     const r = await call({ prompt: 'x', edit_image: 'x.txt' });
@@ -587,6 +612,13 @@ describe('making a video', () => {
     expect(parseMediaLine(r.text)).toMatchObject({ kind: 'unknown', charged: 'maybe' });
     expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
     expect(startVideo).toHaveBeenCalledTimes(2);
+  });
+  it('if the spending record cannot mark the video as sent, the provisional job row is removed and the charge released', async () => {
+    vi.spyOn(ledger, 'markSent').mockRejectedValueOnce(new Error('disk full'));
+    const p = callVideo(); await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(startVideo).not.toHaveBeenCalled();
+    expect(discarded).toEqual([reserved[0].row.id]);
+    expect(spent().charges.filter((c) => c.state === 'reserved' || c.state === 'sent')).toEqual([]);
   });
   it('a job that cannot be recorded becomes "may have been charged"', async () => {
     runner = makeRunner({ video: { startVideo } as any, jobs: { start: async () => { throw new Error('lock busy'); }, reserve: async () => {}, discard: async () => {} } as any });
