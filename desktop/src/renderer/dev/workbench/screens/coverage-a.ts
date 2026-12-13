@@ -112,12 +112,17 @@ const PHONE_APP: readonly ScreenEntry[] = [
 // WHY: the lower half of long Settings pages was in no picture. Each is scrolled to its end (extra turns past the end change
 // nothing), and the longer pages also get a middle picture so no stretch is missed.
 const END = scroll(30);
+// WHY Permissions first points at a project card: the approvals list loads after the page opens, and on a busy machine
+// the turns ran while only the short loading line showed, so #middle and #bottom landed on the same end (verify, load 82).
+// An aimed step waits for its target, and the sample data's first project card exists only once the list is drawn. The
+// turns themselves stay at the window's middle, where they were (over the card they scroll differently).
+const PERMISSIONS_LISTED = { do: 'hover', target: { role: 'button', labelStarts: 'youcoded ' } } as const;
 const SCROLLED: readonly ScreenEntry[] = [
   ...['settings/assistant/general', 'settings/assistant/local', 'settings/sound', 'settings/remote', 'settings/help', 'settings/shortcuts', 'settings/assistant/permissions']
     // WHY sameAs on Help: master photographs that page's end itself (`settings/help#updates`); the two pictures are identical
-    .map((n) => ({ ...settings(`${n}#bottom`, 'dialog'), mark: n, open: [END], ...(n === 'settings/help' ? { sameAs: { name: 'settings/help#updates', why: 'both scroll Help to its end' } } : {}) })),
+    .map((n) => ({ ...settings(`${n}#bottom`, 'dialog'), mark: n, open: n === 'settings/assistant/permissions' ? [PERMISSIONS_LISTED, END] : [END], ...(n === 'settings/help' ? { sameAs: { name: 'settings/help#updates', why: 'both scroll Help to its end' } } : {}) })),
   { ...settings('settings/assistant/local#middle', 'dialog'), mark: 'settings/assistant/local', open: [scroll(2)] }, // WHY 2: the page got shorter (Install on Start), so 4 turns already reached its end and this picture equalled #bottom
-  { ...settings('settings/assistant/permissions#middle', 'dialog'), mark: 'settings/assistant/permissions', open: [scroll(5)] },
+  { ...settings('settings/assistant/permissions#middle', 'dialog'), mark: 'settings/assistant/permissions', open: [PERMISSIONS_LISTED, scroll(5)] },
 ];
 
 // WHY: the Backup & sync popup's Projects and Conversations tabs (only Devices was photographed), and Resume's empty search
