@@ -1491,6 +1491,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       gpuList: twoGpus ? ['AMD Radeon 8060S (built in)', 'NVIDIA GeForce RTX 4070 Laptop GPU'] : ['AMD Radeon 8060S (built in)'],
     }),
     set: async (value: boolean) => { if (store.refuseWrites) throw new Error('refused'); preferPowerSaving = value; return { ok: true as const }; },
+    // `?lighterOffer=1` plays a computer drawing without its graphics chip (the Reduce visual effects offer).
+    drawing: async (opts?: { claim?: boolean }) => {
+      const withoutGpu = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lighterOffer') === '1';
+      return opts?.claim ? { withoutGpu, claimed: withoutGpu } : { withoutGpu };
+    },
+    onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
   };
 
   // A key saved through the fake Connect dialog, so the card re-reads as

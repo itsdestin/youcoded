@@ -52,6 +52,7 @@ import { log, rotateLog } from './logger';
 import { startPluginOffSwitch } from './plugin-blocklist';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
+import { watchDrawingStatus } from './drawing-status';
 import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
 import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
 import { registerThemeProtocol } from './theme-protocol';
@@ -1346,6 +1347,13 @@ if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.YOUCODED_DEVTOOLS_PORT);
 }
 
+// Dev-only: YOUCODED_SOFTWARE_DRAWING=1 makes a dev instance draw everything on the processor, as the app does after the
+// graphics chip resets or on hardware with no usable graphics. WHY (2026-12-12, card #351): the owner's laptop fell back to
+// processor drawing and became unusable; this reproduces that state on demand in a test copy. Same double gate as above.
+if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
+  app.disableHardwareAcceleration();
+}
+
 // NOTE — do NOT add `--disable-features=EvictionThrottlesDraw` here for a
 // transparent window (2026-07-23 lesson from the since-deleted buddy overlay,
 // full matrix in the workspace's
@@ -1363,6 +1371,13 @@ if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
 // it and keeps the app alive rather than exiting silently.
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
+  // WHY: tell every window when drawing moves off (or back onto) the graphics chip mid-run — a reset that ends in
+  // processor drawing — so the Reduce visual effects offer can appear then too (drawing-status.ts, card #351).
+  watchDrawingStatus((withoutGpu) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC.PERFORMANCE_DRAWING_CHANGED, { withoutGpu });
+    }
+  });
   // WHY here, before createWindow: the first window's did-finish-load must find the recorder.
   hitchRecorder = startHitchRecorder({
     userDataDir: app.getPath('userData'), appVersion: app.getVersion(), isPackaged: app.isPackaged, ipcMain,

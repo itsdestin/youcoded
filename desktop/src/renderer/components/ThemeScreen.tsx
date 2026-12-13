@@ -6,6 +6,7 @@ import SettingsExplainer, { type ExplainerSection } from './SettingsExplainer';
 import type { LoadedTheme } from '../themes/theme-types';
 import { ThemeCard } from './appearance/ThemeCard';
 import { LayoutSettings, LookSettings } from './appearance/LookSettings';
+import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useEscClose } from '../hooks/use-esc-close';
 import { Button, SectionLabel, Toggle, SettingRow } from './ui';
@@ -274,18 +275,7 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
             visual effects is the accessibility/performance switch people look for in a
             hurry, and timestamps is a quick on/off; neither hides behind a row. */}
         <SectionLabel>Effects &amp; chat</SectionLabel>
-        <SettingRow
-          variant="item"
-          title="Reduce visual effects"
-          description="Disables particles, blur, and animations"
-          control={
-            <Toggle
-              checked={reducedEffects}
-              onChange={(next) => setReducedEffects(next)}
-              aria-label="Reduce visual effects"
-            />
-          }
-        />
+        <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
         <SettingRow
           variant="item"
           title="Message timestamps"

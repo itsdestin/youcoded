@@ -195,6 +195,10 @@ export type DialogProps = {
   /** While true the dialog cannot be dismissed: the ✕ is disabled, and Escape and outside
    *  clicks do nothing. For work that must finish with the dialog on screen (a restore). */
   busy?: boolean;
+  /** The screen behind is dimmed but never blurred, whatever the theme. For a dialog shown when blurring is
+   *  exactly what is slow: the offer to reduce visual effects appears on computers drawing without a graphics
+   *  chip, where a whole-window blur is redone every frame anything behind it moves. */
+  dimOnly?: boolean;
   /**
    * The popup's own buttons, pinned under the scrolling body — they never scroll away, and the
    * body fades see-through where it meets them (guide: the content fades at the hidden edge).
@@ -250,6 +254,7 @@ export function Dialog({
   scrollBody = true,
   screen,
   busy = false,
+  dimOnly = false,
   footer,
   onEnter,
   children,
@@ -290,7 +295,7 @@ export function Dialog({
 
   return createPortal(
     <>
-      <Scrim layer={layer} depth={depth} onClick={close} />
+      <Scrim layer={layer} depth={depth} onClick={close} className={dimOnly ? 'layer-scrim--dim-only' : ''} />
       {/* Outer wrapper centers and carries the stacking; the panel then runs at
           position:relative / z-index:auto. pointer-events-none lets clicks fall
           through to the Scrim beneath, which is what closes on outside-click. */}
