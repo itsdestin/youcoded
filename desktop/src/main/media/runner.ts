@@ -127,6 +127,8 @@ export class MediaRunner {
 
   private async runInner(req: MediaRunRequest, held: HeldCharge): Promise<MediaRunResult> {
     const { sessionId, signal } = req;
+    // WHY first: a name this runner does not know must never fall through to the picture path (and its money card).
+    if (req.tool !== 'make_picture' && req.tool !== 'make_sound' && req.tool !== 'make_video') return err(`Unknown tool ${JSON.stringify(String(req.tool)).slice(0, 60)}: nothing was made or charged.`);
     // WHY parsed after the chat key and the Full Auto gate for video (and before them for pictures, as it always was): the video path parses its own arguments.
     const args = req.tool !== 'make_picture' ? ({ prompt: '', aspect: '1:1' } as ParsedArgs) : parseArgs(req.args);
     if ('error' in args) return err(args.error);
@@ -366,7 +368,7 @@ export class MediaRunner {
     let sound: SoundResult;
     try {
       // The ONE paid request, never retried (providers/sound.ts).
-      sound = await this.d.sound(offer.maker.service as 'openai' | 'google', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, signal, fetch: this.d.fetch });
+      sound = await this.d.sound(offer.maker.service as 'openai' | 'google', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, now: (this.d.now ?? (() => new Date()))(), signal, fetch: this.d.fetch });
     } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
 
     // WHY the estimate's "about" flag is used only when the service gave no price: the estimate always guesses the spoken length; a stated or computed price carries its own flag.
@@ -380,9 +382,11 @@ export class MediaRunner {
       return err(`The sound was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`, { kind: 'other', charged: 'yes', service: offer.maker.service });
     }
     await this.safeSettle(chatKey, chargeId, cost);
-    const tail = saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`;
+    // WHY said in the result: he may have switched maker on the card to one without the voice the assistant asked for; the assistant must be able to tell him which voice he got.
+    const voiceNote = wantedVoice && !voiceOf(offer.maker as SoundMaker, wantedVoice) ? ` Voice ${wantedVoice} isn’t available on ${offer.maker.label}; used ${offer.voice}.` : '';
+    const tail = (saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`) + voiceNote;
     const price = costKnown ? `${approximate ? 'about ' : ''}${formatUsd(cost)}` : 'price unknown';
-    return { text: `Saved ${saved.name}; cost ${price}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'sound', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
+    return { text: `Saved ${saved.name}; voice ${offer.voice}; cost ${price}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'sound', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
   }
   private async soundOffers(args: ParsedSoundArgs, chatRowId?: string | null): Promise<Offer[]> {
     const out: Offer[] = [];
@@ -391,7 +395,7 @@ export class MediaRunner {
       const row = choosePayingRow(chatRowId, rows);
       if (!row || !(await this.d.registry.keyForRow(row.id))) continue;
       const enabled = rows.filter((r) => r.enabled).length;
-      out.push({ maker, row, est: estimateSound(maker, args.text), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
+      out.push({ maker, row, est: estimateSound(maker, args.text, (this.d.now ?? (() => new Date()))()), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
     }
     return out;
   }
@@ -441,7 +445,8 @@ export class MediaRunner {
   }
 
   // ---- reserve + limit card ----
-  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'sound' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
+  // WHY not private (card 267 task 9): cloud read aloud (read-aloud.ts) shares the limit card and the failure-to-charge rules rather than copying them.
+  async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'sound' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await this.d.ledger.reserve(chatKey, offer.est.usd, offer.row.id);
       if (r.ok) return { chargeId: r.chargeId };
@@ -476,7 +481,7 @@ export class MediaRunner {
   }
 
   // ---- failures: what happens to the charge (design §6) ----
-  private async failed(chatKey: string, chargeId: string, offer: Offer, e: unknown): Promise<MediaRunResult> {
+  async failed(chatKey: string, chargeId: string, offer: Offer, e: unknown): Promise<MediaRunResult> {
     const service = SERVICE_WORDS[offer.maker.service];
     const svc = offer.maker.service;
     // WHY the charge id rides in the line when money MAY have moved: it is what lets Clear remove exactly that charge from the total.

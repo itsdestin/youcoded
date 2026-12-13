@@ -1,4 +1,6 @@
 // media:info / media:read by session id, the native tool's gating, the doctrine flag and the session-live plumbing (card 267 task 4).
+import { decidePermission } from '../src/main/harness/permission-engine';
+import { rulesForMode } from '../src/shared/permission-types';
 import { MEDIA_DOCTRINE } from '../src/main/media/instructions';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
@@ -135,6 +137,12 @@ describe('the native tool', () => {
     const ctx: any = { sessionId: 's', cwd: '/proj', binding: { providerId: 'row1' }, signal: new AbortController().signal, services: { media: { run } } };
     await mediaTools().find((x) => x.name === 'make_sound')!.execute({ text: 'hi' } as any, ctx);
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ tool: 'make_sound', args: { text: 'hi' }, chatRowId: 'row1' }));
+  });
+  it('only OUR media tools are allowed without a second card: another server\'s make_sound / make_video still ask', () => {
+    const decide = (tool: string, mode: 'ask' | 'auto-edit' | 'full-auto') => decidePermission(tool, undefined, { presetRules: [], modeRules: rulesForMode(mode), denyList: [], rememberedRules: [] }).action;
+    for (const mode of ['ask', 'auto-edit', 'full-auto'] as const) for (const t of ['make_picture', 'make_sound', 'make_video']) expect(decide(t, mode), `${t} in ${mode}`).toBe('allow');
+    // WHY not full-auto: that mode allows every tool by design; the point is that the app's rules name only OUR tools.
+    for (const mode of ['ask', 'auto-edit'] as const) for (const t of ['mcp__x__make_sound', 'mcp__x__make_video', 'mcp__x__make_picture']) expect(decide(t, mode), `${t} in ${mode}`).toBe('ask');
   });
   it('the system prompt rules name all three tools', () => {
     expect(MEDIA_DOCTRINE).toMatch(/make_picture, make_sound or make_video/);

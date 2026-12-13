@@ -24,6 +24,8 @@ interface LoadedMedia {
 /** `size` is the picture's own width/height once media:info has answered, so the placeholder can already have the right shape. */
 export type MediaLoad = { state: 'loading'; size?: { width: number; height: number } } | { state: 'gone' } | { state: 'ready'; media: LoadedMedia };
 
+/** WHY a cap on audio: a sound is decoded for its wave and held as a blob; the largest speech either maker can send (4,000 characters) is about 15 MB, so 20 MB is generous, and anything bigger is named instead of loaded. */
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
 const CACHE_MAX = 12;
 /** Beyond this the oldest unused pictures are let go even if there are fewer than CACHE_MAX of them. */
 const CACHE_MAX_BYTES = 96 * 1024 * 1024;
@@ -35,9 +37,8 @@ const bridge = () => (window as any).claude?.media as { info: (s: string, m: str
 const keyOf = (sessionId: string, mediaId: string) => `${sessionId}:${mediaId}`;
 
 function blobUrl(mime: string, base64: string): { url: string; bytes: number; peaks?: number[] } {
-  const bin = atob(base64);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  // WHY Uint8Array.from over the decoded string and not an index loop: the engine runs it natively, and a few megabytes of audio no longer hold the page for a visible moment.
+  const arr = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   // WHY here: the bytes are in hand now and nowhere else; a sound's wave costs one pass over them and is kept with the entry (nothing re-reads the audio later).
   const peaks = mime.startsWith('audio/') ? wavPeaks(arr) ?? undefined : undefined;
   return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length, ...(peaks ? { peaks } : {}) };
@@ -51,6 +52,8 @@ async function load(sessionId: string, mediaId: string, entry: () => Entry | und
   if (!info || !info.ok) return { state: 'gone' };
   const e = entry(); if (e) { e.info = info.info; e.onInfo.forEach((cb) => cb(info.info)); } // lets a mounted row reserve the height before the bytes arrive
   if (!info.info.onThisComputer) return { state: 'ready', media: { info: info.info, missing: 'not-here' } };
+  // Named, never read: an oversized sound costs nothing to show as "too large".
+  if (info.info.mime?.startsWith('audio/') && (info.info.sizeBytes ?? 0) > MAX_AUDIO_BYTES) return { state: 'ready', media: { info: info.info, missing: 'too-large' } };
   const read = await b.read(sessionId, mediaId).catch(() => null);
   if (!read || !read.ok) {
     return { state: 'ready', media: { info: info.info, missing: read && /too large/i.test(read.error) ? 'too-large' : 'not-here' } };

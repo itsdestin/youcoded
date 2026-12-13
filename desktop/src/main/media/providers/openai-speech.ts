@@ -41,6 +41,6 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     mime: 'audio/wav', durationSec: info.durationSec,
     // WHY approximate and NOT computed: the length is exact, but OpenAI publishes no audio-tokens-per-second,
     // so the price still rests on our guessed rate (catalog MEDIA_PRICE_TABLES.openaiSpeech).
-    costUsd: computeSpeechCost('openai', req.text.length, info.durationSec), costComputed: false, approximate: true,
+    costUsd: computeSpeechCost('openai', req.text.length, info.durationSec, req.now), costComputed: false, approximate: true,
   };
 }

@@ -6,7 +6,7 @@
 // even row of bars instead of guessing a shape.
 
 /** How many bars a sound is analysed into once; a phone draws every other one's loudest (`downsamplePeaks`). */
-export const WAVE_BARS = 64;
+export const WAVE_BARS = 48;
 
 const tag = (b: Uint8Array, at: number) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
 

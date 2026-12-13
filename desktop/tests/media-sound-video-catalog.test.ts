@@ -20,7 +20,7 @@ describe('sound and video catalog', () => {
   });
   it('speech cost is text tokens plus audio tokens', () => {
     const t = MEDIA_PRICE_TABLES.geminiSpeech;
-    expect(computeSpeechCost('google', 400, 10)).toBeCloseTo((100 * t.textInputPerM + 10 * t.audioTokensPerSec * t.audioOutputPerM) / 1e6, 10);
+    expect(computeSpeechCost('google', 400, 10, new Date('2027-06-01T00:00:00Z'))).toBeCloseTo((100 * t.after.textInputPerM + 10 * t.audioTokensPerSec * t.after.audioOutputPerM) / 1e6, 10);
   });
   it('video estimates are rate x seconds; every default clip fits under the $2.00 ceiling', () => {
     expect(ceilingUsd('video')).toBe(2);
@@ -37,6 +37,17 @@ describe('sound and video catalog', () => {
     const lite = getVideoMaker('veo-lite')!;
     expect(clampDuration(lite, 5)).toBe(4); expect(clampDuration(lite, 7)).toBe(6); expect(clampDuration(lite, 30)).toBe(8);
     expect(clampDuration(lite, undefined)).toBe(8); expect(clampDuration(getVideoMaker('gemini-omni')!, 12)).toBe(12);
+  });
+  it('Gemini speech is priced by the date: the current rate until the new year, the doubled rate from then (estimate and real cost)', () => {
+    const t = MEDIA_PRICE_TABLES.geminiSpeech;
+    const lastMoment = new Date('2026-12-31T23:59:59Z'), firstMoment = new Date('2027-01-01T00:00:00Z');
+    expect(computeSpeechCost('google', 400, 10, lastMoment)).toBeCloseTo((100 * t.before.textInputPerM + 10 * t.audioTokensPerSec * t.before.audioOutputPerM) / 1e6, 10);
+    expect(computeSpeechCost('google', 400, 10, firstMoment)).toBeCloseTo((100 * t.after.textInputPerM + 10 * t.audioTokensPerSec * t.after.audioOutputPerM) / 1e6, 10);
+    expect(computeSpeechCost('google', 400, 10, firstMoment) / computeSpeechCost('google', 400, 10, lastMoment)).toBeCloseTo(2, 5);
+    const m = getSoundMaker('gemini-voice')!;
+    expect(estimateSound(m, 'x'.repeat(300), firstMoment).usd).toBeGreaterThan(estimateSound(m, 'x'.repeat(300), lastMoment).usd);
+    // OpenAI has no dated change
+    expect(computeSpeechCost('openai', 400, 10, firstMoment)).toBe(computeSpeechCost('openai', 400, 10, lastMoment));
   });
   it('Google is the default sound maker, and each maker\'s name still means something once the service word is taken off', () => {
     expect(DEFAULT_SOUND_MAKER_ID).toBe('gemini-voice');

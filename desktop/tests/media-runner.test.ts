@@ -643,7 +643,7 @@ describe('making a sound', () => {
     await answer('approve');
     const r = await p;
     expect(r.isError).toBeFalsy();
-    expect(r.text).toMatch(/^Saved 2026-12-13 rain on a tin roof\.wav; cost \$0\.04; media id m_[0-9a-f]{16}\./);
+    expect(r.text).toMatch(/^Saved 2026-12-13 rain on a tin roof\.wav; voice Kore; cost \$0\.04; media id m_[0-9a-f]{16}\./);
     const file = path.join(cwd, 'Generated Media', '2026-12-13 rain on a tin roof.wav');
     expect((await fs.stat(file)).size).toBe(12);
     expect(labels[0]).toMatchObject({ f: file, k: 'wav', info: { maker: 'Google Gemini voice' } });
@@ -688,6 +688,33 @@ describe('making a sound', () => {
     const v = await callSound({ text: 'x', voice: 'Nobody' });
     expect(v.isError).toBe(true); expect(v.text).toMatch(/voice "Nobody" is not one of Google Gemini voice's voices: Kore/);
     expect(open()).toBeFalsy();
+  });
+  it('an unknown tool name is refused before any card, reserve or picture path', async () => {
+    const r = await runner.run({ sessionId: S, tool: 'make_music', args: { prompt: 'x', text: 'x' }, cwd } as any);
+    expect(r.isError).toBe(true); expect(r.text).toMatch(/unknown tool/i);
+    expect(facts.filter(Boolean)).toEqual([]); expect(spent().charges).toEqual([]);
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('the result names the voice used', async () => {
+    const p = callSound(); await answer('approve'); const r = await p;
+    expect(r.text).toMatch(/; voice Kore; cost /);
+  });
+  it('switching maker on the card to one that lacks the asked-for voice says so and uses that maker\'s default', async () => {
+    rows.openai = [row('o1', 'openai')]; runner = makeRunner({ sound: makeSound as any });
+    const p = callSound({ text: 'hello', voice: 'Kore' }); await waitCard();
+    await answer('approve', { maker: 'openai-voice' }); const r = await p;
+    expect(makeSound.mock.calls[0][1].voice).toBe('marin');
+    expect(r.text).toContain('Voice Kore isn’t available on OpenAI GPT-4o mini voice; used marin.');
+    expect(r.text).toMatch(/; voice marin; cost /);
+  });
+  it('the price and the paid call follow the clock: Gemini speech costs twice as much from the new year', async () => {
+    let now = new Date('2026-12-13T10:00:00Z');
+    runner = makeRunner({ sound: makeSound as any, now: () => now });
+    const p1 = callSound(); await waitCard(); const before = open().makers![0].priceUsd; await answer('decline'); await p1;
+    now = new Date('2027-01-02T10:00:00Z');
+    const p2 = callSound(); await waitCard(); const after = open().makers![0].priceUsd; await answer('approve'); await p2;
+    expect(after / before).toBeCloseTo(2, 5);
+    expect(makeSound.mock.calls[0][1].now).toEqual(new Date('2027-01-02T10:00:00Z'));
   });
   it('a named voice is passed on', async () => {
     const p = callSound({ text: 'hello', voice: 'Puck' }); await answer('approve'); await p;

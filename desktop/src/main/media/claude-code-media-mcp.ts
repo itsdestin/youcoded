@@ -3,8 +3,7 @@
 // so a Claude Code chat gets the same card, limit, ledger and result text as a native one. Tool schema and wording come from the native
 // tool definitions (harness/tools/media.ts, media/instructions.ts): both chat kinds see identical tools.
 //
-// Only make_picture is registered: the runner answers "not available yet" for sound and video until tasks 7 and 8, so offering them
-// would only invite failed calls. Those tasks add their native tool; this list follows `mediaTools()` automatically.
+// The tool list is `mediaTools()` (make_picture, make_sound, make_video), so a tool added there is offered here automatically.
 //
 // WHY a call must name an OPEN tool call of this chat (review 1, item 12): the app's token and the session id are readable by anything
 // the chat's shell runs (a script the model wrote, a nested `claude`), and under Full Auto or "Allow for this chat" such a caller would

@@ -245,9 +245,12 @@ export const MEDIA_PRICE_TABLES = {
     audioTokensPerSec: 21,
   },
   geminiSpeech: {
-    // https://aistudio.google.com/docs/pricing : gemini-3.8-flash-tts Standard. Prices DOUBLE on 2027-01-01
-    // ($0.50/$9 until then, $1/$18 after); the later rate is pinned so a spending limit never under-counts.
-    textInputPerM: 1.0, audioOutputPerM: 18,
+    // https://aistudio.google.com/docs/pricing : gemini-3.8-flash-tts Standard. Prices DOUBLE on 2027-01-01, so the rate is chosen by the date
+    // (speechRateFor): `before` until then, `after` from then. WHY by date and not the later rate for all: an estimate that is twice the
+    // real price would count double against the spending limit now.
+    doublesOn: '2027-01-01T00:00:00Z',
+    before: { textInputPerM: 0.5, audioOutputPerM: 9 },
+    after: { textInputPerM: 1.0, audioOutputPerM: 18 },
     // $0.0045 per 10 s at $18/M => 250 tokens per 10 s.
     audioTokensPerSec: 25,
   },
@@ -257,17 +260,23 @@ export const MEDIA_PRICE_TABLES = {
   videoPerSec720p: { 'google/veo-3.1-lite': 0.05, 'google/veo-3.1-fast': 0.10, 'gemini-omni-1.2-flash': 0.07 } as Record<string, number>,
 } as const;
 
-/** Dollars for reading `text` aloud, from a known (or guessed) audio length. */
-export function computeSpeechCost(service: 'openai' | 'google', textChars: number, audioSec: number): number {
-  const t = service === 'openai' ? MEDIA_PRICE_TABLES.openaiSpeech : MEDIA_PRICE_TABLES.geminiSpeech;
+/** The Gemini speech rate in force at `now`. */
+function geminiRate(now: Date) {
+  const t = MEDIA_PRICE_TABLES.geminiSpeech;
+  return now.getTime() >= Date.parse(t.doublesOn) ? t.after : t.before;
+}
+
+/** Dollars for reading `text` aloud, from a known (or guessed) audio length, at the rates in force on `now` (Gemini's change on 2027-01-01). */
+export function computeSpeechCost(service: 'openai' | 'google', textChars: number, audioSec: number, now: Date = new Date()): number {
+  const t = service === 'openai' ? { ...MEDIA_PRICE_TABLES.openaiSpeech } : { ...geminiRate(now), audioTokensPerSec: MEDIA_PRICE_TABLES.geminiSpeech.audioTokensPerSec };
   const textTokens = Math.ceil(textChars / 4);
   return (textTokens * t.textInputPerM + audioSec * t.audioTokensPerSec * t.audioOutputPerM) / 1e6;
 }
 
 /** Price before a sound call, from text length. Always approximate: nobody knows the spoken length beforehand. */
-export function estimateSound(maker: SoundMaker, text: string): { usd: number; known: boolean; approximate: boolean } {
+export function estimateSound(maker: SoundMaker, text: string, now: Date = new Date()): { usd: number; known: boolean; approximate: boolean } {
   const sec = Math.max(1, text.length / MEDIA_PRICE_TABLES.charsPerSecond);
-  return { usd: computeSpeechCost(maker.service === 'openai' ? 'openai' : 'google', text.length, sec), known: true, approximate: true };
+  return { usd: computeSpeechCost(maker.service === 'openai' ? 'openai' : 'google', text.length, sec, now), known: true, approximate: true };
 }
 
 /** Dollars for a clip at the pinned per-second rate, or undefined when the model has no pinned rate. */

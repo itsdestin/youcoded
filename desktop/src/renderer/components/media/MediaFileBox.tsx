@@ -9,7 +9,7 @@ const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }
 const ImageGlyph = () => <G><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></G>;
 
 /** The in-bubble container (DeliverablesCard's frame): icon | divider | name | detail ... actions. */
-export function FileBox({ name, detail, right, icon, children }: { name: string; detail?: string; right?: React.ReactNode; icon?: React.ReactNode; /** A second row inside the same box (the sound's player). */ children?: React.ReactNode }) {
+export function FileBox({ name, detail, right, icon, children, wrapDetail }: { name: string; detail?: string; /** A phone's second line wraps instead of being cut with "…" (a line whose end carries the news, like "too large to play here"). */ wrapDetail?: boolean; right?: React.ReactNode; icon?: React.ReactNode; /** A second row inside the same box (the sound's player). */ children?: React.ReactNode }) {
   // WHY two stacked lines on a phone (approved design5-media-phone-adjusted): name over "maker · cost", so neither is cut to "Goog…".
   const narrow = useNarrowViewport();
   return (
@@ -20,7 +20,7 @@ export function FileBox({ name, detail, right, icon, children }: { name: string;
         {narrow ? (
           <span className="flex-1 min-w-0 flex flex-col">
             <span className="text-xs font-medium text-fg-2 truncate">{name}</span>
-            {detail && <span className="text-2xs text-fg-muted truncate">{detail}</span>}
+            {detail && <span className={wrapDetail ? 'text-2xs text-fg-muted' : 'text-2xs text-fg-muted truncate'}>{detail}</span>}
           </span>
         ) : (
           <>

@@ -104,7 +104,7 @@ describe('the sound box', () => {
     expect(screen.getByText('· Gemini voice · $0.04')).toBeInTheDocument();
     expect(screen.getByText('0:00 / 0:31')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(64);
+    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(48);
     fireEvent.click(screen.getByRole('button', { name: 'Open' })); expect(media.openFile).toHaveBeenCalledWith('s1', MID);
     fireEvent.click(screen.getByRole('button', { name: 'View in folder' })); expect(media.revealFile).toHaveBeenCalledWith('s1', MID);
   });
@@ -127,7 +127,7 @@ describe('the sound box', () => {
     act(() => a.at(12));
     expect(screen.getByText('0:12 / 0:31')).toBeInTheDocument();
     const played = container.querySelectorAll('[data-sound-bar][data-played="true"]').length;
-    expect(played).toBeGreaterThan(20); expect(played).toBeLessThan(30); // 12 of 31.2 seconds of 64 bars
+    expect(played).toBeGreaterThan(15); expect(played).toBeLessThan(22); // 12 of 31.2 seconds of 48 bars
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     expect(a.pause).toHaveBeenCalled();
     await screen.findByRole('button', { name: 'Play' });
@@ -175,7 +175,7 @@ describe('the sound box', () => {
     media.read.mockResolvedValue({ ok: true, mime: 'audio/mpeg', base64: b64(new Uint8Array([1, 2, 3, 4])), sizeBytes: 4 });
     const { container } = draw();
     await screen.findByText('Rain on a tin roof');
-    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(64);
+    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(48);
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
   });
   it('a sound whose length is unknown asks the player once it has it', async () => {
@@ -194,6 +194,60 @@ describe('the sound box', () => {
   });
 });
 
+describe('the wave keeps its shape', () => {
+  it('every bar has a fixed width, so a narrow bubble never squeezes it to hairlines', async () => {
+    const { container } = draw(); await screen.findByText('Rain on a tin roof');
+    const bars = [...container.querySelectorAll('[data-sound-bar]')] as HTMLElement[];
+    for (const b of bars) { expect(b.className).toMatch(/\bw-1\b/); expect(b.className).toMatch(/\bshrink-0\b/); expect(b.className).toMatch(/rounded-full/); }
+  });
+});
+
+describe('the player follows the file', () => {
+  it('a box that now shows another sound builds a new player from the new address and lets the old one go', async () => {
+    media.info.mockImplementation(async (_s: string, id: string) => info({ mediaId: id }));
+    let n = 0; (URL as any).createObjectURL = vi.fn(() => `blob:sound-${n++}`);
+    const r = render(<MediaResults tools={[tool()]} sessionId="s1" />);
+    await screen.findByText('Rain on a tin roof'); fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    const first = FakeAudio.all[0];
+    r.rerender(<MediaResults tools={[tool({ response: SAVED(MID2) })]} sessionId="s1" />);
+    await waitFor(() => expect(first.pause).toHaveBeenCalled());
+    await screen.findByRole('button', { name: 'Play' });
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(FakeAudio.all).toHaveLength(2); expect(FakeAudio.all[1].src).toBe('blob:sound-1');
+  });
+  it('leaving removes the player\'s listeners first, so nothing sets state while the box is going', async () => {
+    const r = draw(); await screen.findByText('Rain on a tin roof');
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    const a = FakeAudio.all[0]; r.unmount();
+    expect(Object.values(a.listeners).flat()).toHaveLength(0);
+  });
+  it('a refused play does not leave the dead player as "the one playing": the next sound never pauses it', async () => {
+    media.info.mockImplementation(async (_s: string, id: string) => info({ mediaId: id }));
+    draw([tool(), tool({ toolUseId: 't2', response: SAVED(MID2) })]);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(2));
+    const [first, second] = screen.getAllByRole('button', { name: 'Play' });
+    const origPlay = FakeAudio.prototype.play;
+    fireEvent.click(first);
+    const a = FakeAudio.all[0]; a.play = vi.fn(async () => { throw new Error('no device'); });
+    a.paused = true; act(() => a.emit('pause'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Play' })[0]); // refused
+    await screen.findByText('Couldn’t play it.');
+    a.pause.mockClear();
+    fireEvent.click(second);
+    expect(a.pause).not.toHaveBeenCalled();
+    void origPlay;
+  });
+});
+
+describe('big audio', () => {
+  it('a sound over the size limit is named as too large and is never read into the page', async () => {
+    media.info.mockResolvedValue(info({ sizeBytes: 25 * 1024 * 1024 }));
+    draw();
+    expect(await screen.findByText(/too large to play here/)).toBeInTheDocument();
+    expect(media.read).not.toHaveBeenCalled();
+  });
+});
+
 describe('where the file is', () => {
   it('made on another computer: a box that says so, no player', async () => {
     media.info.mockResolvedValue(info({ onThisComputer: false }));
@@ -202,6 +256,12 @@ describe('where the file is', () => {
     expect(screen.getByText('Rain on a tin roof')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
     expect(media.read).not.toHaveBeenCalled();
+  });
+  it('on a phone the too-large line wraps instead of being cut off', async () => {
+    narrow.on = true; media.read.mockResolvedValue({ ok: false, error: 'too large to send here' });
+    draw();
+    const line = await screen.findByText(/too large to play here/);
+    expect(line.className).not.toMatch(/truncate/);
   });
   it('a sound with no record at all says it is not here', async () => {
     media.info.mockResolvedValue({ ok: false, error: 'no such file' });
@@ -223,7 +283,7 @@ describe('on a phone', () => {
     await screen.findByText('Rain on a tin roof');
     expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'View in folder' })).toBeNull();
-    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(32);
+    expect(container.querySelectorAll('[data-sound-bar]').length).toBe(24);
     expect(screen.getByText('Gemini voice · $0.04')).toBeInTheDocument(); // second line, no leading dot
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument(); // the player itself works on a phone
   });

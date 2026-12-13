@@ -105,6 +105,9 @@ describe('google makeSound', () => {
     expect(b.readUInt32LE(40)).toBe(pcm.length); expect(b.length).toBe(44 + pcm.length);
     expect(r.durationSec).toBeCloseTo(1, 5);
     expect(r.costComputed).toBe(true); expect(r.approximate).toBe(false); expect(r.costUsd).toBeGreaterThan(0);
+    const later = await gSound({ ...req, now: new Date('2027-02-01T00:00:00Z'), fetch: fx(json(200, ok(pcm))) as any });
+    const earlier = await gSound({ ...req, now: new Date('2026-12-01T00:00:00Z'), fetch: fx(json(200, ok(pcm))) as any });
+    expect(later.costUsd! / earlier.costUsd!).toBeGreaterThan(1.9);
     const [url, init] = f.mock.calls[0] as any;
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
     expect(init.redirect).toBe('error'); expect(init.headers['x-goog-api-key']).toBe('sk-test-SECRET');

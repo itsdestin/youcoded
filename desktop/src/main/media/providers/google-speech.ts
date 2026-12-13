@@ -72,6 +72,6 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     bytes: new Uint8Array(wav.buffer, wav.byteOffset, wav.byteLength),
     mime: 'audio/wav', durationSec,
     // WHY computed: the reply carries no dollars; exact audio length x the pinned token rate.
-    costUsd: computeSpeechCost('google', req.text.length, durationSec), costComputed: true, approximate: false,
+    costUsd: computeSpeechCost('google', req.text.length, durationSec, req.now), costComputed: true, approximate: false,
   };
 }

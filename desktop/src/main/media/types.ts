@@ -31,6 +31,8 @@ export interface SoundRequest {
   text: string;
   /** A voice name as that service spells it (see catalog.voicesFor). */
   voice: string;
+  /** The clock for date-dependent prices (Gemini speech doubles on 2027-01-01). Absent = the real time. */
+  now?: Date;
   signal?: AbortSignal;
   fetch?: typeof fetch;
 }
