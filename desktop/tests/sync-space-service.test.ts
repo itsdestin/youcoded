@@ -31,7 +31,7 @@ const h = vi.hoisted(() => {
     removedMarks: [] as string[], markFails: false,
     remotes: {} as Record<string, string>,
     readGate: null as null | (() => Promise<void>),
-    ensureRemoteFails: false, autoAddSpace: false,
+    ensureRemoteFails: false, saveFails: false, autoAddSpace: false,
     // True: the fake SpaceManager is enabled at construction, so startSyncSpaces launches its UNCHAINED boot start.
     initialEnabled: false,
     onEvent: null as null | ((e: unknown) => void),
@@ -82,7 +82,7 @@ vi.mock('../src/main/sync-spaces/space-manager', () => ({
     private lastSync: Record<string, number> = {};
     lastSyncFor(id: string): number | null { return this.lastSync[id] ?? null; }
     recordSyncSuccess(id: string, at: number): void { this.lastSync[id] = at; }
-    async flush(): Promise<void> {}
+    async flush(): Promise<void> { if (h.saveFails) throw new Error('EACCES: settings file not writable'); }
     async ensureRemote(): Promise<string> {
       if (h.ensureRemoteFails) throw new Error('gh not signed in');
       return 'https://github.com/x/y.git';
@@ -126,7 +126,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 beforeEach(() => {
   h.engines.length = 0; h.projects = []; h.registry = []; h.removedMarks = []; h.remotes = {};
   for (const f of [h.ensureEntry, h.setDisplay, h.setStopped, h.hub.setDesired, h.hub.sendSignal, h.hub.isConnected, h.hub.destroy, h.hub.request]) f.mockClear();
-  h.ensureRemoteFails = false; h.autoAddSpace = false; h.initialEnabled = false; h.markFails = false; h.readGate = null; h.onEvent = null; h.hub.opts = null;
+  h.ensureRemoteFails = false; h.saveFails = false; h.autoAddSpace = false; h.initialEnabled = false; h.markFails = false; h.readGate = null; h.onEvent = null; h.hub.opts = null;
 });
 
 describe('turning sync on and off', () => {
@@ -188,6 +188,18 @@ describe('turning sync on and off', () => {
     expect(h.hub.destroy).toHaveBeenCalled();
     expect(received.map((e) => e.type)).toContain('projects-changed');
     expect((await svc.syncSpacesStatus()).syncHub).toBe('off');
+  });
+});
+
+describe('the sync on/off switch', () => {
+  it('tells the caller when the on/off choice could not be saved, so the panel can show it instead of looking saved', async () => {
+    h.autoAddSpace = true;
+    const svc = await freshService();
+    h.saveFails = true;
+    await expect(svc.syncSpacesEnable(true)).rejects.toThrow();
+    // The switch still took effect for this session; only the remembered choice failed.
+    h.saveFails = false;
+    expect((await svc.syncSpacesStatus()).enabled).toBe(true);
   });
 });
 

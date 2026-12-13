@@ -49,7 +49,6 @@ let doors: ReturnType<typeof openDoors>;
 const phone = (type: string, payload?: any) => doors.overRemote(type, payload);
 const computer = (channel: string, payload?: any) => doors.overIpc(channel, payload);
 const b64 = (s: string) => Buffer.from(s).toString('base64');
-const uploadCount = () => (fs.existsSync(uploadDir()) ? fs.readdirSync(uploadDir()).length : 0);
 
 beforeAll(() => {
   const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -241,6 +240,15 @@ describe('a phone reading the head of a file (fs:read-head)', () => {
     expect((await computer('fs:read-head', { filePath: path.join(project, 'notes.md') })).ok).toBe(true);
   });
 
+  it('a request with a relative path, an empty path or no path is refused before any file is opened', async () => {
+    // 'package.json' exists relative to where the tests run, so a phone that got past the check would be handed it.
+    for (const filePath of ['package.json', '../package.json', '', undefined, 42]) {
+      const answer = await phone('fs:read-head', { filePath });
+      expect(answer.ok).toBe(false);
+      expect(answer.content ?? answer.data ?? answer.head).toBeUndefined();
+    }
+  });
+
   it.skipIf(!canSymlink)('a link placed in the upload folder that points at a project file is refused', async () => {
     fs.mkdirSync(uploadDir(), { recursive: true });
     const link = path.join(uploadDir(), `deny-test-link-${process.pid}.txt`);
@@ -266,10 +274,12 @@ describe('a phone uploading a file', () => {
   });
 
   it('a file over the cap is refused and nothing is written; one under the cap is accepted', async () => {
-    const before = uploadCount();
-    const refused = await phone('file:upload', { name: 'big.bin', data: Buffer.alloc(MAX_UPLOAD_BYTES + 1024, 1).toString('base64') });
+    // WHY by name, not by the folder's file count: the upload folder is one shared place and other test files upload into
+    // it at the same time, so a count moved under this test on a busy machine (13 became 12) without any bug.
+    const bigName = `refused-big-${process.pid}.bin`;
+    const refused = await phone('file:upload', { name: bigName, data: Buffer.alloc(MAX_UPLOAD_BYTES + 1024, 1).toString('base64') });
     expect(refused).toEqual({ error: UPLOAD_TOO_LARGE_SENTENCE });
-    expect(uploadCount()).toBe(before);
+    expect(fs.existsSync(uploadDir()) ? fs.readdirSync(uploadDir()).filter((f) => f.includes(bigName)) : []).toEqual([]);
     const ok = await phone('file:upload', { name: 'ok.bin', data: Buffer.alloc(1024 * 1024, 1).toString('base64') });
     expect(typeof ok.path).toBe('string');
     await fs.promises.rm(ok.path, { force: true });

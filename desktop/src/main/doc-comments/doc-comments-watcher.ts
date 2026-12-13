@@ -199,7 +199,13 @@ export async function watchComments(target: CommentsWatchTarget, subscriberId: n
       // assistant mutation's create-then-delete cycle would fire a needless
       // docComments:changed for every open pane (review 2, F20). Only the
       // project case has subdirectories at all; a fallback watch is one file.
-      ignored: target.kind === 'project' ? '**/.pending/**' : undefined,
+      // WHY a function: chokidar 4+ dropped glob support, so the old '**/.pending/**' string was matched as a
+      // literal path and ignored nothing — a queued request that lingered past the write-stability window was
+      // reported as a comment change. Checked on the path RELATIVE to the watched folder so a project that
+      // itself lives under some other folder named .pending is still watched.
+      ignored: target.kind === 'project'
+        ? (p: string) => path.relative(target.commentsDir, p).split(/[\\/]/).includes('.pending')
+        : undefined,
       // Non-default 500ms, not chokidar's own 2000ms default (review 2, F13)
       // — the default alone would already eat most of the pending-mutation
       // queue's response-time budget before any docx/xlsx work starts (§9.2).

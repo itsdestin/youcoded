@@ -53,12 +53,26 @@ describe('the comments watch', () => {
     await fs.promises.mkdir(path.dirname(pending), { recursive: true });
     await fs.promises.writeFile(pending, '{}');
     await fs.promises.rm(pending, { force: true });
-    // settle (negative assertion): exactly one push for the burst, none for the queue file. NOTE: a queue file that
-    // STAYS on disk past the write-stability window is reported today (the '**/.pending/**' glob does not match under
-    // the installed chokidar) — only churn that vanishes quickly is quiet, which is all this pins.
+    // settle (negative assertion): exactly one push for the burst, none for the queue file.
     await settle();
     expect(changes.filter((p) => p === 'burst.md')).toHaveLength(1);
     expect(changes.filter((p) => p.includes('req-1'))).toHaveLength(0);
+    unwatchComments(target, 1);
+  });
+
+  it('a queued assistant request that stays on disk is never reported as a comment change', async () => {
+    const target = projectTarget();
+    expect((await watchComments(target, 1)).ok).toBe(true);
+    // A request file that LINGERS (the assistant's reply not yet consumed) outlives the write-stability
+    // window, so it is the case a quick create-then-delete cannot exercise.
+    const pending = path.join(commentsDir, '.pending', 'lingering-request.json');
+    await fs.promises.mkdir(path.dirname(pending), { recursive: true });
+    await fs.promises.writeFile(pending, '{}');
+    // Positive signal first: a real comment change proves the watch is live and past the settle window.
+    await writeUntilSeen(sidecar(commentsDir, 'real.md.json'), heard('real.md'));
+    // settle (negative assertion): the queue file's own event would have landed by now.
+    await settle();
+    expect(changes.filter((p) => p.includes('lingering-request'))).toHaveLength(0);
     unwatchComments(target, 1);
   });
 
