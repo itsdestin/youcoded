@@ -3,7 +3,7 @@
 // a removed device is dropped from the direct path as soon as the roster says so; and with the fence closed no socket is ever opened.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { serviceWorld } from './service-world';
 
@@ -88,5 +88,22 @@ describe('same-wifi direct path, through real services', () => {
     await A.svc.createSet();
     expect(A.svc.directPort()).toBeNull();
     expect(A.svc.status().directPeers).toEqual([]);
+  }, 60_000);
+});
+
+describe('same-wifi direct path: network events (review N1)', () => {
+  it('N1: a wake from sleep makes the service re-listen, and stopping the service stops listening for it', async () => {
+    const { DirectCarrier } = await import('../../src/main/mesh/direct/peers');
+    const spy = vi.spyOn(DirectCarrier.prototype, 'refreshInterfaces');
+    let fire: () => void = () => undefined; let unsubscribed = false;
+    W = serviceWorld(['A'], { direct: true });
+    const A = await W.boot('A', { networkEvents: (cb) => { fire = cb; return () => { unsubscribed = true; }; } });
+    await A.svc.createSet();
+    expect(A.svc.directPort()).not.toBeNull();
+    fire();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    await W.stopAll();
+    expect(unsubscribed).toBe(true);
+    spy.mockRestore();
   }, 60_000);
 });

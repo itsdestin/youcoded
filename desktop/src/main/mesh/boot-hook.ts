@@ -150,6 +150,13 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
       canRunPrograms: i.canRunPrograms,
+      // WHY the power monitor (review N1): a wake from sleep is the one network change the app is told about; the service moves its same-wifi listener then (and the carrier's own 5 s look catches the rest). Loaded late so the mesh-off path never pulls electron in.
+      networkEvents: (cb) => {
+        let off = (): void => undefined; let dead = false;
+        void import('electron').then(({ powerMonitor }) => { if (dead) return; powerMonitor.on('resume', cb); off = () => { powerMonitor.removeListener('resume', cb); }; })
+          .catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'watch for the computer waking so same-wifi can re-listen', cause, where: 'mesh.boot-hook' })));
+        return () => { dead = true; off(); };
+      },
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in

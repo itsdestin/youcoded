@@ -177,6 +177,8 @@ export interface MeshServiceOptions {
   /** Can this device start a separate program (git)? Default true. False on an iPhone: boot-hook.ts passes the host's answer. Project files and project copies are history-based (git), so with false they are
    *  not started and the reason is logged as `files-off` / `cannot-run-programs`; chats and the device list are unaffected. */
   canRunPrograms?: boolean;
+  /** Tells this service when the network may have changed (the computer woke from sleep). boot-hook.ts passes the app's power monitor; returns the way to stop listening. Used only while the same-wifi path runs. */
+  networkEvents?: (cb: () => void) => () => void;
   /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (no eviction: the only
    *  storage policy that exists is keep-everything), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
@@ -375,6 +377,7 @@ export class MeshService {
   #relayRefusesMe = false;
   /** The same-wifi direct path, when the fence allowed it (null otherwise). */
   #direct: DirectCarrier | null = null;
+  #unNet: (() => void) | null = null;
   /** Watching chats across devices (mesh/watch): the host router and the watcher's proxies. Created with the replicator, same fence. */
   #watching: ReturnType<typeof startWatching> | null = null;
   #unsubPublish: (() => void) | null = null;
@@ -579,6 +582,7 @@ export class MeshService {
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     // WHY waited for (review): a switch of set or a new relay address starts a new link on the same folder at once; Link.stop returns when the saves already running have landed
     await this.#link?.stop().catch((cause) => reportFailure({ what: 'finish saving the link state when the mesh stops', cause, where: 'mesh.service' }));
+    this.#unNet?.(); this.#unNet = null;
     await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
@@ -766,6 +770,8 @@ export class MeshService {
       log: (e, f) => this.o.log(`direct-${e}`, f),
     } }) : null;
     this.#base = baseCarrier;
+    // WHY (review N1): refreshNetwork() existed but nothing called it; after a wake the listener must move to the addresses that exist now
+    this.#unNet = this.#direct && this.o.networkEvents ? this.o.networkEvents(() => { void this.refreshNetwork(); }) : null;
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
     const selfHex = toHex(this.id.deviceId);
     const kpOn = (this.o.keeperPath === true || this.o.keeper === true) && baseCarrier !== null;

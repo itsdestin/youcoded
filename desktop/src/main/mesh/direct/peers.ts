@@ -45,8 +45,10 @@ export interface DirectLimits {
   recordMs: number;
   /** All bytes of handed-over frames that are waiting to be answered, across every connection (review N4: 256 queued holds of 8 MB each was 2 GB). Over it, the connection that would add more is dropped; its sender offers the frame again. */
   heldBytes: number;
+  /** How often membership and the wifi addresses are looked at again (review N1: the listener used to bind once and stay on dead addresses after a wifi change). A test shortens it. */
+  recheckMs: number;
 }
-const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, heldBytes: 64 * 1024 * 1024 };
+const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
 
 export interface DirectOptions {
@@ -165,6 +167,7 @@ export class DirectCarrier implements Carrier {
     if (this.#started) return this.#port;
     this.#started = true;
     await this.syncServers();
+    this.#hostsSeen = [...this.hostsQuiet()].sort().join(',');
     this.#o.discovery?.start({
       port: () => this.#port,
       secrets: () => this.newestSecret(), // WHY the newest only: announcements made or accepted under an older generation could come from a removed device
@@ -172,9 +175,22 @@ export class DirectCarrier implements Carrier {
       found: (h, p) => this.dial(h, p),
     });
     // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
-    this.#recheck = setInterval(() => this.revalidate(), 5_000);
+    // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
+    this.#recheck = setInterval(() => { this.revalidate(); void this.refreshIfAddressesChanged(); }, this.#lim.recheckMs);
     this.#recheck.unref?.();
     return this.#port;
+  }
+  #hostsSeen = '';
+  private async refreshIfAddressesChanged(): Promise<void> {
+    const sig = [...this.hostsQuiet()].sort().join(',');
+    if (sig === this.#hostsSeen) return;
+    this.#hostsSeen = sig;
+    await this.refreshInterfaces().catch(() => this.log('direct-refresh-failed'));
+  }
+  // The address list without the "refused" log line hosts() writes (a polled look must not log every few seconds).
+  private hostsQuiet(): string[] {
+    const want = typeof this.#o.bindHosts === 'function' ? this.#o.bindHosts() : this.#o.bindHosts;
+    return want.filter((h) => isPrivateAddress(h) || (this.#o.allowLoopback === true && isLoopback(h)));
   }
   /** The wifi changed: listen on the interfaces that exist now. */
   async refreshInterfaces(): Promise<void> { if (this.#started && !this.#stopped) await this.syncServers(); }

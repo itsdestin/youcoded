@@ -453,3 +453,19 @@ describe('direct path: hostile callers, dropped connections and removed devices'
     listener.stop();
   });
 });
+
+describe('direct path: the wifi changes (review N1)', () => {
+  it('N1: when the usable addresses change, the listener moves to the new ones (and leaves the old) with no restart', async () => {
+    let hosts = ['127.0.0.1'];
+    const a = generateIdentity();
+    const c = new DirectCarrier({ identity: a, secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: () => hosts, allowLoopback: true, limits: { recheckMs: 50 } });
+    const port = await c.start();
+    const tryConnect = (host: string): Promise<boolean> => new Promise((r) => { const s = net.connect({ host, port }); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
+    expect(await tryConnect('127.0.0.1')).toBe(true);
+    expect(await tryConnect('127.0.0.2')).toBe(false);
+    hosts = ['127.0.0.2'];
+    await vi.waitFor(async () => { expect(await tryConnect('127.0.0.2')).toBe(true); }, { timeout: 5_000, interval: 50 });
+    expect(await tryConnect('127.0.0.1')).toBe(false);
+    await c.stop();
+  });
+});
