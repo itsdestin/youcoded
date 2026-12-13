@@ -61,13 +61,21 @@
       "do": "click",
       "target": {
         "role": "button",
+        "label": "Not now",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
         "label": "Done",
         "nth": 1
       }
     },
     {
       "do": "expect",
-      "text": "Online \u00b7 Android device"
+      "text": "Connected \u00b7 Android device"
     }
   ]
 }
