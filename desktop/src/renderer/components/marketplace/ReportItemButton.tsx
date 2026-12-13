@@ -89,7 +89,7 @@ function ReportItemDialog({ kind, itemId, name, author, onClose }: ReportItemBut
         role="dialog"
         aria-modal
         aria-labelledby="report-item-title"
-        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-sm rounded-xl p-5"
+        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-sm rounded-xl p-5"
       >
         <div className="flex items-center justify-between mb-4">
           <h2 id="report-item-title" className="text-sm font-semibold text-fg">Report {name}?</h2>
