@@ -39,7 +39,7 @@ import { formatVersionLine } from '../../shared/version-line';
 // The Linux/KDE buddy helper's three-state answer. Typed centrally so the popup
 // and the launch path in App.tsx cannot drift apart on what `needed` means.
 import type { BuddyHelperStatus, BuddyStyle } from '../../shared/types';
-import { HideWhenDevicesOn, MeshRowGate } from './mesh/mesh-gate';
+import { MeshRowGate } from './mesh/mesh-gate';
 import { BuddyStyleRow, readBuddyStyle, saveBuddyStyle, trayPlaceName } from './BuddyStyleRow';
 import { Button, CARD_LEVEL_1, CloseButton, Slider, TextInput, InputGroup, LoadingState, RadioGroup, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, StatusStrip, ErrorState, FieldError, SectionLabel, FieldRow } from './ui';
 import { plainMessage, isUnsupportedHere } from '../utils/ipc-error';
@@ -3164,39 +3164,36 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
         {/* Mesh Devices: renders nothing unless the Mesh switch is on (components/mesh/mesh-gate.tsx). */}
         <MeshRowGate />
 
-        {/* WHY hidden when Devices is on: DECISIONS §3 — the new system replaces remote access inside the apps; never both. Nothing is deleted: with the Mesh off this is exactly as before. */}
-        <HideWhenDevicesOn remoteEnabled={config ? !!config.enabled : null}>
-          <RemoteButton
-            config={config}
-            tailscale={tailscale}
-            clients={clients}
-            loading={loading}
-            hasActiveSession={hasActiveSession}
-            newPassword={newPassword}
-            passwordStatus={passwordStatus}
-            copied={copied}
-            showSetupQR={showSetupQR}
-            showAddDevice={showAddDevice}
-            onSetNewPassword={setNewPassword}
-            onSetPassword={handleSetPassword}
-            onToggleEnabled={handleToggleEnabled}
-            enableError={enableError}
-            onSetKeepAwake={handleSetKeepAwake}
-            saveNotices={{ enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null }}
-            onRunSetup={handleRunSetup}
-            onConfirmSetup={handleConfirmSetup}
-            onCancelSetup={handleCancelSetup}
-            setupStatus={setupStatus}
-            setupError={setupError}
-            setupCheck={setupCheck}
-            onUnpairDevice={handleUnpairDevice}
-            status={remoteStatus}
-            onCopyLink={handleCopyLink}
-            onSetShowSetupQR={setShowSetupQR}
-            onSetShowAddDevice={setShowAddDevice}
-            onReportIssue={(c) => setReportContext(c ?? {})}
-          />
-        </HideWhenDevicesOn>
+        <RemoteButton
+          config={config}
+          tailscale={tailscale}
+          clients={clients}
+          loading={loading}
+          hasActiveSession={hasActiveSession}
+          newPassword={newPassword}
+          passwordStatus={passwordStatus}
+          copied={copied}
+          showSetupQR={showSetupQR}
+          showAddDevice={showAddDevice}
+          onSetNewPassword={setNewPassword}
+          onSetPassword={handleSetPassword}
+          onToggleEnabled={handleToggleEnabled}
+          enableError={enableError}
+          onSetKeepAwake={handleSetKeepAwake}
+          saveNotices={{ enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null }}
+          onRunSetup={handleRunSetup}
+          onConfirmSetup={handleConfirmSetup}
+          onCancelSetup={handleCancelSetup}
+          setupStatus={setupStatus}
+          setupError={setupError}
+          setupCheck={setupCheck}
+          onUnpairDevice={handleUnpairDevice}
+          status={remoteStatus}
+          onCopyLink={handleCopyLink}
+          onSetShowSetupQR={setShowSetupQR}
+          onSetShowAddDevice={setShowAddDevice}
+          onReportIssue={(c) => setReportContext(c ?? {})}
+        />
 
 
 
