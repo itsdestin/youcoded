@@ -490,3 +490,13 @@ export const batteryWords = {
   stillLimited: "Syncing may still pause when the app is closed. You can change this in Android's battery settings.",
   done: 'OK',
 } as const;
+
+/** This phone lost its Mesh key and must be paired again (design-2 S-2). All wording is DRAFT except the first line, which is Destin's. */
+export const repairWords = {
+  box: 'Unavailable - please re-pair your device.',
+  detail: 'Your chats and projects on this phone are untouched.',
+  pairAgain: 'Pair again',
+  later: 'Later',
+  popupTitle: 'Pair this phone again',
+  popupBody: 'This phone was unpaired from your other devices, so it is not syncing. Your chats and projects here are untouched. Pair it again to start syncing.',
+} as const;

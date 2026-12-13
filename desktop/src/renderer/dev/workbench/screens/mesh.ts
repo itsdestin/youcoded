@@ -98,6 +98,10 @@ export const MESH: readonly ScreenEntry[] = [
   // design-2 S-1: the one-time popup after pairing a phone
   { name: 'settings/devices-battery', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
   { name: 'settings/devices-battery#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-battery', ...params('list') },
+  // design-2 S-2: this phone must be paired again: the red box in Devices, and the window on opening the app
+  ...dlg('repair', params('repair')),
+  { name: 'settings/devices-repair', tags: ['settings', 'dialog', 'mesh'], ...params('repair') },
+  { name: 'settings/devices-repair#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-repair', ...params('repair') },
   // C-1: the list
   ...dlg('list', params('list')),
   // design-2 S-6: the box at the top of Devices while a paired device's clock is off

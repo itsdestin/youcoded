@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
+import { takeOpenDevices } from '../src/renderer/components/mesh/open-devices';
 import { clockWords } from '../src/renderer/components/mesh/mesh-words';
 import { MeshNoticeGate, MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
@@ -146,6 +147,38 @@ describe('the background-running ask after pairing a phone (design-2 S-1)', () =
     await openDevices();
     await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
     expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull();
+  });
+});
+
+describe('this phone must be paired again (design-2 S-2)', () => {
+  it('a red box replaces this device\'s own row, Pair again inside opens the existing join flow, and nothing shows without the flag', async () => {
+    current = state([DESKTOP, PHONE], { needsRepair: true });
+    await openDevices();
+    expect(screen.getByText('Desktop · Unavailable - please re-pair your device.')).toBeInTheDocument();
+    expect(screen.queryByText('This device · Windows computer')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
+    expect(await screen.findByLabelText('Code')).toBeInTheDocument();
+    cleanup();
+    current = state([DESKTOP, PHONE]);
+    await openDevices();
+    expect(screen.queryByText(/Unavailable/)).toBeNull();
+    expect(screen.getByText('This device · Windows computer')).toBeInTheDocument();
+  });
+  it('opening the app shows Pair again / Later once per start; Pair again asks Settings to open Devices', async () => {
+    current = state([DESKTOP, PHONE], { needsRepair: true });
+    const asked = vi.fn();
+    window.addEventListener('youcoded:open-devices', asked);
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    expect(await screen.findByText('Pair this phone again')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
+    expect(asked).toHaveBeenCalled();
+    takeOpenDevices(); // the request is remembered for the next Devices row; this test answers it so later tests start clean
+    await waitFor(() => expect(screen.queryByText('Pair this phone again')).toBeNull());
+    window.removeEventListener('youcoded:open-devices', asked);
+    cleanup();
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear a second time
+    expect(screen.queryByText('Pair this phone again')).toBeNull();
   });
 });
 

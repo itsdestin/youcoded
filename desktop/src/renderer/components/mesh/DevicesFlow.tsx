@@ -280,7 +280,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
         {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
         {note && <Callout compact tone="info">{note}</Callout>}
         {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
-        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} />
+        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} />
       </div>
     );
   }

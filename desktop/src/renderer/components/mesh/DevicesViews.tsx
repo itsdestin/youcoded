@@ -8,10 +8,10 @@
 // Reference surfaces: Remote access's paired-phones list (the rows), Backup & sync's Remove backup popup (the remove popup), and the
 // one-job popup card (OneJobCard) every small popup in the app uses.
 import { QRCodeSVG } from 'qrcode.react';
-import { Button, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
+import { Button, Callout, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { agoText, combineIntroFor, failureWords, holdingsText, kindLabel, W } from './mesh-words';
+import { agoText, combineIntroFor, failureWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
 
 const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 
@@ -31,7 +31,7 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet }: { devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair }: { devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
@@ -41,7 +41,10 @@ export function DeviceListBody({ devices, now, onRemove, inSet }: { devices: Mes
   );
   return (
     <div className="space-y-4">
-      {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{row(here)}</section>}
+      {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
+      {here && <section><SectionLabel className="mb-2">{W.thisDevice}</SectionLabel>{onRepair
+        ? <Callout tone="danger" title={`${here.name} · ${repairWords.box}`} actionsPlacement="below" actions={<Button size="sm" onClick={onRepair}>{repairWords.pairAgain}</Button>}>{repairWords.detail}</Callout>
+        : row(here)}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
   );
