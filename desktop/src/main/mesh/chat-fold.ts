@@ -19,14 +19,14 @@ async function leadOf(store: ChatStore, wire: Buffer, local: Buffer): Promise<st
   if (leadCache.has(key)) return leadCache.get(key) ?? null;
   let id: string | null = null;
   try {
-    for await (const batch of store.conversationLines(local, 0, 1)) {
-      const b = batch[0];
-      if (b) {
-        // WHY the id, the missing parent AND the time together (never the words): people start chats with the same words ("hi", "/init"); only a copy of the very same line carries all three
-        const o = JSON.parse(b.bytes.toString('utf8')) as { uuid?: unknown; parentUuid?: unknown; timestamp?: unknown };
-        if (typeof o.uuid === 'string' && o.uuid && (o.parentUuid === null || o.parentUuid === undefined) && typeof o.timestamp === 'string' && o.timestamp) id = `${o.uuid}|${o.timestamp}`;
-      }
-      break;
+    // WHY the iterator is asked once and let go (not a loop that always stops at its first turn): only the first line is wanted
+    const it = store.conversationLines(local, 0, 1);
+    const first = await it.next(); await it.return(undefined);
+    const b = first.done ? undefined : first.value[0];
+    if (b) {
+      // WHY the id, the missing parent AND the time together (never the words): people start chats with the same words ("hi", "/init"); only a copy of the very same line carries all three
+      const o = JSON.parse(b.bytes.toString('utf8')) as { uuid?: unknown; parentUuid?: unknown; timestamp?: unknown };
+      if (typeof o.uuid === 'string' && o.uuid && (o.parentUuid === null || o.parentUuid === undefined) && typeof o.timestamp === 'string' && o.timestamp) id = `${o.uuid}|${o.timestamp}`;
     }
   } catch { return null; /* benign: a copy that cannot be read yet says nothing; nothing is folded because of it (and it is asked again next time) */ }
   leadCache.set(key, id);
