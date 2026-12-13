@@ -60,6 +60,8 @@ const WORDS = {
   modelChip: '[data-model-chip]',       // the status bar's model chip (StatusBar.tsx); it shows the model's name, so it is found by that marker
   slowWarning: 'Reduce visual effects?',  // popup on machines with no graphics card (seen on Linux 2026-12-13); a user presses Dismiss
   dismiss: 'Dismiss',
+  claudeCode: 'Claude Code',            // the source shown beside Claude Code's models in the model menu (ModelPicker.tsx)
+  installProgress: /install/i,          // the installing card's / band's progress bar name (ClaudeInstall.tsx aria-label)
   closeDialog: 'Close session',         // CloseSessionPrompt.tsx: its title and its confirm button
 };
 
@@ -641,6 +643,100 @@ try {
     }
     await page.getByText('walkthrough-letter.docx').first().click({ timeout: 30_000 });
     await page.getByText(/about pineapples/).first().waitFor({ timeout: 60_000 });
+  }, { critical: false });
+
+  // WHY this step (2026-12-13): "Install on Start" (pick a Claude Code model, press Start, the app installs Claude Code
+  // first) had never been seen working on a real machine without Claude Code, and the steps above never reach it because
+  // the default after API-key sign-in is the app's own assistant. It runs LAST and is not critical, so it cannot break the
+  // steps above; make it critical only once it has proven reliable on all three systems.
+  await step('install-on-start', 'With Claude Code missing, picking a Claude Code model and pressing Start installs it, then opens a Claude Code session', async () => {
+    const notes = [];
+    // 1. Claude Code must really be absent, the way a brand-new user's machine is. Where is it found right now?
+    const exeName = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const finder = process.platform === 'win32' ? 'where' : 'which';
+    const found = () => { const r = spawnSync(finder, ['claude'], { env, encoding: 'utf8', shell: process.platform === 'win32' });
+      return r.status === 0 ? String(r.stdout).split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []; };
+    // WHY `home`, not os.homedir(): on Linux the app's home is a made-up folder (HOME is overridden for the app only).
+    const usualDir = path.join(home, '.local', 'bin');
+    const candidates = new Set([...found(), path.join(usualDir, exeName)]);
+    for (const c of candidates) {
+      if (!fs.existsSync(c)) continue;
+      // The runner image has Claude Code: move it aside for this test (a real user without it has no such file) and say so.
+      try { fs.renameSync(c, `${c}.walkthrough-aside`); notes.push(`Claude Code was preinstalled at ${c}; moved aside for this test`); }
+      catch (e) { throw new Error(`Claude Code is already on this machine at ${c} and could not be moved aside (${e.code ?? e.message}), so Install on Start cannot be tested here`); }
+    }
+    if (found().length) throw new Error(`Claude Code is still found on the machine's PATH (${found()[0]}) after moving, so Install on Start cannot be tested here`);
+    notes.push('Claude Code absent before the test');
+
+    // 2. Back to the welcome screen with the session form, like a user who has no chat open.
+    for (let i = 0; i < 4 && !(await page.getByRole('button', { name: WORDS.startSession }).or(page.getByRole('button', { name: WORDS.newSession })).first().isVisible().catch(() => false)); i++) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.getByRole('button', { name: WORDS.backToChat }).first().click({ timeout: 2_000 }).catch(() => {});
+      await sleep(800);
+    }
+    const start = await openSessionForm();
+
+    // 3. Pick a Claude Code model like a user: open the model menu and choose a row that names Claude Code.
+    await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).click();
+    const ccRows = () => page.getByRole('button').filter({ hasText: WORDS.claudeCode }).filter({ hasText: /·/ });
+    await sleep(1500);
+    let rows = await ccRows().count();
+    if (!rows) { await page.getByPlaceholder(WORDS.modelSearch).fill('haiku'); await sleep(1000); rows = await ccRows().count(); }
+    await snap('install-on-start-1-model-menu');
+    if (!rows) throw new Error('the model menu lists no Claude Code models at all');
+    const usable = ccRows().and(page.locator(':not([disabled])')).first();
+    if (!(await usable.isVisible().catch(() => false))) {
+      const why = (await ccRows().first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      throw new Error(`FINDING: every Claude Code model in the menu is greyed out (${why || 'no text'}), so a user without Claude Code cannot pick one and Install on Start can never start`);
+    }
+    const picked = (await usable.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    await usable.click({ timeout: 15_000 });
+    await page.keyboard.press('Escape').catch(() => {});
+    notes.push(`picked "${picked}"`);
+    await snap('install-on-start-2-picked');
+
+    // 4. Press Start and watch what a user sees: card/band, MB readings, then the session.
+    const t0 = Date.now();
+    const bar = page.getByRole('progressbar', { name: WORDS.installProgress }).first();
+    await start.click({ timeout: 15_000 });
+    const mbRe = /(\d+)\s*(?:of\s*(\d+)\s*)?MB\b/;
+    const readings = []; let cardAt = null, shotMb = 0, lastMb = null, total = null;
+    const composer = page.getByPlaceholder(WORDS.messageBox);
+    const claudeFile = path.join(usualDir, exeName);
+    let goneSince = null, endedAt = null;
+    for (; Date.now() - t0 < 6 * 60_000; await sleep(300)) {
+      const seenBar = await bar.isVisible().catch(() => false);
+      if (seenBar && cardAt === null) { cardAt = Date.now() - t0; await snap('install-on-start-3-installing'); }
+      if (seenBar) {
+        const m = mbRe.exec(await page.locator('body').innerText().catch(() => ''));
+        if (m) { const mb = Number(m[1]); if (m[2]) total = Number(m[2]);
+          if (mb !== lastMb) { readings.push(mb); lastMb = mb; if (shotMb++ === 0 || shotMb === 4) await snap(`install-on-start-4-progress-${shotMb}`); } }
+        goneSince = null;
+      } else if (cardAt !== null) {
+        goneSince ??= Date.now();
+        if (Date.now() - goneSince > 1500) { endedAt = Date.now() - t0; break; }
+      }
+      if (cardAt === null && Date.now() - t0 > 20_000) throw new Error('pressed Start with Claude Code missing, but no installing card or progress bar appeared within 20s');
+    }
+    if (endedAt === null) throw new Error(`the install had not finished after 6 minutes (MB readings seen: ${readings.join(', ') || 'none'})`);
+    notes.push(`the installing card showed after ${(cardAt / 1000).toFixed(1)}s and the install ended after ${Math.round(endedAt / 1000)}s`);
+    notes.push(`MB readings: ${readings.length ? readings.join(' -> ') : 'none'}${total ? ` of ${total} MB` : ''}`);
+    // Progress must advance (two different readings), or at least be a finished state (the install ended and the file is there).
+    const advanced = new Set(readings).size >= 2;
+
+    // 5. The install really happened, and a session opened.
+    if (!fs.existsSync(claudeFile) && !found().length) throw new Error(`the installing card went away but Claude Code is not on disk at ${claudeFile}; ${notes.join('; ')}`);
+    notes.push(`Claude Code is on disk (${claudeFile})`);
+    let opened = false;
+    for (let i = 0; i < 90 && !opened; i++) { opened = await composer.isVisible().catch(() => false) || await page.locator(WORDS.modelChip).first().isVisible().catch(() => false); if (!opened) await sleep(1000); }
+    await sleep(3000);   // let the session's first screen (it may ask to sign in to Claude) settle before the picture
+    await snap('install-on-start-5-session');
+    if (!opened) throw new Error(`the install finished but no session opened; ${notes.join('; ')}`);
+    const chip = (await page.locator(WORDS.modelChip).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    const sees = (await seen().catch(() => ({ headings: [], buttons: [] })));
+    notes.push(`session open (model chip: "${chip}"; headings: ${sees.headings.join(' | ').slice(0, 120)})`);
+    if (!advanced) notes.push('NOTE: fewer than two different MB readings were seen (the download may have been too fast to sample)');
+    return notes.join('; ');
   }, { critical: false });
 
 } catch {
