@@ -30,6 +30,9 @@ afterEach(() => vi.restoreAllMocks());
 describe('downloadFile', () => {
   it('rejects (no crash) when the response errors mid-body', async () => {
     mockGet((_u, cb) => { const r = fakeRes(200); cb(r); r.write('abc'); setImmediate(() => r.destroy(new Error('ECONNRESET'))); });
+    // A slow disk (as on CI): the file is created only after the connection has already failed. The cleanup must still remove it.
+    const realOpen = fs.open;
+    vi.spyOn(fs, 'open').mockImplementation(((...args: any[]) => { setTimeout(() => (realOpen as any)(...args), 30); }) as any);
     const d = dest();
     await expect(downloadFile('https://x.test/a', d)).rejects.toThrow('ECONNRESET');
     // WHY waitFor: the partial file is removed asynchronously after the rejection; wait for that signal, not a guessed delay.
