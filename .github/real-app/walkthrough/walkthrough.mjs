@@ -669,11 +669,12 @@ try {
     notes.push('Claude Code absent before the test');
 
     // 2. Back to the welcome screen with the session form, like a user who has no chat open.
-    for (let i = 0; i < 4 && !(await page.getByRole('button', { name: WORDS.startSession }).or(page.getByRole('button', { name: WORDS.newSession })).first().isVisible().catch(() => false)); i++) {
-      await page.keyboard.press('Escape').catch(() => {});
-      await page.getByRole('button', { name: WORDS.backToChat }).first().click({ timeout: 2_000 }).catch(() => {});
-      await sleep(800);
-    }
+    // WHY a restart (first run, 2026-12-13): the previous step leaves the Word file's viewer window open over everything, and
+    // Escape / Back did not reach the welcome screen. Quitting and reopening the app is what a user would do, and it lands
+    // on the welcome screen with no chat open, which is the case that shows the installing card in place of the form.
+    await restart();
+    await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 5_000 }).catch(() => {});
+    await dismissSlowWarning();
     const start = await openSessionForm();
 
     // 3. Pick a Claude Code model like a user: open the model menu and choose a row that names Claude Code.
