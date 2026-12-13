@@ -326,7 +326,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
       {/* design-2 S-1: right after a pairing succeeds here (this device joined, or added one), a phone is asked once about running in the background */}
       <BatteryAsk trigger={joining?.stage === 'done' || hosting?.stage === 'added'} />
       <Dialog open={directAsk} onClose={() => setDirectAsk(false)} size="panel" title={directWords.askTitle} screen="settings/devices-direct-ask">
-        <DirectAskBody onContinue={() => { setDirectAsk(false); void setDirect(true); }} onCancel={() => setDirectAsk(false)} />
+        <DirectAskBody onContinue={() => { setDirectAsk(false); void (async () => { try { await b?.setDirectAskShown?.(true); } catch (cause) { console.warn("[mesh] couldn't record the answer to the same-wifi window:", cause instanceof Error ? cause.message : cause); } await setDirect(true); })(); }} onCancel={() => setDirectAsk(false)} />
       </Dialog>
       {reportBox}
     </>

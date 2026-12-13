@@ -11,6 +11,7 @@ import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
 import { W, clockWords } from './mesh-words';
 import { RepairAsk } from './RepairAsk';
+import { DirectAsk } from './DirectAsk';
 
 export default function DeviceNotices() {
   useEffect(() => {
@@ -66,5 +67,5 @@ export default function DeviceNotices() {
     return () => { alive = false; off?.(); clearInterval(t); };
   }, []);
   // design-2 S-2: the once-per-start window for a phone that must be paired again (draws nothing otherwise)
-  return <RepairAsk />;
+  return <><RepairAsk /><DirectAsk /></>;
 }

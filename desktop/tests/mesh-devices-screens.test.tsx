@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
 import { takeOpenDevices, takeOpenJoin } from '../src/renderer/components/mesh/open-devices';
+import { forgetDirectAsk } from '../src/renderer/components/mesh/DirectAsk';
 import { clockWords } from '../src/renderer/components/mesh/mesh-words';
 import { MeshNoticeGate, MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
@@ -193,6 +194,42 @@ describe('the same-wifi switch (design-2 S-4 / S-5)', () => {
     await new Promise((r) => setTimeout(r, 20)); // settle
     fireEvent.click(sw());
     await waitFor(() => expect(set).toHaveBeenCalledWith(false));
+    expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+  });
+});
+
+describe('the first same-wifi window (design-2 S-5, needsAsk)', () => {
+  const setShown = vi.fn(async () => ({ shown: true }));
+  const directSet = vi.fn(async (enabled: boolean) => ({ enabled, available: true }));
+  beforeEach(() => { setShown.mockClear(); directSet.mockClear(); Object.assign(bridge, { setDirectAskShown: setShown, directSet }); });
+  afterEach(() => { delete (bridge as unknown as Record<string, unknown>).setDirectAskShown; delete (bridge as unknown as Record<string, unknown>).directSet; });
+  const needs = () => state([DESKTOP, PHONE], { direct: { enabled: true, available: true, needsAsk: true } });
+  it('shows by itself, Continue records the answer and leaves the setting on', async () => {
+    forgetDirectAsk();
+    current = needs();
+    render(<MeshNoticeGate />);
+    expect(await screen.findByText('Allow YouCoded on your network?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(setShown).toHaveBeenCalledWith(true));
+    expect(directSet).not.toHaveBeenCalled();
+  });
+  it('Cancel records the answer and turns the setting off; and it is not shown a second time this start', async () => {
+    forgetDirectAsk();
+    current = needs();
+    const { unmount } = render(<MeshNoticeGate />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(directSet).toHaveBeenCalledWith(false));
+    expect(setShown).toHaveBeenCalledWith(true);
+    unmount();
+    render(<MeshNoticeGate />);
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear a second time
+    expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+  });
+  it('is not shown when nothing is waiting for the answer', async () => {
+    forgetDirectAsk();
+    current = state([DESKTOP, PHONE], { direct: { enabled: true, available: true } });
+    render(<MeshNoticeGate />);
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
     expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
   });
 });
