@@ -349,8 +349,10 @@ describe('repairing records and the sync-space copies of a chat', () => {
     await w.record('s11', 'peer-project', 'C:\\Users\\peer\\proj');
     const before = await Promise.all(['s10', 's12', 'sH', 's11'].map(id => w.store.get('claude', id)));
 
-    expect(await run(w, { platform: 'linux' })).toEqual([]);
-    expect(await run(w, { platform: 'linux' })).toEqual([]);
+    // WHY process.platform, not 'linux': the fixture paths are this machine's own, and
+    // on Windows a forced 'linux' reads every C:\\ working folder as another computer's.
+    expect(await run(w, { platform: process.platform })).toEqual([]);
+    expect(await run(w, { platform: process.platform })).toEqual([]);
     expect(await Promise.all(['s10', 's12', 'sH', 's11'].map(id => w.store.get('claude', id)))).toEqual(before);
     expect(fs.existsSync(stray)).toBe(false);
     expect(fs.existsSync(homeChat)).toBe(true);

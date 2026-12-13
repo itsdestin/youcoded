@@ -15,13 +15,16 @@ const h = vi.hoisted(() => ({
   net: (_url: string): number => 200,
 }));
 
+// WHY: on Windows `which` resolves "git" to "…\\git.EXE"; the fake reports the plain program name on every platform.
+const programName = (cmd: string) => path.basename(cmd).replace(/\.(exe|cmd|bat)$/i, '');
+
 vi.mock('electron', () => ({ app: { getVersion: () => '2.3.2' } }));
 vi.mock('child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('child_process')>();
   return {
     ...actual,
     spawn: (cmd: string, args: string[], opts: any) => {
-      const rec = { argv: [path.basename(cmd), ...args], cwd: opts?.cwd, stdin: '' };
+      const rec = { argv: [programName(cmd), ...args], cwd: opts?.cwd, stdin: '' };
       h.spawns.push(rec);
       const child: any = new EventEmitter();
       child.stdout = new EventEmitter();
@@ -43,7 +46,7 @@ vi.mock('child_process', async (importOriginal) => {
       return child;
     },
     execFile: (cmd: string, args: string[], _o: any, cb: any) => {
-      const r = h.exec([path.basename(cmd), ...args]);
+      const r = h.exec([programName(cmd), ...args]);
       setTimeout(() => (r.err ? cb(new Error(r.err), '', '') : cb(null, r.out ?? '', '')), 0);
       return {} as any;
     },
