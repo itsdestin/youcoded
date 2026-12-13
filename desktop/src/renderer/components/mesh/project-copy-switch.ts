@@ -165,6 +165,15 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
 }
 
 export interface Stash { text: string; attachments: string[]; oldId: string; restoreTo: string | null }
+/**
+ * Keep the unsent text of a tab that is about to be replaced by its chat's new tab, so it reaches that new tab (planStashDelivery). Nothing is kept for an empty box. Returns whether something was kept.
+ * WHY here and pure (two-computer run 5): "Continue here" after a project copy closed the watched tab and the typed-but-unsent text went with it; the no-files switch already carried it over.
+ */
+export function keepDraftForReplace(stash: Map<string, Stash>, chat: string, draft: { text: string; attachments: string[] }, oldId: string, currentTab: string | null): boolean {
+  if (draft.text.trim() === '' && draft.attachments.length === 0) return false;
+  stash.set(chat, { ...draft, oldId, restoreTo: currentTab !== oldId ? currentTab : null });
+  return true;
+}
 export interface DeliveryStep { chat: string; tabId: string; text: string; attachments: string[]; restoreTo: string | null }
 /**
  * Which kept texts can be delivered now: a tab of the chat (other than the one that was closed) exists. The text goes ONLY into that tab's own `initialInput`; `restoreTo` is the tab the person was on, so a tab that was

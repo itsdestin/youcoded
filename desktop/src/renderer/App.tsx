@@ -63,7 +63,7 @@ import {
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
 import { setOwnedTabs } from './state/owned-tabs';
-import { planStashDelivery } from './components/mesh/project-copy-switch';
+import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
 import { clearRecoveryDraft } from './state/draft-recovery';
 import { chooseDesktopPlaceFromList, useSessionListLoaded } from './state/desktop-place';
@@ -3121,10 +3121,20 @@ function AppInner() {
         replaceSessionId?: string; onResult?: (started: boolean) => void;
       };
       if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
+      // WHY the typed-but-unsent text is kept BEFORE the watched tab closes (two-computer run 5): the new tab is a different tab, so the text used to be lost. It rides the same stash as the no-files switch and reaches the new tab's own box.
+      const chat = `${d.provider === 'native' ? 'native' : 'claude-code'}:${d.claudeSessionId}`;
+      let kept = false;
+      if (d.replaceSessionId) {
+        const draft = inputBarRef.current?.readDraftPayload(d.replaceSessionId) ?? { text: '', attachments: [] };
+        kept = keepDraftForReplace(switchStashRef.current, chat, draft, d.replaceSessionId, sessionIdRef.current);
+        if (kept) writeComposerDraft(`composer:switch:${chat}`, draft);
+      }
+      // a resume that did not start leaves the watched tab (and its box) as it was: nothing stays kept
+      const unkeep = () => { if (kept) { switchStashRef.current.delete(chat); clearRecoveryDraft(`composer:switch:${chat}`); } };
       void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
-        if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId);
+        if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId); else unkeep();
         d.onResult?.(started);
-      }, () => d.onResult?.(false));
+      }, () => { unkeep(); d.onResult?.(false); });
     };
     window.addEventListener('youcoded:resume-here', onResumeHere);
     return () => window.removeEventListener('youcoded:resume-here', onResumeHere);

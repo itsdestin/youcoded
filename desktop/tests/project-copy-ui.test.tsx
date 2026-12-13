@@ -8,7 +8,7 @@ import { CopyStripFor } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { copyWords as C, copySize } from '../src/renderer/components/mesh/mesh-words';
 import { startCopy, START_ANSWER_MS } from '../src/renderer/components/mesh/project-copy-actions';
 import { copyFailure } from '../src/renderer/components/mesh/project-copy-failure';
-import { reopenRestrictedChat, runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
+import { reopenRestrictedChat, runSwitch, swapTab, tabBusy, planStashDelivery, keepDraftForReplace, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
 import { ProjectCopyStrip } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { ensureCopyFeed, setSwitching } from '../src/renderer/state/project-copy';
 import { setOwnedTabs } from '../src/renderer/state/owned-tabs';
@@ -487,6 +487,15 @@ describe('live two-copy test fixes (U3 to U8)', () => {
       expect(seen[0]).toMatchObject({ message: 'Your Claude sign-in has expired.', action: { label: 'Sign in again' } });
       expect(seen[1].message).toBe('That device does not have this chat\'s model.');
     } finally { window.removeEventListener('youcoded:notice', on); }
+  });
+  it('a draft typed in the watched tab is kept and reaches the chat\'s new tab; an empty box keeps nothing', () => {
+    const stash = new Map();
+    expect(keepDraftForReplace(stash, CHAT, { text: '  ', attachments: [] }, 'watch', 'watch')).toBe(false);
+    expect(stash.size).toBe(0);
+    expect(keepDraftForReplace(stash, CHAT, { text: 'half a thought', attachments: ['/a.png'] }, 'watch', 'watch')).toBe(true);
+    // the watched tab has no conversation id; the new tab does, and gets the text
+    const sessions = [{ id: 'watch' }, { id: 'new', provider: 'claude', resumeSessionId: CHAT.replace('claude-code:', '') }];
+    expect(planStashDelivery(stash, sessions)).toEqual([{ chat: CHAT, tabId: 'new', text: 'half a thought', attachments: ['/a.png'], restoreTo: null }]);
   });
   const view = (o: Record<string, unknown>) => ({ job: 'j', phase: 'preparing', bytesDone: 0, bytesTotal: 0, ...o }) as never;
   it('a chat waiting to move here says the switch waits for the reply, and Dismiss is the way to give up', () => {
