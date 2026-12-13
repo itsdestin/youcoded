@@ -615,6 +615,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  pages: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 

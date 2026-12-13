@@ -80,6 +80,13 @@ export interface Capabilities {
    *  to iPhone later (card #352: inside the box, or via Mesh) flips one value. Default TRUE like `programs`: an
    *  older host is never an iPhone, and a phone watching a computer sees the COMPUTER's sync. */
   cloudSync: boolean;
+  /** Pages (small apps the assistant builds) are offered here: the Pages buttons, tabs, menu rows and the
+   *  /page-builder skill. False ONLY on the iPhone app's own backend (Destin, 2026-12-13: "hide pages for now but
+   *  clearly record intention to bring it back"): Apple blocked app updates in 2026 under rule 2.5.2 for showing
+   *  apps they generate inside themselves, which is what Pages do, so the first App Store version leaves them out.
+   *  Bringing them back is card #90 and flips this one value. Office is a page too but is NOT governed by this key
+   *  (it has its own checks), so the page screen itself stays. Default TRUE: an older host is never an iPhone. */
+  pages: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -104,6 +111,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  pages: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -136,6 +144,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  pages: true,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -163,6 +172,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   programs: true,
   claudeCode: true,
   cloudSync: true,
+  pages: true,
 };
 
 /** What the iPhone app's own page can do on the phone's own backend (not paired to a computer).
@@ -191,6 +201,7 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   claudeCode: false,
   // See the key's comment: git and rclone cannot start on an iPhone.
   cloudSync: false,
+  pages: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

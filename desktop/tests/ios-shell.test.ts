@@ -184,7 +184,7 @@ describe('Claude Code in the box', () => {
       expect(canRunClaudeCode()).toBe(true);
       expect(claudeBox()).toBeNull();
       process.env.YOUCODED_HOST_OS = 'ios';
-      expect(claudeBox()).toBe(fake);
+      expect(claudeBox()).not.toBeNull(); // the box, behind its download gate (claude-box.ts `gated`)
       expect(canRunClaudeCode()).toBe(true);
       setClaudeBox({ ...fake, available: () => false });
       expect(canRunClaudeCode()).toBe(false);
@@ -276,6 +276,13 @@ describe('what an iPhone can do', () => {
     const phoneSettings = settings.slice(settings.indexOf('function AndroidSettings'), settings.indexOf('function DesktopSettings'));
     expect(phoneSettings).toMatch(/getCapabilities\(\)\.cloudSync && <SyncSection/);
     expect(read('desktop', 'src', 'renderer', 'components', 'StatusBar.tsx')).toMatch(/show\('sync-warnings'\) && getCapabilities\(\)\.cloudSync/);
+  });
+
+  // Destin, 2026-12-13: Pages are hidden in the iPhone's first App Store version and come back later (card #90).
+  it('only the iPhone hides Pages', () => {
+    expect(IOS_LOCAL_CAPABILITIES.pages).toBe(false);
+    expect([DESKTOP_WINDOW_CAPABILITIES.pages, ANDROID_LOCAL_CAPABILITIES.pages, REMOTE_SCREEN_CAPABILITIES.pages]).toEqual([true, true, true]);
+    expect(normalizeCapabilities({}).pages).toBe(true);
   });
 });
 

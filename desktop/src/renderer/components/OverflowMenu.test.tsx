@@ -13,6 +13,10 @@ import { ScreenMenuFooter } from './OverflowMenu';
 import { registerPhoneNav, type PhoneDest } from './header/phone-tabs';
 import { ArtifactContext } from '../state/ArtifactContext';
 
+// Pages are offered everywhere except the iPhone's first App Store version (pages-offered.ts).
+let pagesOn = true;
+vi.mock('./pages/pages-offered', () => ({ pagesOffered: () => pagesOn }));
+
 function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
   // sessionArtifacts / drawerOpenBySession are read by the shared list of places.
   const value = { state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch };
@@ -43,6 +47,7 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     cleanup();
     vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] });
     sent = [];
+    pagesOn = true;
     unregister = registerPhoneNav((d) => { sent.push(d); });
   });
   afterEach(() => { unregister(); vi.runAllTimers(); vi.useRealTimers(); });
@@ -51,6 +56,14 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     renderTiles();
     const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
     expect(tabs).toEqual(['Sessions', 'Projects', 'Pages', 'Settings']);
+  });
+
+  it('where Pages are not offered, the bar has three tabs and no Pages way in', () => {
+    pagesOn = false;
+    renderTiles();
+    const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
+    expect(tabs).toEqual(['Sessions', 'Projects', 'Settings']);
+    expect(screen.queryByRole('button', { name: /^Pages/ })).toBeNull();
   });
 
   it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {

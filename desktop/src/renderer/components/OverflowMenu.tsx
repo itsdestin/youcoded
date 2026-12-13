@@ -13,6 +13,7 @@ import { browserSupported, toggleBrowserPane, useBrowserButton } from '../state/
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
 import { PageGlyph, PagesIcon } from './pages/page-icons';
 import { usePages } from './pages/use-pages';
+import { pagesOffered } from './pages/pages-offered';
 import { MAX_PINNED_PAGES } from '../../shared/pages-types';
 import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
 import { goPhone, type PhoneDest } from './header/phone-tabs';
@@ -54,14 +55,15 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const tabs: PlaceTile[] = [
     { key: 'sessions', label: 'Sessions', icon: <ChatIcon />, onOpen: () => goPhone('sessions'), current: props.current === 'sessions' },
     tile('projects', 'projects'),
-    tile('pages', 'pages'),
+    // Hidden where Pages are not offered (pages-offered.ts: the iPhone's first App Store version); three tabs then.
+    ...(pagesOffered() ? [tile('pages', 'pages')] : []),
     tile('settings', 'settings'),
   ];
   const games = tile('games', 'games');
   const more: PlaceTile[] = [
     { ...games, current: props.gamePanelOpen },
     // Pinned pages open focused, as their wide-header buttons do (PinnedPageButtons).
-    ...pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
+    ...(pagesOffered() ? pages : []).filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
       onOpen: () => goPhone({ page: p.id }),
     })),
@@ -146,17 +148,18 @@ function useOverflowRows({
         </svg>
       ),
     },
-    {
-      // Pages — the wide header's permanent button between Settings and
-      // Projects; narrow reaches it here (narrow-viewport rule: never hide a
-      // control without another entry point).
+    // Pages — the wide header's permanent button between Settings and
+    // Projects; narrow reaches it here (narrow-viewport rule: never hide a
+    // control without another entry point). Absent where Pages are not offered
+    // (pages-offered.ts), like the header button, so nothing is left with no way in.
+    ...(pagesOffered() ? [{
       key: 'pages',
       label: 'Pages',
       onClick: choose(() => dispatch({ type: 'PAGE_VIEW_OPENED' })),
       active: false,
       dot: null,
       icon: <PagesIcon />,
-    },
+    }] : []),
     {
       key: 'artifacts',
       label: artifactCount > 0 ? `Session files (${artifactCount})` : 'Session files',
