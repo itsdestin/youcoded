@@ -38,8 +38,10 @@ describe('the removed-device notice', () => {
     expect(getFloatingNotices().needsYou).toHaveLength(1);
   });
   it('a device-list change that arrives while a check is still running is not lost: the notice still closes', async () => {
-    let release: () => void = () => {};
-    (window as any).claude.mesh.state = () => new Promise((r) => { release = () => r({ inSet }); });
+    // WHY a list: several parts of the notices host (clock check, re-pair and same-wifi asks) also ask for the state, so more than one question is waiting at once; release answers them all.
+    const waiting: Array<() => void> = [];
+    const release = (): void => { while (waiting.length) waiting.shift()!(); };
+    (window as any).claude.mesh.state = () => new Promise((r) => { waiting.push(() => r({ inSet })); });
     render(<DeviceNotices />); await flush();                  // first pass is waiting for the answer to "is this device in a set?"
     inSet = true; poke(); release(); await flush();             // the device joins, and the poke lands mid-pass
     release(); await flush();
