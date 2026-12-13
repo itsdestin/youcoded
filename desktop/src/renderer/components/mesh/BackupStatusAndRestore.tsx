@@ -10,7 +10,7 @@ import ConnectGithubModal from '../ConnectGithubModal';
 import { relativeMs } from '../device-activity-label';
 import { getCapabilities } from '../../platform';
 import { useScreenOpen } from '../../shoot-mode';
-import type { MeshState, MeshRestoreFromGithubResult } from '../../../shared/mesh-devices-types';
+import type { MeshState, MeshRestoreFromBackupResult } from '../../../shared/mesh-devices-types';
 import { backupWords as B } from './mesh-words';
 
 /** The backup turns amber after this long without an upload (the engine's own number, switchover/lane.ts AMBER_AFTER_MS). */
@@ -49,7 +49,7 @@ export function BackupStatusRow({ backup, now, onTryAgain, onSignIn }: { backup:
 
 /** The one Restore row. Pressing it restores from the one wired backup, or asks which when several are. */
 function RestoreRow({ providers, busy, result, onRestore }: {
-  providers: Provider[]; busy: boolean; result: MeshRestoreFromGithubResult | null; onRestore: (p: Provider) => void;
+  providers: Provider[]; busy: boolean; result: MeshRestoreFromBackupResult | null; onRestore: (p: Provider) => void;
 }) {
   const [pick, setPick] = useState(false);
   // photo-only: the choice, opened by its name
@@ -77,7 +77,7 @@ function RestoreRow({ providers, busy, result, onRestore }: {
   );
 }
 
-function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromGithubResult; onTryAgain: () => void }) {
+function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromBackupResult; onTryAgain: () => void }) {
   if (result.ok) {
     const n = result.notOnDevice + result.keptAsVersion;
     return <p className="text-2xs leading-relaxed text-fg-muted" data-restore-result="ok">{!result.complete ? B.restoredPartial : n === 0 ? B.restoredNone : B.restored(n)}</p>;
@@ -95,7 +95,7 @@ const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?
 export function wiredProviders(configured: Provider[], mesh: ReturnType<typeof bridge>): Provider[] {
   return configured.filter((p) => (p === 'github' ? !!(mesh?.restoreFromBackup || mesh?.restoreFromGithub) : !!mesh?.restoreFromBackup));
 }
-async function runRestore(p: Provider, mesh: NonNullable<ReturnType<typeof bridge>>): Promise<MeshRestoreFromGithubResult> {
+async function runRestore(p: Provider, mesh: NonNullable<ReturnType<typeof bridge>>): Promise<MeshRestoreFromBackupResult> {
   // GitHub keeps its own channel until the engine's neutral one is there; Drive and iCloud only ever use the neutral one
   try {
     if (p === 'github' && mesh.restoreFromGithub) return await mesh.restoreFromGithub();
@@ -109,7 +109,7 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const [state, setState] = useState<MeshState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<MeshRestoreFromGithubResult | null>(null);
+  const [result, setResult] = useState<MeshRestoreFromBackupResult | null>(null);
   const [signIn, setSignIn] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);

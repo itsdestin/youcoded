@@ -235,8 +235,9 @@ export interface MeshSyncProblemProject { project: string; name: string; folder:
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
 /** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
-export type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
-export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
+type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
+type MeshBackupNowResult = { ok: true } | { ok: false; failure: { reason: 'off' | 'sign-in' | 'private-check' | 'network' | 'failed' } };
+type MeshBackupProvider = 'github' | 'drive' | 'icloud';
 export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
@@ -298,6 +299,7 @@ export interface MeshChannelTypes {
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
+  'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
   'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
 
@@ -347,6 +349,8 @@ export interface MeshBridge {
   /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
   restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
   /** One-time restore of chats from the chosen backup (GitHub, Google Drive or iCloud: equals, one feature) into this device's Mesh. `not-available` when that provider's restore does not exist (yet) or cannot work on this device. */
+  /** Run the push-only GitHub backup now for every project (the same push as the scheduled one; joins a run in flight). */
+  backupNow?(): Promise<MeshBackupNowResult>;
   restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
