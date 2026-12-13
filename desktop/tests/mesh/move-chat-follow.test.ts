@@ -7,13 +7,30 @@ function deps(o: Partial<FollowMoveDeps> & { shownAfterMove?: boolean } = {}) {
   const d = {
     // the engine's move ends this window's chat, so the popup is gone by the time its answer comes back
     moveChat: vi.fn(async () => { shown = o.shownAfterMove ?? false; return { ok: true as const, chatId: 'claude-code:abc' }; }),
-    openChat: vi.fn(async () => ({ ok: true as const })),
+    openChat: vi.fn(async () => ({ ok: true as const, sessionId: 'watch-7' })),
+    carryDraft: vi.fn(),
     destroyOld: vi.fn(), shown: () => shown, gapMs: 1,
     onMoveFailed: vi.fn(), onOpenFailed: vi.fn(), onDone: vi.fn(),
     ...o,
   } satisfies FollowMoveDeps;
   return d;
 }
+
+describe('a typed-but-unsent draft on a move away (run 10)', () => {
+  it('goes with the chat to its new view BEFORE the old tab is closed, and nothing is sent', async () => {
+    const order: string[] = [];
+    const d = deps({ carryDraft: vi.fn(() => { order.push('carry'); }), destroyOld: vi.fn(() => { order.push('destroy'); }) });
+    await followMove(d);
+    expect(d.carryDraft).toHaveBeenCalledWith('watch-7');
+    expect(order).toEqual(['carry', 'destroy']);
+  });
+  it('stays where it is when the chat could not be opened (the old tab is not closed either)', async () => {
+    const d = deps({ openChat: vi.fn(async () => ({ ok: false as const, reason: 'something-else' })) });
+    await followMove(d);
+    expect(d.carryDraft).not.toHaveBeenCalled();
+    expect(d.destroyOld).not.toHaveBeenCalled();
+  });
+});
 
 describe('following a move', () => {
   it('opens the chat on the other device and closes the old copy even when the popup is already gone', async () => {
