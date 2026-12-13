@@ -106,3 +106,18 @@ describe('what the carrier never calls', () => {
     void os;
   });
 });
+
+describe('phone runtime variables reach the carrier git (A6)', () => {
+  it('are passed only when the phone app marks the runtime, and only the named ones', () => {
+    expect(CarrierGit.phoneRuntimeEnv({ GIT_EXEC_PATH: '/x', GIT_EXTERNAL_DIFF: '/evil' })).toEqual({});
+    expect(CarrierGit.phoneRuntimeEnv({ YOUCODED_ETC: '/e', GIT_EXEC_PATH: '/x', GIT_TEMPLATE_DIR: '/t', GIT_EXTERNAL_DIFF: '/evil', GIT_SSH_COMMAND: '/evil' }))
+      .toEqual({ YOUCODED_ETC: '/e', GIT_EXEC_PATH: '/x', GIT_TEMPLATE_DIR: '/t' });
+  });
+  it('a real git call sees GIT_EXEC_PATH when the phone marker is set', async () => {
+    const dir = tmp('gitrun-phone-'); const saved = { e: process.env.YOUCODED_ETC, x: process.env.GIT_EXEC_PATH };
+    try {
+      process.env.YOUCODED_ETC = dir; process.env.GIT_EXEC_PATH = dir;
+      expect(await new CarrierGit({ gitDir: path.join(dir, 'no'), cwd: dir }).out(['--exec-path'])).toBe(dir);
+    } finally { for (const [k, v] of [['YOUCODED_ETC', saved.e], ['GIT_EXEC_PATH', saved.x]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  });
+});
