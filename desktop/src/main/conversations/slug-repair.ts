@@ -119,7 +119,14 @@ export class Quarantine {
    *  anything that might hold real content. */
   move(absPath: string, why: string): boolean {
     try {
-      fs.renameSync(absPath, this.destFor(absPath));
+      const dest = this.destFor(absPath);
+      // WHY: POSIX refuses to rename a FOLDER onto an existing FILE; Windows silently replaces
+      // the file. Refuse the same way everywhere so a quarantined file is never destroyed.
+      // (A file onto a file still replaces: a fork snapshot is deliberately superseded by the final move.)
+      if (fs.existsSync(dest) && fs.statSync(absPath).isDirectory() && !fs.statSync(dest).isDirectory()) {
+        throw new Error('EEXIST: a file already sits at the quarantine destination');
+      }
+      fs.renameSync(absPath, dest);
       this.log(`MOVE ${absPath} (${why})`);
       return true;
     } catch (e) {

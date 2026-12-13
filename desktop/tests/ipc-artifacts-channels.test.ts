@@ -374,7 +374,8 @@ describe('save', () => {
     expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'doc.md', kind: 'edit', by: 'user' });
   });
 
-  it('keeps the original file permissions (executable bit, private mode) when saving', async () => {
+  // WHY skipIf: Windows has no executable/private mode bits (chmod only toggles read-only), so this is POSIX-only.
+  it.skipIf(process.platform === 'win32')('keeps the original file permissions (executable bit, private mode) when saving', async () => {
     const f = path.join(root, 'run.sh');
     fs.writeFileSync(f, 'old');
     fs.chmodSync(f, 0o755);
