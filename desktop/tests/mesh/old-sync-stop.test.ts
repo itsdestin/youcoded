@@ -6,15 +6,21 @@ import os from 'os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const log: string[] = [];
+const mode = { push: 'ok' as 'ok' | 'auth' | 'public' | 'net' | 'unreached' };
 vi.mock('../../src/main/sync-spaces/git-transport', () => ({
   GitTransport: class {
     async init(): Promise<void> {} async ignoredDirs(): Promise<string[] | null> { return null; } async hasRemote(): Promise<boolean> { return true; } async setRemote(): Promise<void> {}
     async pull(): Promise<unknown> { log.push('pull'); return { updated: false, conflictCopies: [], contacted: true }; }
-    async push(_s: unknown, _m: string, opts?: { pushOnly?: { branch: string } }): Promise<unknown> { log.push(opts?.pushOnly ? `push-only:${opts.pushOnly.branch}:${(_s as { id: string }).id}` : 'push'); return { pushed: false, contacted: true, oversize: [] }; }
+    async push(_s: unknown, _m: string, opts?: { pushOnly?: { branch: string } }): Promise<unknown> {
+      if (mode.push === 'auth') throw Object.assign(new Error('not signed in'), { syncErrorCode: 'github-auth' });
+      if (mode.push === 'public') throw Object.assign(new Error('repository is public'), { syncErrorCode: 'repo-public' });
+      if (mode.push === 'net') throw new Error('fatal: unable to access: Could not resolve host');
+      if (mode.push === 'unreached') return { pushed: false, contacted: false, oversize: [] };
+      log.push(opts?.pushOnly ? `push-only:${opts.pushOnly.branch}:${(_s as { id: string }).id}` : 'push'); return { pushed: false, contacted: true, oversize: [] }; }
     async maybeGc(): Promise<void> {} async gitDirSizeBytes(): Promise<number> { return 0; } async repair(): Promise<unknown> { return {}; }
   },
 }));
-import { getManagedRoots, syncBackupSpacesNow, startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff, oldTwoWaySyncActive } from '../../src/main/sync-spaces/service';
+import { getManagedRoots, syncBackupSpacesNow, startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff, oldTwoWaySyncActive, backupNow } from '../../src/main/sync-spaces/service';
 import { SpaceSyncEngine } from '../../src/main/sync-spaces/engine';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
@@ -26,7 +32,7 @@ const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 let home = '';
 const stateFile = (): string => path.join(home, '.claude', 'toolkit-state', 'sync-spaces.json');
 beforeEach(() => {
-  log.length = 0; home = tmp('home-'); process.env.HOME = home; process.env.USERPROFILE = home; expect(os.homedir()).toBe(home); forgetSwitchoverDecisions();
+  mode.push = 'ok'; log.length = 0; home = tmp('home-'); process.env.HOME = home; process.env.USERPROFILE = home; expect(os.homedir()).toBe(home); forgetSwitchoverDecisions();
   fs.mkdirSync(path.dirname(stateFile()), { recursive: true }); fs.writeFileSync(stateFile(), JSON.stringify({ enabled: true, remotes: { personal: 'https://example.invalid/p.git' } }));
 });
 afterEach(async () => {
@@ -114,6 +120,22 @@ describe('stopping the old sync', () => {
     await syncBackupSpacesNow();
     await vi.waitFor(() => expect(log.some((l) => /^push-only:mesh-backup\/[0-9a-f]{32}:project:Later$/.test(l))).toBe(true));
     expect(log.slice(first).includes('pull')).toBe(false);                                      // nothing pulled once the backup took over
+  });
+
+  // WHY (the Try again of a failed backup): the real push, run now, with the real reason when it fails
+  it('back up now runs the push-only backup at once and names the real reason when it fails; a second press joins the run in flight', async () => {
+    await start();
+    expect(await backupNow()).toEqual({ ok: false, failure: { reason: 'off' } });              // no backup running yet
+    await setOldSyncPullOff(true, true);
+    await vi.waitFor(() => expect(log.some((l) => l.endsWith(':personal'))).toBe(true));
+    const before = log.length;
+    expect(await backupNow()).toEqual({ ok: true }); expect(log.length).toBeGreaterThan(before);   // a push really ran
+    const both = await Promise.all([backupNow(), backupNow()]);
+    expect(both).toEqual([{ ok: true }, { ok: true }]);
+    for (const [m, reason] of [['auth', 'sign-in'], ['public', 'private-check'], ['net', 'network'], ['unreached', 'network']] as const) {
+      mode.push = m; expect(await backupNow(), m).toEqual({ ok: false, failure: { reason } });
+    }
+    mode.push = 'ok'; expect(await backupNow()).toEqual({ ok: true });
   });
 
   it('an idle backup that GitHub confirms moves the last-upload time on and clears an old failure entry', async () => {

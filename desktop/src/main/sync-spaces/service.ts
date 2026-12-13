@@ -13,7 +13,7 @@ import { DailyBackup, BackupTarget } from './daily-backup';
 import { importProjectFolder } from './import-project';
 import { MAX_SYNC_FILE_BYTES, validateSyncName } from './guards';
 import { createSyncHubSocket } from '../sync-hub-socket';
-import { getGithubClient } from '../github-client';
+import { getGithubClient, GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { makeRepoVisibilityChecker } from './repo-visibility';
 import type { LeaseResult, SyncHubEvent } from '../sync-hub-socket';
 import { mapLimit } from '../map-limit';
@@ -331,6 +331,35 @@ export async function syncSpacesLastSync(): Promise<Array<{ spaceId: string; ok:
     try { await eng.syncSpace(s); } finally { off(); }
     return { spaceId: s.id, ...result };
   }));
+}
+
+export type BackupNowResult = { ok: true } | { ok: false; failure: { reason: 'off' | 'sign-in' | 'private-check' | 'network' | 'failed' } };
+/**
+ * "Back up now": the push-only GitHub backup, once, for every project, right away. It is the SAME push as the scheduled one (the engine's own sync of each space, with its sign-in and private-repository checks),
+ * so nothing is re-implemented. WHY it cannot run twice at once: the engine joins a run already in flight for a space (and waits for its follow-up), so a press during a scheduled run waits for that run.
+ * The answer names the first real reason a space failed: sign-in, the private-repository check, the network, or anything else as `failed`.
+ */
+export async function backupNow(): Promise<BackupNowResult> {
+  await started;
+  const eng = engine;
+  if (!eng || !backupMode) return { ok: false, failure: { reason: 'off' } };
+  await syncBackupSpacesNow().catch(() => { /* benign: a space that cannot be added shows up below as its own failure */ });
+  const live = new Set(eng.liveSpaceIds());
+  const spaces = (await activeSpaces()).filter((sp) => live.has(sp.id));
+  const outcomes = await Promise.all(spaces.map(async (sp) => {
+    let result: BackupNowResult = { ok: false, failure: { reason: 'failed' } };
+    const off = onSyncSpacesEvent((e) => {
+      if (e.spaceId !== sp.id) return;
+      if (e.type === 'synced') result = e.contacted === false ? { ok: false, failure: { reason: 'network' } } : { ok: true };
+      else if (e.type === 'error') {
+        const m = String(e.message ?? '');
+        result = { ok: false, failure: { reason: e.errorCode === GITHUB_AUTH_ERROR_CODE ? 'sign-in' : e.errorCode === 'repo-public' ? 'private-check' : /could not resolve|unable to access|timed out|connection|network/i.test(m) ? 'network' : 'failed' } };
+      }
+    });
+    try { await eng.syncSpace(sp); } finally { off(); }
+    return result;
+  }));
+  return outcomes.find((o) => !o.ok) ?? { ok: true };
 }
 
 export function startSyncSpaces(getBackupTargets: () => Promise<BackupTarget[]>, log: (m: string) => void, machineIdArg: string | null = null): Promise<void> {
