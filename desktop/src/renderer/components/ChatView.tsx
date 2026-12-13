@@ -14,6 +14,7 @@ import { findArchiveBoundary } from '../state/archive-boundary';
 import { projectTimeline } from '../state/timeline-presentation';
 import ThinkingIndicator from './ThinkingIndicator';
 import BrowserAskCard, { PhoneBrowserAskCard } from './browser/BrowserAskCard';
+import { MediaAskCard } from './media/MediaAskCard';
 import { PendingAskBubble } from './PendingAskBubble';
 import { browserSupported } from '../state/browser-store';
 import AttentionBanner from './AttentionBanner';
@@ -1368,6 +1369,9 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
             {browserSupported() ? <BrowserAskCard sessionId={sessionId} />
               // A phone: the card the computer published (card #205).
               : state.browserAsk && <PhoneBrowserAskCard sessionId={sessionId} prompt={state.browserAsk} />}
+            {/* The media money card (card #267): the host's `media-ask` fact, so every window and a phone draw the same card and it clears
+                for all of them the moment one answers. key = the ask's id, so a new card starts with its own picks. */}
+            {state.mediaAsk && <MediaAskCard key={state.mediaAsk.id} sessionId={sessionId} ask={state.mediaAsk} />}
           </>
         )}
            </div>

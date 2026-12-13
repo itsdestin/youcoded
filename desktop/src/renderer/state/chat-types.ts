@@ -511,6 +511,8 @@ export interface SessionChatState {
   backgroundCommands: import('./background-commands').BackgroundCommands;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
+  /** The media money card this conversation is waiting on (host's `session:live media-ask`, card #267), or null/absent = none. Every window and a phone draw the same card from it. */
+  mediaAsk?: import('../../shared/media-types').MediaAskFact | null;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -642,6 +644,8 @@ export type ChatAction =
     }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
+  /** The host's `session:live media-ask`: the money card for this conversation, or null once it is answered, stopped or withdrawn. */
+  | { type: 'MEDIA_ASK_CHANGED'; sessionId: string; ask: import('../../shared/media-types').MediaAskFact | null }
   | {
       type: 'SHOW_PROMPT';
       sessionId: string;
@@ -1284,6 +1288,7 @@ export interface SerializedSessionChatState {
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
+  mediaAsk?: import("../../shared/media-types").MediaAskFact | null;
 }
 
 export interface SerializedChatState {
@@ -1330,6 +1335,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         ccBackgroundOutcomes: s.ccBackgroundOutcomes,
         backgroundCommands: s.backgroundCommands,
         browserAsk: s.browserAsk ?? null,
+        mediaAsk: s.mediaAsk ?? null,
       },
     ]);
   }
@@ -1366,6 +1372,8 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       stalledSince: ser.stalledSince ?? null,
       // Older hosts predate browserAsk — absent means no card (card #205).
       browserAsk: ser.browserAsk ?? null,
+      // Older hosts predate mediaAsk — absent means no card (card #267).
+      mediaAsk: ser.mediaAsk ?? null,
       // Deliberately NOT serialized: prefill is an in-flight condition of THIS
       // client's stream. A hydrating client (remote reconnect, window restore) is
       // not mid-prefill, and restoring a stale "Reading your prompt…" would be a

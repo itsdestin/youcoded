@@ -248,6 +248,23 @@ export function buildHydratePayload(): SerializedChatState {
   };
   if (phoneBrowser && phonePrompts[phoneBrowser]) state = chatReducer(state, { type: 'BROWSER_ASK_CHANGED', sessionId: 'wb-1', prompt: phonePrompts[phoneBrowser] });
 
+  // `?mediaAsk=approve|edit|chatgpt-only|no-provider|limit` (card #267): the media money card as the computer publishes it (session:live `media-ask`).
+  // The facts below are the real shape (shared/media-types.ts); the card is drawn from them exactly as in the app.
+  const mediaAsk = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mediaAsk');
+  const makers = [
+    { id: 'nano-banana', label: 'Google Nano Banana 2.1', priceUsd: 0.03, priceKnown: true, approximate: true },
+    { id: 'gpt-image', label: 'GPT Image', priceUsd: 0.04, priceKnown: true, approximate: true },
+    { id: 'flux', label: 'FLUX', priceUsd: 0.025, priceKnown: true, approximate: false },
+  ];
+  const mediaAsks: Record<string, import('../../../shared/media-types').MediaAskFact> = {
+    approve: { id: 'ma_wb1', kind: 'approve', media: 'picture', prompt: 'A quiet mountain valley at sunset, purple hills and a low orange sun', makers, makerId: 'nano-banana', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    edit: { id: 'ma_wb2', kind: 'approve', media: 'picture', prompt: 'Make the sky stormy and add rain', makers, makerId: 'nano-banana', edit: { path: '/home/you/project/cabin.png', name: 'cabin.png' }, limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    'chatgpt-only': { id: 'ma_wb3', kind: 'chatgpt-only', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
+    'no-provider': { id: 'ma_wb4', kind: 'no-provider', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
+    limit: { id: 'ma_wb5', kind: 'limit', media: 'picture', prompt: 'A quiet mountain valley at sunset', limit: { spentUsd: 5, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+  };
+  if (mediaAsk && mediaAsks[mediaAsk]) state = chatReducer(state, { type: 'MEDIA_ASK_CHANGED', sessionId: 'wb-1', ask: mediaAsks[mediaAsk] });
+
   const override = STATUSBAR_TOTALS_OVERRIDE[currentScenario() ?? 'default'];
   if (override) {
     const existing = state.get(override.sessionId);

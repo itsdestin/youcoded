@@ -535,12 +535,13 @@ const NAMESPACES = [
   // The Browser (2026-10-13) — real on desktop (browser:* in main); fixture
   // scenes behind ?browser= (browser-mock.ts).
   'browser',
-  // Media making (card 267): the workbench has no maker; every call answers like "nothing there".
+  // Media making (card 267): the real answer/info/read channels, answered here from two fixture files (fixtures/media/media-mock.ts).
   'media',
 ];
 
 import { createNamingPreview } from './naming-preview';
 import { createBrowserMock } from './browser-mock';
+import { mockMediaInfo, mockMediaRead } from './fixtures/media/media-mock';
 import { seedPages } from './fixtures/pages';
 import { seedSitePages, siteHomeAnswer, siteHomeValue } from './fixtures/site-pages';
 import { kitPiecesPage } from './fixtures/kit-pieces-page';
@@ -4187,10 +4188,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
+    // Card #267 task 6: answer/info/read are REAL channels (main/media/wiring.ts), so these mirror their shapes; the rest of the object is the
+    // pretend side of calls main has not built yet (listed in mock-only.ts: they make the Open / View in folder buttons and Clear reviewable).
     media: {
-      answer: async () => ({ ok: false, error: 'no such ask' }),
-      info: async () => ({ ok: false, error: 'not available in the workbench' }),
-      read: async () => ({ ok: false, error: 'not available in the workbench' }),
+      answer: async () => ({ ok: true }),
+      info: async (sessionId: string, mediaId: string) => mockMediaInfo(sessionId, mediaId),
+      read: async (sessionId: string, mediaId: string) => mockMediaRead(sessionId, mediaId),
+      openFile: async () => ({ ok: true }),
+      revealFile: async () => ({ ok: true }),
+      saveAs: async () => ({ ok: true }),
+      clearUnconfirmed: async () => ({ ok: true }),
     },
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;

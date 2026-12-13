@@ -10,6 +10,7 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
+import { MediaResults, drawsAsMediaResult } from './media/MediaResults';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
@@ -259,6 +260,24 @@ function collectBubbleSentFiles(
   return out;
 }
 
+// Card #267: the finished media calls (a made picture, or a media failure notice) of one bubble, in invocation order. Like the sent-files card they
+// are drawn INSIDE the bubble, after the tool cards, so the call is pulled out of its group (ToolGroupInline and bubbleSteps filter the same test).
+// A call still running, or whose result this app cannot place, keeps its ordinary tool card.
+function collectBubbleMedia(
+  bubble: VisualBubble,
+  toolGroups: Map<string, ToolGroupState>,
+  toolCalls: Map<string, ToolCallState>,
+): ToolCallState[] {
+  const out: ToolCallState[] = [];
+  for (const groupId of bubble.toolGroupIds) {
+    for (const id of toolGroups.get(groupId)?.toolIds ?? []) {
+      const t = toolCalls.get(id);
+      if (t && drawsAsMediaResult(t)) out.push(t);
+    }
+  }
+  return out;
+}
+
 /**
  * Splits a turn's segments into visual bubbles.
  *
@@ -364,6 +383,10 @@ function bubblePaintsSomething(
   sentFilesCount: number,
 ): boolean {
   if (bubble.plan || sentFilesCount > 0) return true;
+  // A made picture / media notice is painted by the bubble itself (card #267), so a bubble holding only that still earns its shell.
+  for (const groupId of bubble.toolGroupIds) {
+    for (const id of toolGroups.get(groupId)?.toolIds ?? []) if (drawsAsMediaResult(toolCalls.get(id))) return true;
+  }
   if (bubble.text && bubble.text.content.trim() !== '') return true;
   if (bubble.reasoning && bubble.reasoning.content.trim() !== '') return true;
   for (const groupId of bubble.toolGroupIds) {
@@ -376,6 +399,7 @@ function bubblePaintsSomething(
       // A link delivery counts like a file: a bubble whose ONLY content is a
       // link must still paint (it's a deliverable, not a no-op turn).
       if (!t || t.toolName === 'Skill' || t.toolName === SENT_FILES_TOOL || isSendUserLinkToolName(t.toolName)) continue;
+      if (drawsAsMediaResult(t)) continue; // counted above
       if (t.status !== 'awaiting-approval') return true;
     }
   }
@@ -502,9 +526,10 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   const withFiles = bubbles.map((bubble) => ({
     bubble,
     sentFiles: collectBubbleSentFiles(bubble, toolGroups, toolCalls),
+    media: collectBubbleMedia(bubble, toolGroups, toolCalls),
   }));
-  let shown = withFiles.filter(({ bubble, sentFiles }) =>
-    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length)
+  let shown = withFiles.filter(({ bubble, sentFiles, media }) =>
+    bubblePaintsSomething(bubble, toolGroups, toolCalls, sentFiles.length + media.length)
     // 'hidden' draws text only, so a bubble that held nothing but steps or files draws nothing.
     && (toolMode !== 'hidden' || !!(bubble.text || bubble.plan || bubble.reasoning)));
   if (shown.length === 0 && turnSkills.length > 0 && toolMode !== 'hidden') shown = withFiles.slice(-1);
@@ -539,11 +564,11 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
 
   return (
     <>
-      {shown.map(({ bubble, sentFiles }, i) => {
+      {shown.map(({ bubble, sentFiles, media }, i) => {
         const hasTools = bubble.toolGroupIds.length > 0;
         // A sent-files card counts as content: a bubble holding only that card
         // must get the prose padding, not the tight tools-only padding.
-        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length);
+        const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);
         const hasReasoning = !!bubble.reasoning;
         const toolsOnly = hasTools && !hasContent && !hasReasoning;
         const reasoningOnly = hasReasoning && !hasContent && !hasTools;
@@ -559,6 +584,8 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               slim={toolMode === 'slim'}
             />
           )}
+          {/* Card #267: made pictures and media notices, after the tool cards and before the sent files. */}
+          {media.length > 0 && <MediaResults tools={media} sessionId={sessionId} />}
           {/* Sent-files card: LAST in the bubble, after the tool cards
               (Destin 2026-08-25). Its calls were filtered out of the groups
               above, so this is the only place they render. */}
@@ -647,7 +674,7 @@ function bubbleSteps(groupIds: string[], toolGroups: Map<string, ToolGroupState>
     for (const id of toolGroups.get(gid)?.toolIds ?? []) {
       const t = toolCalls.get(id);
       if (!t || t.toolName === 'Skill' || t.status === 'awaiting-approval') continue;
-      if (!isSentFilesTool(t) && !isSentLinksTool(t)) out.push(t);
+      if (!isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t)) out.push(t);
     }
   }
   return out;
@@ -774,7 +801,7 @@ function ToolGroupInline({
     // SendUserFile/SendUserLink are ALSO pulled out: they render as the
     // DeliverablesCard at the end of the bubble, after the tool cards
     // (collectBubbleSentFiles).
-    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isSentFilesTool(t) && !isSentLinksTool(t));
+    .filter((t): t is ToolCallState => t !== undefined && t.toolName !== 'Skill' && !isSentFilesTool(t) && !isSentLinksTool(t) && !drawsAsMediaResult(t));
 
   if (tools.length === 0) return null;
 

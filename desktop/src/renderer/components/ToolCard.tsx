@@ -960,12 +960,13 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
         {custom.body}
         {custom.note && <p className="text-3xs text-fg-muted leading-relaxed">{custom.note}</p>}
         {/* Same row, order and left edge as the generic ask (Yes first, then the chat-wide choice, then No). */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${m.approveVariant === 'primary' ? 'justify-end' : ''}`}>
           {m.approveVariant === 'primary' ? (
-            // A step that is not an approval (Connect a provider): the guide's one filled button first, then the outlined one.
+            // A step that is not an approval (Connect a provider). WHY the outlined button first and the filled one LAST, flush right: that is
+            // the approved picture (design3-media-approval-b-header-chatgpt-only / -no-provider) and the guide's rule that the primary sits at the right end.
             <>
-              <Button variant="primary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
               <Button variant="secondary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'deny' } })}>{m.decline}</Button>
+              <Button variant="primary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
             </>
           ) : (
             // Destin (2026-11-18): "just use normal approval card styling" - the very pills the generic ask uses

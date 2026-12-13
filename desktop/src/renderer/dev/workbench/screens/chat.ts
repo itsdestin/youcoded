@@ -44,6 +44,13 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['cc', 'native'] as const).flatMap(rt => (['before-', ''] as const).map(when => ({
     ...chat(`chat#model-switch-${when}${rt}`, 'view'), session: rt === 'cc' ? 'wb-1' : 'wb-2', params: { seed: `bubbles-model-switch-${when}${rt}` },
   }))),
+  // Card #267 task 6: the media money card from the `media-ask` fact (seed-chat.ts ?mediaAsk=), light and phone width, and a finished picture,
+  // its right-click menu, the "not on this computer" box, and each way making can fail. Approved pictures: media-creation deck, WB-screens.
+  ...(['approve', 'edit', 'chatgpt-only', 'no-provider', 'limit'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k }, newIn: 'after' as const })),
+  { ...chat('chat#media-ask-approve-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve', platform: 'android' }, newIn: 'after' as const },
+  ...(['picture', 'not-here', 'refused', 'credit', 'not-set-up', 'busy', 'unknown', 'maybe-charged', 'stopped'] as const).map((k) => ({ ...chat(`chat#media-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-${k}` }, newIn: 'after' as const })),
+  { ...chat('chat#media-picture-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-picture', platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat/menu/made-picture', 'menu'), session: 'wb-2', params: { seed: 'bubbles-media-picture' }, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
   chat('chat/switcher', 'menu'),
   chat('chat/rename-session', 'dialog'),

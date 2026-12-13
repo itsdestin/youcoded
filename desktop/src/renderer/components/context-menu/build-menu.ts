@@ -2,6 +2,7 @@ import { getCapabilities } from '../../platform';
 import { READ_ALOUD_ON, readAloud } from '../read-aloud/ReadAloudPreview';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
 import { copyText, readText, canCopyImageHere, copyImageFromPage } from './clipboard';
+import { canCopyMadePicture, canOpenMedia, canRevealMedia, copyMadePicture, openMedia, revealMedia, saveMadePicture } from '../media/media-actions';
 import { announce } from '../../utils/announce';
 import { chipPathOf, selectionTextWithChipPaths } from './chip-copy';
 import { editorViewFor } from '../artifact-views/cm/editor-registry';
@@ -364,21 +365,19 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
   };
   // WHY only a website address gets Copy and Save: the computer refuses every other kind (picture-actions.ts), so offering them
   // would be a button that always fails.
-  // Card #267: a picture the assistant MADE sits on the computer (its message box marks it with data-file-path). It gets the same
-  // Copy and Save as a website picture, plus the file chip's Open and View in folder (same words as filePillMenu). WHY a marker and not
-  // the address: the computer refuses to copy/save any non-website address (picture-actions.ts), so the made-picture path needs its
-  // own backend step later; this only draws the menu the design review asked for. Absent marker = nothing below changes.
-  const madePath = img.getAttribute('data-file-path') || '';
-  const made = !!madePath;
-  if (made && (desktop || canCopyImageHere())) {
-    entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: () => attempt('copy') });
-  }
-  if (made && desktop) entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: () => attempt('save') });
-  if (made && getCapabilities().openInOs) {
-    entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: () => shell()?.openPath(madePath) },
-      { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(madePath) },
-    );
+  // Card #267: a picture the assistant MADE is drawn with its media id (MediaResults), never with a path. Main finds the file by that id.
+  // The items are the approved menu (design S-menu): Copy image, Save image as, Open file, View in folder, then Ask about this. WHY Open and View in
+  // folder are offered only when main provides them (media-actions.ts): a menu item that does nothing is worse than none.
+  const madeId = img.getAttribute('data-media-id') || '';
+  const madeSession = img.getAttribute('data-media-session') || '';
+  if (madeId && madeSession) {
+    const name = img.getAttribute('data-media-name') || 'picture.png';
+    const done = (ok: boolean, what: string) => { if (!ok) announce(`Couldn't ${what} that picture.`); };
+    if (canCopyMadePicture()) entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: async () => done(await copyMadePicture(src), 'copy') });
+    entries.push({ type: 'item', id: 'save-image', label: 'Save image as\u2026', icon: 'save', disabled: !src, run: async () => done(await saveMadePicture(madeSession, madeId, src, name), 'save') });
+    // Computer only (a phone has no folder to open): the same rule as a file chip's Open file / View in folder.
+    if (getCapabilities().openInOs && canOpenMedia()) entries.push({ type: 'item', id: 'open-file', label: 'Open file', icon: 'open', run: async () => done(await openMedia(madeSession, madeId), 'open') });
+    if (getCapabilities().openInOs && canRevealMedia()) entries.push({ type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: async () => done(await revealMedia(madeSession, madeId), 'show') });
   }
   if (onWeb && (desktop || canCopyImageHere())) {
     entries.push({ type: 'item', id: 'copy-image', label: 'Copy image', icon: 'copy', disabled: !src, run: () => attempt('copy') });
@@ -390,7 +389,8 @@ function imageMenu(img: HTMLImageElement, target: HTMLElement): MenuEntry[] {
   const ref: ComposeRef = {
     id: genRefId(), kind: 'chat', label: `picture \u00b7 \u201c${truncateQuote(name, 24)}\u201d`,
     // The words the assistant gets: the picture's description and where it came from, so it can find it again.
-    quote: `Picture${alt ? `: ${alt}` : ''}${src ? ` (${src})` : ''}`.slice(0, 2000),
+    // WHY the media id for a made picture: its address is the picture's own bytes (a data: address), useless to the assistant and huge; the id is how it finds the file again.
+    quote: `Picture${alt ? `: ${alt}` : ''}${madeId ? ` (media id ${madeId})` : src ? ` (${src})` : ''}`.slice(0, 2000),
     entryKey: entryKeyOf(target),
   };
   entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
