@@ -659,8 +659,8 @@ try {
 
   // WHY this step (2026-12-13): "Install on Start" (pick a Claude Code model, press Start, the app installs Claude Code
   // first) had never been seen working on a real machine without Claude Code, and the steps above never reach it because
-  // the default after API-key sign-in is the app's own assistant. It runs LAST and is not critical, so it cannot break the
-  // steps above; make it critical only once it has proven reliable on all three systems.
+  // the default after API-key sign-in is the app's own assistant. It runs LAST, so it cannot break the steps above. It is
+  // must-pass since 2026-12-13 (passed on all three systems after the app began answering Claude Code's theme question).
   await step('install-on-start', 'With Claude Code missing, picking a Claude Code model and pressing Start installs it, then opens a Claude Code session', async () => {
     const notes = [];
     // 1. Claude Code must really be absent, the way a brand-new user's machine is. Where is it found right now?
@@ -763,7 +763,7 @@ try {
     notes.push(`session open (model chip: "${chip}"; headings: ${sees.headings.join(' | ').slice(0, 120)})`);
     if (!advanced) notes.push('NOTE: fewer than two different MB readings were seen (the download may have been too fast to sample)');
     return notes.join('; ');
-  }, { critical: false });
+  }, { critical: true });   // WHY must-pass (2026-12-13): it passed on Linux, Windows and Mac in run 49178309189 with the theme question answered for the user.
 
 } catch {
   // A critical step failed (already in the report); record what the screen does next, to see why.
