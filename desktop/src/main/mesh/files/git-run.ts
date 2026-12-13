@@ -28,6 +28,18 @@ export const NEUTRALISED_KEYS: readonly string[] = [
 
 const DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
 
+// WHY a switch here: a phone that cannot start a program (the iPhone) must never reach `spawn('git')`. Every carrier call funnels through CarrierGit.bytes, so one
+// check there covers project history, copies and the audit. Process-wide because the carrier is built in six places and the answer belongs to the device, not the call.
+// The Mesh service sets it from its `canRunPrograms` option at start and puts it back at stop; the default (true) is today's behaviour.
+let programsAllowed = true;
+export const setCarrierPrograms = (allowed: boolean): void => { programsAllowed = allowed; };
+export const carrierProgramsAllowed = (): boolean => programsAllowed;
+/** The typed refusal: git was not run because this device cannot start programs. `code` is a plain machine name for logs and states. */
+export class CarrierProgramsRefused extends Error {
+  readonly code = 'cannot-run-programs';
+  constructor() { super('git was not run: this device cannot start programs'); this.name = 'CarrierProgramsRefused'; }
+}
+
 export interface GitResult { code: number; out: string; err: string }
 export interface GitBytesResult { code: number; out: Buffer; err: string }
 export interface RunOpts {
@@ -97,6 +109,8 @@ export class CarrierGit {
   /** Run git; output as bytes. */
   async bytes(args: string[], o: RunOpts = {}): Promise<GitBytesResult> {
     const timeout = o.timeoutMs ?? this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    // WHY a rejected promise and not a throw out of a sync path: callers already await and handle git failures; this one is named so they can tell it from a broken git
+    if (!programsAllowed) return Promise.reject(new CarrierProgramsRefused());
     return new Promise((resolve, reject) => {
       const child = spawn('git', CarrierGit.fullArgs(args), { cwd: this.o.cwd, env: this.env(o), stdio: ['pipe', 'pipe', 'pipe'] });
       const out: Buffer[] = []; const err: Buffer[] = [];

@@ -28,6 +28,8 @@ export interface MeshBootInput {
   secretStoreBackend?: () => string;
   /** Headless only: tell the phone app's page (no payload) that there may be a notice to ask for. The desktop reaches its windows through the channel table instead (active.ts). */
   push?: (channel?: string, payload?: unknown) => void;
+  /** Can this device start a separate program (git)? Default true. The phone-without-programs build (iPhone) passes false; see MeshServiceOptions.canRunPrograms. */
+  canRunPrograms?: boolean;
 }
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
@@ -135,6 +137,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       direct: sw.testMode ? { env: process.env } : undefined,
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
+      // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
+      canRunPrograms: i.canRunPrograms,
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
       // WHY the system trash: a file another device deleted must be recoverable here (owner decision Q-4); loaded late so the mesh-off path never pulls electron in

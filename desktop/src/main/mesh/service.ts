@@ -90,6 +90,7 @@ import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
 import { MeshFilesTransport, MeshProject } from './files';
+import { setCarrierPrograms } from './files/git-run';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
 import { overlapsProject } from './files/fetch-place';
@@ -173,6 +174,9 @@ export interface MeshServiceOptions {
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
   files?: { env: NodeJS.ProcessEnv };
+  /** Can this device start a separate program (git)? Default true. False on an iPhone: boot-hook.ts passes the host's answer. Project files and project copies are history-based (git), so with false they are
+   *  not started and the reason is logged as `files-off` / `cannot-run-programs`; chats and the device list are unaffected. */
+  canRunPrograms?: boolean;
   /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (no eviction: the only
    *  storage policy that exists is keep-everything), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
@@ -508,7 +512,12 @@ export class MeshService {
   }
 
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
+  /** Why project files are not running on this device (null = they are, or were never asked for). Machine name only. */
+  #filesOffReason: string | null = null;
+  filesOffReason(): string | null { return this.#filesOffReason; }
   async start(): Promise<void> {
+    // WHY here and undone in stop(): the git runner is shared by the whole process, so only a device that said "no programs" turns it off, and only while this service lives
+    if (this.o.canRunPrograms === false) { setCarrierPrograms(false); this.#setPrograms = true; }
     // WHY before anything is created: a keeper without the chat store would pass for a keeper in the roster of an owner who trusts it to hold every chat while the laptop sleeps. Loud and named, nothing written.
     if (this.o.keeper && !(this.o.testMode && this.o.replicator)) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
@@ -544,7 +553,9 @@ export class MeshService {
       this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
     }
   }
+  #setPrograms = false;
   async stop(): Promise<void> {
+    if (this.#setPrograms) { this.#setPrograms = false; setCarrierPrograms(true); }
     this.#stopped = true; this.#closedForGood = true;
     // WHY: once stopped for good, a retry that a set switch scheduled before must not run (a stopped service is a dead process: it writes nothing more)
     this.#halted = true;
@@ -964,7 +975,12 @@ export class MeshService {
     await this.loadSettings();
     this.startStorageNow(link, store);
     this.startWatchingNow(link);
-    if (this.o.files?.env.YOUCODED_MESH_FILES === '1') this.startFilesNow(link);
+    if (this.o.files?.env.YOUCODED_MESH_FILES === '1') {
+      // WHY skipped, not failed: without programs there is no git, and project history and copies are built on it (no git-free way to keep a project's files in step exists in this design).
+      // The reason is recorded so "why are project files off here" has an answer; every other part of the Mesh keeps running.
+      if (this.o.canRunPrograms === false) { this.#filesOffReason = 'cannot-run-programs'; this.o.log('files-off', { reason: 'cannot-run-programs' }); }
+      else this.startFilesNow(link);
+    }
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
