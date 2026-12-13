@@ -242,7 +242,7 @@ describe('the footer strip reports each operation and its result', () => {
   it('an install that ANSWERED failed is shown as failed with its reason, and is not counted as a download', async () => {
     const c = await setup({ signedIn: true, skills: { install: vi.fn().mockResolvedValue({ status: 'failed', error: 'git clone failed: repository not found', type: 'plugin' }) } });
     await press('install');
-    expect(screen.getByText(/couldn.t install Notes: git clone failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/git clone failed/i)).toBeInTheDocument();
     expect(c.marketplaceApi.install).not.toHaveBeenCalled();
   });
 
@@ -265,7 +265,7 @@ describe('the footer strip reports each operation and its result', () => {
     try {
       await press('install');
       await act(async () => { vi.advanceTimersByTime(60_000); });
-      expect(screen.getByText(/couldn.t install Notes: repository not found/i)).toBeInTheDocument();
+      expect(screen.getByText(/repository not found/i)).toBeInTheDocument();
     } finally { vi.useRealTimers(); }
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); });
     expect(screen.queryByText(/couldn.t install Notes/i)).toBeNull();

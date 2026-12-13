@@ -219,7 +219,7 @@ describe('AttentionBanner — errorCode picks the action', () => {
 
   it('a ChatGPT that was never connected says to sign in, not that a sign-in expired', () => {
     const { container } = render(<AttentionBanner state="error" errorMessage="x" errorCode="chatgpt-signin-required" onOpenProviderSettings={vi.fn()} />);
-    expect(container.textContent).toContain('Sign in to ChatGPT to use this model.');
+    expect(container.textContent).not.toMatch(/expired/i); // never connected is not an expiry
     expect(button(container, 'Sign in')).not.toBeNull();
   });
 

@@ -66,7 +66,7 @@ describe('TerminalRightSlot session keying', () => {
     // Accumulate per-session drawer state under session A (stands in for the
     // late discard-failure banner, open tabs, scroll, review state...).
     fireEvent.click(screen.getByText('trigger banner'));
-    expect(screen.getByTestId('banner').textContent).toBe('discard failed in session-a');
+    expect(screen.getByTestId('banner').textContent).toContain('session-a');
 
     // Switch the active session — same single overlay, new sessionId prop.
     rerender(
@@ -101,6 +101,6 @@ describe('TerminalRightSlot session keying', () => {
         expanded={false}
       />,
     );
-    expect(screen.getByTestId('banner').textContent).toBe('discard failed in session-a');
+    expect(screen.getByTestId('banner').textContent).toContain('session-a');
   });
 });

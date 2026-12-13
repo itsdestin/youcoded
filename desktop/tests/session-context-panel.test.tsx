@@ -39,8 +39,8 @@ describe('rules are sorted by where they apply', () => {
   // the Project tab holds only what this folder adds. Before, both sat on Project.
   const withUser: Partial<SessionContext> = {
     assembledBy: 'claude-code', skills: [], tools: null, contextWindowTokens: null,
-    projectInstructions: { path: '/w/CLAUDE.md', truncated: false },
-    userInstructions: { path: '/home/me/.claude/CLAUDE.md', truncated: false },
+    projectInstructions: { path: '/w/PROJECT-RULES.md', truncated: false },
+    userInstructions: { path: '/home/me/.claude/USER-RULES.md', truncated: false },
   };
 
   it('counts the project file and your own file on separate Overview rows', () => {
@@ -52,11 +52,12 @@ describe('rules are sorted by where they apply', () => {
   it('puts the project file on Project and your every-project file on Global, never both on one', () => {
     show(withUser);
     fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    expect(screen.getByText(/every chat in this project/i)).toBeInTheDocument();
-    expect(screen.queryByText(/every chat, in every project/i)).toBeNull();
+    // Told apart by the file each card names (the test's own two file names), not by the blurb.
+    expect(screen.getByText(/PROJECT-RULES\.md/)).toBeInTheDocument();
+    expect(screen.queryByText(/USER-RULES\.md/)).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText(/every chat, in every project/i)).toBeInTheDocument();
-    expect(screen.queryByText(/every chat in this project/i)).toBeNull();
+    expect(screen.getByText(/USER-RULES\.md/)).toBeInTheDocument();
+    expect(screen.queryByText(/PROJECT-RULES\.md/)).toBeNull();
   });
 });
 

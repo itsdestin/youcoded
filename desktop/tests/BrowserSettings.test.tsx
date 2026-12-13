@@ -74,7 +74,8 @@ describe('Settings → Browser', () => {
     const b = installBrowserBridge(browserInfo({ sessionsWithTabs: 2 }));
     render(<BrowserSettings />);
     fireEvent.click(await screen.findByRole('switch', { name: 'Show a browser window' }));
-    expect(screen.getByText(/This restarts the browser for 2 chats using it/)).toBeInTheDocument();
+    const warning = screen.getByText(/restarts the browser/);
+    expect(warning.textContent).toMatch(/2 chats/); // the count the test supplied
     expect(b.bridge.setShowWindow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Show window' }));
     await waitFor(() => expect(b.bridge.setShowWindow).toHaveBeenCalledWith(true));
@@ -92,7 +93,7 @@ describe('Settings → Browser', () => {
     const b = installBrowserBridge();
     render(<BrowserSettings />);
     fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
-    expect(screen.getByText(/The assistant's browser closes and forgets every sign-in/)).toBeInTheDocument();
+    expect(screen.getByText(/forgets every sign-in/)).toBeInTheDocument();
     expect(b.bridge.clearSignins).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Sign out of everything' }));
     await waitFor(() => expect(b.bridge.clearSignins).toHaveBeenCalled());
@@ -101,7 +102,7 @@ describe('Settings → Browser', () => {
   it('with no browser installed it offers the download, and shows a failed one\'s real reason', async () => {
     const b = installBrowserBridge(browserInfo({ browsers: [], chosen: null, install: { phase: 'failed', error: 'ENOSPC: no space left on device' } }));
     render(<BrowserSettings />);
-    expect(await screen.findByText(/No Chrome, Edge, Chromium or Brave was found/)).toBeInTheDocument();
+    expect(await screen.findByText(/Chromium or Brave/)).toBeInTheDocument();
     // One plain sentence; the installer's own words wait under Details inside the box (guide "Status
     // and notices": machine words never in the sentence).
     expect(screen.getByText("The download didn't finish.")).toBeInTheDocument();

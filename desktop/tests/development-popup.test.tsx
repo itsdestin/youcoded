@@ -43,7 +43,7 @@ describe('Help & feedback carries the development rows', () => {
     const onOpenBug = vi.fn();
     const onOpenContribute = vi.fn();
     renderHelp({ onOpenBug, onOpenContribute });
-    fireEvent.click(screen.getByText(/Report a bug or request a feature/i));
+    fireEvent.click(screen.getByText(/Report a bug/i));
     fireEvent.click(screen.getByText(/Contribute to YouCoded/i));
     expect(onOpenBug).toHaveBeenCalled();
     expect(onOpenContribute).toHaveBeenCalled();
@@ -152,7 +152,7 @@ describe('ContributePopup', () => {
   it('sets the workspace up and never uses the fixed-folder installer', async () => {
     render(<ContributePopup open={true} onClose={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Download YouCoded’s code' }));
-    await screen.findByText(/YouCoded’s code is ready on this computer/i);
+    await screen.findByText(/ready on this computer/i);
     expect((window as any).claude.dev.setupWorkspace).toHaveBeenCalled();
     expect((window as any).claude.dev.installWorkspace).not.toHaveBeenCalled();
   });

@@ -190,8 +190,8 @@ describe('Customize status bar menu', () => {
     // The 5h usage row is the row those reasons would attach to, so finding it
     // proves the menu is open AND that this row carries no reason line.
     expect(screen.getByText('5h usage')).toBeTruthy();
-    expect(screen.queryByText(/Claude Code sessions only/)).toBeNull();
-    expect(screen.queryByText(/Not available in this kind/)).toBeNull();
+    // No reason line: every row still offers its switch.
+    expect(switchFor('5h usage')).toBeTruthy();
   });
 
   it('dims the row without touching the saved choice', async () => {
@@ -255,7 +255,7 @@ describe('the bar and the Customize menu agree about Cost', () => {
   // rowEnabled: whether the menu row is still a switch the user can operate —
   //             a dimmed row renders its label in a plain div, an offered row
   //             renders it inside the checkbox <button>.
-  // reason:     the dimmed row's sentence, asserted byte-for-byte.
+  // reasoned:   whether the dimmed row carries its own explanation line (not its wording).
   const shapes: Array<{
     name: string;
     provider: 'claude' | 'native';
@@ -263,33 +263,33 @@ describe('the bar and the Customize menu agree about Cost', () => {
     totals: Record<string, unknown> | null;
     chip: string | null;
     rowEnabled: boolean;
-    reason: string | null;
+    reasoned: boolean;
   }> = [
     {
       name: 'a Claude Code session with its own figure',
       provider: 'claude', sessionStats: { costUsd: 0.42 }, totals: null,
-      chip: '$0.42', rowEnabled: true, reason: null,
+      chip: '$0.42', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a metered native session with priced work',
       provider: 'native', totals: totals({ costUsd: 1.37, anyPriced: true }),
-      chip: '$1.37', rowEnabled: true, reason: null,
+      chip: '$1.37', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a metered model with no published rate',
       provider: 'native', totals: totals({ anyUnpriced: true }),
-      chip: 'not listed', rowEnabled: true, reason: null,
+      chip: 'not listed', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a free local session',
       provider: 'native', totals: totals({ anyFree: true }),
       chip: null, rowEnabled: false,
-      reason: "Models on your own machine don't cost anything to run",
+      reasoned: true,
     },
     {
       name: 'a free local parent whose specialist ran unpriced',
       provider: 'native', totals: totals({ anyFree: true, anyUnpriced: true }),
-      chip: 'not listed', rowEnabled: true, reason: null,
+      chip: 'not listed', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a free local parent whose specialist cost real money',
@@ -298,12 +298,12 @@ describe('the bar and the Customize menu agree about Cost', () => {
         costUsd: 0.61, anyPriced: true, anyUnpriced: true, anyFree: true,
         specialistRuns: 3, specialistCostUsd: 0.61,
       }),
-      chip: '$0.61', rowEnabled: true, reason: null,
+      chip: '$0.61', rowEnabled: true, reasoned: false,
     },
     {
       name: 'a session that has measured nothing yet',
       provider: 'native', totals: totals({}),
-      chip: null, rowEnabled: true, reason: null,
+      chip: null, rowEnabled: true, reasoned: false,
     },
   ];
 
@@ -327,11 +327,13 @@ describe('the bar and the Customize menu agree about Cost', () => {
       const label = screen.getByText('Session cost');
       const rowEnabled = switchFor('Session cost') !== null;
       expect(rowEnabled).toBe(shape.rowEnabled);
-      if (shape.reason === null) {
+      if (!shape.reasoned) {
         // No reason under the label — just the row's own hint, which keeps its Pro/Max caveat.
-        expect(label.nextElementSibling!.textContent).toBe("Estimated cost in US dollars — only an estimate on Pro and Max plans, which aren't billed per token.");
+        expect(label.nextElementSibling!.textContent).toMatch(/Pro and Max/);
       } else {
-        expect(label.nextElementSibling!.textContent).toBe(shape.reason);
+        // A reason replaces the Pro/Max caveat rather than sitting beside it.
+        expect(label.nextElementSibling!.textContent).toBeTruthy();
+        expect(label.nextElementSibling!.textContent).not.toMatch(/Pro and Max/);
       }
 
       // --- the invariant, checked for every shape ---

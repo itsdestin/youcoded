@@ -257,11 +257,12 @@ describe('finger scrolling versus dragging', () => {
       ] } as any,
     }, { menu: true });
     for (const row of [...g.rows, ...peerRows()]) {
+      // styling-hook: touch-pan-y / touch-none decide who owns a finger (native scroll vs pill drag); jsdom cannot scroll
       expect(row.classList.contains('touch-pan-y')).toBe(true);
-      expect(row.classList.contains('touch-none')).toBe(false);
+      expect(row.classList.contains('touch-none')).toBe(false); // styling-hook: same finger-ownership class, see above
     }
     expect(peerRows()).toHaveLength(1);
-    for (const pill of g.pills) expect(pill.classList.contains('touch-none')).toBe(true);
+    for (const pill of g.pills) expect(pill.classList.contains('touch-none')).toBe(true); // styling-hook: touch-none hands the finger to the pill drag; jsdom cannot drag
   });
 });
 

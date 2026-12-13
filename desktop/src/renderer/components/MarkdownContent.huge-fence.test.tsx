@@ -110,6 +110,7 @@ describe('a streaming fence passing the limit does not redraw every earlier chun
     expect(coloured()).toBeGreaterThan(before / 2);
     // ...and the end state is the same as the all-at-once version: nothing coloured.
     await vi.waitFor(() => expect(r.container.querySelector('.hljs-keyword')).toBeNull(), { timeout: 5000 });
-    expect(r.container.textContent).toContain(`const v${HIGHLIGHT_MAX_LINES + 19} = ${HIGHLIGHT_MAX_LINES + 19};`);
+    const lastLine = lineAt(HIGHLIGHT_MAX_LINES + 19); // the fixture's own last line, not app copy
+    expect(r.container.textContent).toContain(lastLine);
   });
 });

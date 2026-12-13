@@ -74,9 +74,7 @@ describe('“Warn me about this model”', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('true');   // warning on to begin with
     await act(async () => { fireEvent.click(toggle()); });
 
-    await waitFor(() => expect(screen.getByText(
-      "The local model manager isn't available via remote access yet.",
-    )).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/remote access/)).toBeTruthy());
     // Not left showing a preference nothing stored.
     expect(toggle().getAttribute('aria-checked')).toBe('true');
   });

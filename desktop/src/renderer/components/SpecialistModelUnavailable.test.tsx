@@ -67,7 +67,7 @@ describe('SpecialistModelUnavailable', () => {
     window.dispatchEvent(new CustomEvent(SPECIALIST_DEFAULTS_CHANGED_EVENT, { detail: { tier: 'budget' } }));
 
     expect(await screen.findByRole('button', { name: 'Resume specialist' })).toBeTruthy();
-    expect(screen.getByText(/couldn’t ask the assistant to start the specialist again/i)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/couldn’t ask/i);
   });
 
   it('keeps a rejected send outcome unknown so it cannot offer a duplicate retry', async () => {

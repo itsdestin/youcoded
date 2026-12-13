@@ -179,7 +179,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     // settle before trusting the negative — an app that hasn't finished
     // booting yet would also show nothing, which would prove nothing.
     await screen.findByLabelText('Settings');
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1000)); // settle: proving the screen does NOT open
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
   });
 
@@ -187,14 +187,14 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     setConnectionMode('remote');
     await mountApp();
     await screen.findByLabelText('Settings');
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1000)); // settle: proving the screen does NOT open
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
   });
 
   it('skips on Android', async () => {
     await mountApp({ platform: 'android' });
     await screen.findByLabelText('Settings');
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1000)); // settle: proving the screen does NOT open
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
   });
 
@@ -207,7 +207,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       }],
     });
     await screen.findByLabelText('Settings');
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1000)); // settle: proving the screen does NOT open
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument();
   });
 
@@ -560,7 +560,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       expect(document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')).toBeNull();
       await screen.findByText('device-wb-past-1');
       fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
-      expect(await screen.findByText(/finish the current conversation transfer/i)).toBeInTheDocument();
+      expect(await screen.findByText(/conversation transfer/i)).toBeInTheDocument();
       expect(begin).toHaveBeenCalledOnce();
     } finally {
       while (screen.queryByRole('button', { name: 'Never mind' })) {

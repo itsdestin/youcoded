@@ -39,15 +39,15 @@ describe('DiscardConfirmDialog', () => {
   it('tracked copy states exactly what is restored and confirm fires', () => {
     const onConfirm = vi.fn();
     renderDialog({ onConfirm });
-    expect(screen.getByText(/Restore “f.ts” to its last committed state\?/)).toBeInTheDocument();
-    expect(screen.getByText(/uncommitted edits to this file will be lost/)).toBeInTheDocument();
+    expect(screen.getByText(/Restore “f.ts”/)).toBeInTheDocument();
+    expect(screen.getByText(/will be lost/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Revert changes' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('never-committed copy says trash, not restore', () => {
     renderDialog({ fileName: 'new.ts', willTrash: true });
-    expect(screen.getByText(/Move “new.ts” to the system trash\?/)).toBeInTheDocument();
+    expect(screen.getByText(/Move “new.ts”/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move to trash' })).toBeInTheDocument();
   });
 

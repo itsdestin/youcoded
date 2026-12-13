@@ -389,7 +389,9 @@ describe('wallpaper header runtime', () => {
   it('converts rgb and oklch status swatches with a canvas while reading hex tokens directly', async () => {
     const original = window.getComputedStyle;
     vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element) => {
+      // styling-hook: these are the app's hidden colour-reading swatches; the fake style lookup can only find them by class
       if (element.classList.contains('bg-gray-500')) return { backgroundColor: 'oklch(0.55 0 0)' } as CSSStyleDeclaration;
+      // styling-hook: second hidden colour-reading swatch, same reason as above
       if (element.classList.contains('bg-green-400')) return { backgroundColor: 'rgb(74, 222, 128)' } as CSSStyleDeclaration;
       return original(element);
     });

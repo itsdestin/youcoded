@@ -213,10 +213,10 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
 
   it('holds the high-water mark when a later reading comes in lower', () => {
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/60% of 1,000/)).toBeTruthy();
 
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
-    expect(screen.getByText(/60% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/60% of 1,000/)).toBeTruthy();
     expect(screen.queryByText(/45% of/)).toBeNull();
   });
 
@@ -224,16 +224,16 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(600)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(450)} />);
     rerender(<ThinkingIndicator promptProcessing={reading(800)} />);
-    expect(screen.getByText(/80% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/80% of 1,000/)).toBeTruthy();
   });
 
   it('a NEW prefill run starts from zero, not the last run\'s ceiling', () => {
     // Without the reset a second turn would open at 100% and stay there.
     const { rerender } = render(<ThinkingIndicator promptProcessing={reading(900)} />);
-    expect(screen.getByText(/90% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/90% of 1,000/)).toBeTruthy();
     rerender(<ThinkingIndicator promptProcessing={null} />);           // run ends
     rerender(<ThinkingIndicator promptProcessing={reading(100)} />);   // next turn
-    expect(screen.getByText(/10% of 1,000 tokens/)).toBeTruthy();
+    expect(screen.getByText(/10% of 1,000/)).toBeTruthy();
   });
 });
 
@@ -251,7 +251,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       // Long enough to saturate the one-batch ceiling.
       act(() => { vi.advanceTimersByTime(6_000); });
       rerender(<ThinkingIndicator promptProcessing={reading(4_000, 8_000)} />);
-      expect(screen.getByText(/40% of 10,000 tokens/)).toBeTruthy();
+      expect(screen.getByText(/40% of 10,000/)).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -264,7 +264,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
       render(<ThinkingIndicator promptProcessing={reading(2_000, 4_000)} />);
       act(() => { vi.advanceTimersByTime(2_000); });
       // 0.5 tok/ms over 2s ≈ +1,000 tokens → past 20%, still under the ceiling.
-      expect(screen.queryByText(/20% of 10,000 tokens/)).toBeNull();
+      expect(screen.queryByText(/20% of 10,000/)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

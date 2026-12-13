@@ -81,8 +81,8 @@ describe('a column is something you can reach without a mouse', () => {
     render(<ConnectFourBoard connection={connection} />);
 
     // Columns are named 1-7 for a player, not 0-6 like the array.
-    expect(screen.getByLabelText(/Column 1\b.*\b0 of 6\b/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Column 3\b.*\b2 of 6\b/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Column 1\b.*\b0\b.*\b6\b/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Column 3\b.*\b2\b.*\b6\b/)).toBeInTheDocument();
   });
 
   it('drops a disc when the column is activated', () => {

@@ -19,6 +19,10 @@ import { describe, it, expect } from 'vitest';
 //   4. `toHaveStyle`, or a `.style.<prop>` / `getComputedStyle(…).<prop>` check, of a visual property (colour,
 //      background, font, padding, margin, border, shadow, filter). Measured position/size/transform/visibility/
 //      opacity (a show/hide toggle) are layout behaviour and stay allowed.
+// Narrow exception for class/style checks only: a class that is a MECHANISM, not a look — a stylesheet selector
+// that needs it (`.in-view .bg-inset`) or the only handle jsdom gives on layout. Mark the assertion line (or the
+// line above) with `// styling-hook: <why this class is not a look>`; the reason is required. Every use is
+// reviewed by hand and listed in the track report.
 // Allowed in all four: a literal the same file also writes outside the assertion — the test supplied it (a prop, a
 // fixture, a mocked reply, a class handed to a merge helper) and is checking it passes through, which is behaviour.
 //
@@ -62,10 +66,17 @@ const branches = (source: string) => (source.includes('|') && !/[()]/.test(sourc
 const MATCHERS = [LOOKUP_STR, LOOKUP_RE, SHOWN_STR, SHOWN_RE, CLASS_CALL, CLASS_TOKEN, STYLE_CALL];
 
 /** What a file's pins are, excluding anything the file also writes outside its assertions. */
-function pins(src: string): string[] {
+function pins(source: string): string[] {
+  // Lines marked `// styling-hook: <reason>` (and the line below the marker) are exempt from the class/style checks.
+  const lines = source.split('\n');
+  const hooked = new Set<number>();
+  lines.forEach((l, i) => { if (/\/\/ styling-hook: \S.{10,}/.test(l)) { hooked.add(i); hooked.add(i + 1); } });
+  const src = lines.map((l, i) => (hooked.has(i) ? l.replace(CLASS_CALL, 'X').replace(CLASS_TOKEN, 'X').replace(STYLE_CALL, 'X') : l)).join('\n');
   // The file with every assertion removed: whatever literal survives was written by the test as input.
   let rest = src;
   for (const re of MATCHERS) rest = rest.replace(re, '');
+  // Comments do not count as the test supplying a value (a WHY comment quoting the pinned phrase is not a fixture).
+  rest = rest.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
   rest = rest.replace(/\*\*|__|`/g, '');
   const found: string[] = [];
   const suppliedText = (t: string) => rest.includes(t);
@@ -110,6 +121,9 @@ describe('no test pins the wording or looks of what the app shows', () => {
     expect(pins("expect(row.className).not.toMatch(/cursor-pointer/);")).toEqual(['class cursor-pointer']);
     expect(pins("expect(el).toHaveStyle({ color: 'red' });")).toHaveLength(1);
     expect(pins("expect(el.style.backgroundColor).toBe('red');")).toHaveLength(1);
+    // A marked mechanism is allowed (with a real reason); an unmarked or reason-less one is not.
+    expect(pins("// styling-hook: a stylesheet selector (.in-view .bg-inset) needs this class\nexpect(el).toHaveClass('bg-inset');")).toEqual([]);
+    expect(pins("// styling-hook: ok\nexpect(el).toHaveClass('bg-inset');")).toEqual(['class bg-inset']);
     // Allowed: supplied by the test, a short key word, a state hook, a measured position.
     expect(pins("const msg = 'Please sign in to your library account.';\nrender(<Card text={msg} />);\nscreen.getByText('Please sign in to your library account.');")).toEqual([]);
     expect(pins("const err = new Error('the mirror is down right now friend');\nscreen.findByText(/the mirror is down right now friend/);")).toEqual([]);

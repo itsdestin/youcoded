@@ -50,15 +50,15 @@ describe('the ChatGPT / OpenRouter sign-in card', () => {
     chatgptStatus = { state: 'signed-out', expired: true }; // expired again hours later
     const { container, getByRole } = render(<ProviderSignInCard provider="chatgpt" />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(container.textContent).toContain('Your ChatGPT sign-in has expired.');
+    expect(container.textContent).toMatch(/expired/i); // key word: the card says the sign-in lapsed
     expect(container.textContent).not.toContain('Sign in successful');
     expect(getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   });
 
   it('a person who never connected ChatGPT is told to sign in, not that a sign-in expired', () => {
-    const { container } = render(<ProviderSignInCard provider="chatgpt" neverSignedIn />);
-    expect(container.textContent).toContain('Sign in to ChatGPT to use this model.');
-    expect(container.textContent).not.toContain('expired');
+    const { container, getByRole } = render(<ProviderSignInCard provider="chatgpt" neverSignedIn />);
+    expect(container.textContent).not.toMatch(/expired/i); // never connected is not an expiry
+    expect(getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   });
 
   it('a failed reply makes the settings gear look again', async () => {

@@ -68,19 +68,24 @@ describe('RemoteGate', () => {
   });
 
   it('with a saved key, says it is connecting and never draws the password box', async () => {
-    const f = fakeShim({ savedKey: true });
-    await mount(f);
-    // settle (negative assertion): past the grace timer the password box must still not appear.
-    await act(async () => { await new Promise((r) => setTimeout(r, 1600)); });
-    expect(passwordBox()).toBeNull();
-    // WHY waited for (final review F55): the "Connecting…" line comes from a 1.5 s timer, so
-    // seeing it after a 1.6 s sleep was a guess a busy machine could outrun.
-    await waitFor(() => expect(screen.getByText('Connecting to your computer…')).toBeTruthy());
-    f.setState('connecting');
-    f.setState('authenticating');
-    expect(passwordBox()).toBeNull();
-    f.setState('connected');
-    expect(screen.getByText('THE APP')).toBeTruthy();
+    // WHY fake timers: the "Connecting…" line comes from a 1.5 s grace timer; a fake clock steps past it
+    // exactly, where a real 1.6 s sleep was a guess a busy machine could outrun (and cost 1.6 s every run).
+    vi.useFakeTimers();
+    try {
+      const f = fakeShim({ savedKey: true });
+      await mount(f);
+      await act(async () => { vi.advanceTimersByTime(1600); });
+      // Past the grace timer the password box must still not appear, and the connecting line is up.
+      expect(passwordBox()).toBeNull();
+      expect(screen.getByText('Connecting to your computer…')).toBeTruthy();
+      f.setState('connecting');
+      f.setState('authenticating');
+      expect(passwordBox()).toBeNull();
+      f.setState('connected');
+      expect(screen.getByText('THE APP')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a computer it cannot reach says so, keeps trying, and offers both ways forward', async () => {
@@ -116,7 +121,7 @@ describe('RemoteGate', () => {
     fireEvent.change(passwordBox()!, { target: { value: 'hunter2' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
     expect(screen.queryByText(/invalid password/i)).toBeNull();
-    expect(screen.getByText(/can.t reach your computer/i)).toBeTruthy();
+    expect(screen.getByText(/reach your computer/i)).toBeTruthy();
   });
 
   it('a wrong password still says so', async () => {

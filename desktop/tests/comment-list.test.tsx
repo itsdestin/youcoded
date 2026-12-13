@@ -29,7 +29,7 @@ describe('CommentList', () => {
     listComments.mockResolvedValue({ comments: fifty, total: 73 });
     render(<CommentList pluginId="p1" />);
     await waitFor(() => expect(screen.getByText('comment 49')).toBeTruthy());
-    expect(screen.getByText(/showing the 50 most recent of 73 comments/i)).toBeTruthy();
+    expect(screen.getByText(/\b50\b.*\b73\b/)).toBeTruthy();
   });
 
   it('says nothing when every comment is on the page', async () => {

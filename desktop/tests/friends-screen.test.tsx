@@ -321,7 +321,7 @@ describe('Friends panel — folded summary and request order', () => {
     off.unmount();
     const onRetry = vi.fn();
     const srv = render(<FriendsPanel social="server" onRetry={onRetry} />);
-    expect(await srv.findByText(/^Can't reach the game server\./)).toBeTruthy();
+    expect(await srv.findByText(/game server/)).toBeTruthy();
     expect(srv.queryByText(/No internet connection/)).toBeNull();
     fireEvent.click(srv.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);

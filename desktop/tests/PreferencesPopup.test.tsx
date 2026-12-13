@@ -26,10 +26,10 @@ describe('PreferencesPopup failed saves', () => {
     const toggle = await screen.findByRole('switch', { name: 'Show turn duration' });
     const before = toggle.getAttribute('aria-checked');
     await act(async () => { fireEvent.click(toggle); });
-    expect(await screen.findByText("Couldn't save the turn duration setting")).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Show turn duration' }).getAttribute('aria-checked')).toBe(before);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-    await waitFor(() => expect(screen.queryByText(/Couldn't save/)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(screen.getByRole('switch', { name: 'Show turn duration' }).getAttribute('aria-checked')).not.toBe(before);
   });
 
@@ -38,21 +38,22 @@ describe('PreferencesPopup failed saves', () => {
     setup(vi.fn(() => new Promise<boolean>((r) => { finish = r; })));
     open();
     await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
+    // settle: a slow write must not show a failure notice
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(screen.queryByText(/Couldn't save/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     await act(async () => { finish(true); });
-    expect(screen.queryByText(/Couldn't save/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('the notice is gone when the popup is closed and reopened', async () => {
     setup(vi.fn().mockRejectedValue(new Error('locked')));
     const { rerender } = open();
     await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
-    await screen.findByText("Couldn't save the turn duration setting");
+    await screen.findByRole('alert');
     rerender(closed);
     rerender(reopened);
     await screen.findByRole('switch', { name: 'Show turn duration' });
-    expect(screen.queryByText(/Couldn't save/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   // Review item 2: text fields never snap back while the person is typing, and are saved on blur or after a pause.
@@ -63,11 +64,11 @@ describe('PreferencesPopup failed saves', () => {
     const box = await screen.findByRole('textbox', { name: 'Output style' }) as HTMLInputElement;
     fireEvent.change(box, { target: { value: 'concise' } });
     await act(async () => { fireEvent.blur(box); });                       // blur saves at once
-    expect(await screen.findByText("Couldn't save the output style")).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect((screen.getByRole('textbox', { name: 'Output style' }) as HTMLInputElement).value).toBe('concise'); // not wiped
     fireEvent.change(screen.getByRole('textbox', { name: 'Output style' }), { target: { value: 'concise and kind' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-    await waitFor(() => expect(screen.queryByText(/Couldn't save/)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(set).toHaveBeenLastCalledWith('outputStyle', 'concise and kind');
   });
 
@@ -94,7 +95,7 @@ describe('PreferencesPopup failed saves', () => {
     open();
     const toggle = await screen.findByRole('switch', { name: 'Reduced motion' });
     await act(async () => { fireEvent.click(toggle); });                    // fails, snaps back to off
-    await screen.findByText("Couldn't save the reduced motion setting");
+    await screen.findByRole('alert');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
     await waitFor(() => expect(set).toHaveBeenCalledTimes(2));
     expect(set).toHaveBeenLastCalledWith('preferReducedMotion', true);
@@ -105,7 +106,7 @@ describe('PreferencesPopup failed saves', () => {
     setup(vi.fn().mockResolvedValue(false));
     open();
     await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
-    const notice = await screen.findByText("Couldn't save the turn duration setting");
+    const notice = await screen.findByRole('alert');
     // the next row after the failed one is the notice, before "Show per-turn metadata"
     const all = Array.from(document.querySelectorAll('section.space-y-2 > *'));
     const rowIdx = all.findIndex((el) => el.contains(screen.getByRole('switch', { name: 'Show turn duration' })));
@@ -130,6 +131,7 @@ describe('PreferencesPopup failed saves', () => {
       const set = vi.fn().mockResolvedValue(true);
       await typeAndClose(set);
       await waitFor(() => expect(set).toHaveBeenCalledWith('systemPrompt', 'be brief'));
+      // settle: a successful write toasts nothing
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
       expect(n.got).toEqual([]);
       n.off();
@@ -142,7 +144,7 @@ describe('PreferencesPopup failed saves', () => {
     ])('says so in a toast when the close-time save %s (no invented cause)', async (_n, answer) => {
       const n = notices();
       await typeAndClose(vi.fn(answer as () => Promise<unknown>));
-      await waitFor(() => expect(n.got).toEqual(["Couldn't save your system prompt."]));
+      await waitFor(() => expect(n.got).toHaveLength(1));
       n.off();
     });
 
@@ -157,6 +159,7 @@ describe('PreferencesPopup failed saves', () => {
       get.mockClear(); order.length = 0;
       view.rerender(closed);   // close: write starts, still running
       view.rerender(reopened);            // reopen at once
+      // settle: the reopened popup must not read while the write runs
       await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
       expect(get).not.toHaveBeenCalled();                                                               // waiting for the write
       await act(async () => { finishWrite(true); });
@@ -179,7 +182,7 @@ describe('PreferencesPopup failed saves', () => {
       fireEvent.blur(box);                                                    // starts the save
       view.rerender(closed);   // popup closes while it runs
       await act(async () => { finish(); });
-      await vi.waitFor(() => expect(n.got).toEqual(["Couldn't save your system prompt."]));
+      await vi.waitFor(() => expect(n.got).toHaveLength(1));
       // settle: no second toast arrives afterwards
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
       expect(n.got).toHaveLength(1);
@@ -199,7 +202,7 @@ describe('PreferencesPopup failed saves', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(900); });                // the pause ends: the save starts
         view.rerender(closed);
         await act(async () => { finish(); await vi.advanceTimersByTimeAsync(20); });
-        expect(n.got).toEqual(["Couldn't save your output style."]);
+        expect(n.got).toHaveLength(1);
         n.off();
       } finally { vi.useRealTimers(); }
     });
@@ -225,7 +228,7 @@ describe('PreferencesPopup failed saves', () => {
       const box2 = await screen.findByRole('textbox', { name: 'Output style' });
       fireEvent.change(box2, { target: { value: 'x' } });
       await act(async () => { fireEvent.blur(box2); });
-      expect(await screen.findByText("Couldn't save the output style")).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
       expect(n2.got).toEqual([]);
       n2.off();
     });
@@ -262,6 +265,7 @@ describe('PreferencesPopup failed saves', () => {
       fireEvent.change(box, { target: { value: 'a' } }); fireEvent.blur(box);          // older write A running
       fireEvent.change(box, { target: { value: 'ab' } }); fireEvent.blur(box);         // newer write B running
       view.rerender(closed);
+      // settle: the older write failing after the newer succeeded must toast nothing
       await act(async () => { g.list[1](true); g.list[0](false); await new Promise((r) => setTimeout(r, 20)); }); // B ok, A fails
       expect(n.got).toEqual([]);
       n.off();
@@ -278,7 +282,7 @@ describe('PreferencesPopup failed saves', () => {
       view.rerender(closed);                                                           // close starts write B
       await vi.waitFor(() => expect(g.list).toHaveLength(2));
       await act(async () => { g.list[0](false); g.list[1](false); });
-      await vi.waitFor(() => expect(n.got).toEqual(["Couldn't save your system prompt."]));
+      await vi.waitFor(() => expect(n.got).toHaveLength(1));
       // settle: still exactly one toast
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
       expect(n.got).toHaveLength(1);
@@ -294,9 +298,10 @@ describe('PreferencesPopup failed saves', () => {
       fireEvent.change(box, { target: { value: 'a' } }); fireEvent.blur(box);          // write A running
       fireEvent.change(box, { target: { value: 'ab' } });                              // pending
       view.rerender(closed);                                                           // close starts write B
-      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+      await vi.waitFor(() => expect(g.list).toHaveLength(2));   // close has started write B
       get.mockClear();
       view.rerender(reopened);                                                         // reopen at once
+      // settle: with A done and B still running, no read may start
       await act(async () => { g.list[0](true); await new Promise((r) => setTimeout(r, 30)); });
       expect(get).not.toHaveBeenCalled();                                              // A done, B still running: keep waiting
       await act(async () => { g.list[1](true); });
@@ -315,7 +320,7 @@ describe('PreferencesPopup failed saves', () => {
       });
       (window as any).claude = { settings: { get, set: vi.fn().mockResolvedValue(true) } };
       const view = open();                                                                              // first load: slow
-      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });                          // its reads have started
+      await vi.waitFor(() => expect(get).toHaveBeenCalled());                                           // its reads have started
       view.rerender(closed);
       view.rerender(reopened);            // second load: fast
       const box = await screen.findByRole('textbox', { name: 'System prompt' }) as HTMLTextAreaElement;

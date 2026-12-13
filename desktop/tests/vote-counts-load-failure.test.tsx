@@ -22,7 +22,8 @@ describe('vote line when the totals could not be read', () => {
     (window as any).claude = { marketplaceApi: { myThumb: vi.fn().mockResolvedValue({ ok: true, value: null }) } };
     render(<FeedbackSection pluginId="p1" installed />);
     expect(screen.queryByText('No votes yet')).toBeNull();
-    expect(screen.getByText(/Couldn.t load the votes: stats service down/)).toBeTruthy();
+    // The failure is shown with the reason the stats service gave, not as an empty count.
+    expect(screen.getByRole('alert').textContent).toContain('stats service down');
     fireEvent.click(screen.getByText('Try again'));
     expect(refresh).toHaveBeenCalledTimes(1);
   });

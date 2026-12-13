@@ -135,7 +135,9 @@ describe('RunStatusLine without a clock', () => {
 
   it('still states elapsed when there IS a clock', () => {
     render(<RunStatusLine run={run({ status: 'completed', startedAt: 0, endedAt: 61_000, steps: 2 })} />);
-    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Finished in 1m 1s · 2 steps');
+    const line = screen.getByTestId('specialist-status-line').textContent ?? '';
+    expect(line).toContain('1m 1s'); // the elapsed time from the clock
+    expect(line).toContain('2 steps');
   });
 });
 

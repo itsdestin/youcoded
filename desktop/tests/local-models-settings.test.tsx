@@ -79,7 +79,7 @@ describe('a model row', () => {
     const notice = screen.getByText(/interrupted/i).closest('.rounded-lg.border') as HTMLElement;
     expect(notice.contains(screen.getByText('Resume'))).toBe(true);
     expect(notice.contains(screen.getByText('Delete'))).toBe(true);
-    expect(screen.getByText(/66%.*79\.7.*121\.3/)).toBeTruthy();
+    expect(screen.getByText(/66%.*79\.7/).textContent).toContain('121.3');
     await clickText('Resume');
     expect(models.resume).toHaveBeenCalledWith(unfinished.id);
   });
@@ -108,12 +108,14 @@ describe('a model row', () => {
   it('a live download shows a bar and Pause, with no Resume or Delete (a stop button that loses 74 GB is a mistake)', () => {
     install();
     render(<LocalModelRow model={unfinished} progress={liveOf('downloading')} onRefresh={async () => {}} />);
-    const downloadingLine = screen.getByText(/70%.*85\.0.*121\.3.*3 of 4/).textContent;
+    const downloadingLine = screen.getByText(/70%.*85\.0/).textContent!;
+    expect(downloadingLine).toMatch(/121\.3.*3 of 4/);
     expect(downloadingLine).toMatch(/download/i);
     // A file being checked must read differently from one still arriving.
     cleanup();
     render(<LocalModelRow model={unfinished} progress={liveOf('verifying')} onRefresh={async () => {}} />);
-    const verifyingLine = screen.getByText(/70%.*85\.0.*121\.3.*3 of 4/).textContent;
+    const verifyingLine = screen.getByText(/70%.*85\.0/).textContent!;
+    expect(verifyingLine).toMatch(/121\.3.*3 of 4/);
     expect(verifyingLine).toMatch(/verif/i);
     expect(verifyingLine).not.toBe(downloadingLine);
     cleanup();
@@ -195,11 +197,11 @@ describe('the size breakdown bubble', () => {
   it('hedges the context share and the running-memory total with "up to" only when it is an upper bound', () => {
     open(quantWith({ contextBytesIsUpperBound: true }));
     expect(screen.getByText('up to 4.3 GB')).toBeTruthy();
-    expect(screen.getByText(/includes up to 1\.7 GB.*32k context/)).toBeTruthy();
+    expect(screen.getByText(/up to 1\.7/).textContent).toContain('32k');
     cleanup();
     open(quantWith({}));
     expect(screen.getByText('4.3 GB')).toBeTruthy();
-    expect(screen.getByText(/includes 1\.7 GB.*32k context/)).toBeTruthy();
+    expect(screen.getByText(/includes 1\.7/).textContent).toContain('32k');
     expect(screen.queryByText(/up to/)).toBeNull();
   });
 });

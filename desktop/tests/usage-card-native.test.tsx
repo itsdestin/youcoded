@@ -110,7 +110,7 @@ describe('UsageCard in a Claude Code session', () => {
 
   it('does not claim this app counted the session', () => {
     render(<UsageCard snapshot={ccSnapshot} />);
-    expect(screen.queryByText(/Counts this session so far/i)).toBeNull();
+    expect(screen.queryByText(/Counts this session/i)).toBeNull();
   });
 });
 

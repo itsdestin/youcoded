@@ -143,8 +143,10 @@ describe('model switch popup (U11)', () => {
     const { onClose, onNativeModelChanged, onNativeSummaryPending } = renderPicker();
     await pickSmall();
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize and switch' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Even after a summary, the most recent messages are too long for Small Model. Still using Big Model.');
+    // Facts the alert carries: the model it could not switch to, and the one still in use.
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Small Model/);
+    expect(alert).toHaveTextContent(/Big Model/);
     expect(onNativeSummaryPending.mock.calls).toEqual([['s1', true, expect.stringMatching(/^compact-switch-/)], ['s1', false, onNativeSummaryPending.mock.calls[0]?.[2]]]);
     expect(onNativeModelChanged).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();

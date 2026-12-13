@@ -91,7 +91,7 @@ describe('FeedbackSection', () => {
     render(<FeedbackSection pluginId="p1" installed />);
     const btn = screen.getByRole('button', { name: /helpful/i });
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText(/only people who have used it can vote/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(btn.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -100,7 +100,7 @@ describe('FeedbackSection', () => {
     render(<FeedbackSection pluginId="p1" installed />);
     const btn = screen.getByRole('button', { name: /helpful/i });
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText(/couldn.t save your vote/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     expect(btn.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -192,7 +192,7 @@ describe('FeedbackSection', () => {
     const box = screen.getByLabelText('Write a comment') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: /post comment/i }));
-    await waitFor(() => expect(screen.getByText(/couldn.t post your comment/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     // Keeping the text is the difference between "try again" and "retype it".
     expect(box.value).toBe('hello');
   });
@@ -208,7 +208,7 @@ describe('FeedbackSection', () => {
       expect(screen.getByRole('button', { name: /helpful/i }).getAttribute('aria-pressed')).toBe('true'),
     );
     expect(screen.queryByText(/no votes yet/i)).toBeNull();
-    expect(screen.getByText(/1 person found this helpful/i)).toBeTruthy();
+    expect(screen.getByText(/1 person.*helpful/i)).toBeTruthy();
   });
 
   it('pushes the new totals into the shared stats, so the CARD updates too', async () => {

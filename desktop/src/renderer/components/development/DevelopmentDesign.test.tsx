@@ -32,7 +32,7 @@ describe('development design safety', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     expect(screen.getByRole('heading', { name: 'Submit a ticket' })).toBeTruthy();
     // Each choice explains itself in its own row (submit-ticket-1#ST-1/ST-13), not behind an (i).
-    expect(screen.getByText(/last 200 lines of activity/)).toBeTruthy();
+    expect(screen.getByText(/200 lines/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Feature' }));
     expect(screen.getByRole('heading', { name: 'Submit a ticket' })).toBeTruthy();
   });
@@ -89,7 +89,7 @@ describe('development design safety', () => {
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('A retained title');
     expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('A retained description');
     fireEvent.click(screen.getByRole('switch', { name: 'Finish with attachments in GitHub' }));
-    expect(screen.getByText(/GitHub uploads a file as soon as you attach it/)).toBeTruthy();
+    expect(screen.getByText(/uploads a file/)).toBeTruthy();
     fireEvent.click(screen.getByText('Review ticket'));
     // The logs fold is still open from before — what you opened stays open.
     expect((screen.getByLabelText('Logs to review') as HTMLTextAreaElement).value).toBe('Sample log');
@@ -140,7 +140,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('button', { name: 'Download YouCoded’s code' }));
     expect(setupWorkspace).toHaveBeenCalledTimes(1);
     expect(installWorkspace).not.toHaveBeenCalled();
-    await screen.findByText(/YouCoded’s code is ready on this computer/);
+    await screen.findByText(/ready on this computer/);
   });
 
   it('finds setup still running when you close and come back', async () => {
@@ -160,14 +160,14 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn(), clearSetupStatus: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
     await screen.findByText(/Downloading YouCoded’s code/);
-    await screen.findByText(/YouCoded’s code is ready on this computer/, {}, { timeout: 4000 });
+    await screen.findByText(/ready on this computer/, {}, { timeout: 4000 });
   });
 
   it('shows a setup that finished while you were away', async () => {
     const setupStatus = vi.fn().mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Projects/w' });
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
-    await screen.findByText(/YouCoded’s code is ready on this computer/);
+    await screen.findByText(/ready on this computer/);
   });
 
   it('offers a way forward when setup fails, and never just Done', async () => {
@@ -198,7 +198,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn(), openSessionIn, clearSetupStatus: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open it' }));
-    const line = await screen.findByText(/The new conversation didn’t open/);
+    const line = await screen.findByText(/didn’t open/);
     expect(screen.queryByText(/ENOENT/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText(/spawn claude ENOENT/)).toBeTruthy();
@@ -240,7 +240,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('switch', { name: 'Finish with attachments in GitHub' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue in GitHub' }));
-    await screen.findByText(/open in your browser with everything you wrote/);
+    await screen.findByText(/open in your browser/);
     expect(submitIssue).toHaveBeenCalledWith(expect.objectContaining({ browserOnly: true }));
     // WHY openExternal and not window.open: window.open is a dead call on Android
     // and remote, so the hand-off would silently do nothing there.
@@ -258,7 +258,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/part of the details was left out/);
+    await screen.findByText(/left out/);
   });
 
   it('does not treat "not signed in" as a failure', async () => {
@@ -271,7 +271,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/open in your browser with everything you wrote/);
+    await screen.findByText(/open in your browser/);
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
@@ -282,7 +282,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Settings → Permissions', error: 'EACCES: permission denied' }} />);
     // Offered as its own choice, saying where it came from — never typed into the
     // description for you (submit-ticket-1#ST-13).
-    expect(screen.getByText(/Adds where it happened \(Settings → Permissions\)/)).toBeTruthy();
+    expect(screen.getByText(/\(Settings → Permissions\)/)).toBeTruthy();
     fillTicket('Permissions will not load', 'It will not load.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     // Shown for review BEFORE anything is sent — never attached unseen (R11).
@@ -297,7 +297,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Local model settings', diagnose: true }} />);
     expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
-    expect(screen.getByText(/Only this ticket and what you chose to include go to your assistant/)).toBeTruthy();
+    expect(screen.getByText(/go to your assistant/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Improve wording with the assistant' })).toBeTruthy();
   });
 
@@ -316,7 +316,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
     await screen.findByText(/No browser is available\./);
-    expect(screen.queryByText(/open in your browser with everything you wrote/)).toBeNull();
+    expect(screen.queryByText(/open in your browser/)).toBeNull();
     // …and the report they wrote is still there.
     expect(screen.getByText('The menu closes')).toBeTruthy();
   });
@@ -337,7 +337,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('button', { name: 'Let your assistant try to fix it' }));
     // Contribute, in plain words, already knowing the copy is there.
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
-    await screen.findByText(/working on a fix in a new conversation/);
+    await screen.findByText(/working on a fix/);
     expect(openSessionIn).toHaveBeenCalledWith(expect.objectContaining({
       cwd: '/home/you/YouCoded/Development/w',
       initialInput: expect.stringContaining('Opening the menu closes the window.') as unknown as string,
@@ -355,7 +355,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Let your assistant try to fix it' }));
     expect(screen.getByText(/about 1 GB/)).toBeTruthy();
-    expect(screen.getByText(/will work on “The menu closes”/)).toBeTruthy();
+    expect(screen.getByText(/“The menu closes”/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to ticket' }));
     expect(screen.queryByText(/about 1 GB/)).toBeNull();
     expect(screen.getByText('The menu closes')).toBeTruthy();
@@ -407,7 +407,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/Developer tools isn.t available via remote access yet/);
+    await screen.findByText(/available via remote access/);
     expect(document.body.textContent).not.toContain('remote-unsupported');
     // The draft survives it, like any other failure (R23).
     expect(screen.getByText('The menu closes')).toBeTruthy();

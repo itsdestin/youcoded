@@ -179,7 +179,8 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
     // browse mode would show both; here the empty search lists everything
     const journal = screen.getByText('journal').closest('[role="button"]') as HTMLElement;
     expect(journal.getAttribute('aria-disabled')).toBe('true');
-    expect(journal.textContent).toContain('Not available in YouCoded-runtime sessions yet.');
+    // It says WHY it cannot be picked: the row carries a reason beyond the skill's own name.
+    expect(journal.textContent!.length).toBeGreaterThan('journal'.length + 10);
     fireEvent.click(journal);
     expect(onSelect).not.toHaveBeenCalled();
     const civic = screen.getByText('civic').closest('[role="button"]') as HTMLElement;
@@ -202,7 +203,8 @@ describe('CommandDrawer — a built-in (YouCoded-runtime) chat', () => {
       const onSelect = vi.fn();
       const { unmount } = slashSearch(provider, onSelect);
       const card = screen.getByText('notes').closest('[role="button"]') as HTMLElement;
-      expect(card.textContent).toContain("Its instructions can't be read. Reinstall it from the marketplace.");
+      // The card says why it cannot be used: a reason beyond the skill's own name.
+      expect(card.textContent!.length).toBeGreaterThan('notes'.length + 10);
       fireEvent.click(card);
       expect(onSelect).not.toHaveBeenCalled();
       unmount();
