@@ -3625,6 +3625,8 @@ export function installShim(): void {
       batteryExemptionRequest: () => invoke('mesh:battery-exemption-request', {}),
       batteryAskShown: () => invoke('mesh:battery-ask-shown', {}).then((r: any) => ({ shown: r?.shown === true }), () => ({ shown: true /* a visiting browser is never asked */ })),
       setBatteryAskShown: (shown: boolean) => invoke('mesh:battery-ask-shown-set', { shown }),
+      directGet: () => invoke('mesh:direct-get'),
+      directSet: (enabled: boolean) => invoke('mesh:direct-set', { enabled }),
       onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },
       onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },

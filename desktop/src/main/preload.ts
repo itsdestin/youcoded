@@ -406,6 +406,8 @@ const IPC = {
   MESH_BATTERY_EXEMPTION_REQUEST: 'mesh:battery-exemption-request',
   MESH_BATTERY_ASK_SHOWN: 'mesh:battery-ask-shown',
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
+  MESH_DIRECT_GET: 'mesh:direct-get',
+  MESH_DIRECT_SET: 'mesh:direct-set',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
   SEARCH_REMOVE_KEY: 'search:remove-key',
@@ -2361,6 +2363,8 @@ contextBridge.exposeInMainWorld('claude', {
     batteryExemptionRequest: () => ipcRenderer.invoke(IPC.MESH_BATTERY_EXEMPTION_REQUEST, {}),
     batteryAskShown: () => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN, {}),
     setBatteryAskShown: (shown: boolean) => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN_SET, { shown }),
+    directGet: () => ipcRenderer.invoke(IPC.MESH_DIRECT_GET, {}),
+    directSet: (enabled: boolean) => ipcRenderer.invoke(IPC.MESH_DIRECT_SET, { enabled }),
     // WHY a push that only says "ask": the list itself is read with syncProblems()
     onSyncProblemsChanged: (cb: () => void) => {
       const listener = () => cb();
