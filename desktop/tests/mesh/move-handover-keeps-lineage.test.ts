@@ -165,16 +165,16 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     expect(taken?.lines).toBeGreaterThanOrEqual(6);                              // B holds every line, including the two turns the wedged feed had not copied
   });
 
-  // run 15: the Laptop's Resume list showed the moved chat four times (leftover placed files, fed as chats of their own)
-  it('a moved chat is ONE entry in the chat list on both devices, though leftover copies of it sit in the store; nothing is deleted', async () => {
+  // run 15: the Laptop's Resume list showed the moved chat four times (leftover placed files, fed as chats of their own). Review: only a copy the app itself placed may fold.
+  it('a leftover file the app placed folds into the moved chat on BOTH devices (stamped when copied); a real fork of the chat stays visible; nothing is deleted', async () => {
     W = serviceWorld(['A', 'B']);
-    const A = await W.boot('A'); const B = await W.boot('B');
+    let A = await W.boot('A'); let B = await W.boot('B');
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
-    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
     let runs = true;
     bindMeshHost({ sessionIdForChat: () => (runs ? 'app' : null), chatIdForSession: () => (runs ? CHAT : null), instanceOf: () => null, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
     bindMoveHost({ hasSession: () => runs, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => { runs = false; return { windowId: 7 }; }, canStart: async () => null, startSession: async () => true });
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
     const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${SESSION}.jsonl`);
     const lines = [prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration(), prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()];
@@ -183,40 +183,23 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.lines === 6, 'B holds the chat', 30_000);
     const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
     expect(done.ok).toBe(true);
-    // leftovers: older placed files of the chat, each under another session id, found by the feed as chats of their own (on both devices)
-    const STRAY1 = '11111111-2222-4333-8444-555555555555'; const STRAY2 = '66666666-7777-4888-9999-000000000000';
-    fs.writeFileSync(path.join(dir, `${STRAY1}.jsonl`), Buffer.concat(lines.slice(0, 3)));
+    // leftovers: older placed files of the chat under other session ids, each with the placement journal the app writes; and a REAL fork (a prefix with the same ids, but never placed by the app)
+    const STRAY_A = '11111111-2222-4333-8444-555555555555'; const STRAY_B = '66666666-7777-4888-9999-000000000000'; const FORK = 'cccccccc-1111-4222-8333-444444444444';
     const dirB = path.join(B.claudeDir, '-synthetic-project'); fs.mkdirSync(dirB, { recursive: true });
-    fs.writeFileSync(path.join(dirB, `${STRAY2}.jsonl`), Buffer.concat(lines.slice(0, 6)));
+    const journal = (D: Dev, name: string, id: string, dest: string, at = 1): void => { const d = path.join(D.dir, 'mesh', 'placed'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${name}.json`), JSON.stringify({ v: 1, chat: CHAT, takeover: name, newId: id, dest, keptFile: file, stage: 'placed', at })); };   // (the NEWEST journal is the chat's own file; older ones are the leftovers)
+    journal(A, '1'.repeat(40), STRAY_A, path.join(dir, `${STRAY_A}.jsonl`)); journal(B, '2'.repeat(40), STRAY_B, path.join(dirB, `${STRAY_B}.jsonl`));
+    journal(A, '3'.repeat(40), SESSION, file, 2);
+    fs.writeFileSync(path.join(dirB, `${SESSION}.jsonl`), Buffer.concat(lines)); journal(B, '4'.repeat(40), SESSION, path.join(dirB, `${SESSION}.jsonl`), 2);
+    fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat(lines.slice(0, 3)));
+    fs.writeFileSync(path.join(dirB, `${STRAY_B}.jsonl`), Buffer.concat(lines.slice(0, 6)));
+    fs.writeFileSync(path.join(dir, `${FORK}.jsonl`), Buffer.concat(lines.slice(0, 3)));
+    await W.stop('A'); await W.stop('B'); A = await W.boot('A'); B = await W.boot('B');
     await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
-    await W.until(async () => (await A.svc.chats()).length >= 3 && (await B.svc.chats()).length >= 3, 'the leftovers are in both stores', 30_000);
+    await W.until(async () => (await A.svc.chats()).length >= 4 && (await B.svc.chats()).length >= 4, 'the leftovers and the fork are in both stores', 60_000);
     for (const D of [A, B]) {
-      const shown = (await D.svc.chatList()).map((r) => r.chatId);
-      expect(shown, 'the list shows the chat once').toEqual([CHAT]);
-      expect((await D.svc.chats()).length, 'the leftovers are still in the store').toBeGreaterThanOrEqual(3);   // nothing deleted
+      const shown = (await D.svc.chatList()).map((r) => r.chatId).sort();
+      expect(shown, 'the chat and the real fork, not the placed leftovers').toEqual([CHAT, `claude-code:${FORK}`].sort());
+      expect((await D.svc.chats()).length, 'the leftovers are still in the store').toBeGreaterThanOrEqual(4);   // nothing deleted
     }
-  });
-
-  // Destin's rule: words never fold chats; a real copy (the same message ids, in order) does
-  it('two genuine chats that both start with "hi" stay two entries', async () => {
-    W = serviceWorld(['A', 'B']);
-    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
-    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
-    for (const [sid, tail] of [['aaaaaaaa-1111-4222-8333-444444444444', 'one'], ['bbbbbbbb-1111-4222-8333-444444444444', 'two']] as const) {
-      fs.writeFileSync(path.join(dir, `${sid}.jsonl`), Buffer.concat([prompt(sid, 'hi'), reply(sid, `hello ${tail}`), cc.turnDuration(), prompt(sid, `more ${tail}`), reply(sid, `ok ${tail}`)]));
-    }
-    await A.svc.chatFeedPoke();
-    expect((await A.svc.chatList()).length).toBe(2);
-  });
-
-  it('chats that share their first line but then differ stay two entries (only a real prefix folds)', async () => {
-    W = serviceWorld(['A', 'B']);
-    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
-    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
-    const first = prompt('aaaaaaaa-1111-4222-8333-444444444444', 'hi');
-    fs.writeFileSync(path.join(dir, 'aaaaaaaa-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('aaaaaaaa-1111-4222-8333-444444444444', 'one'), prompt('aaaaaaaa-1111-4222-8333-444444444444', 'more'), reply('aaaaaaaa-1111-4222-8333-444444444444', 'ok')]));
-    fs.writeFileSync(path.join(dir, 'bbbbbbbb-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('bbbbbbbb-1111-4222-8333-444444444444', 'different second line')]));
-    await A.svc.chatFeedPoke();
-    expect((await A.svc.chatList()).length).toBe(2);
   });
 });

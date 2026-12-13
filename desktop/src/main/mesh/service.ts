@@ -973,7 +973,7 @@ export class MeshService {
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       this.#boundFile.clear(); this.#boundChat.clear();
-      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
+      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); this.#aliasOf.set(`claude-code:${path.basename(a.dest, '.jsonl')}`, a.chat); }   // (the newest takeover's file wins)
       // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
       const placedAt = new Map<string, number>(); for (const a of await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) placedAt.set(a.chat, Math.max(placedAt.get(a.chat) ?? 0, a.at));
       for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file); this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
@@ -1002,7 +1002,7 @@ export class MeshService {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
+      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed; this.#feedAt = this.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
@@ -1145,7 +1145,7 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { const old = this.#boundFile.get(j.chat); if (old) this.#boundChat.delete(old); this.#boundFile.set(j.chat, j.dest); this.#boundChat.set(j.dest, j.chat); }, inUse: (c) => this.chatInUse(c) }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); const old = this.#boundFile.get(j.chat); if (old) this.#boundChat.delete(old); this.#boundFile.set(j.chat, j.dest); this.#boundChat.set(j.dest, j.chat); }, inUse: (c) => this.chatInUse(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
@@ -2128,6 +2128,8 @@ export class MeshService {
   #bindChain: Promise<unknown> = Promise.resolve();
   /** Chat ids that are only a followed fork of another chat's file (see adoptSessionFile): kept in the store, left out of the chat list. */
   readonly #foldedStrays = new Set<string>();
+  /** leftover-file chat id -> the chat it was placed for (this device's placement journals); the feed stamps those copies (chat-fold.ts) */
+  readonly #aliasOf = new Map<string, string>();
   private bindChatFile(chat: string, file: string): Promise<void> {
     const p = this.#bindChain.then(() => this.bindChatFileNow(chat, file), () => this.bindChatFileNow(chat, file));
     this.#bindChain = p.catch(() => undefined /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */);
@@ -2139,6 +2141,7 @@ export class MeshService {
     // ... and the maps change and the feed forgets the chat's old file in one step with no wait between: a look at the new file in between would find the chat still followed at its old file and read the new one as a second copy of it
     const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
     this.#boundFile.set(chat, file); this.#boundChat.set(file, chat);
+    this.#aliasOf.set(`claude-code:${path.basename(file, '.jsonl')}`, chat);
     this.#foldedStrays.add(`claude-code:${path.basename(file, '.jsonl')}`);   // (its copy of the same file, if the feed made one before the report, is hidden from the chat list; nothing is deleted)
     await this.#feed?.rebind(chat);
   }
@@ -2225,7 +2228,14 @@ export class MeshService {
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
   async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return (await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined })).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#boundFile.has(r.chatId)); }
   /** The chat list as a person sees it: `chats()` without the leftover copies of a moved chat (chat-fold.ts). Callers that decide things (moves, hosts) use `chats()`. */
-  async chatList(): Promise<ChatRow[]> { const rows = await this.chats(); const store = this.#repStore as import('./store').ChatStore | null; const rep = this.#rep; if (!store || !rep) return rows; const hide = await foldedChats(rows, store, (w) => rep.localId(w)); return rows.filter((r) => !hide.has(r.chatId)); }
+  async chatList(): Promise<ChatRow[]> {
+    const rows = await this.chats(); const rep = this.#rep; const hc = this.#hostChange; if (!rep) return rows;
+    // never folded: a chat running here, or carrying its own name, a pin or any flag (the control log says; the same answer everywhere)
+    // WHY not `runsHere`/host: a chat's host claim is made for every chat a device copies, including the leftover files, so "has a host" says nothing; what matters is a live app session on this device, or a name, a pin or any flag
+    const mustStay = async (chat: string): Promise<boolean> => { if (meshHost()?.sessionIdForChat(chat)) return true; const c = (await hc?.decision(chat))?.control; return !!c && (c.titleSource === 'renamed' || Object.values(c.flags).some(Boolean)); };
+    const hide = await foldedChats(rows, (w) => rep.describe(w), mustStay);
+    return rows.filter((r) => !hide.has(r.chatId));
+  }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');

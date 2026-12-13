@@ -21,6 +21,7 @@
 // everywhere and the file's new content starts a NEW version of the same chat from line zero (design 5.3, "rewritten"). A diagnostic is logged
 // (never chat text). A file that merely disappeared (Claude Code deletes old chats) is NOT a rewrite: nothing is created, nothing is deleted.
 // SEAM (not built here): the new version should name the old one as its parent; that link belongs to the control log's version rules.
+import { placedNonce } from './chat-fold';
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -48,6 +49,8 @@ interface FeedStore {
   hashAt(v: Buffer, segment: number, n: number): Promise<string | null>;
 }
 export interface ChatFeedOptions {
+  /** The chat this chat id is only a leftover placed copy of (this device placed the file), or null. */
+  placedCopyOf?: (chatId: string) => string | null;
   /** `<mesh>/feed`: the progress notes. Created on first write. */
   dir: string;
   roots: ChatRoot[];
@@ -479,7 +482,8 @@ export class ChatFeed {
   // ---------------------------------------------------------------- one chat
   // WHY the version id and the progress note are made from the KEY (the chat id for a first file, the lane key for a second one): a second file is its own copy, found again at every start by the same derived id, never mixed with the first file's lines
   private versionFor(key: string, gen: number, chatId = key.split('\u0000')[0]): Buffer { return deriveRootId(this.#o.setId, chatId, this.#o.self, this.nonceFor(key, gen)); }
-  private nonceFor(chatId: string, gen: number): Buffer { return createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16); }
+  // WHY a leftover file the app itself placed gets a stamped nonce (chat-fold.ts): the stamp replicates with the version, so every device can tell exactly which chats are only leftover copies of another chat
+  private nonceFor(chatId: string, gen: number): Buffer { const of = this.#o.placedCopyOf?.(chatId); if (of && !chatId.includes('\u0000')) return placedNonce(of, chatId, gen); return createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update(`\0${gen}`).digest().subarray(0, 16); }
   private notePath(key: string): string { return path.join(this.#o.dir, `${hash16(key)}.json`); }
 
   /** Find this chat's current generation (the highest version this device has announced), create the first one if none exists, load the progress note. */
