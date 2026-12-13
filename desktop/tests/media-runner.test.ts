@@ -768,3 +768,72 @@ describe('making a sound', () => {
     await answer('decline'); await p;
   });
 });
+
+// Card 267: "an automatic test spends fake money in a chat, restarts, and checks the total and the limit card."
+// WHY here and not only in media-ledger.test.ts: the ledger tests restart the ledger alone; this one restarts the
+// whole stack a chat touches (ledger, ask book, runner) over one real ledger file, and checks what he would SEE —
+// the limit card — not just a number.
+describe('the spending limit holds across closing and reopening the app', () => {
+  const DEAD_PID = 2_000_001;
+  const ledgerFile = () => path.join(home, '.youcoded', 'media-spend.json');
+  /** One "app launch": every in-memory object new, only the file on disk carried over. */
+  async function launch(over: { pid: number; isPidAlive: (pid: number) => boolean }) {
+    ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null, ...over });
+    await ledger.init();
+    facts = [];
+    asks = new MediaAsks({ publish: (_s, a) => { facts.push(a); } });
+    const makeSound = vi.fn(async () => ({ bytes: new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]), mime: 'audio/wav', durationSec: 5, costUsd: 1.2, costComputed: true, approximate: false }));
+    runner = makeRunner({ sound: makeSound as any });
+    return makeSound;
+  }
+  const callSound = () => runner.run({ sessionId: S, tool: 'make_sound', args: { text: 'Rain on a tin roof.' }, cwd } as any);
+
+  it('the month of fake spending (pictures, a sound, a crashed charge) is still counted after two restarts, and the limit card stops the next paid call', async () => {
+    // ---- Launch 1: allow this chat, then spend $4.80 for real through the runner (3 pictures + 1 sound at $1.20). ----
+    await launch({ pid: DEAD_PID, isPidAlive: () => true });
+    providers.google.makePicture.mockImplementation(okPicture(1.2));
+    const first = call({ prompt: 'one' }); await answer('allow-chat'); expect((await first).text).toMatch(/^Saved/);
+    expect((await call({ prompt: 'two' })).text).toMatch(/^Saved/);
+    expect((await call({ prompt: 'three' })).text).toMatch(/^Saved/);
+    expect((await callSound()).text).toMatch(/^Saved/);
+    expect(spent().spentUsd).toBeCloseTo(4.8);
+    // The app dies mid-call: a $0.20 request had left (sent) and its owner never came back.
+    const lost = await ledger.reserve(S, 0.2, 'g1'); if (!lost.ok) throw new Error('setup: the crash charge should fit');
+    await ledger.markSent(S, lost.chargeId);
+
+    // ---- Launch 2: every object new, the first process is dead. ----
+    const sound2 = await launch({ pid: 5_000_001, isPidAlive: (pid) => pid !== DEAD_PID });
+    providers.google.makePicture.mockClear();
+    expect(spent().spentUsd).toBeCloseTo(5.0);            // $4.80 + the maybe-charged $0.20: nothing forgotten
+    expect(spent().limitUsd).toBe(5);
+    expect(spent().allowChat).toBe(true);                 // so only the LIMIT card can stop the next call
+    expect(spent().charges.filter((c) => c.state === 'settled')).toHaveLength(4);
+    expect(spent().charges.filter((c) => c.state === 'unconfirmed')).toHaveLength(1);
+    const before = await fs.readFile(ledgerFile(), 'utf8');
+
+    // A picture that would cross the limit raises the limit card and charges nothing; declining keeps it that way.
+    const pic = call({ prompt: 'four' }); await waitCard();
+    expect(open()).toMatchObject({ kind: 'limit', media: 'picture', limit: { spentUsd: 5, limitUsd: 5, options: expect.arrayContaining([10]) } });
+    await answer('decline');
+    expect((await pic).text).toMatch(/spending limit/);
+    // So does a sound.
+    const snd = callSound(); await waitCard();
+    expect(open()).toMatchObject({ kind: 'limit', media: 'sound' });
+    await answer('decline');
+    expect((await snd).text).toMatch(/spending limit/);
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+    expect(sound2).not.toHaveBeenCalled();
+    expect(spent().spentUsd).toBeCloseTo(5.0);
+    expect(spent().charges.filter((c) => c.state === 'reserved' || c.state === 'sent')).toEqual([]);
+    expect(await fs.readFile(ledgerFile(), 'utf8')).toBe(before); // declining wrote nothing at all
+
+    // ---- Launch 3: closing and reopening again changes nothing. ----
+    await launch({ pid: 5_000_002, isPidAlive: () => true });
+    expect(spent().spentUsd).toBeCloseTo(5.0);
+    expect(spent().limitUsd).toBe(5);
+    const again = call({ prompt: 'five' }); await waitCard();
+    expect(open()).toMatchObject({ kind: 'limit' });
+    await answer('decline'); await again;
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+});
