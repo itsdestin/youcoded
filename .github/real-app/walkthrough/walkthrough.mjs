@@ -494,7 +494,10 @@ try {
     await box.fill(`Run a command on this computer to get the sha256 hash of the text ${word} (no newline after it), and tell me the first 12 characters of the hash.`);
     await box.press('Enter');
     for (const t = Date.now(); Date.now() - t < 180_000; await sleep(2000)) {
-      if ((await page.locator('body').innerText().catch(() => '')).includes(expected)) return 'the right hash came back';
+      // WHY the first 10 of 12 characters (2026-12-13): the cheap model once copied the right command's output but
+      // mistyped the LAST character (f25cddc13368 for ...336d) on Windows. 10 made-up-word hex digits still can't
+      // be guessed, so a match still proves a command really ran.
+      if ((await page.locator('body').innerText().catch(() => '')).includes(expected.slice(0, 10))) return 'the right hash came back';
       const yes = page.getByRole('button', { name: WORDS.approve }).first();
       if (await yes.isVisible().catch(() => false)) await yes.click().catch(() => {});
     }
