@@ -207,3 +207,21 @@ export function rewritingWriter(write: (bytes: Buffer) => Promise<void>, oldId: 
     async end() { if (carry.length) { const rest = carry; carry = Buffer.alloc(0); await write(rewriteSessionId(rest, oldId, newId)); } },
   };
 }
+
+/**
+ * Is `b` a resume of `a`? Real Claude Code resumes (runs 10-12 transcripts) copy the resumed file's lines UNCHANGED (old session id and uuids kept) and then add their own; but the copy can stop short of the start file's
+ * trailing lines (the unfinished tail after the resume point: attachment, stop-hook and duration lines, bookkeeping), so the two agree on most of `a` and then differ. So: the leading lines of `a` must be byte-identical in `b`,
+ * and those identical lines must be at least half of `a`'s lines (measured: 42 of 53, 41 of 45, 79 of 87). Another conversation differs from its first line. Reads at most the first MiB of each file.
+ */
+export async function descendsFrom(a: string, b: string): Promise<boolean> {
+  const WINDOW = 1 << 20;
+  const read = async (f: string): Promise<string[] | null> => {
+    const h = await fsp.open(f, 'r').catch(() => null /* benign: a file that cannot be opened is not a parent of anything; nothing is bound */); if (!h) return null;
+    try { const buf = Buffer.alloc(WINDOW); const { bytesRead } = await h.read(buf, 0, WINDOW, 0); const text = buf.subarray(0, bytesRead).toString('utf8'); const parts = text.split('\n'); parts.pop(); /* the last piece is a whole line only if a newline followed it */ return parts; }
+    finally { await h.close(); }
+  };
+  const x = await read(a); const y = await read(b);
+  if (!x || !y || x.length === 0 || x[0] === '') return false;
+  let n = 0; while (n < x.length && n < y.length && x[n] === y[n]) n++;
+  return n >= Math.ceil(x.length / 2);
+}

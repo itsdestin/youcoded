@@ -70,6 +70,7 @@ import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
+import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
 import type { RollbackSource } from './switchover/rollback';
@@ -3093,16 +3094,4 @@ export class MeshService {
       removalNotBelieved: this.#removalRefused,
     };
   }
-}
-
-/** True when `a` is non-empty and its bytes are the start of `b` (compared up to the first MiB: a resume copies the whole file, so any mismatch shows at once). */
-async function descendsFrom(a: string, b: string): Promise<boolean> {
-  const ha = await fs.promises.open(a, 'r').catch(() => null /* benign: a file that cannot be opened is not a parent of anything; nothing is bound */); if (!ha) return false;
-  const hb = await fs.promises.open(b, 'r').catch(() => null /* benign: same as above, nothing is bound */); if (!hb) { await ha.close(); return false; }
-  try {
-    const size = Math.min((await ha.stat()).size, 1 << 20); if (size === 0) return false;
-    const x = Buffer.alloc(size); const y = Buffer.alloc(size);
-    const [rx, ry] = [(await ha.read(x, 0, size, 0)).bytesRead, (await hb.read(y, 0, size, 0)).bytesRead];
-    return rx === size && ry === size && x.equals(y);
-  } finally { await ha.close(); await hb.close(); }
 }

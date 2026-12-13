@@ -15,6 +15,7 @@ import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { serviceWorld } from './service-world';
+import { descendsFrom } from '../../src/main/mesh/transcript-place';
 import { loadAdoptions, saveAdoption } from '../../src/main/mesh/become-host';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { tmp } from './helpers';
@@ -188,3 +189,29 @@ describe('the report of the file a resumed session writes is checked before the 
     expect(shouldReportTranscriptStart({ ...base, hook: 'Stop' })).toBe(false);
   });
 });
+
+// WHY structural fixtures: the shape measured on the real run 10/11/12 transcripts (structure only, placeholder text). A real resume keeps the copied lines byte-for-byte (old session id and uuids stay), then adds
+// its own; but it can stop short of the start file's trailing tail lines, so the two files agree on most, not all, of the start file.
+describe('what counts as a resume of a file', () => {
+  const line = (o: Record<string, unknown>): string => JSON.stringify(o) + '\n';
+  const S = 'aaaaaaaa-0000-4000-8000-000000000001'; const T = 'bbbbbbbb-0000-4000-8000-000000000002';
+  const body = [line({ type: 'user', uuid: 'u1', sessionId: S, message: { content: 'q1' } }), line({ type: 'assistant', uuid: 'u2', parentUuid: 'u1', sessionId: S }), line({ type: 'attachment', uuid: 'u3', parentUuid: 'u2', sessionId: S }), line({ type: 'last-prompt', sessionId: S }), line({ type: 'ai-title', sessionId: S })];
+  const tail = [line({ type: 'system', subtype: 'stop_hook_summary', uuid: 'u4', parentUuid: 'u3', sessionId: S }), line({ type: 'system', subtype: 'turn_duration', uuid: 'u5', parentUuid: 'u4', sessionId: S })];
+  const write = (name: string, lines: string[]): string => { const f = path.join(tmp('descent-'), name); fs.writeFileSync(f, lines.join('')); return f; };
+  it('a real fork keeps the copied lines unchanged and may lack the start file\'s tail', async () => {
+    const start = write('a.jsonl', [...body, ...tail]);
+    const fork = write('b.jsonl', [...body, line({ type: 'user', uuid: 'n1', sessionId: T }), line({ type: 'assistant', uuid: 'n2', parentUuid: 'n1', sessionId: T })]);
+    expect(await descendsFrom(start, fork)).toBe(true);
+  });
+  it('a fork that is the start file plus more is a resume', async () => {
+    const start = write('a.jsonl', body);
+    expect(await descendsFrom(start, write('b.jsonl', [...body, line({ type: 'user', uuid: 'n1', sessionId: T })]))).toBe(true);
+  });
+  it('another conversation, a missing file or an empty start file is not', async () => {
+    const start = write('a.jsonl', [...body, ...tail]);
+    expect(await descendsFrom(start, write('b.jsonl', [line({ type: 'user', uuid: 'z1', sessionId: T }), ...body.slice(1)]))).toBe(false);
+    expect(await descendsFrom(start, path.join(path.dirname(start), 'missing.jsonl'))).toBe(false);
+    expect(await descendsFrom(write('e.jsonl', []), write('f.jsonl', body))).toBe(false);
+  });
+});
+
