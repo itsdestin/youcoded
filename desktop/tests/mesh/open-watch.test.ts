@@ -41,13 +41,13 @@ describe('openWatchRetrying names the new tab', () => {
 });
 
 describe('the end-of-tab event of the old tab names the new tab', () => {
-  it('endedInto sends the usual session-destroyed push to that window with the new tab as the third value', async () => {
+  it('endedInto sends the window its own handed-over push naming the old and the new tab', async () => {
     const { AudienceFills } = await import('../../src/main/audience-fill');
     const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
     const { IPC } = await import('../../src/shared/backend-contract');
     const sent: Array<{ w: number; channel: string; args: unknown[] }> = [];
     const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (w, channel, args) => { sent.push({ w, channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
     rc.endedInto(3, 'old-tab', 'watch-1');
-    expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_DESTROYED, args: ['old-tab', 0, 'watch-1'] }]);
+    expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_HANDED_OVER, args: ['old-tab', 'watch-1'] }]);
   });
 });
