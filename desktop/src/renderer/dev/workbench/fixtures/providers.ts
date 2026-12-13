@@ -45,8 +45,8 @@ export function catalog(): CatalogRow[] {
     { id: '~moonshotai/kimi-latest', providerId: 'pv-openrouter', label: 'MoonshotAI: Kimi Latest' },
     { id: 'moonshotai/kimi-k3', providerId: 'pv-openrouter', label: 'MoonshotAI: Kimi K3' },
     { id: '~x-ai/grok-latest', providerId: 'pv-openrouter', label: 'xAI: Grok Latest' },
-    { id: '~google/gemini-flash-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Flash Latest' },
-    { id: '~google/gemini-pro-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Pro Latest' },
+    { id: '~google/gemini-hydrogen-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Hydrogen Latest' },
+    { id: '~google/gemini-carbon-latest', providerId: 'pv-openrouter', label: 'Google: Gemini Carbon Latest' },
     // Promo (model beat): two DeepSeek rows so the favourites list opens with
     // four different companies' models. Names + provider only — no prices,
     // costs or "free" tags anywhere in the picker (Destin: nothing faked there).

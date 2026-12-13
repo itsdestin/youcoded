@@ -21,8 +21,9 @@
 
 /**
  * Recommended OpenRouter endpoints, in display order. Every id was verified
- * live (tools-capable, non-empty context) on 2026-09-20. Order is curation,
- * not rank: DeepSeek → GLM → GPT → Kimi → Grok → Gemini.
+ * live (tools-capable, non-empty context) on 2026-09-20, and the whole list
+ * again on 2026-12-13. Order is curation, not rank: DeepSeek → GLM → GPT →
+ * Kimi → Grok → Gemini.
  */
 export const RECOMMENDED_OPENROUTER_MODELS = [
   '~deepseek/deepseek-pro-latest',
@@ -35,8 +36,14 @@ export const RECOMMENDED_OPENROUTER_MODELS = [
   '~moonshotai/kimi-latest',
   'moonshotai/kimi-k3',
   '~x-ai/grok-latest',
-  '~google/gemini-flash-latest',
-  '~google/gemini-pro-latest',
+  // WHY the family-named Gemini aliases, not `flash`/`pro` (2026-12-13): the old
+  // pair still resolves, but OpenRouter's own `alias_target` says
+  // `~google/gemini-flash-latest` IS `google/gemini-4-hydrogen` and
+  // `~google/gemini-pro-latest` IS `google/gemini-4-carbon` — the same models at
+  // the same price. Hydrogen and Carbon are the names OpenRouter publishes for
+  // those tiers, so the label a person reads matches the model they get.
+  '~google/gemini-hydrogen-latest',
+  '~google/gemini-carbon-latest',
 ] as const;
 
 const RECOMMENDED_SET: ReadonlySet<string> = new Set(RECOMMENDED_OPENROUTER_MODELS);
