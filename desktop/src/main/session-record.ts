@@ -785,7 +785,7 @@ export class SessionRecords {
   // --- folding events into live facts ---------------------------------------------------------
   // WHY a fold here at all: R5-3 will draw the session strip's dots from a summary instead of from every
   // session's own events, so the record must reach the same answer the renderer's chat reducer reaches.
-  // tests/session-record-shadow.test.ts runs both over scripted sessions and compares. Each rule below names
+  // a retired shadow test ran both over scripted sessions and compared. Each rule below names
   // the reducer case it mirrors. What is deliberately NOT mirrored is listed in that test's header.
 
   private endTurn(rec: Rec, terminalTimestamp?: number): void {

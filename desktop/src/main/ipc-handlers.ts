@@ -1289,7 +1289,7 @@ export function registerIpcHandlers(
   }
 
   // (There is deliberately no usage-cache refresher here any more; the legal
-  // reason is in tests/statusline-rate-limits.test.ts. ~/.claude/.usage-cache.json is now written by
+  // reason is in git history (the retired statusline-rate-limits test). ~/.claude/.usage-cache.json is now written by
   // hook-scripts/statusline.sh from the rate_limits object Claude Code itself
   // passes to the status line, so buildStatusData() above keeps reading the
   // same file and the chips only update while a Claude Code session is live.)

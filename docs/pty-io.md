@@ -78,7 +78,7 @@ view; it never falls back to positions. **Kept cards** (a card whose hook closed
 CC's menu may still be up) offer buttons only when the prompt on screen shows THIS call
 (`parser/kept-card-binding.ts`); two asks with identical visible input cannot be told apart.
 
-Guards: `desktop/tests/keystroke-diagnostic.test.ts`, `prompt-integration.test.ts`,
+Guards: `git history (the keystroke-diagnostic test was removed)`, `prompt-integration.test.ts`,
 `prompt-card.test.tsx`, `startup-dialogs.test.ts`, `menu-answer-lock.test.ts`,
 `plan-menu-parser.test.ts`, `plan-menu-driver.test.ts`, `kept-card-binding.test.ts`.
 Protocol facts live in `docs/cc-dependencies.md` → "Ink menu option selection",

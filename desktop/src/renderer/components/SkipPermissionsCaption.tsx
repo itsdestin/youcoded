@@ -3,7 +3,7 @@
 // WHY IT IS A COMPONENT (2026-09-10). This markup existed five times, byte for
 // byte, across every form that can start a conversation: the welcome form,
 // SessionStrip's, the Resume Browser's, ResumeOptionsPopover's and the buddy
-// floater's. tests/field-error-adoption.test.ts had to carry four named
+// floater's. a retired adoption test had to carry four named
 // exemptions for it, and its own comment said so: "their real problem is that
 // there are four of them; the fix is a shared warning component, not this
 // primitive." Adding the buddy's would have made five.

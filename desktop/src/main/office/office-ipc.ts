@@ -31,8 +31,8 @@ import { answerBy, blankName, createBlank, describeFile, isOfficeKind, kindFor, 
 
 type Sessions = ReturnType<typeof createSessions>;
 
-// Byte-identical to the strings in preload.ts (and remote-shim.ts, SessionService.kt);
-// tests/bridge-surface.test.ts pins all four.
+// Byte-identical to the strings in preload.ts (and remote-shim.ts);
+// keep them in step by hand (bridge-surface.test.ts checks the phone's calls reach real channels).
 const CHANNELS = [
   'office:status',
   'office:create',
