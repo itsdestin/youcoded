@@ -61,6 +61,12 @@ export const meshChannels: MainChannelDef[] = [
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  // Battery exemption (phone only; DECISIONS §2). Window-only like the rest. Status: `available` is false off a phone. Request opens Android's own question; the screen asks Status again when the person returns (no push).
+  // The "asked once after pairing" memory is this device's own small file (mesh/battery.ts).
+  defineChannel({ name: IPC.MESH_BATTERY_EXEMPTION_STATUS, kind: 'handle', remoteAllowed: false, handler: async () => { const h = await import('../headless/host-bridge'); return (await import('../mesh/battery')).batteryStatus({ has: h.hasHost, call: h.hostCall }); } }),
+  defineChannel({ name: IPC.MESH_BATTERY_EXEMPTION_REQUEST, kind: 'handle', remoteAllowed: false, handler: async () => { const h = await import('../headless/host-bridge'); return (await import('../mesh/battery')).batteryRequest({ has: h.hasHost, call: h.hostCall }); } }),
+  defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: async () => ({ shown: await (await import('../mesh/battery')).readBatteryAskShown((await import('electron')).app.getPath('userData')) }) }),
+  defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: async ({ shown }) => { await (await import('../mesh/battery')).writeBatteryAskShown((await import('electron')).app.getPath('userData'), shown !== false); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
   defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),

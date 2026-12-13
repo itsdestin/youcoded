@@ -638,6 +638,10 @@ export const IPC = {
   MESH_NOTE_SWITCHED: 'mesh:note-switched',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
+  MESH_BATTERY_EXEMPTION_STATUS: 'mesh:battery-exemption-status',
+  MESH_BATTERY_EXEMPTION_REQUEST: 'mesh:battery-exemption-request',
+  MESH_BATTERY_ASK_SHOWN: 'mesh:battery-ask-shown',
+  MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----
   // list = the fixed upgradeable-backend rows (hasKey flags); set/remove-key
   // manage the encrypted key; test = never-throws connectivity check.

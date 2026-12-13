@@ -258,6 +258,14 @@ class BackendService : Service() {
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
         "bringToFront" -> { SignInReturn.bringBack(applicationContext); null }
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }
+        // Mesh battery exemption (desktop/src/main/mesh/battery.ts): is the app exempt, and open Android's own question.
+        "batteryExemption" -> getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        "batteryExemptionRequest" -> {
+            // WHY only on screen: like openExternal, Android refuses a screen opened from a hidden app; the backend then answers "could not" and the screen stays as it was
+            if (!MainActivity.visible) throw IllegalStateException("The app must be on screen.")
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            null
+        }
         "multicastLock" -> { setMulticastLock(params.optBoolean("on")); null }
         // The backend's live summary ("2 working · 1 waiting for you"): update the always-on notification and show/clear "needs you" alerts.
         "status" -> { tellForeground(); statusNotifier.show(params); null }

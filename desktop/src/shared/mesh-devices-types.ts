@@ -302,6 +302,10 @@ export interface MeshChannelTypes {
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
+  'mesh:battery-exemption-status': { request: Record<string, never>; response: { available: boolean; on: boolean } };
+  'mesh:battery-exemption-request': { request: Record<string, never>; response: { ok: boolean } };
+  'mesh:battery-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
+  'mesh:battery-ask-shown-set': { request: { shown: boolean }; response: { ok: boolean } };
   'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
 
@@ -353,6 +357,13 @@ export interface MeshBridge {
   /** One-time restore of chats from the chosen backup (GitHub, Google Drive or iCloud: equals, one feature) into this device's Mesh. `not-available` when that provider's restore does not exist (yet) or cannot work on this device. */
   /** Run the push-only GitHub backup now for every project (the same push as the scheduled one; joins a run in flight). */
   backupNow?(): Promise<MeshBackupNowResult>;
+  /** Phone only: is the app exempt from Android's background limits? `available` is false on a computer. After `batteryExemptionRequest` the screen asks again when the person comes back (no push). */
+  batteryExemptionStatus?(): Promise<{ available: boolean; on: boolean }>;
+  /** Open Android's own "allow background" question. `ok:false` = it could not be opened (the app was not on screen). */
+  batteryExemptionRequest?(): Promise<{ ok: boolean }>;
+  /** The one-time "asks once after pairing" memory, kept on this device. */
+  batteryAskShown?(): Promise<{ shown: boolean }>;
+  setBatteryAskShown?(shown: boolean): Promise<{ ok: boolean }>;
   restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
