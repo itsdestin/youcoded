@@ -107,3 +107,31 @@ describe('same-wifi direct path: network events (review N1)', () => {
     spy.mockRestore();
   }, 60_000);
 });
+
+describe('engine state: how each device is reached (`path`)', () => {
+  it('a device is "relay" until a same-wifi link forms, "direct" while it is up, "relay" again when it drops, and "offline" when nothing reaches it; each change pokes the screens', async () => {
+    const { MeshDevicesUi } = await import('../../src/main/mesh/devices-ui');
+    let pokes = 0;
+    W = serviceWorld(['A', 'B'], { direct: true });
+    const A = await W.boot('A', { onPresenceChange: () => { pokes++; } }); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const ui = new MeshDevicesUi(A.svc);
+    const pathOfB = async (): Promise<string | undefined> => (await ui.state()).devices?.find((d) => !d.isThis)?.path;
+    expect((await ui.state()).devices?.find((d) => d.isThis)?.path).toBeUndefined();
+    // WHY a stand-in for the relay's "who is on": the test world gives the service a ready-made carrier, so the service does not ask a relay itself (devicesOnline); production does.
+    let relayOn = true; const bId = B.svc.status().deviceId; const real = A.svc.devicesOnline.bind(A.svc);
+    vi.spyOn(A.svc, 'devicesOnline').mockImplementation(async () => [...new Set([...(await real()), ...(relayOn ? [bId] : [])])]);
+    await W.until(async () => (await pathOfB()) === 'relay', 'B shows as reached through the relay', 20_000);
+    const before = pokes;
+    B.svc.directDial('127.0.0.1', A.svc.directPort() as number);
+    await W.until(async () => (await pathOfB()) === 'direct', 'B shows as direct once the link is up', 5_000);
+    expect(pokes).toBeGreaterThan(before);            // the screens were told when the link formed
+    const mid = pokes;
+    A.svc.directCut(); B.svc.directCut();
+    await W.until(async () => (await pathOfB()) === 'relay', 'back to relay when the link drops', 5_000);
+    expect(pokes).toBeGreaterThan(mid);               // and when it dropped
+    relayOn = false;
+    await W.until(async () => (await pathOfB()) === 'offline', 'offline when nothing reaches it', 20_000);
+  }, 120_000);
+});

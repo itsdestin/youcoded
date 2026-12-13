@@ -97,6 +97,7 @@ export class MeshDevicesUi {
     const lineage = this.lineage();
     const confirmed = this.#svc.roster.confirmedIds();
     const keepers = new Set(this.#svc.keepers());
+    const direct = new Set(this.#svc.status().directPeers);
     const active = this.#svc.roster.activeDevices();
     const nameOf = new Map(active.map((d) => [toHex(d.deviceId), d.name]));
     const byId = new Map<string, string | null>();
@@ -106,7 +107,7 @@ export class MeshDevicesUi {
       byId.set(id, adder);
       const isThis = id === self;
       if (!isThis) this.#svc.seen.firstSeen(id); // when THIS device first saw it listed (review F6)
-      return { id, name: d.name, platform: d.platform, isThis, online: !isThis && online.has(id), lastSeenMs: isThis ? null : this.#svc.seen.get(id), addedBy: adder ? (nameOf.get(adder) ?? null) : null, pending: !isThis && !confirmed.has(id), alwaysOn: keepers.has(id) };
+      return { id, name: d.name, platform: d.platform, isThis, online: !isThis && online.has(id), lastSeenMs: isThis ? null : this.#svc.seen.get(id), addedBy: adder ? (nameOf.get(adder) ?? null) : null, pending: !isThis && !confirmed.has(id), alwaysOn: keepers.has(id), ...(isThis ? {} : { path: direct.has(id) ? 'direct' as const : online.has(id) ? 'relay' as const : 'offline' as const }) };
     });
     // This device first, then the others in the order they joined.
     rows.sort((a, b) => Number(b.isThis) - Number(a.isThis));

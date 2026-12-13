@@ -31,6 +31,8 @@ export interface MeshDeviceRow {
   pending: boolean;
   /** A super-host: a device left on at home that holds everything. */
   alwaysOn: boolean;
+  /** How this device is reached right now: `direct` = a live same-wifi link, `relay` = connected through the relay, `offline` = neither. Absent for this device. No `keeper` value: whether a frame went through the always-on device is decided per frame, so there is no per-device state to show. */
+  path?: 'direct' | 'relay' | 'offline';
 }
 
 /** A reason something did not work. `reason` is a fixed word from the engine or the screen's own check; `detail` is a number or a device name when one belongs to it. */

@@ -770,6 +770,8 @@ export class MeshService {
       log: (e, f) => this.o.log(`direct-${e}`, f),
     } }) : null;
     this.#base = baseCarrier;
+    // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
+    this.#direct?.onPeerChange(() => this.o.onPresenceChange?.());
     // WHY (review N1): refreshNetwork() existed but nothing called it; after a wake the listener must move to the addresses that exist now
     this.#unNet = this.#direct && this.o.networkEvents ? this.o.networkEvents(() => { void this.refreshNetwork(); }) : null;
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
