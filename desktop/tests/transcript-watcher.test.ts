@@ -1588,6 +1588,25 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events[0].type).toBe('compact-summary');
       expect(events[0].data).toEqual({ sourceTimestamp: 0 });
     });
+
+    it('dates a summary written before its boundary by the boundary, once', () => {
+      const tally = emptyTurnUsageTally();
+      const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:12:54.000Z' });
+      const summary = (uuid: string, timestamp: string) => JSON.stringify({ type: 'user', isCompactSummary: true, uuid, timestamp, message: { role: 'user', content: 'S' } });
+      expect(parseTranscriptLine(boundary, 'sess-1', tally)).toEqual([]);
+      const [first] = parseTranscriptLine(summary('s1', '2026-12-11T10:06:32.000Z'), 'sess-1', tally);
+      expect(first).toMatchObject({ timestamp: Date.parse('2026-12-11T10:12:54.000Z'), data: { sourceTimestamp: Date.parse('2026-12-11T10:12:54.000Z') } });
+      // The boundary belongs to one summary: a later one with no boundary of its own keeps its own time.
+      const [second] = parseTranscriptLine(summary('s2', '2026-12-11T09:00:00.000Z'), 'sess-1', tally);
+      expect(second).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T09:00:00.000Z') } });
+    });
+
+    it('keeps a summary\'s own time when it was written after its boundary', () => {
+      const tally = emptyTurnUsageTally();
+      parseTranscriptLine(JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:00:00.000Z' }), 'sess-1', tally);
+      const [ev] = parseTranscriptLine(JSON.stringify({ type: 'user', isCompactSummary: true, uuid: 's', timestamp: '2026-12-11T10:01:30.000Z', message: { role: 'user', content: 'S' } }), 'sess-1', tally);
+      expect(ev).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T10:01:30.000Z') } });
+    });
   });
 });
 

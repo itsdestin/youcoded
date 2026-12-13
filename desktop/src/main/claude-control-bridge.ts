@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult, type ClaudeControlState } from '../shared/claude-control-types'
+import { COMPACT_CONTROL_TIMEOUT_MS, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult, type ClaudeControlState } from '../shared/claude-control-types'
 import { CLAUDE_CONTROL_PLUGIN_SOURCE } from './claude-control-plugin'
 import type { ClaudeQueueTransport } from './claude-queue-transport'
 
@@ -33,7 +33,7 @@ interface Session {
   operations: Map<string, Operation>
   poll?: { response: ServerResponse; timer: ReturnType<typeof setTimeout> }
 }
-interface Options { maxPending?: number; maxSendIds?: number; operationTimeoutMs?: number; leaseMs?: number; pollMs?: number }
+interface Options { maxPending?: number; maxSendIds?: number; operationTimeoutMs?: number; compactTimeoutMs?: number; leaseMs?: number; pollMs?: number }
 const rejected = (message: string): ClaudeControlResult => ({ status: 'rejected', message })
 const unknown = (message: string): ClaudeControlResult => ({ status: 'unknown', message })
 const requiredCapabilities = ['send-text', 'stop', 'model', 'clear', 'compact']
@@ -64,6 +64,7 @@ export class ClaudeControlBridge extends EventEmitter {
   private readonly maxPending: number
   private readonly maxSendIds: number
   private readonly operationTimeoutMs: number
+  private readonly compactTimeoutMs: number
   private readonly leaseMs: number
   private readonly pollMs: number
 
@@ -72,6 +73,7 @@ export class ClaudeControlBridge extends EventEmitter {
     this.maxPending = Math.min(64, Math.max(1, options.maxPending ?? 64))
     this.maxSendIds = Math.min(10000, Math.max(1, options.maxSendIds ?? 10000))
     this.operationTimeoutMs = options.operationTimeoutMs ?? 60000
+    this.compactTimeoutMs = options.compactTimeoutMs ?? COMPACT_CONTROL_TIMEOUT_MS
     this.leaseMs = options.leaseMs ?? 90000
     this.pollMs = Math.min(25000, Math.max(1, options.pollMs ?? 25000))
   }
@@ -225,15 +227,20 @@ export class ClaudeControlBridge extends EventEmitter {
     s.operations.set(requestId, op)
     // WHY: an accepted idle Stop has no target and must never end a host turn.
     if (op.turnId) this.emit('stop-targeted', sessionId, requestId, s.state.turnUserUuid)
+    this.armTimeout(s, op, this.operationTimeoutMs)
+    this.deliver(s)
+    return promise
+  }
+
+  private armTimeout(s: Session, op: Operation, ms: number): void {
+    clearTimeout(op.timer)
     op.timer = setTimeout(() => {
       const dispatched = op.phase !== 'queued'
       op.expired = true
       // An expired unclaimed frame can never invoke or settle: retain its tombstone, not an active queue slot.
       this.settle(s, op, dispatched ? unknown('Control receipt timed out after handoff') : rejected('Control expired before handoff'), op.phase !== 'claimed')
-    }, this.operationTimeoutMs)
+    }, ms)
     op.timer.unref?.()
-    this.deliver(s)
-    return promise
   }
 
   private settle(s: Session, op: Operation, result: ClaudeControlResult, remove = true, receipt = false): void {
@@ -350,6 +357,9 @@ export class ClaudeControlBridge extends EventEmitter {
         this.settle(s, op, rejected('Stop target is no longer active')); this.reply(res, 409, {}); return
       }
       op.phase = 'claimed'
+      // WHY: Claude Code answers /compact only when the summary is written, often past the ordinary limit. Once the add-on
+      // has claimed it, it is running in Claude Code, so wait the compaction backstop instead of reporting a false "unsure".
+      if (op.request.kind === 'command' && op.request.command === 'compact') this.armTimeout(s, op, this.compactTimeoutMs)
       this.reply(res, 200, {}); return
     }
     if (op.phase !== 'claimed' || !object(b.result)) { this.reply(res, 409, {}); return }
