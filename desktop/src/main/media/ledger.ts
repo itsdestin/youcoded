@@ -17,6 +17,10 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+// WHY 10 s (was the shared 3 s): under heavy load, or while the dev and built apps share
+// ~/.youcoded, a paid request should not be refused just because the other side was slow. Still
+// bounded and still fails closed; the wait is async (timers), never blocking main.
+const DEFAULT_LOCK_WAIT_MS = 10_000;
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 
 const DEFAULT_LIMIT_USD = 5;
@@ -140,7 +144,10 @@ export class MediaLedger {
   private readonly startTimeOf: (pid: number) => Promise<number | null>;
   private readonly startedAt: number;
   private readonly now: () => number;
-  private readonly lockWaitMs?: number;
+  private readonly lockWaitMs: number;
+  // WHY: this instance's own mutations run one at a time, in order, so they never compete with
+  // each other for the file lock; only another process (dev + built app) can make us wait on it.
+  private queue: Promise<unknown> = Promise.resolve();
   // Display-only copy. null until init() has loaded it; calls refuse until then.
   private mem: LedgerFile | null = null;
 
@@ -152,7 +159,7 @@ export class MediaLedger {
     this.startTimeOf = opts.pidStartTime ?? defaultPidStartTime;
     this.startedAt = opts.startedAt ?? Date.now() - process.uptime() * 1000;
     this.now = opts.now ?? Date.now;
-    this.lockWaitMs = opts.lockWaitMs;
+    this.lockWaitMs = opts.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS;
   }
 
   private get owner(): Owner { return { instanceId: this.instanceId, pid: this.pid, startedAt: this.startedAt }; }
@@ -211,7 +218,14 @@ export class MediaLedger {
    * The one place the file is touched. Inside the lock: parse (falling back to .bak, else throw),
    * run `fn`, and if it asks to write, copy the raw text to .bak first.
    */
-  private async run<T>(fn: (s: LedgerFile) => { write: boolean; result: T } | Promise<{ write: boolean; result: T }>, requireLoaded = true): Promise<T> {
+  private run<T>(fn: (s: LedgerFile) => { write: boolean; result: T } | Promise<{ write: boolean; result: T }>, requireLoaded = true): Promise<T> {
+    // Chain onto the previous call (whether it succeeded or failed); async, so main never blocks.
+    const next = this.queue.then(() => this.runLocked(fn, requireLoaded), () => this.runLocked(fn, requireLoaded));
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async runLocked<T>(fn: (s: LedgerFile) => { write: boolean; result: T } | Promise<{ write: boolean; result: T }>, requireLoaded = true): Promise<T> {
     if (requireLoaded && !this.mem) throw new Error('The spending ledger is not loaded yet; no paid call can start.');
     let out: { result: T; state: LedgerFile } | undefined;
     const bak = this.file + '.bak';

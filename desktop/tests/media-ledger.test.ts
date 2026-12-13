@@ -116,6 +116,22 @@ describe('reserve and the limit', () => {
     const [x, y] = await Promise.all([a.reserve('c1', 3, 'a'), b.reserve('c1', 3, 'a')]);
     expect([x.ok, y.ok].filter(Boolean)).toHaveLength(1);
   });
+  it('parallel reserves in one instance never fight for the file lock (1 ms wait is enough)', async () => {
+    // WHY: this instance's own calls are queued in-process, so none may ever hit the cross-process
+    // lock wait; with a 1 ms wait any contention would refuse the call. Load-independent.
+    const l = await fresh({ lockWaitMs: 1 });
+    const rs = await Promise.all(Array.from({ length: 12 }, () => l.reserve('c1', 0.1, 'a')));
+    expect(rs.every((r) => r.ok)).toBe(true);
+  });
+  it('a lock held by another process still refuses (fails closed) after the bounded wait', async () => {
+    const l = await fresh({ lockWaitMs: 150 });
+    await fs.mkdir(file + '.lock'); // "another process" holds it, fresh so not stale
+    const t0 = Date.now();
+    await expect(l.reserve('c1', 1, 'a')).rejects.toThrow(/spending ledger lock/);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    await fs.rm(file + '.lock', { recursive: true });
+    expect((await l.reserve('c1', 1, 'a')).ok).toBe(true); // queue not wedged by the refusal
+  });
   it('many parallel reserves in one instance admit only what fits', async () => {
     const l = await fresh();
     const rs = await Promise.all(Array.from({ length: 8 }, () => l.reserve('c1', 1, 'a')));
