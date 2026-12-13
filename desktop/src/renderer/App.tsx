@@ -337,6 +337,7 @@ function AppInner() {
   const sessionsRef = useRef<any[]>([]);
   // a carried draft's tab that was not in the list yet when it was named: shown as soon as it appears (swap-tab.ts showCarriedDraftTab)
   const showWhenItAppearsRef = useRef<string | null>(null);
+  const lostScreenRef = useRef<Set<string>>(new Set()); // ids of closed tabs that were on screen when they closed
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -1395,10 +1396,12 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+      // WHY remembered: a chat that moved away ends its tab first and names the new one a moment later (second event); by then another tab is selected, so whether THIS tab was on screen is noted now.
+      if (!focusSessionId && sessionIdRef.current === id) { lostScreenRef.current.add(id); if (lostScreenRef.current.size > 50) lostScreenRef.current.delete(lostScreenRef.current.values().next().value as string); }
       // WHY (review): a watch tab replaced by this device's own session of the same chat keeps what was typed in it; the main process names that session as the focus
       if (focusSessionId) {
         // WHY the new tab is also SHOWN when text was carried (run 11): the old tab's own end already selected another tab, so the carried text sat unseen. Nothing is sent.
-        const show = showCarriedDraftTab({ carried: carryDraft(inputBarRef.current, id, focusSessionId), focusId: focusSessionId, existingIds: sessionsRef.current.map((s) => s.id) });
+        const show = showCarriedDraftTab({ carried: carryDraft(inputBarRef.current, id, focusSessionId), focusId: focusSessionId, existingIds: sessionsRef.current.map((s) => s.id), wasOnScreen: lostScreenRef.current.delete(id) || sessionIdRef.current === id });
         if (show.select) setSessionId(show.select);
         else if (show.wait) showWhenItAppearsRef.current = focusSessionId;
       }
