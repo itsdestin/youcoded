@@ -178,13 +178,18 @@ describe('direct addresses (threat model W-5)', () => {
     const real = '3c:22:fb:11:22:33';
     expect(privateInterfaceAddresses({
       'Wi-Fi': nic('192.168.1.5', real),
-      'Ethernet 3': nic('10.9.0.2', '00:00:00:00:00:00'),                  // a tunnel: no hardware address
+      'Corp VPN': nic('10.9.0.2', '00:00:00:00:00:00'),                    // a tunnel: no hardware address and a tunnel-like name
       'Corp Link': nic('10.20.0.7', real, '255.255.255.255'),               // a point-to-point link: one-host mask
       'vEthernet (Default Switch)': nic('172.20.5.1', '00:15:5d:aa:bb:cc'), // Hyper-V's hardware address range
       'Local Area Connection': nic('192.168.56.1', real),                   // VirtualBox host-only range
       'Network Bridge': nic('172.17.0.1', real),                            // Docker's bridge range
       'Home Mesh': nic('10.0.0.8', real),
     } as never).sort()).toEqual(['10.0.0.8', '192.168.1.5']);
+  });
+  it('N5: an Android phone reports every hardware address as zeros; its real wifi (wlan0) is still used, and its tunnel is not', () => {
+    const z = '00:00:00:00:00:00';
+    const nic = (address: string, netmask = '255.255.255.0') => [{ address, family: 'IPv4' as const, internal: false, netmask, mac: z, cidr: null }];
+    expect(privateInterfaceAddresses({ wlan0: nic('192.168.1.20'), rmnet_data0: nic('100.70.1.2'), tun0: nic('10.8.0.2', '255.255.255.255') } as never)).toEqual(['192.168.1.20']);
   });
   it('a peer list file keeps only well-formed host:port entries', () => {
     expect(parsePeerList('192.168.1.2:4000, 10.0.0.5:99999,junk,[fd00::1]:5000\n10.0.0.6:7')).toEqual([{ host: '192.168.1.2', port: 4000 }, { host: 'fd00::1', port: 5000 }, { host: '10.0.0.6', port: 7 }]);
@@ -205,10 +210,23 @@ describe('direct messages: strict parsing of what a peer sends', () => {
 
 describe('peer arbiter (design 5.4: with no keeper, the lowest-id online device plays the register)', () => {
   const ids = [Buffer.alloc(16, 3), Buffer.alloc(16, 1), Buffer.alloc(16, 2)];
-  it('the arbiter is the lowest id among the devices online, this one included', () => {
-    expect(arbiterOf([ids[0], ids[2]], ids[1]).equals(ids[1])).toBe(true);
-    expect(arbiterOf([ids[1]], ids[0]).equals(ids[1])).toBe(true);
-    expect(arbiterOf([], ids[2]).equals(ids[2])).toBe(true);
+  // WHY a found salt: the arbiter is now the lowest HASHED id, so the tests below that need "device 1 is the arbiter" use a salt that makes it so
+  const saltFor = (winner: Buffer): Buffer => { for (let i = 0; ; i++) { const s = Buffer.from(`meeting-${i}`); if (arbiterOf(ids, ids[0], s).equals(winner)) return s; } };
+  const SALT = saltFor(ids[1]);
+  it('the arbiter is the lowest-ranked device among those online, this one included, and every device names the same one', () => {
+    expect(arbiterOf([ids[0], ids[2]], ids[1], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([ids[1]], ids[0], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([ids[0], ids[1]], ids[2], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([], ids[2], SALT).equals(ids[2])).toBe(true);
+  });
+  it('F21-23: a member that picks the lowest possible id does not become the arbiter by it (it wins about its fair share of meetings, not all of them)', () => {
+    const grinder = Buffer.alloc(16, 0);                                   // the lowest id there is: it wins every time under "lowest raw id"
+    const others = [Buffer.alloc(16, 7), Buffer.alloc(16, 9)];
+    let wins = 0;
+    for (let i = 0; i < 300; i++) if (arbiterOf(others, grinder, Buffer.from(`m${i}`)).equals(grinder)) wins++;
+    expect(wins).toBeGreaterThan(40); expect(wins).toBeLessThan(160);       // a fair third is about 100
+    // and the answer depends on the meeting's value, so an id cannot be made ahead of time for it
+    expect(new Set([...Array(30).keys()].map((i) => arbiterOf(others, grinder, Buffer.from(`m${i}`)).toString('hex'))).size).toBeGreaterThan(1);
   });
   // A tiny network: every send is delivered to the other arbiter object at once, on the next turn.
   function net(online: Record<string, string[]>) {
@@ -217,7 +235,7 @@ describe('peer arbiter (design 5.4: with no keeper, the lowest-id online device 
     for (const id of ids) {
       const me = hex(id);
       arbs.set(me, new PeerArbiter({
-        self: id, timeoutMs: 40,
+        self: id, timeoutMs: 40, salt: () => SALT,
         online: () => online[me].map((h) => Buffer.from(h, 'hex')),
         send: (to, kind, body) => {
           sent.push(`${me.slice(0, 2)}>${hex(to).slice(0, 2)}:${kind}`);

@@ -166,8 +166,8 @@ export class DirectCarrier implements Carrier {
   async start(): Promise<number> {
     if (this.#started) return this.#port;
     this.#started = true;
-    await this.syncServers();
-    this.#hostsSeen = [...this.hostsQuiet()].sort().join(',');
+    // WHY only a successful bind counts as "seen" (review): otherwise the first failed listen is never tried again
+    if (await this.syncServers()) this.#hostsSeen = [...this.hostsQuiet()].sort().join(',');
     this.#o.discovery?.start({
       port: () => this.#port,
       secrets: () => this.newestSecret(), // WHY the newest only: announcements made or accepted under an older generation could come from a removed device
@@ -181,11 +181,16 @@ export class DirectCarrier implements Carrier {
     return this.#port;
   }
   #hostsSeen = '';
+  #retryAt = 0; #retryWait = 0;
   private async refreshIfAddressesChanged(): Promise<void> {
     const sig = [...this.hostsQuiet()].sort().join(',');
-    if (sig === this.#hostsSeen) return;
-    this.#hostsSeen = sig;
-    await this.refreshInterfaces().catch(() => this.log('direct-refresh-failed'));
+    if (sig === this.#hostsSeen || this.now() < this.#retryAt) return;
+    // WHY remembered only after a bind that worked (review): storing it first made a failed listen look done, and nothing ever tried again. A failure waits 1 s, then 2, 4 ... up to 30 s before the next try.
+    const ok = await this.syncServers();
+    if (ok) { this.#hostsSeen = sig; this.#retryWait = 0; this.#retryAt = 0; return; }
+    this.#retryWait = Math.min(30_000, this.#retryWait ? this.#retryWait * 2 : 1_000);
+    this.#retryAt = this.now() + this.#retryWait;
+    this.log('direct-refresh-failed');
   }
   // The address list without the "refused" log line hosts() writes (a polled look must not log every few seconds).
   private hostsQuiet(): string[] {
@@ -202,23 +207,44 @@ export class DirectCarrier implements Carrier {
       return ok;
     });
   }
-  private async syncServers(): Promise<void> {
+  // WHY one at a time (review): a wake from sleep and the 5 s look can both ask to re-listen; two runs interleaving at their awaits could bind the same address twice or leave a listener nobody tracks.
+  #syncing: Promise<boolean> = Promise.resolve(true);
+  /** Listen on the addresses wanted now and stop listening on the others. true = every wanted address is bound. */
+  private syncServers(): Promise<boolean> {
+    const run = this.#syncing.then(() => this.syncServersNow(), () => this.syncServersNow());
+    this.#syncing = run;
+    return run;
+  }
+  private async syncServersNow(): Promise<boolean> {
+    if (this.#stopped) return true;
     const want = new Set(this.hosts());
     for (const [h, s] of this.#servers) if (!want.has(h)) { s.close(); this.#servers.delete(h); }
+    let all = true;
     for (const h of want) {
       if (this.#servers.has(h)) continue;
-      const s = net.createServer((sock) => this.accept(sock));
-      s.on('error', () => this.log('direct-listen-error'));
+      const bind = async (port: number): Promise<net.Server> => {
+        const s = net.createServer((sock) => this.accept(sock));
+        s.on('error', () => this.log('direct-listen-error'));
+        await new Promise<void>((resolve, reject) => { s.once('error', reject); s.listen(port, h, () => { s.off('error', reject); resolve(); }); });
+        return s;
+      };
+      let s: net.Server;
       try {
-        await new Promise<void>((resolve, reject) => { s.once('error', reject); s.listen(this.#port || this.#o.port || 0, h, () => { s.off('error', reject); resolve(); }); });
-      } catch { this.log('direct-listen-failed'); continue; }
+        try { s = await bind(this.#port || this.#o.port || 0); }
+        // WHY a fallback port only when nothing is listening yet (review): the old port may now belong to another program; with no listener left, a fresh one is better than none. With others still bound the announced port must stay.
+        catch (e) { if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE' && this.#servers.size === 0 && this.#port !== 0) { this.#port = 0; s = await bind(0); } else throw e; }
+      } catch { this.log('direct-listen-failed'); all = false; continue; }
+      // WHY checked after the wait: stop() may have run while this listen was in flight; a listener must not outlive it
+      if (this.#stopped) { s.close(); continue; }
       if (!this.#port) this.#port = (s.address() as net.AddressInfo).port;
       this.#servers.set(h, s);
     }
+    return all;
   }
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#recheck) clearInterval(this.#recheck);
+    await this.#syncing.catch(() => { /* benign: a failed re-listen is already logged by its caller; stop() only waits for it to end */ });   // WHY: let a listen already in flight finish (it closes itself, see syncServersNow) before the listeners are counted
     this.#o.discovery?.stop();
     for (const p of [...this.#peers.values()]) this.drop(p, 'stopped');
     for (const s of this.#sockets) s.destroy();

@@ -1,5 +1,5 @@
 // The peer arbiter (design 5.4 "Reserving the host role", walk-through C, 5.7 "sequencer"): when two devices tap "Continue here" at once
-// and NO keeper (relay or super-host) is reachable but the devices reach each other, "the lowest-id online device plays the register".
+// and NO keeper (relay or super-host) is reachable but the devices reach each other, "the lowest-ranked online device plays the register" (rank = id hashed with a shared per-meeting random value).
 //
 // WHAT A REGISTER IS (6.4): a small value per key, changed by compare-and-swap: "set it to X if it is still the version I last saw". The
 // first of two racing devices wins; the other is told "conflict" and shows "Phone just took over this chat".
@@ -12,6 +12,7 @@
 // ordinary sealed frames of kinds `reg-ask` and `reg-answer`, so a keeper-less peer cannot forge another device's request).
 import { asBytes, asMap, asText, asUint, onlyKeys, type CborValue } from '../crypto/cbor';
 import { guard } from '../crypto/errors';
+import { LABEL, sha256, utf8 } from '../crypto/bytes';
 
 export const KIND_REG_ASK = 'reg-ask';
 export const KIND_REG_ANSWER = 'reg-answer';
@@ -20,10 +21,13 @@ const MAX_REGISTERS = 256;
 const MAX_KEY_CHARS = 100;
 const MAX_PENDING = 64;
 
-/** The arbiter among the devices online right now, this one included: the lowest id (byte order). */
-export function arbiterOf(online: readonly Buffer[], self: Buffer): Buffer {
-  let low = self;
-  for (const d of online) if (Buffer.compare(d, low) < 0) low = d;
+/** The arbiter among the devices online right now, this one included: the device whose id, hashed together with `salt`, is lowest.
+ *  WHY hashed with a salt and not the raw lowest id (review F21-23): a member could pick (grind) its own id to be the lowest and so always be the arbiter. The salt is a random value made fresh for each
+ *  meeting of the devices and shared by all of them (the caller supplies it; every device must be given the same one), so no id can be chosen to win ahead of time. */
+export function arbiterOf(online: readonly Buffer[], self: Buffer, salt: Buffer): Buffer {
+  const rank = (d: Buffer): Buffer => sha256(utf8(`${LABEL}direct/arbiter\0`), salt, d);
+  let low = self; let lowRank = rank(self);
+  for (const d of online) { const r = rank(d); if (Buffer.compare(r, lowRank) < 0 || (Buffer.compare(r, lowRank) === 0 && Buffer.compare(d, low) < 0)) { low = d; lowRank = r; } }
   return low;
 }
 
@@ -59,6 +63,8 @@ export interface ArbiterOptions {
   online: () => Buffer[];
   /** Send a request or answer to one device over the live lane; false = could not be sent. */
   send: (to: Buffer, kind: typeof KIND_REG_ASK | typeof KIND_REG_ANSWER, body: CborValue) => boolean;
+  /** The random value of this meeting of the devices, the SAME on every device (see arbiterOf). */
+  salt: () => Buffer;
   timeoutMs?: number;
   /** A timer (a test's clock); default a real, unreferenced one. */
   timer?: (fn: () => void, ms: number) => { cancel(): void };
@@ -71,7 +77,7 @@ export class PeerArbiter {
   #next = 1;
   constructor(o: ArbiterOptions) { this.#o = o; }
 
-  private arbiter(): Buffer { return arbiterOf(this.#o.online(), this.#o.self); }
+  private arbiter(): Buffer { return arbiterOf(this.#o.online(), this.#o.self, this.#o.salt()); }
   /** Try to swap register `key` to `value` if it still holds the version with token `expect` (0 = unset). */
   async reserve(key: string, expect: number, value: Buffer): Promise<Reserve> {
     if (key.length > MAX_KEY_CHARS || value.length > MAX_REGISTER_BYTES) throw new RangeError('register key or value too large');
