@@ -37,9 +37,7 @@ jobs:
     environment: macos-signing
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      # OUR copy, with the cable test tools (ios/YouCoded/DevCable.swift). A build for outside testers or the
-      # App Store must NOT set this.
-      YOUCODED_IOS_TOOLS: '1'
+      # Which copy (YOUCODED_IOS_TOOLS) is chosen by the "Choose the copy" step below, from ios/TESTFLIGHT_BUILD.
       # Apple requires every upload of one version to carry a higher build number than the last.
       YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -66,6 +64,16 @@ jobs:
           [ -n "$XCODE" ] || { echo "No Xcode 26 on this machine; installed:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
+      # WHY a choice (card #89, Destin 2026-12-11: keep the test tools "for our own use", and outside testers come
+      # first, deck Q-1): `copy: public` builds the copy for outside testers and the App Store, with no cable test
+      # tools (ios/YouCoded/DevCable.swift); anything else, or no line, builds OUR copy with them. Outside testers
+      # must only ever be given a public build.
+      - name: Choose the copy
+        run: |
+          set -euo pipefail
+          COPY="$(sed -n 's/^copy:[[:space:]]*\([a-z]*\).*/\1/p' ios/TESTFLIGHT_BUILD | head -1)"
+          if [ "$COPY" = public ]; then echo "YOUCODED_IOS_TOOLS=0" >> "$GITHUB_ENV"; else echo "YOUCODED_IOS_TOOLS=1" >> "$GITHUB_ENV"; fi
+          echo "Building the ${COPY:-ours} copy"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build the page, the backend bundle and the Xcode project
