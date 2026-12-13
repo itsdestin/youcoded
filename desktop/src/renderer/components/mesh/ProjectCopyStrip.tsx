@@ -12,7 +12,7 @@ import { useAnyCopy, useProjectCopy, dismissCopy, ensureCopyFeed, getCopy, markD
 import { isRemoteMode } from '../../platform';
 import { ownsTab } from '../../state/owned-tabs';
 import { retrySwitch } from './project-copy-switch';
-import { copyWords as C, copySize } from './mesh-words';
+import { copyWords as C, copySize, MOVE_WAITS_LINE } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
 import { chatIdOf, useSessionChat, useSessionTab } from './session-chat';
 
@@ -62,6 +62,8 @@ export function DoneStrip({ view, onRetrySwitch, onDismiss }: { view: CopyView; 
   if (view.switching === 'lost') return <StatusStrip tone="warn" action={dismiss}>{C.switchLost}</StatusStrip>;
   // a native chat is not switched by itself (its model is chosen again when it is reopened)
   if (view.switching === 'manual') return <StatusStrip tone="ok" action={dismiss} detail={C.manualDetail}><span data-copy-strip="done">{C.done(name)}</span></StatusStrip>;
+  // WHY (two-computer run 5): the project is here but the other device is still writing a reply; the chat moves by itself when it ends. Dismiss gives the wait up (the takeover loop sees the strip gone).
+  if (view.switching === 'waiting-move') return <StatusStrip tone="busy" action={dismiss ?? undefined} detail={MOVE_WAITS_LINE}><span data-copy-strip="done">{C.done(name)}</span></StatusStrip>;
   // WHY the busy look while the switch runs (D5: up to ~20 s on a loaded machine between this line and Claude's own first question, which looked done-but-dead): the same finished words with the app's spinner, until the switch ends
   return (
     <StatusStrip tone={view.switching === 'switching' ? 'busy' : 'ok'} detail={view.switching === 'waiting-reply' ? C.doneLate : view.held.length > 0 ? C.heldAfter : undefined} action={view.held.length > 0 ? dismiss : undefined}>

@@ -22,7 +22,7 @@ export interface MoveHostDeps {
   providerOf(sessionId: string): string | null;
   /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
   modelsFor(runtime: string): Promise<HostModels>;
-  /** The scratch folder a talk-only chat runs in (created if needed), inside the app's own data folder. Never the person's home folder. */
+  /** The scratch folder a talk-only chat runs in (created if needed): ONE shared folder for every talk-only chat, `<userData>/talk-only/shared`, inside the app's own data folder (the chat id is ignored). Never the person's home folder. */
   talkOnlyDir?(chat: string): Promise<string>;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;

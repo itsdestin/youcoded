@@ -13,6 +13,15 @@ export interface TakeoverDeps {
   resume(t: MeshResumeTarget, sessionId: string): Promise<boolean>;
   /** Make sure the chat the engine started is a tab on screen. */
   show(): Promise<boolean>;
+  /** How to wait when the device running the chat is mid-reply (or has a message waiting). Absent = such a refusal is final, as before. */
+  wait?: {
+    /** false once the person gave up (the strip's Dismiss) or the tab is gone: the wait ends and the chat stays where it is */
+    stillWanted(): Promise<boolean>;
+    /** lets the strip say it is waiting (true) and stop saying it (false) */
+    set(on: boolean): void;
+    sleep(ms: number): Promise<void>;
+    pollMs?: number;
+  };
 }
 export type TakeoverOutcome = { kind: 'moved' } | { kind: 'stayed' } | { kind: 'refused'; failure: Extract<MeshContinueResult, { ok: false }>['failure'] };
 
@@ -20,7 +29,19 @@ export type TakeoverOutcome = { kind: 'moved' } | { kind: 'stayed' } | { kind: '
 export async function takeOverWhenCopied(d: TakeoverDeps): Promise<TakeoverOutcome> {
   if ((await d.copyEnded()) !== 'done') return { kind: 'stayed' };
   let r: MeshContinueResult;
-  try { r = await d.continueHere(); } catch { return { kind: 'refused', failure: { reason: 'error' } }; }
+  try {
+    // WHY it waits (DECISIONS §4, a waiting move is never a hard block): a reply still being written on the other device only means "not yet". Ask again until it is idle, then the move goes on by itself.
+    // Only these two refusals wait; a missing sign-in or any other refusal ends it at once, so an unsigned device never moves. The engine let go of its hold on each refusal, so waiting stops nothing there.
+    for (;;) {
+      r = await d.continueHere();
+      const waits = !r.ok && d.wait && (r.failure.reason === 'reply-running' || r.failure.reason === 'message-waiting');
+      if (!waits) break;
+      d.wait!.set(true);
+      await d.wait!.sleep(d.wait!.pollMs ?? 3000);
+      if (!(await d.wait!.stillWanted())) { d.wait!.set(false); return { kind: 'stayed' }; }
+    }
+  } catch { d.wait?.set(false); return { kind: 'refused', failure: { reason: 'error' } }; }
+  d.wait?.set(false);
   if (!r.ok) return { kind: 'refused', failure: r.failure };
   // the engine already started it (a chat that already had its project), or the window resumes it in the project that is here now
   if (r.started) return (await d.show()) ? { kind: 'moved' } : { kind: 'refused', failure: { reason: 'error' } };

@@ -489,6 +489,12 @@ describe('live two-copy test fixes (U3 to U8)', () => {
     } finally { window.removeEventListener('youcoded:notice', on); }
   });
   const view = (o: Record<string, unknown>) => ({ job: 'j', phase: 'preparing', bytesDone: 0, bytesTotal: 0, ...o }) as never;
+  it('a chat waiting to move here says the switch waits for the reply, and Dismiss is the way to give up', () => {
+    const onDismiss = vi.fn();
+    render(<CopyStripFor view={view({ phase: 'done', name: 'proj', held: [], switching: 'waiting-move' })} onStop={() => {}} onDismiss={onDismiss} onReport={() => {}} onRetrySwitch={() => {}} />);
+    expect(screen.getByText('The switch waits for a running reply to end.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: C.dismiss })); expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
   it('U3: preparing shows an indeterminate bar and no sizes; downloading shows x / y; checking and placing show the finishing bar with no sizes', () => {
     const r = render(<CopyStripFor view={view({ phase: 'preparing' })} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
     expect(r.container.querySelector('[data-copy-bar="indeterminate"]')).toBeTruthy();

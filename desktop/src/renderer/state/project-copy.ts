@@ -20,8 +20,8 @@ export interface CopyView {
   held: string[];
   /** the folder the project now has on this device, once done */
   folder?: string;
-  /** after `done`: `manual` = a native chat that is not switched by itself; `lost` = the switch failed AND the chat could not be reopened (the text is saved); the chat is waiting for its reply to end, then switches; or the switch failed (the chat stays usable as it was) */
-  switching?: 'waiting-reply' | 'switching' | 'failed' | 'lost' | 'manual';
+  /** after `done`: `waiting-move` = the chat moves here when the reply running on the other device ends; `manual` = a native chat that is not switched by itself; `lost` = the switch failed AND the chat could not be reopened (the text is saved); the chat is waiting for its reply to end, then switches; or the switch failed (the chat stays usable as it was) */
+  switching?: 'waiting-move' | 'waiting-reply' | 'switching' | 'failed' | 'lost' | 'manual';
 }
 const views = new Map<string, CopyView>();
 const subs = new Set<() => void>();

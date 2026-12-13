@@ -3,8 +3,8 @@
 // It opens when "Continue here", "Move to this device" or a Resume meets the engine's `project-missing` answer. Two buttons:
 //   * "Continue without project files" (main): continue the chat here WITHOUT the project (continueHere with talkOnly). Cancel leaves the chat exactly where it was.
 //   * "Enable sync for this project" (second, quieter): turns on sync for the project and copies it here. When copying is impossible the button is GREYED and the reason is only a hover hint (the app's Tooltip,
-//     which is press-and-hold on a phone), never text in the popup (owner, P-3). Pressing it shows ONE confirmation card (Q-4 "one card"); "Enable sync and download" then closes the popup, opens the chat at once exactly
-//     as "Continue without project files" does, and the copy runs in the background with its strip above the message box (ProjectCopyStrip).
+//     which is press-and-hold on a phone), never text in the popup (owner, P-3). Pressing it shows ONE confirmation card (Q-4 "one card"); "Enable sync and download" then closes the popup and the copy runs in the background with its strip in the chat's tab (ProjectCopyStrip). The chat moves to this device only when the copy is done and the engine's takeover gate
+//     passes; while the other device is mid-reply the strip says the switch waits, and it moves by itself when the reply ends (project-copy-takeover.ts). Only the Resume list (no tab) still takes the chat over first.
 //
 // Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,9 +14,10 @@ import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure 
 import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
 import { copyFacts, earlyRefusal, startCopy, showChatHere } from './project-copy-actions';
-import { bindCopySession, dismissCopy, whenCopyEnds } from '../../state/project-copy';
+import { bindCopySession, dismissCopy, getCopy, setSwitching, whenCopyEnds } from '../../state/project-copy';
 import { takeOverWhenCopied } from './project-copy-takeover';
 import { SignInHere } from './MoveChat';
+import { listTabs } from './session-chat';
 
 /** Told to the watched tab when the chat could not move here after its project copied because this device has no Claude sign-in. WHY an event: the offer's own popup is gone by then; the tab is what stays. */
 export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
@@ -168,6 +169,12 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
         resume: (t, id) => new Promise<boolean>((resolve) => window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
           claudeSessionId: id, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider, replaceSessionId: sessionId, onResult: resolve } }))),
         show: () => showChatHere(chat),
+        // WHY: the other device may be mid-reply; the strip says the switch waits, and the chat moves by itself when it ends. Dismissing the strip or closing the tab ends the wait.
+        wait: {
+          set: (on) => setSwitching(chat, on ? 'waiting-move' : undefined),
+          stillWanted: async () => getCopy(chat)?.switching === 'waiting-move' && (await listTabs()).some((s) => s.id === sessionId),
+          sleep: (ms) => new Promise<void>((r) => setTimeout(r, ms)),
+        },
       }).then((o) => { if (o.kind === 'refused') { if (o.failure.reason === 'signed-out') window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId } })); else onFailed(o.failure); } });
       return;
     }

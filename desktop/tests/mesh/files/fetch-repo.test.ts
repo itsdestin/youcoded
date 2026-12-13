@@ -98,7 +98,7 @@ describe('the project\'s own git history on a first copy', () => {
   it('when the short history does not check out, the whole history is asked for and the result is the same', async () => {
     const r = await jobRig({ homeA: (base) => base }); bigProject(r.folderA);
     const orig = CarrierGit.prototype.run; let failed = 0;
-    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(function (this: CarrierGit, args: string[], o?: never) { if (args[0] === 'repack' && this.gitDir.includes('.yc-git-') && failed++ === 0) return Promise.reject(new Error('the borrowed objects are not all there')); return orig.call(this, args, o); });
+    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(function (this: CarrierGit, args: string[], o?: Parameters<CarrierGit['run']>[1]) { if (args[0] === 'repack' && this.gitDir.includes('.yc-git-') && failed++ === 0) return Promise.reject(new Error('the borrowed objects are not all there')); return orig.call(this, args, o); });
     try { expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle(); } finally { spy.mockRestore(); }
     const d = dest(r); expect(failed).toBe(1);
     expect(placingTotal(r.events)).toBeGreaterThan(2_500_000);                    // the second try carried everything

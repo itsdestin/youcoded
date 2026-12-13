@@ -20,6 +20,33 @@ describe('takeOverWhenCopied', () => {
     expect(await takeOverWhenCopied(d)).toEqual({ kind: 'refused', failure: { reason: 'signed-out' } }); expect(d.resume).not.toHaveBeenCalled();
   });
 });
+describe('waiting for the running device to go idle', () => {
+  const busy = (reason: 'reply-running' | 'message-waiting') => ({ ok: false as const, failure: { reason } });
+  const ok = { ok: true as const, sessionId: 'c1', resume: { projectSlug: 'p', projectPath: '/p', provider: 'claude' as const, model: null } };
+  const wait = (over: Record<string, unknown> = {}) => ({ set: vi.fn(), stillWanted: vi.fn(async () => true), sleep: vi.fn(async () => undefined), ...over });
+  it('a reply still running is not a refusal: it asks again until idle, then moves by itself', async () => {
+    const w = wait(); const continueHere = vi.fn().mockResolvedValueOnce(busy('reply-running')).mockResolvedValueOnce(busy('message-waiting')).mockResolvedValueOnce(ok);
+    const d = deps({ continueHere, wait: w });
+    expect(await takeOverWhenCopied(d)).toEqual({ kind: 'moved' });
+    expect(continueHere).toHaveBeenCalledTimes(3); expect(d.resume).toHaveBeenCalledTimes(1);
+    expect(w.set).toHaveBeenCalledWith(true); expect(w.set).toHaveBeenLastCalledWith(false);
+  });
+  it('giving up (strip dismissed or tab closed) stops the wait and the chat stays', async () => {
+    const w = wait({ stillWanted: vi.fn(async () => false) }); const continueHere = vi.fn(async () => busy('reply-running'));
+    const d = deps({ continueHere, wait: w });
+    expect(await takeOverWhenCopied(d)).toEqual({ kind: 'stayed' });
+    expect(continueHere).toHaveBeenCalledTimes(1); expect(d.resume).not.toHaveBeenCalled(); expect(w.set).toHaveBeenLastCalledWith(false);
+  });
+  it('an unsigned device never waits and never moves', async () => {
+    const w = wait(); const d = deps({ continueHere: vi.fn(async () => ({ ok: false as const, failure: { reason: 'signed-out' as const } })), wait: w });
+    expect(await takeOverWhenCopied(d)).toEqual({ kind: 'refused', failure: { reason: 'signed-out' } });
+    expect(w.sleep).not.toHaveBeenCalled(); expect(d.resume).not.toHaveBeenCalled();
+  });
+  it('without a way to wait the old refusal stands', async () => {
+    const d = deps({ continueHere: vi.fn(async () => busy('reply-running')) });
+    expect(await takeOverWhenCopied(d)).toEqual({ kind: 'refused', failure: { reason: 'reply-running' } });
+  });
+});
 describe('the copy outlives a refused takeover', () => {
   it('whenCopyEnds answers done once the engine says so, and the strip is bound to the watched tab', async () => {
     beginCopy('claude-code:c9', 'job1', 0); bindCopySession('claude-code:c9', 'watch-tab');
