@@ -5,7 +5,6 @@
 // HOW IT STREAMS: the page asks for the text in groups of sentences, one paid request each, and plays them back to back. A group is asked for
 // only when the page wants it (`speak` with the next `from`), which is also what lets a paired phone — which can receive no pushed audio —
 // use it: every call is an ordinary request with the sound in its answer.
-import { randomUUID } from 'crypto';
 import type { ProviderConfig } from '../../shared/provider-types';
 import type { ReadAloudSettings, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import { MediaProviderError } from './errors';
@@ -186,5 +185,3 @@ export class CloudReadAloud {
     (r.timer as { unref?: () => void }).unref?.();
   }
 }
-
-export const newReadId = (): string => `r_${randomUUID().slice(0, 12)}`;

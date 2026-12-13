@@ -17,8 +17,8 @@ import * as path from 'path';
 import { voiceRoot } from './voice-pin';
 import type { VoiceFileSet } from './voice-assets';
 
-export const TTS_MODEL_ID = 'vits-piper-en_US-ljspeech-medium';
-export const TTS_VOICE_LABEL = 'Built-in voice';
+const TTS_MODEL_ID = 'vits-piper-en_US-ljspeech-medium';
+const TTS_VOICE_LABEL = 'Built-in voice';
 const COMMIT = '34f390d13b9edbaa30c339127de0f9c4c5948c90';
 const BASE_URL = `https://huggingface.co/csukuangfj/${TTS_MODEL_ID}/resolve/${COMMIT}`;
 
@@ -45,7 +45,7 @@ export const TTS_DATA_DIR = 'espeak-ng-data';
 
 export const ttsFileUrl = (rel: string): string => `${BASE_URL}/${rel.split('/').map(encodeURIComponent).join('/')}`;
 /** `<userData>/voice/tts-model` — beside voice typing's model, deleted with nothing else. */
-export const ttsRoot = (userData: string): string => path.join(voiceRoot(userData), 'tts-model');
+const ttsRoot = (userData: string): string => path.join(voiceRoot(userData), 'tts-model');
 /** The folder sherpa is told about: it holds the model, tokens.txt and espeak-ng-data. */
 export const ttsModelDir = (userData: string): string => path.join(ttsRoot(userData), TTS_MODEL_ID);
 

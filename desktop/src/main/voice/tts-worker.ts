@@ -87,7 +87,7 @@ export class TtsWorkerCore {
 }
 
 /** Load sherpa-onnx's OfflineTts from the downloaded runtime and voice. `requireModule` is injectable for tests. */
-export function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown): Promise<TtsEngine> {
+function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown): Promise<TtsEngine> {
   const addon = addonPath(userDataPath);
   const req = requireModule ?? createRequire(addon);
   let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number }): { samples: Float32Array } } };
@@ -103,7 +103,7 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
   return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text) => tts.generate({ text, sid: 0, speed: 1 }).samples });
 }
 
-export function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {
+function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {
   const core = new TtsWorkerCore({
     create: () => createTtsEngine(userDataPath),
     send: (m) => port.postMessage(m),

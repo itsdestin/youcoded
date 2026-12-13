@@ -1,5 +1,5 @@
 import { KeepGoingRow } from './KeepGoingRow';
-import { READ_ALOUD_ON, ReadAloudDemo } from './read-aloud/ReadAloudPreview';
+import { ReadAloudHost } from './read-aloud/ReadAloudHost';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
@@ -1442,7 +1442,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
         <div className="frame-edge" />
       </div>
 
-      {READ_ALOUD_ON && <ReadAloudDemo />}
+      <ReadAloudHost sessionId={sessionId} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

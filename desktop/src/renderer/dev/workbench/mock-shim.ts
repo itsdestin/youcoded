@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
+import { createTtsMock } from './tts-mock';
 import { FULL_READ_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../shared/remote-file-limits';
 import { getPlatform, isRemoteMode } from '../../platform';
@@ -4144,6 +4145,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
   };
 
+  const ttsMock = createTtsMock();
   return {
     // Marketplace feedback (overhaul §1.7). PARTIAL on purpose: only these three
     // are hand-written; `install`, `rate`, `deleteRating`, `likeTheme` and
@@ -4199,7 +4201,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       saveAs: async () => ({ ok: true }),
       clearUnconfirmed: async () => ({ ok: true }),
       stopVideo: async () => ({ ok: true }),
+      prefsGet: () => ttsMock.prefsGet(),
+      prefsSet: (p: Record<string, unknown>) => ttsMock.prefsSet(p),
     },
+    tts: ttsMock.tts,
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;
 }

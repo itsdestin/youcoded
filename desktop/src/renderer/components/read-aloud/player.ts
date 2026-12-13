@@ -1,0 +1,51 @@
+// Plays Read aloud's sound (card 267 task 9). Its own AudioContext, made at the click that starts a reading: the shared one the sound boxes
+// and chimes use (utils/sounds.ts, media-audio.ts) is put to sleep between uses, and Pause here must hold ITS clock without touching theirs.
+// WHY gapless scheduling: each chunk starts exactly where the last ends, so sentences join without clicks.
+import type { ReadAloudPlayer, ReadAloudBuffer } from './store';
+
+export function createWebPlayer(): ReadAloudPlayer {
+  let ctx: AudioContext | null = null;
+  let nextAt = 0;
+  let paused = false;
+  const live = new Set<AudioBufferSourceNode>();
+  const context = () => { if (!ctx || ctx.state === 'closed') { ctx = new AudioContext(); nextAt = 0; } return ctx; };
+
+  async function toBuffer(c: AudioContext, b: ReadAloudBuffer): Promise<AudioBuffer> {
+    if (b.samples) {
+      const buf = c.createBuffer(1, b.samples.length, b.sampleRate!);
+      buf.copyToChannel(b.samples as Float32Array<ArrayBuffer>, 0);
+      return buf;
+    }
+    const bin = atob(b.encoded!.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return c.decodeAudioData(bytes.buffer);
+  }
+
+  return {
+    async schedule(b, onEnd) {
+      const c = context();
+      if (c.state === 'suspended' && !paused) void c.resume().catch(() => {});
+      const buf = await toBuffer(c, b);
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.connect(c.destination);
+      const at = Math.max(nextAt, c.currentTime + 0.02);
+      src.start(at);
+      nextAt = at + buf.duration;
+      live.add(src);
+      src.onended = () => { live.delete(src); onEnd(); };
+    },
+    pause() { paused = true; void ctx?.suspend().catch(() => {}); },
+    resume() { paused = false; void ctx?.resume().catch(() => {}); },
+    stop() {
+      paused = false;
+      // onended must not fire the store's callbacks for a reading that was stopped: the store ignores them by readId, and closing drops the rest.
+      for (const s of live) { s.onended = null; try { s.stop(); } catch { /* already ended */ } }
+      live.clear();
+      const old = ctx; ctx = null; nextAt = 0;
+      void old?.close().catch(() => {});
+    },
+  };
+}
+

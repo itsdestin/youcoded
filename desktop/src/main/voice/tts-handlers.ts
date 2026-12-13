@@ -9,7 +9,7 @@ import { ttsFileSet } from './tts-pin';
 import { TtsService, type TtsWorkerHandle } from './tts-service';
 import type { TtsWorkerOut } from './tts-worker';
 
-export const TTS_EVENT_CHANNEL = 'tts:chunk';
+const TTS_EVENT_CHANNEL = 'tts:chunk';
 let service: TtsService | null = null;
 
 /** The sentence for a computer the built-in voice cannot run on, or null. The Android backend has no Electron: its voice is the phone's own. */

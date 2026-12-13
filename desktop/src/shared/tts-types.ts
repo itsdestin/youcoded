@@ -20,7 +20,7 @@ export type TtsBuiltinState =
   | { state: 'unavailable'; reason: string };
 
 /** One cloud voice maker the setting card can offer. */
-export interface TtsMakerOption {
+interface TtsMakerOption {
   id: string;
   /** "OpenAI" or "Google": the account that is charged. */
   service: string;
