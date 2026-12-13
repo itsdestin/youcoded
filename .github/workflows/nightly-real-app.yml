@@ -73,3 +73,18 @@ jobs:
         run: |
           xvfb-run --auto-servernum node desktop/scripts/smoke-test.js "$PWD/app" \
             && echo 'PASS  Linux app opened and drew its first screen' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Phone alert when any job above failed (ntfy, same secret as the drift checks). Runs even though the others failed.
+  alert:
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    needs: [pick, phone, computer-linux]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/actions }
+      - uses: ./.github/actions/failure-alert
+        with:
+          check-name: nightly real-app
+          ntfy-topic: ${{ secrets.NTFY_TOPIC }}
+          github-token: ${{ github.token }}

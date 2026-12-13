@@ -57,6 +57,7 @@ const WORDS = {
   projects: 'Open projects',            // header button
   backToChat: /Back to chat/,           // Projects' way back (header)
   tipGotIt: 'Got it',                   // the buddy's tip bubble
+  modelChip: '[data-model-chip]',       // the status bar's model chip (StatusBar.tsx); it shows the model's name, so it is found by that marker
   closeDialog: 'Close session',         // CloseSessionPrompt.tsx: its title and its confirm button
 };
 
@@ -96,6 +97,48 @@ function launch() {
 }
 launch();
 
+
+// ---- what each run costs ---------------------------------------------------------------------------------------
+// WHY this exists (2026-12-13): a cost check found every question had run on Opus 5 for weeks, because the step that
+// was meant to switch to Haiku was skipped. Now the run (a) reads the REAL tokens the app's own assistant reported
+// to its transcript files, (b) stops and fails if the estimated spend passes a cap, and (c) fails if any question
+// after the switch ran on anything but Haiku.
+// Where the numbers come from: the app writes every finished turn to ~/.youcoded/sessions/<folder>/<chat>.jsonl as a
+// "turn-complete" line whose usage holds the API's own token counts and the app's priced costUsd (main/harness/pricing.ts).
+const CHEAP_MODEL = /haiku/i;                       // the model every question uses, except the default-choices one
+const MAX_USD = Number(process.env.WALKTHROUGH_MAX_USD) || 2;   // per run, per platform
+// Fallback rates ($ per million tokens), used ONLY when the app gave no price for a turn; the report then says "estimated".
+const RATES = [[/haiku/i, 1, 5], [/sonnet/i, 3, 15], [/opus/i, 5, 25]];
+function readTurns() {
+  const turns = [];
+  const walk = (d) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.jsonl')) {
+      let txt = ''; try { txt = fs.readFileSync(p, 'utf8'); } catch { continue; }
+      for (const line of txt.split('\n')) { if (!line.includes('"turn-complete"')) continue;
+        try { const ev = JSON.parse(line); if (ev.type === 'turn-complete' && ev.data?.usage) turns.push({ at: ev.timestamp ?? 0, model: String(ev.data.model ?? '?'), u: ev.data.usage }); } catch { /* half-written line */ } } } } };
+  walk(path.join(home, '.youcoded', 'sessions'));
+  return turns.sort((a, b) => a.at - b.at);
+}
+function usageReport() {
+  const turns = readTurns(); const by = {}; let estimated = false;
+  for (const t of turns) {
+    const m = (by[t.model] ??= { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0 });
+    m.turns++; m.input += t.u.inputTokens || 0; m.output += t.u.outputTokens || 0; m.cacheRead += t.u.cacheReadTokens || 0; m.cacheWrite += t.u.cacheCreationTokens || 0;
+    if (typeof t.u.costUsd === 'number') m.usd += t.u.costUsd;
+    else { estimated = true; const r = RATES.find(([re]) => re.test(t.model)) ?? RATES[2];
+      const fresh = Math.max(0, (t.u.inputTokens || 0) - (t.u.cacheReadTokens || 0) - (t.u.cacheCreationTokens || 0));
+      m.usd += (fresh * r[1] + (t.u.cacheReadTokens || 0) * r[1] * 0.1 + (t.u.cacheCreationTokens || 0) * r[1] * 1.25 + (t.u.outputTokens || 0) * r[2]) / 1e6; }
+  }
+  const sum = (k) => Object.values(by).reduce((a, m) => a + m[k], 0);
+  return { platform: process.platform, capUsd: MAX_USD, turns: turns.length, input: sum('input'), output: sum('output'), cacheRead: sum('cacheRead'),
+    cacheWrite: sum('cacheWrite'), usd: Number(sum('usd').toFixed(4)), estimated, byModel: by, raw: turns };
+}
+let cheapFrom = 0;   // when the chat was switched to the cheap model; every turn at or after this must be on it
+function checkCap() {
+  const r = usageReport();
+  if (r.usd > MAX_USD) { const e = new Error(`spend cap reached: about $${r.usd.toFixed(2)} used, the cap is $${MAX_USD} — stopped so the bill cannot grow`); e.fatal = true; throw e; }
+}
+
 // ---- the report --------------------------------------------------------------------------------------------
 const results = [];
 let page, browser;
@@ -104,6 +147,7 @@ async function snap(label) { await page?.screenshot({ path: path.join(out, `${la
 async function step(name, what, fn, { critical = true } = {}) {
   const t = Date.now();
   try {
+    checkCap();   // WHY before each step: no step starts once the run has already spent past its cap
     const detail = await fn();
     results.push({ name, what, ok: true, secs: Math.round((Date.now() - t) / 1000), detail: detail ?? '' });
     console.log(`PASS  ${what}${detail ? ` — ${detail}` : ''}`);
@@ -113,13 +157,32 @@ async function step(name, what, fn, { critical = true } = {}) {
     results.push({ name, what, ok: false, secs: Math.round((Date.now() - t) / 1000), detail: (() => { const m = String(e?.message ?? e); const w = m.match(/waiting for (.*)/); const tail = m.split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).filter((l) => !/waiting for/.test(l)).join(' / ').slice(0, 300); return m.split('\n')[0] + (w ? ` — waiting for ${w[1].slice(0, 160)}` : '') + (tail && !m.startsWith(tail) ? ` — last: ${tail}` : ''); })() });
     console.log(`FAIL  ${what} — ${results.at(-1).detail}`);
     await shot(name + '-FAILED');
-    if (critical) throw e;
+    if (critical || e.fatal) throw e;   // a spend-cap stop ends the whole run, whatever the step
     // WHY (2026-12-03): a failed step once left a popup open, and it covered the next five steps' buttons. Close
     // whatever is open, as a person would, so one failure is reported as one failure.
     for (let i = 0; i < 2; i++) { await page.keyboard.press('Escape').catch(() => {}); await sleep(300); }
   }
 }
 function finish() {
+  // The model guard: after the switch, every question must have run on the cheap model.
+  if (cheapFrom) {
+    const wrong = readTurns().filter((t) => t.at >= cheapFrom && !CHEAP_MODEL.test(t.model));
+    const detail = wrong.length ? `${wrong.length} answer(s) ran on ${[...new Set(wrong.map((t) => t.model))].join(', ')} instead of Haiku` : '';
+    results.push({ name: 'model-guard', what: 'Every question after the switch ran on the cheap model (Haiku)', ok: !wrong.length, secs: 0, detail });
+    console.log(`${wrong.length ? 'FAIL' : 'PASS'}  model guard${detail ? ` — ${detail}` : ''}`);
+  } else if (results.some((r) => r.name === 'first-chat-default' && r.ok) && !results.some((r) => r.name === 'switch-to-cheap')) {
+    // Never switched and nothing says why: a silent regression to the expensive model is exactly what this must catch.
+    results.push({ name: 'model-guard', what: 'Every question after the switch ran on the cheap model (Haiku)', ok: false, secs: 0, detail: 'the chat was never switched to the cheap model' });
+  }
+  const usage = usageReport();
+  fs.writeFileSync(path.join(out, 'usage.json'), JSON.stringify(usage, null, 2));
+  const rows = Object.entries(usage.byModel).map(([m, v]) => `| ${m} | ${v.turns} | ${v.input} | ${v.output} | $${v.usd.toFixed(4)} |`);
+  const usageMd = [`### Cost of this run (${process.platform}): about $${usage.usd.toFixed(4)} of the $${MAX_USD} cap${usage.estimated ? ' (partly estimated from published rates)' : ''}`, '',
+    `Input tokens ${usage.input} (of which ${usage.cacheRead} read from cache), output tokens ${usage.output}, ${usage.turns} answers.`, '',
+    '| Model | Answers | Input tokens | Output tokens | Cost |', '|---|---|---|---|---|', ...rows].join('\n');
+  fs.writeFileSync(path.join(out, 'usage.md'), usageMd + '\n');
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, usageMd + '\n');
+  console.log(usageMd);
   const lines = results.map((r) => `${r.ok ? '✅' : '❌'} ${r.what} (${r.secs}s)${r.detail ? ` — ${r.detail}` : ''}`);
   const md = [`### Walk-through: ${results.every((r) => r.ok) ? 'everything tried worked' : 'something failed'}`, '', ...lines.map((l) => `- ${l}`)].join('\n');
   fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(results, null, 2));
@@ -269,9 +332,8 @@ try {
     await page.getByRole('button', { name: WORDS.edit, exact: true }).first().waitFor({ state: 'attached', timeout: 30_000 });
   }
 
-  // KNOWN FAILURE until the first-run fix lands (plan, Phase 3 findings): after an API-key sign-in the form
-  // defaults to Claude Code, which that route never installs, and Start silently does nothing. Not critical, so
-  // the walk-through records it and carries on.
+  // This step proves the DEFAULT choices work, so it deliberately runs its one question on whatever model the app
+  // picks. The next step moves the chat to Haiku so every other question is cheap.
   await step('first-chat-default', 'A new user starts their first session with the default choices and gets a reply', async () => {
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 10_000 }).catch(() => {});
     const start = await openSessionForm();
@@ -284,6 +346,26 @@ try {
     return `default model: ${model.trim()}${note ? `; ${note}` : ''}`;
   // WHY critical again (2026-12-03): the Start-does-nothing fault is fixed and proven on a packaged build, so a new
   // user's first chat failing must stop the walk-through and be the headline, not one line among twenty.
+  });
+
+  // WHY this step (2026-12-13): the old way to pick Haiku lived inside first-chat-assistant and only ran when no chat
+  // was open — but the default step had already opened one, so it was always skipped and every question ran on Opus.
+  // Now it is its own step, it fails loudly, and the model guard at the end double-checks the answers' real model.
+  await step('switch-to-cheap', 'The user switches the open chat to Haiku, the cheapest model, and it still answers', async () => {
+    await page.locator(WORDS.modelChip).first().click({ timeout: 15_000 });
+    await page.getByPlaceholder(WORDS.modelSearch).fill('haiku');
+    const row = page.getByRole('button', { name: /haiku/i }).filter({ hasText: WORDS.keySource }).and(page.locator(':not([disabled])')).first();
+    await row.click({ timeout: 15_000 });
+    // Some switches ask "Switch model?" first; a user would confirm.
+    const confirm = page.getByRole('dialog', { name: /Switch model/i }).getByRole('button', { name: /^(Switch|Continue|Yes|Confirm)/ }).first();
+    if (await confirm.isVisible({ timeout: 3_000 }).catch(() => false)) await confirm.click();
+    await page.keyboard.press('Escape').catch(() => {});
+    // Outcome 1: the status bar's chip now names Haiku.
+    await page.waitForFunction((re) => new RegExp(re, 'i').test(document.querySelector('[data-model-chip]')?.textContent || ''), CHEAP_MODEL.source, { timeout: 30_000 })
+      .catch(() => { throw new Error('the model chip never changed to Haiku after choosing it'); });
+    cheapFrom = Date.now() - 2_000;
+    // Outcome 2: a question after the switch is answered.
+    return await askAndExpect('What is nine times nine? Answer with digits only.', /\b81\b/);
   });
 
   await step('first-chat-assistant', "A new user chats with the app's own assistant and gets a reply", async () => {

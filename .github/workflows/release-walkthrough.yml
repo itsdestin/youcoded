@@ -121,3 +121,18 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: always()
         with: { name: mac-walkthrough, path: look/, retention-days: 7 }
+
+  # Phone alert when any job above failed (ntfy, same secret as the drift checks). Runs even though the others failed.
+  alert:
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    needs: [linux, windows, mac]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with: { sparse-checkout: .github/actions }
+      - uses: ./.github/actions/failure-alert
+        with:
+          check-name: release walk-through
+          ntfy-topic: ${{ secrets.NTFY_TOPIC }}
+          github-token: ${{ github.token }}
