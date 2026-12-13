@@ -15,6 +15,17 @@ function repoOnA(folder: string): void {
 const dest = (r: { homeB: string }): string => path.join(r.homeB, 'A', 'work');
 
 describe('the project\'s own git history on a first copy', () => {
+  // WHY (run 3): "about 4 minutes of placing with no visible change" was the history download; its bytes now move the strip
+  it('the history download reports its bytes as progress under "placing" (the strip moves)', async () => {
+    const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA); fs.writeFileSync(path.join(r.folderA, 'big.bin'), Buffer.alloc(900_000, 7)); git(r.folderA, 'add', 'big.bin'); git(r.folderA, 'commit', '-qm', 'big');
+    expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
+    const placing = (r.events as Array<{ type: string; phase?: string; bytesDone: number; bytesTotal: number }>).filter((e) => e.type === 'progress' && e.phase === 'placing');
+    expect(placing.length).toBeGreaterThan(1);
+    expect(placing[placing.length - 1].bytesDone).toBe(placing[placing.length - 1].bytesTotal);
+    expect(new Set(placing.map((e) => e.bytesDone)).size).toBeGreaterThan(1);   // the numbers change
+  }, 60000);
+
+
   it('a fetch that fails leaves NO .git (and no temp folder), so a later attempt starts again', async () => {
     const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA);
     const orig = CarrierGit.prototype.run;

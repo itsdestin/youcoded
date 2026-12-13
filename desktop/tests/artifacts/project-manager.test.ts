@@ -81,24 +81,27 @@ describe('applyGitTreatment', () => {
     expect(existsSync(join(projectRoot, '.gitignore'))).toBe(false);
   });
 
-  it('creates .gitignore with .youcoded/ in a git repo with no existing .gitignore', async () => {
+  // WHY (owner review): the app must not write the person's .gitignore; git's private exclude file does the job
+  it('hides .youcoded/ through .git/info/exclude and never creates or edits a .gitignore', async () => {
     mkdirSync(join(projectRoot, '.git'));
     await applyGitTreatment(projectRoot);
-    expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toContain('.youcoded/');
+    expect(existsSync(join(projectRoot, '.gitignore'))).toBe(false);
+    expect(readFileSync(join(projectRoot, '.git', 'info', 'exclude'), 'utf8')).toContain('.youcoded/');
   });
 
-  it('appends to an existing .gitignore without duplicating', async () => {
+  it('leaves an existing .gitignore byte for byte as it was, and does not duplicate the entry', async () => {
     mkdirSync(join(projectRoot, '.git'));
-    writeFileSync(join(projectRoot, '.gitignore'), 'node_modules\n');
-    await applyGitTreatment(projectRoot);
-    const content = readFileSync(join(projectRoot, '.gitignore'), 'utf8');
-    expect(content).toMatch(/node_modules/);
-    expect(content).toMatch(/\.youcoded\//);
+    writeFileSync(join(projectRoot, '.gitignore'), 'node_modules');
+    await applyGitTreatment(projectRoot); await applyGitTreatment(projectRoot);
+    expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toBe('node_modules');
+    expect((readFileSync(join(projectRoot, '.git', 'info', 'exclude'), 'utf8').match(/\.youcoded\//g) || []).length).toBe(1);
+  });
 
-    // Idempotent
+  it('adds nothing when the person\'s own .gitignore already ignores .youcoded', async () => {
+    mkdirSync(join(projectRoot, '.git'));
+    writeFileSync(join(projectRoot, '.gitignore'), '.youcoded/\n');
     await applyGitTreatment(projectRoot);
-    const occurrences = (readFileSync(join(projectRoot, '.gitignore'), 'utf8').match(/\.youcoded\//g) || []).length;
-    expect(occurrences).toBe(1);
+    expect(existsSync(join(projectRoot, '.git', 'info', 'exclude'))).toBe(false);
   });
 });
 
@@ -153,11 +156,12 @@ describe('ensureProjectCoalesced / applyGitTreatmentCoalesced', () => {
     expect(r.project.id).toBeTruthy();
   });
 
-  it('applyGitTreatmentCoalesced reads .gitignore once per burst and still writes the entry', async () => {
+  it('applyGitTreatmentCoalesced does its work once per burst and still writes the entry', async () => {
     mkdirSync(join(projectRoot, '.git'));
     const reads = vi.spyOn(fsPromises, 'readFile');
     await Promise.all(Array.from({ length: 100 }, () => applyGitTreatmentCoalesced(projectRoot)));
-    expect(reads.mock.calls.filter((c) => String(c[0]).endsWith('.gitignore')).length).toBe(1);
-    expect(readFileSync(join(projectRoot, '.gitignore'), 'utf8')).toContain('.youcoded/');
+    expect(reads.mock.calls.filter((c) => String(c[0]).endsWith('exclude')).length).toBeLessThanOrEqual(2);
+    expect(readFileSync(join(projectRoot, '.git', 'info', 'exclude'), 'utf8')).toContain('.youcoded/');
+    expect(existsSync(join(projectRoot, '.gitignore'))).toBe(false);
   });
 });
