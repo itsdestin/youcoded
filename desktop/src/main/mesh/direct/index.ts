@@ -12,6 +12,7 @@
 //   // direct.stop() when the service stops. `members` is roster.activeDevices() minus this device, as hex ids.
 import type { MeshSwitch } from '../config';
 import { DirectCarrier, type DirectOptions } from './peers';
+import { UdpDiscovery, privateInterfaceAddresses, type Discovery } from './discovery';
 
 const DIRECT_ENV = 'YOUCODED_MESH_DIRECT';
 
@@ -26,4 +27,10 @@ export async function startDirect(o: { switch: MeshSwitch; env: NodeJS.ProcessEn
   const c = new DirectCarrier(o.carrier);
   await c.start();
   return c;
+}
+
+/** The discovery the app uses when the direct path is allowed: announce and listen on the local network (multicast), through the private-range interfaces. WHY here and not left to the caller (review, two-computer run 7): nothing built one, so no
+ *  announcement was ever sent, nothing was ever dialled and the two devices never connected. A phone takes its multicast lock inside UdpDiscovery.start and gives it back in stop(). The direct carrier stops it when it stops. */
+export function defaultDiscovery(): Discovery {
+  return new UdpDiscovery({ interfaces: () => privateInterfaceAddresses() });
 }
