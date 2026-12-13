@@ -203,15 +203,11 @@ export function workbenchNetworkOffline(): boolean {
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
 
-/** Lighter-effects offer designs (deck docs/active/design/2026-12-12-lighter-effects, design stage): `?lighterOffer=floating|band|dialog`
- *  shows that version of the "turn on lighter effects?" notice. null outside the workbench and the photo-only build, so the real app
- *  never shows a design. Delete with the losing versions once Destin picks one (shoot README → Several designs of one real screen). */
-export type LighterOfferDesign = 'floating' | 'band' | 'dialog';
-const LIGHTER_OFFER_DESIGNS: ReadonlyArray<LighterOfferDesign> = ['floating', 'band', 'dialog'];
-export function workbenchLighterOffer(): LighterOfferDesign | null {
-  if (!isWorkbenchMode()) return null;
-  const raw = new URLSearchParams(location.search).get('lighterOffer');
-  return (LIGHTER_OFFER_DESIGNS as readonly string[]).includes(raw ?? '') ? (raw as LighterOfferDesign) : null;
+/** Practice state: `?lighterOffer=1` opens the "Reduce visual effects" window (Destin picked the small-window design,
+ *  lighter-effects deck D-3). false outside the workbench and the photo-only build. */
+export function workbenchLighterOffer(): boolean {
+  if (!isWorkbenchMode()) return false;
+  return new URLSearchParams(location.search).get('lighterOffer') === '1';
 }
 
 /** Practice state, not a choice: `?reduced=1` starts the app with Reduced effects on, so a screen can be photographed in it
