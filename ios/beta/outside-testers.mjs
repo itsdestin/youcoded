@@ -29,7 +29,7 @@ const GROUP_NAME = 'Outside testers';
 
 // Orders: `build: <number>` (the public build's number, i.e. the TestFlight run number) and `submit: yes|no`.
 const orders = fs.readFileSync(new URL('../BETA_TESTING', import.meta.url), 'utf8');
-const pick = (k) => (orders.match(new RegExp(`^${k}:\\s*(\\S+)`, 'm')) || [])[1] || '';
+const pick = (k) => (orders.match(new RegExp(`^${k}:[ \\t]*(\\S+)`, 'm')) || [])[1] || '';
 const BUILD = pick('build');
 const SUBMIT = pick('submit') === 'yes';
 
@@ -118,7 +118,7 @@ async function main() {
 
   // 4. The build.
   if (!BUILD) { say('No build named in ios/BETA_TESTING; stopping after setup.'); return; }
-  const build = (await api('GET', `/v1/builds?filter[app]=${app.id}&filter[version]=${BUILD}&include=buildBetaDetail,betaAppReviewSubmission`)).data[0];
+  const build = (await api('GET', `/v1/builds?filter[app]=${app.id}&filter[version]=${BUILD}`)).data[0];
   if (!build) throw new Error(`Build ${BUILD} is not in App Store Connect yet (Apple may still be processing it)`);
   say(`Build ${BUILD}: ${build.attributes.processingState}${build.attributes.expired ? ' (expired)' : ''}`);
   if (build.attributes.processingState !== 'VALID') throw new Error(`Build ${BUILD} is not ready yet (${build.attributes.processingState}); run again when it is`);
