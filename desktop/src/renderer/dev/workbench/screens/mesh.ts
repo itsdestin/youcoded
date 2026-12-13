@@ -20,8 +20,8 @@ const watchChat = (scene: string, wait?: number): ScreenEntry[] => {
   const name = `chat#mesh-watch-${scene}`;
   const tags = ['chat', 'view', 'mesh'];
   return [
-    { name, tags, session: 'wb-1', params: { mesh: 'watch', watch: scene }, waitMs: wait ?? 800, ...(scene === 'busy' || scene === 'failed' ? { open: ['Continue here'] } : {}) },
-    { name: `${name}-phone`, tags: [...tags, 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: scene }, waitMs: wait ?? 800, ...(scene === 'busy' || scene === 'failed' ? { open: ['Continue here'] } : {}) },
+    { name, tags, session: 'wb-1', params: { mesh: 'watch', watch: scene }, waitMs: wait ?? 800 },
+    { name: `${name}-phone`, tags: [...tags, 'narrow'], session: 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: scene }, waitMs: wait ?? 800 },
   ];
 };
 
@@ -85,7 +85,10 @@ export const MESH: readonly ScreenEntry[] = [
       { name: `chat#copy-${x}-phone`, tags: [...tags, 'narrow'], session: x === 'done-late' ? 'wb-2' : 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'local', copy: x }, waitMs: 1000, ...same('-phone') },
     ] as ScreenEntry[];
   }),
-  ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
+  ...['local', 'live', 'offline', 'notsent', 'update', 'closed'].flatMap((x) => watchChat(x)),
+  // WHY these two (once chat#mesh-watch-busy and -failed) are the confirmation's own screens now (DECISIONS §4: the strip's "Continue here" asks first): the busy wait and the failure show INSIDE the confirmation after its button is pressed, so the picture is the confirmation, opened by its name and confirmed.
+  ...menuScenes(`${MOVE}#continue-busy`, { watch: 'busy', mark: MOVE, steps: ['Continue here'] }),
+  ...menuScenes(`${MOVE}#continue-failed`, { watch: 'failed', mark: MOVE, steps: ['Continue here'] }),
   ...watchChat('connecting', 2200),
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },
   { name: 'settings#devices-row', tags: ['settings', 'drawer', 'mesh'], ...params('list') },

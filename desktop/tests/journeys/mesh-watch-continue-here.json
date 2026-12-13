@@ -23,6 +23,18 @@
     },
     {
       "do": "expect",
+      "text": "The chat will continue on this device"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Continue here",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
       "text": "This computer"
     },
     {

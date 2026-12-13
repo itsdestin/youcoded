@@ -1,0 +1,18 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=watch&watch=offline"
+  },
+  "steps": [
+    { "do": "click", "target": { "role": "button", "label": "Continue here", "nth": 1 } },
+    { "do": "expect", "text": "The chat will continue on this device" },
+    { "do": "click", "target": { "role": "button", "label": "Cancel", "nth": 1 } },
+    { "do": "expect", "text": "The chat will continue on this device", "not": true },
+    { "do": "expect", "text": "Laptop (offline)" }
+  ]
+}
