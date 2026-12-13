@@ -6,7 +6,7 @@ All notable changes to YouCoded are documented in this file.
 
 ## [1.3.5] — 2026-12-13
 
-**Claude Code CLI baseline:** v2.1.346 (desktop review); Android bundles v2.1.325.
+**Claude Code CLI baseline:** v2.1.346 (desktop review); Android bundles v2.1.346.
 
 A phone layout built for phones, live Claude Code workflows, local models on any drive, a redesigned Context popup, and an app that stays smooth with many chats open.
 
@@ -42,7 +42,7 @@ A ring shows how full the chat is, with the size switch beside it and Clear and 
 - **The assistant on YouCoded's own engine:** reads and searches it asks for together run at the same time; an edit with nothing to match is refused instead of scrambling the file; long output in other languages or with emoji no longer shows stray � characters.
 - **Comments:** commenting on words next to or inside a highlight highlights them; the new-comment box stays beside its words as the text re-wraps.
 - **Local models:** IQ4 versions are described as good 4-bit quality; a model that failed then loaded no longer keeps a red note; the engine card offers Try again when its status can't load.
-- **Phone:** no crash when a file can't be attached; Appearance's theme cards no longer show through the Browse button.
+- **Phone:** the built-in Claude Code is updated to the latest version (2.1.346), with security updates to the phone's built-in programs; no crash when a file can't be attached; Appearance's theme cards no longer show through the Browse button.
 - **Everything else:** starred themes show straight away in Appearance; the session menu opens more smoothly with tags and pins at once; games say when and why the server ended them; addresses like localhost:3000 open; the release notes no longer open with a stray heading; security updates to bundled libraries; about 100 smaller fixes to files, games, sync and theme editing.
 
 ### Known issues
@@ -51,7 +51,7 @@ A ring shows how full the chat is, with the size switch beside it and Clear and 
 
 ## [1.3.4] — 2026-11-19
 
-**Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.325.
+**Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.346.
 
 A rebuilt buddy, a much smoother app, Office Home, faster local models, and a round of phone and safety improvements.
 
