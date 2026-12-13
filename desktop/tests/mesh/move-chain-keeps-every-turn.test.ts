@@ -207,6 +207,14 @@ describe('what counts as a resume of a file', () => {
     const start = write('a.jsonl', body);
     expect(await descendsFrom(start, write('b.jsonl', [...body, line({ type: 'user', uuid: 'n1', sessionId: T })]))).toBe(true);
   });
+  // review of run 14: the old window read stopped at 1 MiB, so a first prompt longer than that made every resume look unrelated
+  it('a first line longer than a megabyte still compares: its resume is a resume, another conversation with a long first line is not', async () => {
+    const big = line({ type: 'user', uuid: 'u1', sessionId: S, message: { content: 'x'.repeat(1_500_000) } });
+    const start = write('a.jsonl', [big, ...body.slice(1)]);
+    expect(await descendsFrom(start, write('b.jsonl', [big, ...body.slice(1), line({ type: 'user', uuid: 'n1', sessionId: T })]))).toBe(true);
+    const other = line({ type: 'user', uuid: 'u1', sessionId: S, message: { content: 'y'.repeat(1_500_000) } });
+    expect(await descendsFrom(start, write('c.jsonl', [other, ...body.slice(1)]))).toBe(false);
+  });
   it('another conversation, a missing file or an empty start file is not', async () => {
     const start = write('a.jsonl', [...body, ...tail]);
     expect(await descendsFrom(start, write('b.jsonl', [line({ type: 'user', uuid: 'z1', sessionId: T }), ...body.slice(1)]))).toBe(false);
