@@ -31,12 +31,16 @@ describe('typed text of the replaced tab', () => {
 // Two-computer run 11: the device that LOST the chat to a move kept the typed text in the background (the old tab had already closed, so another tab was on screen) and it vanished from view.
 describe('the tab that shows the carried text (a chat moved away from this window)', () => {
   it('is the chat\'s new tab even though another tab is on screen, once text was carried', () => {
-    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other', 'watch-new'] })).toEqual({ select: 'watch-new', wait: false });
+    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other', 'watch-new'], wasOnScreen: true })).toEqual({ select: 'watch-new', wait: false });
   });
   it('waits for the new tab when it is not in the list yet', () => {
-    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other'] })).toEqual({ select: null, wait: true });
+    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other'], wasOnScreen: true })).toEqual({ select: null, wait: true });
   });
   it('does nothing when no text was carried (the person stays where they are)', () => {
-    expect(showCarriedDraftTab({ carried: false, focusId: 'watch-new', existingIds: ['watch-new'] })).toEqual({ select: null, wait: false });
+    expect(showCarriedDraftTab({ carried: false, focusId: 'watch-new', existingIds: ['watch-new'], wasOnScreen: true })).toEqual({ select: null, wait: false });
+  });
+  it('never switches the person away from a different chat they were looking at: the text just waits in the new tab', () => {
+    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other', 'watch-new'], wasOnScreen: false })).toEqual({ select: null, wait: false });
+    expect(showCarriedDraftTab({ carried: true, focusId: 'watch-new', existingIds: ['other'], wasOnScreen: false })).toEqual({ select: null, wait: false });
   });
 });
