@@ -26,9 +26,18 @@ export function backupLook(b: Backup, now: number): { label: string; tone: PillT
   return { label: late ? B.stale : B.recent, tone: late ? 'warning' : 'ok', pill: relativeMs(b.lastOkMs, now), failed: false };
 }
 
-/** The status row and, below it, its red notice when the upload failed. `onSignIn` is given only when the cause is the GitHub sign-in (the app's usual "sign in again"). */
-export function BackupStatusRow({ backup, now, onSignIn }: { backup: Backup; now: number; onSignIn?: () => void }) {
+/** What the last "Try again" answered (the engine's `mesh:backup-now`), by its own reason. */
+type TryOutcome = { reason: 'off' | 'sign-in' | 'private-check' | 'network' | 'failed' } | null;
+
+/** The status row and, below it, its red notice when the upload failed. `running` = a "Try again" is in progress. `outcome` = how the last one ended (null = none yet).
+ *  WHY the buttons follow the engine's reason: sign-in is the one cause the person can fix (the app's Reconnect GitHub); `off` has nothing to press; every other reason is the general failure with Try again, never a cause we do not know. */
+export function BackupStatusRow({ backup, now, running = false, outcome = null, onTryAgain, onSignIn }: { backup: Backup; now: number; running?: boolean; outcome?: TryOutcome; onTryAgain?: () => void; onSignIn?: () => void }) {
   const look = backupLook(backup, now);
+  const authCode = backup.failures.some((f) => f.code === 'github-auth');
+  const needsSignIn = outcome ? outcome.reason === 'sign-in' : authCode;
+  const off = outcome?.reason === 'off';
+  const message = running ? B.backingUp : needsSignIn ? 'GitHub sign-in needed. Reconnect GitHub to resume backups.' : B.failedBody;
+  const signInAction = needsSignIn && onSignIn ? [{ label: 'Reconnect GitHub', onClick: onSignIn }] : undefined;
   return (
     <div data-backup-status={look.failed ? 'failed' : look.tone}>
       <SectionLabel className="mb-2">{look.label}</SectionLabel>
@@ -37,13 +46,10 @@ export function BackupStatusRow({ backup, now, onSignIn }: { backup: Backup; now
           <div className="text-sm font-semibold text-fg min-w-0">{B.title}</div>
           <Pill tone={look.tone} dot={!look.failed}>{look.pill}</Pill>
         </div>
-        {look.failed && (
-          // WHY no "Try again" (Destin's engine review): the only thing it could do is re-read this status, and a button must do what it says. The engine retries by itself; the engine's real "back up now" will add a button later.
-          // WHY the sign-in case still has its button: Reconnect GitHub really does fix the cause (the app's usual sign-in again), and only a cause the person can fix is worth a button (Q-3).
-          <Callout tone="danger" actions={onSignIn ? <Button variant="secondary" size="sm" onClick={onSignIn}>Reconnect GitHub</Button> : undefined}>
-            {backup.failures.some((f) => f.code === 'github-auth') ? 'GitHub sign-in needed. Reconnect GitHub to resume backups.' : B.failedBody}
-          </Callout>
-        )}
+        {look.failed && (off || !onTryAgain
+          // `off`: backing up is not switched on here, so there is nothing to press; no engine call: no Try again (a button must do what it says), but Reconnect GitHub still works
+          ? <Callout tone="danger" actions={!off && signInAction ? <Button variant="secondary" size="sm" onClick={onSignIn}>Reconnect GitHub</Button> : undefined}>{message}</Callout>
+          : <ErrorState message={message} onRetry={onTryAgain} busy={running} {...(signInAction ? { moreActions: signInAction } : {})} />)}
       </div>
     </div>
   );
@@ -117,6 +123,8 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<MeshRestoreFromBackupResult | null>(null);
   const [signIn, setSignIn] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [outcome, setOutcome] = useState<TryOutcome>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const read = useCallback(() => {
@@ -135,6 +143,16 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
     setBusy(true); setResult(null);
     void runRestore(p, m).then((r) => { if (!alive.current) return; setBusy(false); setResult(r); if (r.ok) void read(); });
   }, [read]);
+  // "Try again" runs the engine's own back-up-now; the status then comes from the state it writes (the pill), never from this answer alone
+  const tryAgain = useCallback(() => {
+    const m = bridge(); if (!m?.backupNow) return;
+    setRunning(true);
+    void m.backupNow().then((r) => { if (alive.current) setOutcome(r.ok ? null : { reason: r.failure.reason }); }, () => { if (alive.current) setOutcome({ reason: 'failed' }); })
+      .then(() => read()).finally(() => { if (alive.current) setRunning(false); });
+  }, [read]);
+  // WHY: an answer about an old failure must not colour a later, different one
+  const healthy = !!state?.backup && state.backup.failures.length === 0;
+  useEffect(() => { if (healthy) setOutcome(null); }, [healthy]);
   if (!getCapabilities().cloudSync) return null;
   const providers = wiredProviders(configured, bridge());
   const backup = state?.on ? state.backup : undefined;
@@ -142,9 +160,9 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const authFailed = !!backup?.failures.some((f) => f.code === 'github-auth');
   return (
     <div className="space-y-4">
-      {backup && <BackupStatusRow backup={backup} now={now} onSignIn={authFailed ? () => setSignIn(true) : undefined} />}
+      {backup && <BackupStatusRow backup={backup} now={now} running={running} outcome={outcome} onTryAgain={bridge()?.backupNow ? tryAgain : undefined} onSignIn={authFailed || outcome?.reason === 'sign-in' ? () => setSignIn(true) : undefined} />}
       {providers.length > 0 && <RestoreRow providers={providers} busy={busy} result={result} onRestore={restore} />}
-      {signIn && <ConnectGithubModal onClose={() => setSignIn(false)} onConnected={() => { setSignIn(false); void read(); }} />}
+      {signIn && <ConnectGithubModal onClose={() => setSignIn(false)} onConnected={() => { setSignIn(false); setOutcome(null); void read(); }} />}
     </div>
   );
 }

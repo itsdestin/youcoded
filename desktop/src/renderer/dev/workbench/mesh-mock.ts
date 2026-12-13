@@ -236,6 +236,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // Restore from backup (walkthrough-1 Q-1): the practice answer brings 12 chats
     restoreFromGithub: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
     restoreFromBackup: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
+    // Try again on a failed upload: the practice engine answers ok
+    backupNow: async () => ({ ok: true as const }),
   };
 }
 

@@ -29,10 +29,56 @@ describe('the status ladder', () => {
     rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'error' }] }} now={NOW} />);
     expect(screen.getByText('Failed')).toBeInTheDocument(); expect(screen.getByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
     expect(screen.queryByText('Reconnect GitHub')).toBeNull();
-    // a failed upload has NO button: the only thing one could do is re-read the status (the engine retries by itself)
+    // the row itself draws Try again only when given the engine's call (BackupStatusAndRestore does)
     expect(screen.queryByRole('button')).toBeNull();
     rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'github-auth' }] }} now={NOW} onSignIn={signIn} />);
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect GitHub' })); expect(signIn).toHaveBeenCalled();
+  });
+});
+
+describe('Try again on a failed upload (the engine\'s back-up-now)', () => {
+  const failed = (code = 'error') => ({ state: async () => ({ on: true, backup: { lastOkMs: Date.now() - H, failures: [{ spaceId: 'p', code }] } }) });
+  const mount = (backupNow: unknown, code?: string) => { mesh({ ...failed(code), backupNow }); return render(<BackupStatusAndRestore configured={['github']} />); };
+  it('the button calls backupNow, shows progress while it runs, and an ok answer lets the status turn green', async () => {
+    let release: (v: unknown) => void = () => {};
+    const backupNow = vi.fn(() => new Promise((r) => { release = r; }));
+    const { findByRole } = mount(backupNow);
+    fireEvent.click(await findByRole('button', { name: 'Try again' }));
+    expect(backupNow).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Backing up…')).toBeInTheDocument();
+    mesh({ state: async () => ({ on: true, backup: { lastOkMs: Date.now(), failures: [] } }), backupNow });
+    release({ ok: true });
+    expect(await screen.findByText('just now')).toBeInTheDocument();
+    expect(screen.queryByText('Backing up…')).toBeNull();
+  });
+  it('sign-in: the existing Reconnect GitHub button, and the sign-in sentence', async () => {
+    mount(vi.fn(async () => ({ ok: false, failure: { reason: 'sign-in' } })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Reconnect GitHub' })).toBeInTheDocument();
+    expect(screen.getByText('GitHub sign-in needed. Reconnect GitHub to resume backups.')).toBeInTheDocument();
+  });
+  it('off: no button at all', async () => {
+    mount(vi.fn(async () => ({ ok: false, failure: { reason: 'off' } })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Reconnect GitHub' })).toBeNull();
+  });
+  it.each(['private-check', 'network', 'failed'])('%s: the general failure sentence with Try again, naming no cause', async (reason) => {
+    mount(vi.fn(async () => ({ ok: false, failure: { reason } })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect GitHub' })).toBeNull();
+  });
+  it('a call that throws is the general failure too', async () => {
+    mount(vi.fn(async () => { throw new Error('x'); }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
+  });
+  it('without the engine call there is no Try again (a button must do what it says)', async () => {
+    mount(undefined);
+    await screen.findByText("Couldn't upload your backup to GitHub.");
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });
 

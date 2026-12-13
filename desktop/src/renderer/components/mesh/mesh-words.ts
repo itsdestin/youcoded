@@ -440,6 +440,8 @@ export const backupWords = {
   never: 'No upload yet',
   neverPill: 'Not yet',
   failedPill: 'Failed',
+  // DRAFT: shown while "Try again" is backing up
+  backingUp: 'Backing up…',
   failedBody: "Couldn't upload your backup to GitHub.",
   restoreLabel: 'Restore',
   restoreTitle: 'Restore from backup',
