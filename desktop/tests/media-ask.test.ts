@@ -146,6 +146,18 @@ describe('answers are idempotent and validated by main', () => {
   });
 });
 
+describe('a notice never blocks a later paid ask', () => {
+  it('notice, then a paid ask: the notice is cleared and the money card shows', async () => {
+    book.notice('s1', { kind: 'no-provider', media: 'picture', prompt: 'x' });
+    expect(lastFact()?.kind).toBe('no-provider');
+    const p = book.ask('s1', spec());
+    expect(lastFact()?.kind).toBe('approve');
+    expect(published.map((x) => x.ask?.kind ?? null)).toEqual(['no-provider', null, 'approve']);
+    book.answer({ askId: lastFact()!.id, choice: 'approve' });
+    expect(await p).toMatchObject({ kind: 'answered' });
+  });
+});
+
 describe('notices (nothing to approve)', () => {
   it('shows once, clears on Decline, never blocks', () => {
     book.notice('s1', { kind: 'no-provider', media: 'picture', prompt: 'x' });

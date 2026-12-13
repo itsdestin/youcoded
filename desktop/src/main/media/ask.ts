@@ -64,6 +64,10 @@ export class MediaAsks {
     return new Promise<AskOutcome>((resolve) => {
       if (spec.signal?.aborted) { resolve({ kind: 'withdrawn', reason: 'abort' }); return; }
       const e: Entry = { id: 'ma_' + randomUUID(), spec, resolve, notice: false };
+      // WHY: a notice (no provider / ChatGPT only) has nothing to answer, so it must never hold the one open slot against a paid ask.
+      // Done BEFORE fetching the chat book: finishing the notice can drop an empty book, and the new ask must go in a live one.
+      const stale = this.chats.get(sessionId)?.open;
+      if (stale?.notice) this.finish(sessionId, stale, { kind: 'withdrawn', reason: 'transcript' });
       const c = this.chat(sessionId);
       if (spec.signal) {
         e.onAbort = () => this.finish(sessionId, e, { kind: 'withdrawn', reason: 'abort' });

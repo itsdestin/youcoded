@@ -275,7 +275,9 @@ export function parseTranscriptLine(
         sessionId,
         uuid,
         timestamp,
-        data: queueWireData(text),
+        // WHY (card 267): Claude Code says where a user row came from (human, composer, task-notification, peer, plugin...). Carried through
+        // only when it is not 'human', so the Full Auto gate can refuse non-person rows without trusting their text.
+        data: { ...queueWireData(text), ...(typeof parsed.origin?.kind === 'string' && parsed.origin.kind !== 'human' ? { originKind: parsed.origin.kind } : {}) },
       });
       return events;
     }

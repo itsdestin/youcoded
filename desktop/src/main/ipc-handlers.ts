@@ -2105,11 +2105,11 @@ export function registerIpcHandlers(
       // spend follows the chat. The /clear invariant (a new transcript starts empty) backs a missing `source`.
       {
         const tp = typeof event.payload?.transcript_path === 'string' ? event.payload.transcript_path : undefined;
-        void (async () => {
-          let empty = true;
-          if (tp) { try { empty = (await fs.promises.stat(tp)).size === 0; } catch { empty = true; } }
-          await mediaSupport.chatKeys.onSessionStart(desktopId, claudeId, source, empty);
-        })().catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
+        // The stat runs inside the per-session queue (chat-keys.ts), so a slow stat cannot reorder two SessionStart events.
+        void mediaSupport.chatKeys.onSessionStart(desktopId, claudeId, source, async () => {
+          if (!tp) return true;
+          try { return (await fs.promises.stat(tp)).size === 0; } catch { return true; }
+        }).catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
       }
 
       // Start watching the transcript file for this session

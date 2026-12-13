@@ -1,7 +1,7 @@
 // Builds the media machinery once (card 267 task 4) and answers the questions the session code asks of it:
 //   the runner (native tools + the Claude Code relay in task 5 call runner.run),
 //   the ask book, the chat keys, the ledger, and media:answer / media:info / media:read.
-import { promises as fs } from 'fs';
+import { promises as fs, constants as fsConstants } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
@@ -94,11 +94,24 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     async read(sessionId, mediaId, opts) {
       const r = recordFor(sessionId, mediaId);
       if ('error' in r) return { ok: false, error: r.error };
-      const f = await resolve(r.rec);
-      if (!f) return { ok: false, error: 'not on this computer' };
-      if (f.size > (opts?.remote ? MEDIA_READ_REMOTE_MAX_BYTES : MEDIA_READ_MAX_BYTES)) return { ok: false, error: 'too large to send here' };
-      const buf = await fs.readFile(r.rec.path);
-      return { ok: true, mime: r.rec.mime ?? 'application/octet-stream', base64: buf.toString('base64'), sizeBytes: buf.length };
+      const cap = opts?.remote ? MEDIA_READ_REMOTE_MAX_BYTES : MEDIA_READ_MAX_BYTES;
+      // WHY one open handle: the size is checked on the SAME file that is then read, so the file cannot be swapped or grown between a
+      // path-based stat and the read. O_NOFOLLOW refuses a symlink at the recorded path; the realpath check refuses one in a parent folder.
+      let h: Awaited<ReturnType<typeof fs.open>> | null = null;
+      try {
+        const real = await fs.realpath(r.rec.path);
+        if (real !== r.rec.path) return { ok: false, error: 'not on this computer' };
+        h = await fs.open(real, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+        const st = await h.stat();
+        if (!st.isFile()) return { ok: false, error: 'not on this computer' };
+        if (st.size > cap) return { ok: false, error: 'too large to send here' };
+        // read at most cap + 1 bytes: a file that grew past the check still cannot exceed the cap
+        const buf = Buffer.alloc(Math.min(st.size, cap) + 1);
+        const { bytesRead } = await h.read(buf, 0, buf.length, 0);
+        if (bytesRead > cap || bytesRead > st.size) return { ok: false, error: 'too large to send here' };
+        return { ok: true, mime: r.rec.mime ?? 'application/octet-stream', base64: buf.subarray(0, bytesRead).toString('base64'), sizeBytes: bytesRead };
+      } catch { return { ok: false, error: 'not on this computer' }; }
+      finally { await h?.close().catch(() => {}); }
     },
   };
 }

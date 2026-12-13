@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { isHumanUserMessage } from '../src/main/media/human-message';
+import { parseTranscriptLine } from '../src/main/transcript-watcher';
 
 const S = 's1';
 const um = (uuid: string, data: Record<string, unknown>) => ({ type: 'user-message', sessionId: S, uuid, timestamp: 1, data: { text: 'hello', ...data } });
@@ -17,6 +18,9 @@ const FIXTURES: Array<[string, any, boolean]> = [
   ['a sub-agent stamped message', um('a1', { parentAgentToolUseId: 'tu1' }), false],
   ['a Claude Code task-notification wrapped as text', um('t1', { text: '<task-notification><task-id>x</task-id></task-notification>' }), false],
   ['a Claude Code system-reminder wrapped as text', um('t2', { text: '<system-reminder>hi</system-reminder>' }), false],
+  ['a row the watcher marked as a task-notification origin, with plain text', um('o1', { originKind: 'task-notification' }), false],
+  ['a row the watcher marked as a peer session origin', um('o2', { originKind: 'peer' }), false],
+  ['a row from the app composer (the queue)', um('o3', { originKind: 'composer' }), true],
   ['a Claude Code meta row', um('m1', { isMeta: true }), false],
   ['an empty message', um('e1', { text: '' }), false],
   ['a message with no uuid', { type: 'user-message', sessionId: S, timestamp: 1, data: { text: 'x' } }, false],
@@ -87,4 +91,15 @@ describe('the last hook event\'s permission_mode and the media-ask fact', () => 
     expect(r.mediaAskOf(S)).toBeNull();
     expect(r.liveFill(S).some((p: any) => p.payload.kind === 'media-ask')).toBe(false);
   });
+});
+
+describe('the transcript watcher stamps where a user row came from', () => {
+  const line = (origin: unknown) => JSON.stringify({ type: 'user', uuid: 'u1', promptId: 'p1', ...(origin ? { origin } : {}), message: { role: 'user', content: 'please carry on' } });
+  const first = (l: string) => parseTranscriptLine(l, S).find((e: any) => e.type === 'user-message') as any;
+  it('a plain typed row carries no origin and counts', () => { const e = first(line(undefined)); expect(e.data.originKind).toBeUndefined(); expect(isHumanUserMessage(e)).toBe(true); });
+  it('origin human counts', () => expect(isHumanUserMessage(first(line({ kind: 'human' })))).toBe(true));
+  it('a task-notification origin does not count even when its text carries no wrapper tag', () => {
+    const e = first(line({ kind: 'task-notification' })); expect(e.data.originKind).toBe('task-notification'); expect(isHumanUserMessage(e)).toBe(false);
+  });
+  it('a peer origin does not count', () => expect(isHumanUserMessage(first(line({ kind: 'peer' })))).toBe(false));
 });

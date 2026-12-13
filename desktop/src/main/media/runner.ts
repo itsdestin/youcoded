@@ -79,6 +79,7 @@ export interface MediaRunnerDeps {
   log?: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
 }
 
+interface HeldCharge { chatKey: string | null; chargeId: string | null }
 interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string }
 const err = (text: string): MediaRunResult => ({ text, isError: true });
 // A refusal that is the assistant's cue to stop, not a failure of the app: not an error card.
@@ -88,6 +89,8 @@ export class MediaRunner {
   private ready: Promise<void> | null = null;
   /** Chats whose "Allow for this chat" was just pressed and not yet written to the ledger; read by queued asks so they skip their card. */
   private readonly allowNow = new Set<string>();
+  /** Chats this PROCESS has bounced in Full Auto. WHY: a bounce stored by an earlier run proves nothing about messages since the restart. */
+  private readonly bouncedHere = new Set<string>();
   constructor(private readonly d: MediaRunnerDeps) {}
   private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* logging must not matter */ } }
 
@@ -98,11 +101,17 @@ export class MediaRunner {
   }
 
   async run(req: MediaRunRequest): Promise<MediaRunResult> {
-    try { return await this.runInner(req); }
-    catch (e) { return err(`The ${req.tool} call failed before anything was sent: ${(e as Error)?.message ?? String(e)}`); }
+    // WHY a tracker: any throw between "reserved" and "sent" (a busy ledger lock, a key lookup) would otherwise leave a `reserved`
+    // charge owned by this live process, counting against the limit with nothing coming. It is released here unless markSent succeeded.
+    const held: HeldCharge = { chatKey: null, chargeId: null };
+    try { return await this.runInner(req, held); }
+    catch (e) {
+      if (held.chatKey && held.chargeId) await this.safeRelease(held.chatKey, held.chargeId);
+      return err(`The ${req.tool} call failed before anything was sent: ${(e as Error)?.message ?? String(e)}`);
+    }
   }
 
-  private async runInner(req: MediaRunRequest): Promise<MediaRunResult> {
+  private async runInner(req: MediaRunRequest, held: HeldCharge): Promise<MediaRunResult> {
     const { sessionId, signal } = req;
     if (req.tool !== 'make_picture') return err(`${req.tool} is not available yet.`);
     const args = parseArgs(req.args);
@@ -119,8 +128,11 @@ export class MediaRunner {
     if (isMediaFullAuto(this.d.session.fullAutoInput(sessionId))) {
       const stored = this.d.ledger.view(chatKey).bounceUuid;
       const human = this.d.session.humanUserUuid(sessionId);
-      if (stored === null) {
+      // WHY also bounce when this process has not: the design needs humanUserUuid "set after the bounce in this run". After a restart the
+      // stored id comes from an earlier run, and the first different id seen could be an old message replayed from the transcript.
+      if (stored === null || !this.bouncedHere.has(chatKey)) {
         await this.d.ledger.setBounce(chatKey, human ?? BOUNCE_WITHOUT_MESSAGE);
+        this.bouncedHere.add(chatKey);
         return notDone(FULL_AUTO_BOUNCE);
       }
       // WHY "defined and different": proves a NEW message from the person exists since the bounce. A restart leaves it undefined (closed).
@@ -152,6 +164,7 @@ export class MediaRunner {
     let charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
     if ('result' in charge) return charge.result;
     let chargeId = charge.chargeId;
+    held.chatKey = chatKey; held.chargeId = chargeId;
 
     // 4. money card
     const ledger = this.d.ledger;
@@ -168,15 +181,19 @@ export class MediaRunner {
       const stop = await this.afterCard(outcome, chatKey, chargeId);
       if (stop) return stop;
       if (outcome.kind === 'answered') {
-        if (outcome.choice === 'allow-chat') { await ledger.setAllowChat(chatKey, true); this.allowNow.delete(chatKey); }
+        // WHY finally: onAnswered put the chat in allowNow so a queued call skips its card at once; once the write is done (or failed) the
+        // ledger is the truth, so a FAILED write must not leave later calls skipping their card.
+        if (outcome.choice === 'allow-chat') { try { await ledger.setAllowChat(chatKey, true); } finally { this.allowNow.delete(chatKey); } }
         const chosen = outcome.maker ? offers.find((o) => o.maker.id === outcome.maker) : undefined;
         if (chosen && chosen.maker.id !== offer.maker.id) {
           // WHY release then reserve: the new maker has its own price, and the limit must be checked for THAT price.
           await ledger.release(chatKey, chargeId);
+          held.chargeId = null; // released: only now is nothing held (a failed release leaves it tracked for the catch)
           offer = chosen;
           charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
           if ('result' in charge) return charge.result;
           chargeId = charge.chargeId;
+          held.chargeId = chargeId;
         }
       }
     }
@@ -187,7 +204,8 @@ export class MediaRunner {
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
     if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.'); }
     // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
-    await ledger.markSent(chatKey, chargeId);
+    await ledger.markSent(chatKey, chargeId); // if this throws, `held` still tracks the charge and run() releases it
+    held.chargeId = null; // sent: from here the failure paths below own it (settle / release / unconfirmed)
     let picture: PictureResult;
     try {
       picture = await this.d.providers[offer.maker.service].makePicture({

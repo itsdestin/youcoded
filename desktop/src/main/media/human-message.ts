@@ -23,6 +23,9 @@ export function isHumanUserMessage(ev: unknown): boolean {
   if (d.slashCommand) return false;
   if (d.injected !== undefined || d.injectedMeta !== undefined) return false;
   if (d.isMeta || d.meta) return false;
+  // Claude Code's own origin stamp (transcript-watcher): a person's row has none, 'human', or 'composer' (the app's queue). Anything else
+  // (task-notification, peer, plugin, ...) is not the person.
+  if (d.originKind !== undefined && d.originKind !== 'human' && d.originKind !== 'composer') return false;
   if (WRAPPER_START.test(d.text)) return false;
   return true;
 }

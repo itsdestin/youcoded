@@ -54,7 +54,8 @@ const call = (args: Record<string, unknown> = { prompt: 'a red cat' }, over: Rec
   runner.run({ sessionId: S, tool: 'make_picture', args, cwd, ...over } as any);
 const open = () => facts.at(-1) as MediaAskFact; // the card showing right now (null once cleared)
 const lastShown = () => facts.filter(Boolean).at(-1) as MediaAskFact;
-async function waitCard() { for (let i = 0; i < 200 && !asks.openAskId(S); i++) await new Promise((r) => setTimeout(r, 2)); expect(asks.openAskId(S)).toBeTruthy(); }
+// WHY vi.waitFor, not a fixed sleep or a hand-rolled poll: it retries the assertion until it holds (or 5 s), so a loaded machine slows the test but never fails it.
+async function waitCard() { await vi.waitFor(() => expect(asks.openAskId(S)).toBeTruthy(), { timeout: 5000, interval: 2 }); }
 async function answer(choice: 'approve' | 'allow-chat' | 'decline', extra: Record<string, unknown> = {}) {
   await waitCard(); return asks.answer({ askId: asks.openAskId(S)!, choice, ...extra } as any);
 }
@@ -145,9 +146,11 @@ describe('Allow for this chat', () => {
     expect(spent().spentUsd).toBeCloseTo(0.08);
   });
   it('a call queued behind the first skips its card when Allow for this chat is pressed', async () => {
+    const askSpy = vi.spyOn(asks, 'ask');
     const p1 = call({ prompt: 'one' }); await waitCard();
     const p2 = call({ prompt: 'two' });
-    await new Promise((r) => setTimeout(r, 20));
+    // the second call has reached the ask book (queued behind the first) once ask() has run twice
+    await vi.waitFor(() => expect(askSpy).toHaveBeenCalledTimes(2), { timeout: 5000, interval: 2 });
     await answer('allow-chat');
     const [a, b] = await Promise.all([p1, p2]);
     expect(a.text).toMatch(/^Saved/); expect(b.text).toMatch(/^Saved/);
@@ -375,6 +378,60 @@ describe('Full Auto', () => {
     auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call(); human = 'h2';
     await ledger.init(); const r = await ledger.reserve(S, 4.99, 'x'); if (!r.ok) throw new Error(); await ledger.markSent(S, r.chargeId); await ledger.settle(S, r.chargeId, 4.99);
     const p = call(); await waitCard(); expect(open().kind).toBe('limit'); await answer('decline'); await p;
+  });
+});
+
+describe('Full Auto after a restart (the bounce must happen in THIS run)', () => {
+  const fa = () => { auto = { isClaude: false, mode: 'full-auto', hookMode: null }; };
+  it('a stored bounce from an earlier run does not let a message that was already in the transcript open it', async () => {
+    fa(); human = 'h1'; await call(); // run 1 bounced at h1
+    ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null }); runner = makeRunner(); // run 2
+    human = 'h2'; // a DIFFERENT message, but older than anything this run has bounced
+    const r = await call();
+    expect(r.text).toBe(FULL_AUTO_BOUNCE); expect(providers.google.makePicture).not.toHaveBeenCalled();
+    expect(spent().bounceUuid).toBe('h2'); // the new bounce records the current message
+  });
+  it('after that bounce in this run, a NEW message opens it and it stays open for the chat', async () => {
+    fa(); human = 'h1'; await call();
+    ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null }); runner = makeRunner();
+    human = 'h2'; await call();
+    human = 'h3'; expect((await call()).text).toMatch(/^Saved/);
+    human = 'h4'; expect((await call({ prompt: 'again' })).text).toMatch(/^Saved/); // no re-bounce per message
+  });
+});
+
+describe('a throw between reserve and send never leaks a reserved charge', () => {
+  const held = () => spent().charges.filter((c) => c.state === 'reserved' || c.state === 'sent');
+  const boom = new Error('lock busy');
+  it('markSent throws: released, nothing sent', async () => {
+    vi.spyOn(ledger, 'markSent').mockRejectedValueOnce(boom);
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(providers.google.makePicture).not.toHaveBeenCalled(); expect(held()).toEqual([]);
+  });
+  it('setAllowChat throws: released, and the failed write never makes the next call skip its card', async () => {
+    vi.spyOn(ledger, 'setAllowChat').mockRejectedValueOnce(boom);
+    const p = call(); await answer('allow-chat'); const r = await p;
+    expect(r.isError).toBe(true); expect(held()).toEqual([]);
+    const p2 = call({ prompt: 'next' }); await waitCard(); expect(open().kind).toBe('approve'); await answer('decline'); await p2;
+  });
+  it('release throws while switching maker: the charge is still released afterwards', async () => {
+    rows.openai = [row('o1', 'openai')]; runner = makeRunner();
+    vi.spyOn(ledger, 'release').mockRejectedValueOnce(boom);
+    const p = call(); await answer('approve', { maker: 'gpt-image' }); const r = await p;
+    expect(r.isError).toBe(true); expect(held()).toEqual([]);
+  });
+  it('the second reserve (new maker) throws: nothing is left reserved', async () => {
+    rows.openai = [row('o1', 'openai')]; runner = makeRunner();
+    const real = ledger.reserve.bind(ledger); let n = 0;
+    vi.spyOn(ledger, 'reserve').mockImplementation(async (...a: Parameters<typeof real>) => { if (++n === 2) throw boom; return real(...a); });
+    const p = call(); await answer('approve', { maker: 'gpt-image' }); const r = await p;
+    expect(r.isError).toBe(true); expect(held()).toEqual([]);
+  });
+  it('the key lookup throws after the card: released', async () => {
+    let armed = false;
+    runner = makeRunner({ registry: { rowsOfType: (t) => rows[t] ?? [], keyForRow: async (id) => { if (armed) throw boom; return 'key-' + id; } } });
+    const p = call(); await waitCard(); armed = true; await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(held()).toEqual([]); expect(providers.google.makePicture).not.toHaveBeenCalled();
   });
 });
 

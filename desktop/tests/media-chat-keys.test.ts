@@ -71,3 +71,21 @@ describe('chat keys', () => {
     k.forget('d1'); expect(k.keyOf('d1')).toBeNull();
   });
 });
+
+describe('SessionStart updates for one session run one at a time, in arrival order', () => {
+  it('two /clear events never write their aliases at the same time', async () => {
+    const l = await ledger(); const k = keys(l);
+    await k.onSessionStart('d1', 'A', 'startup', true);
+    let live = 0, peak = 0;
+    const real = l.setAlias.bind(l);
+    vi.spyOn(l, 'setAlias').mockImplementation(async (...a: Parameters<typeof real>) => { peak = Math.max(peak, ++live); await new Promise((r) => setTimeout(r, 20)); try { return await real(...a); } finally { live--; } });
+    await Promise.all([k.onSessionStart('d1', 'B', 'clear', true), k.onSessionStart('d1', 'C', 'clear', true)]);
+    expect(peak).toBe(1); expect(k.keyOf('d1')).toBe('A');
+  });
+  it('a slow transcript check on the first event cannot let the second event become the key', async () => {
+    const l = await ledger(); const k = keys(l);
+    const slow = async () => { await new Promise((r) => setTimeout(r, 30)); return true; };
+    await Promise.all([k.onSessionStart('d1', 'A', 'startup', slow), k.onSessionStart('d1', 'B', 'clear', async () => true)]);
+    expect(k.keyOf('d1')).toBe('A'); expect(l.aliases()['B']).toBe('A');
+  });
+});

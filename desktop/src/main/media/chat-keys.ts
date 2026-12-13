@@ -13,6 +13,7 @@ export interface ChatKeysDeps {
 
 export class ChatKeys {
   private readonly keys = new Map<string, string>();
+  private readonly chains = new Map<string, Promise<void>>();
   constructor(private readonly deps: ChatKeysDeps) {}
 
   /** null = not known yet: a media call must refuse ("a fresh chat before its first SessionStart"). */
@@ -26,16 +27,29 @@ export class ChatKeys {
     if (r.chatKey) this.keys.set(sessionId, r.chatKey);
   }
 
-  /** Claude Code's SessionStart hook reported a conversation id (first mapping, /clear, or an in-session /resume). */
-  async onSessionStart(sessionId: string, claudeId: string, source: string | undefined, transcriptEmpty: boolean): Promise<void> {
-    const r = resolveChatKey({
-      event: 'session-start', claudeId, source, currentKey: this.keys.get(sessionId) ?? null,
-      aliases: this.deps.ledger.aliases(), transcriptEmpty,
-    });
-    if (r.warning) this.deps.warn?.(r.warning, { sessionId, claudeId });
-    // WHY awaited before the key is relied on: see the header.
-    if (r.alias) await this.deps.ledger.setAlias(r.alias.claudeId, r.alias.chatKey);
-    if (r.chatKey) this.keys.set(sessionId, r.chatKey);
+  /** Claude Code's SessionStart hook reported a conversation id (first mapping, /clear, or an in-session /resume).
+   *  `transcriptEmpty` may be a function: it is awaited INSIDE this session's queue, so a slow stat on an earlier event cannot let a later one
+   *  decide first (the first id seen becomes the key — arrival order matters). */
+  onSessionStart(sessionId: string, claudeId: string, source: string | undefined, transcriptEmpty: boolean | (() => Promise<boolean>)): Promise<void> {
+    // WHY a per-session promise chain: two SessionStart events close together must update the key and write aliases one at a time, in the
+    // order they arrived; a failure in one must not stop the next.
+    const run = async () => {
+      const empty = typeof transcriptEmpty === 'function' ? await transcriptEmpty().catch(() => true) : transcriptEmpty;
+      const r = resolveChatKey({
+        event: 'session-start', claudeId, source, currentKey: this.keys.get(sessionId) ?? null,
+        aliases: this.deps.ledger.aliases(), transcriptEmpty: empty,
+      });
+      if (r.warning) this.deps.warn?.(r.warning, { sessionId, claudeId });
+      // WHY awaited before the key is relied on: see the header.
+      if (r.alias) await this.deps.ledger.setAlias(r.alias.claudeId, r.alias.chatKey);
+      if (r.chatKey) this.keys.set(sessionId, r.chatKey);
+    };
+    const prev = this.chains.get(sessionId) ?? Promise.resolve();
+    const next = prev.then(run, run);
+    const tail = next.catch(() => {});
+    this.chains.set(sessionId, tail);
+    void tail.then(() => { if (this.chains.get(sessionId) === tail) this.chains.delete(sessionId); });
+    return next;
   }
 
   forget(sessionId: string): void { this.keys.delete(sessionId); }

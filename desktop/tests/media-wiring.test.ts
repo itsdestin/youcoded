@@ -66,6 +66,12 @@ describe('media:info and media:read resolve in main, by session id', () => {
     expect(await support.read('n1', 'm_0123456789abcdef', { remote: true })).toEqual({ ok: false, error: 'too large to send here' });
     expect((await support.read('n1', 'm_0123456789abcdef') as any).ok).toBe(true);
   });
+  it('read goes through one open file handle: no separate path-based stat before the read', async () => {
+    await makeFile();
+    const spy = vi.spyOn(fs, 'stat');
+    expect((await support.read('n1', 'm_0123456789abcdef') as any).ok).toBe(true);
+    expect(spy).not.toHaveBeenCalled(); spy.mockRestore();
+  });
   it('a Claude Code chat with no key yet reads nothing', async () => {
     await makeFile('claude-A'); expect(await support.info('d1', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'no such file' });
   });
