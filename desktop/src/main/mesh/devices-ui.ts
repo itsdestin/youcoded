@@ -115,6 +115,8 @@ export class MeshDevicesUi {
   }
 
   directGet(): MeshDirectSetting { return this.#svc.directSetting(); }
+  directAskShown(): { shown: boolean } { return { shown: this.#svc.directAskShown() }; }
+  async setDirectAskShown(shown: boolean): Promise<{ shown: boolean }> { return { shown: await this.#svc.setDirectAskShown(shown) }; }
   directSet(enabled: boolean): Promise<MeshDirectSetting> { return this.#svc.setDirectEnabled(enabled); }
 
   private skewView(rows: MeshDeviceRow[]): Pick<MeshState, 'clockSkew'> {

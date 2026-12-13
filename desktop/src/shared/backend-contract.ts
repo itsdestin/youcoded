@@ -647,6 +647,8 @@ export const IPC = {
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   MESH_DIRECT_GET: 'mesh:direct-get',
   MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_DIRECT_ASK_SHOWN: 'mesh:direct-ask-shown',
+  MESH_DIRECT_ASK_SHOWN_SET: 'mesh:direct-ask-shown-set',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----
   // list = the fixed upgradeable-backend rows (hasKey flags); set/remove-key
   // manage the encrypted key; test = never-throws connectivity check.

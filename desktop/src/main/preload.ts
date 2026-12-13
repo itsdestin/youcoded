@@ -408,6 +408,8 @@ const IPC = {
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   MESH_DIRECT_GET: 'mesh:direct-get',
   MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_DIRECT_ASK_SHOWN: 'mesh:direct-ask-shown',
+  MESH_DIRECT_ASK_SHOWN_SET: 'mesh:direct-ask-shown-set',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
   SEARCH_REMOVE_KEY: 'search:remove-key',
@@ -2365,6 +2367,8 @@ contextBridge.exposeInMainWorld('claude', {
     setBatteryAskShown: (shown: boolean) => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN_SET, { shown }),
     directGet: () => ipcRenderer.invoke(IPC.MESH_DIRECT_GET, {}),
     directSet: (enabled: boolean) => ipcRenderer.invoke(IPC.MESH_DIRECT_SET, { enabled }),
+    directAskShown: () => ipcRenderer.invoke(IPC.MESH_DIRECT_ASK_SHOWN, {}),
+    setDirectAskShown: (shown: boolean) => ipcRenderer.invoke(IPC.MESH_DIRECT_ASK_SHOWN_SET, { shown }),
     // WHY a push that only says "ask": the list itself is read with syncProblems()
     onSyncProblemsChanged: (cb: () => void) => {
       const listener = () => cb();

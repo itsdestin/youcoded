@@ -73,6 +73,9 @@ export const meshChannels: MainChannelDef[] = [
   // The same-wifi setting (DECISIONS section 9: on by default; the build's test-mode fence still decides `available`). Window-only. With the Mesh off both answer off/off.
   defineChannel({ name: IPC.MESH_DIRECT_GET, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directGet(), { enabled: false, available: false }) }),
   defineChannel({ name: IPC.MESH_DIRECT_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.directSet(req?.enabled === true), { enabled: false, available: false }) }),
+  // Windows and macOS only: nothing listens until the person has answered the network-access window once. Window-only; with the Mesh off the answer is `shown: false` and nothing is saved.
+  defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directAskShown(), { shown: false }) }),
+  defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.setDirectAskShown(req?.shown !== false), { shown: false }) }),
   defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN_SET, kind: 'handle', remoteAllowed: false, handler: async ({ shown }) => { await (await import('../mesh/battery')).writeBatteryAskShown((await import('electron')).app.getPath('userData'), shown !== false); return { ok: true }; } }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.

@@ -255,6 +255,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
     setBatteryAskShown: async () => ({ ok: true }),
     directGet: async () => ({ enabled: true, available: true }),
     directSet: async (enabled: boolean) => ({ enabled, available: true }),
+    directAskShown: async () => ({ shown: true }),
+    setDirectAskShown: async (shown: boolean) => ({ shown }),
     // Try again on a failed upload: the practice engine answers ok
     backupNow: async () => ({ ok: true as const }),
   };

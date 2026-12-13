@@ -145,7 +145,7 @@ export type MeshTrashListResult = { ok: true; projects: Array<{ project: string;
 export type MeshTrashRestoreResult = { ok: true; restored: Array<{ id: string; path: string; keptAs: string }>; failed: string[] } | { ok: false; failure: MeshFailure };
 
 /** The same-wifi setting. `enabled` = the person's choice (on unless turned off); `available` = this build can run the same-wifi path at all (false while it is behind the test-mode fence: the choice is then only saved). Both false when the Mesh is off. */
-export interface MeshDirectSetting { enabled: boolean; available: boolean }
+export interface MeshDirectSetting { enabled: boolean; available: boolean; /** Windows and macOS only: true until the person has answered the network-access window once; the setting reads as on but nothing listens yet. Absent otherwise (always absent on Linux and Android). */ needsAsk?: true }
 
 /** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
 export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here'; names: string[]; by: string }
@@ -326,6 +326,8 @@ export interface MeshChannelTypes {
   'mesh:battery-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
   'mesh:battery-ask-shown-set': { request: { shown: boolean }; response: { ok: boolean } };
   'mesh:direct-get': { request: Record<string, never>; response: MeshDirectSetting };
+  'mesh:direct-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
+  'mesh:direct-ask-shown-set': { request: { shown: boolean }; response: { shown: boolean } };
   'mesh:direct-set': { request: { enabled: boolean }; response: MeshDirectSetting };
   'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
@@ -393,6 +395,10 @@ export interface MeshBridge {
   directGet?(): Promise<MeshDirectSetting>;
   /** Turn same-wifi on or off now (no restart); the choice is remembered. */
   directSet?(enabled: boolean): Promise<MeshDirectSetting>;
+  /** Has the person answered the network-access window (Windows and macOS)? */
+  directAskShown?(): Promise<{ shown: boolean }>;
+  /** Remember that the window was answered; same-wifi starts listening right away when it is on. */
+  setDirectAskShown?(shown: boolean): Promise<{ shown: boolean }>;
   restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */

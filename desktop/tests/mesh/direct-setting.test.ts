@@ -77,4 +77,41 @@ describe('same-wifi setting', () => {
     expect(await (get.handler as (p: unknown, c: unknown) => unknown)({}, {})).toEqual({ enabled: false, available: false });
     expect(await (set.handler as (p: unknown, c: unknown) => unknown)({ enabled: true }, {})).toEqual({ enabled: false, available: false });
   });
+
+  it.each(['darwin', 'win32'])('%s: nothing listens or announces until the network-access window was answered; `needsAsk` says so; answering starts it at once and is remembered', async (platform) => {
+    const { c, d } = counting();
+    W = serviceWorld(['A'], { direct: true });
+    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await A.svc.createSet();
+    expect(A.svc.directSetting()).toEqual({ enabled: true, available: true, needsAsk: true });
+    expect((await new MeshDevicesUi(A.svc).state()).direct?.needsAsk).toBe(true);
+    expect(c.starts).toBe(0);                                              // no announcement
+    expect(await reachable(A.svc.directPort() as number)).toBe(false);     // no listener
+    // the person turning it off and on in the meantime changes nothing about the wait
+    await A.svc.setDirectEnabled(false); await A.svc.setDirectEnabled(true);
+    expect(c.running).toBe(0);
+    expect(await new MeshDevicesUi(A.svc).directAskShown()).toEqual({ shown: false });
+
+    expect(await A.svc.setDirectAskShown(true)).toBe(true);
+    expect(A.svc.directSetting()).toEqual({ enabled: true, available: true });
+    expect(c.running).toBe(1);
+    await W.until(async () => (await reachable(A.svc.directPort() as number)), 'listening right after the answer', 5_000);
+    // remembered: a restart listens at once, with no second ask
+    await W.stop('A');
+    const second = counting();
+    const A2 = await W.boot('A', { platform, ...withDiscovery(second.d) });
+    expect(A2.svc.directSetting()).toEqual({ enabled: true, available: true }); expect(second.c.running).toBe(1);
+  }, 60_000);
+  it.each(['linux', 'android'])('%s: no ask at all, listening from the start', async (platform) => {
+    const { c, d } = counting();
+    W = serviceWorld(['A'], { direct: true });
+    const A = await W.boot('A', { platform, ...withDiscovery(d) }); await A.svc.createSet();
+    expect(A.svc.directSetting()).toEqual({ enabled: true, available: true });
+    expect(c.running).toBe(1);
+  });
+  it('the ask channels exist, are window-only and answer shown:false while the Mesh is not running', async () => {
+    for (const n of [IPC.MESH_DIRECT_ASK_SHOWN, IPC.MESH_DIRECT_ASK_SHOWN_SET]) expect(meshChannels.find((x) => x.name === n)?.remoteAllowed, n).toBe(false);
+    const get = meshChannels.find((x) => x.name === IPC.MESH_DIRECT_ASK_SHOWN)!; const set = meshChannels.find((x) => x.name === IPC.MESH_DIRECT_ASK_SHOWN_SET)!;
+    expect(await (get.handler as (p: unknown, c: unknown) => unknown)({}, {})).toEqual({ shown: false });
+    expect(await (set.handler as (p: unknown, c: unknown) => unknown)({ shown: true }, {})).toEqual({ shown: false });
+  });
 });

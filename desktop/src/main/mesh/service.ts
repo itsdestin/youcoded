@@ -768,7 +768,7 @@ export class MeshService {
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.o.testMode }, env: dopt.env, carrier: {
       identity: this.id, secrets: () => this.#book.secrets(), signKeyFor: (d) => this.roster.signKeyFor(d),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
-      log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false,
+      log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false || this.directNeedsAsk(),
     } }) : null;
     this.#base = baseCarrier;
     // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
@@ -1175,7 +1175,8 @@ export class MeshService {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
     if (!raw) return;
     try {
-      const j = JSON.parse(raw.toString('utf8')) as { storageMode?: unknown; directEnabled?: unknown };
+      const j = JSON.parse(raw.toString('utf8')) as { storageMode?: unknown; directEnabled?: unknown; directAskShown?: unknown };
+      this.#directAsk = j.directAskShown === true;
       this.#storageMode = j.storageMode === 'everything' || j.storageMode === 'recent' ? j.storageMode : null;
       this.#directChosen = typeof j.directEnabled === 'boolean' ? j.directEnabled : null;
     }
@@ -1183,17 +1184,28 @@ export class MeshService {
   }
   /** The file holds the storage mode and the same-wifi choice, and exists only once one of them was chosen. */
   private async saveSettings(): Promise<void> {
-    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ storageMode: this.#storageMode, ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }) })));
+    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ storageMode: this.#storageMode, ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }), ...(this.#directAsk ? { directAskShown: true } : {}) })));
   }
   /** The person's same-wifi choice (null = never chosen: on, per DECISIONS section 9: same wifi is used whenever it is available). */
   #directChosen: boolean | null = null;
-  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build may run the path at all (the test-mode fence of direct/index.ts: a shipped build has none yet). */
-  directSetting(): { enabled: boolean; available: boolean } { return { enabled: this.#directChosen !== false, available: this.#direct !== null }; }
+  /** Has the person answered the network-access window once? Only asked of on Windows and macOS (the system asks about network access the first time a program listens; the app shows its own explanation first). */
+  #directAsk = false;
+  private directNeedsAsk(): boolean { return (this.o.platform === 'win32' || this.o.platform === 'darwin') && !this.#directAsk; }
+  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build may run the path at all (the test-mode fence of direct/index.ts: a shipped build has none yet), `needsAsk` is true while Windows or macOS still waits for the person to answer the network-access window (nothing listens until then). */
+  directSetting(): { enabled: boolean; available: boolean; needsAsk?: true } { return { enabled: this.#directChosen !== false, available: this.#direct !== null, ...(this.directNeedsAsk() ? { needsAsk: true as const } : {}) }; }
+  directAskShown(): boolean { return this.#directAsk; }
+  /** The window was answered (or not): remembered. Answered starts listening and discovery now when the setting is on; no restart. */
+  async setDirectAskShown(shown: boolean): Promise<boolean> {
+    this.#directAsk = shown;
+    await this.saveSettings();
+    await this.#direct?.setActive(this.#directChosen !== false && !this.directNeedsAsk());
+    return this.#directAsk;
+  }
   /** Turn the same-wifi path on or off now, and remember the choice across restarts. Off leaves no listener, no discovery and no socket; on starts them again. With no direct path in this build only the choice is saved. */
-  async setDirectEnabled(on: boolean): Promise<{ enabled: boolean; available: boolean }> {
+  async setDirectEnabled(on: boolean): Promise<{ enabled: boolean; available: boolean; needsAsk?: true }> {
     this.#directChosen = on;
     await this.saveSettings();
-    await this.#direct?.setActive(on);
+    await this.#direct?.setActive(on && !this.directNeedsAsk());   // WHY: on Windows and macOS nothing listens before the person has answered the network-access window
     return this.directSetting();
   }
   // ---------------------------------------------------------------- how much this device holds (design 2.2, 5.8): engine only, no screen yet
