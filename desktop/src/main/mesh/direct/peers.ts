@@ -244,7 +244,7 @@ export class DirectCarrier implements Carrier {
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#recheck) clearInterval(this.#recheck);
-    await this.#syncing.catch(() => undefined);   // WHY: let a listen already in flight finish (it closes itself, see syncServersNow) before the listeners are counted
+    await this.#syncing.catch(() => { /* benign: a failed re-listen is already logged by its caller; stop() only waits for it to end */ });   // WHY: let a listen already in flight finish (it closes itself, see syncServersNow) before the listeners are counted
     this.#o.discovery?.stop();
     for (const p of [...this.#peers.values()]) this.drop(p, 'stopped');
     for (const s of this.#sockets) s.destroy();
