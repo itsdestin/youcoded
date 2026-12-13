@@ -81,12 +81,12 @@ describe('link: offline catch-up', () => {
     const { devs } = await world(['A', 'B', 'C']);
     devs.C.carrier.setOnline(false);
     for (const t of ['x', 'y', 'z']) await send(devs.A, t);
-    await settle();
-    expect(devs.B.got).toEqual(['x', 'y', 'z']);
-    expect(devs.C.got).toEqual([]);
+    // WHY waited on what is delivered, not a 30 ms pause (full-check failure under load 35: B had only 'x' when the pause ended): delivery is asynchronous, so a busy machine stretches it. The expectation inside is the same exact order.
+    await vi.waitFor(() => expect(devs.B.got).toEqual(['x', 'y', 'z']), { timeout: 100_000, interval: 5 });
+    expect(devs.C.got).toEqual([]);                       // C is offline: B holding all three means every delivery has been made, and none reached C
     devs.C.carrier.setOnline(true);
-    await settle();
-    expect(devs.C.got).toEqual(['x', 'y', 'z']);
+    await vi.waitFor(() => expect(devs.C.got).toEqual(['x', 'y', 'z']), { timeout: 100_000, interval: 5 });
+    await settle(); expect(devs.C.got).toEqual(['x', 'y', 'z']);   // and nothing arrives a second time afterwards
   });
   it('a sender that is offline keeps the frame (same sealed bytes) and delivers it on reconnect, with unbroken numbering', async () => {
     const { devs, hub } = await world(['A', 'B']);

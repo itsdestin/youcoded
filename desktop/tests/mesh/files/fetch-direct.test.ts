@@ -12,7 +12,7 @@ const PIECE = 256 * 1024;
 describe('the copy window follows the path', () => {
   for (const startDirect of [true, false]) {
     it(`${startDirect ? 'direct, then the link drops' : 'relay, then a link appears'}: the window changes at once and the file is whole`, async () => {
-      const r = await jobRig({ clientOpts: { pieceWaitMs: 60_000 } });   // WHY long: held pieces must not be asked for again while the test counts
+      const r = await jobRig({ clientOpts: { pieceWaitMs: 60_000, askWaitMs: 600_000 }, holderOpts: { idleMs: 3_600_000 } });   // WHY long: held pieces must not be asked for again while the test counts; and (full check at load 35: the copy never started, 'timed out waiting') the first questions to the holder and its idle timer run on wall clocks, which a starved machine overruns, so neither may end the job here
       const big = randomBytes(PIECE * 40); fs.writeFileSync(path.join(r.folderA, 'big.bin'), big); r.world.write('A', 'a.txt', 'x');
       r.direct.on = startDirect;
       const asked = new Set<number>(); const held: FetchFrame[] = []; let hold = true; let flipped = false; const outstandingAtNewAsk: number[] = []; const got = new Set<number>();
