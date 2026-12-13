@@ -102,7 +102,7 @@ async function main() {
   // WHY skip rather than stop: Apple refuses any change here without a phone number, but the group and the build
   // can still be prepared; only the final send to Apple waits for it.
   if (review.contactPhone) await api('PATCH', `/v1/betaAppReviewDetails/${rd.id}`, { type: 'betaAppReviewDetails', id: rd.id, attributes: review });
-  say(`Reviewer information: set (contact phone ${review.contactPhone ? 'present' : 'MISSING'}, reviewer key ${REVIEW_KEY ? 'included' : 'MISSING'})`);
+  say(`Reviewer information: ${review.contactPhone ? 'saved' : 'NOT saved (Apple needs a contact phone first)'} (contact phone ${review.contactPhone ? 'present' : 'MISSING'}, reviewer key ${REVIEW_KEY ? 'included' : 'MISSING'})`);
 
   // 3. The outside-testers group with a public link.
   const groups = (await api('GET', `/v1/apps/${app.id}/betaGroups?limit=200`)).data;
