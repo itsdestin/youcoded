@@ -12,7 +12,6 @@ import { ChatImage } from '../MarkdownContent';
 import { Button, Callout } from '../ui';
 import { ErrorState } from '../ui/states';
 import { BugReportPopup } from '../development/BugReportPopup';
-import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { useMediaFile } from './media-file';
 import { mediaOutcome, type MediaFailure, type MaybeCharged } from './media-result';
 import { formatUsd } from './media-copy';
@@ -20,38 +19,8 @@ import { shortMakerName } from '../../../shared/media-names';
 import { useOpenButtons } from './MediaOpenButtons';
 import { MaybeChargedLine } from './MaybeChargedLine';
 import { VideoResult } from './MediaVideo';
-
-const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
-);
-// Drawn in the app's own icon style because Icons.tsx has no picture mark (same glyph as the approved mockup).
-const ImageGlyph = () => <G><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></G>;
-
-/** The in-bubble container (DeliverablesCard's frame): icon | divider | name | detail ... actions. */
-function FileBox({ name, detail, right }: { name: string; detail?: string; right?: React.ReactNode }) {
-  // WHY two stacked lines on a phone (approved design5-media-phone-adjusted): name over "maker · cost", so neither is cut to "Goog…".
-  const narrow = useNarrowViewport();
-  return (
-    <div className="mt-2 rounded-lg border border-edge bg-well overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-1.5 select-none">
-        <span className="shrink-0 inline-flex text-fg-dim"><ImageGlyph /></span>
-        <span aria-hidden className="w-px h-3.5 bg-edge shrink-0" />
-        {narrow ? (
-          <span className="flex-1 min-w-0 flex flex-col">
-            <span className="text-xs font-medium text-fg-2 truncate">{name}</span>
-            {detail && <span className="text-2xs text-fg-muted truncate">{detail}</span>}
-          </span>
-        ) : (
-          <>
-            <span className="text-xs font-medium text-fg-2 shrink-0 max-w-48 truncate">{name}</span>
-            {detail ? <span className="text-xs text-fg-muted truncate flex-1 min-w-0">· {detail}</span> : <span className="flex-1" />}
-          </>
-        )}
-        {right && <span className="flex items-center gap-1 shrink-0">{right}</span>}
-      </div>
-    </div>
-  );
-}
+import { SoundResult } from './MediaSound';
+import { FileBox } from './MediaFileBox';
 
 /** WHY a height cap (32rem) written as a width limit: a tall picture at the column's full width would fill several screens. The width is the smaller of the
  *  column and 32rem * (width / height), so the height can never pass 32rem and the picture stays whole. The loading stand-in uses the SAME style, so nothing moves. */
@@ -98,7 +67,7 @@ function FinishedPicture({ sessionId, mediaId, src, info, meta, ratio }: { sessi
 
 const openPage = (url: string) => { void (window as any).claude.shell.openExternal(url); };
 
-function FailureNotice({ failure, what, onReport }: { failure: MediaFailure; what: 'picture' | 'video'; onReport: () => void }) {
+function FailureNotice({ failure, what, onReport }: { failure: MediaFailure; what: 'picture' | 'sound' | 'video'; onReport: () => void }) {
   // WHY "Nothing was charged." is added here and only when the outcome line said no money moved (R2/R13): the runner's own sentence is no longer shown
   // with it, so the notice can never say "nothing charged" and "may have been charged" together.
   const none = failure.nothingCharged ? ' Nothing was charged.' : '';
@@ -137,13 +106,14 @@ const OneResult = memo(function OneResult({ tool, sessionId }: { tool: ToolCallS
   const [report, setReport] = useState(false);
   if (!outcome) return null;
   if (outcome.kind === 'picture') return <PictureResult sessionId={sessionId} mediaId={outcome.mediaId} />;
+  if (outcome.kind === 'sound') return <SoundResult sessionId={sessionId} mediaId={outcome.mediaId} />;
   if (outcome.kind === 'video') return <VideoResult sessionId={sessionId} mediaId={outcome.mediaId} />;
   return (
     <div className="mt-2 space-y-1">
       {outcome.unsaved && <Callout tone="warning" role="status">The {outcome.what ?? 'picture'} was made and paid for, but it could not be saved on this computer.</Callout>}
       {outcome.failure && <FailureNotice failure={outcome.failure} what={outcome.what ?? 'picture'} onReport={() => setReport(true)} />}
       {outcome.maybeCharged && <MaybeChargedLine sessionId={sessionId} mc={outcome.maybeCharged} />}
-      {report && outcome.failure && <BugReportPopup open onClose={() => setReport(false)} context={{ surface: outcome.what === 'video' ? 'Making a video' : 'Making a picture', error: outcome.failure.detail }} />}
+      {report && outcome.failure && <BugReportPopup open onClose={() => setReport(false)} context={{ surface: outcome.what === 'video' ? 'Making a video' : outcome.what === 'sound' ? 'Making a sound' : 'Making a picture', error: outcome.failure.detail }} />}
     </div>
   );
 });

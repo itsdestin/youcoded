@@ -54,6 +54,15 @@ export const CHAT: readonly ScreenEntry[] = [
   // design4-media-video-card-making-then-small.
   ...(['making', 'making-quiet', 'done', 'failed', 'unconfirmed'] as const).map((k) => ({ ...chat(`chat#media-video-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-video-${k}` }, newIn: 'after' as const })),
   ...(['making', 'done'] as const).map((k) => ({ ...chat(`chat#media-video-${k}-phone`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: `bubbles-media-video-${k}`, platform: 'android' }, newIn: 'after' as const })),
+  // Card #267 task 8: the sound box (approved pictures design3-media-sound-card-a-two-lines, design5-media-phone-adjusted): paused, playing 12 s in (a stand-in player,
+  // ?soundDemo=playing, frozen at 12 s once Play is pressed), a price that is only about, a file that is not here, the ways making a sound can fail, and the phone.
+  ...(['here', 'about', 'not-here', 'unknown', 'unsaved', 'maybe-charged'] as const).map((k) => ({ ...chat(`chat#media-sound-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-sound-${k}` }, newIn: 'after' as const })),
+  ...(['approve-sound', 'no-provider-sound'] as const).map((k) => ({ ...chat(`chat#media-ask-${k}`, 'view'), session: 'wb-1', params: { mediaAsk: k }, newIn: 'after' as const })),
+  { ...chat('chat#media-ask-approve-sound-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve-sound', platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat#media-sound-playing', 'view'), session: 'wb-2', params: { seed: 'bubbles-media-sound-here', soundDemo: 'playing' }, open: ['Play'], newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone-playing', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android', soundDemo: 'playing' }, open: ['Play'], newIn: 'after' as const },
+  { ...chat('chat#media-sound-phone-too-large', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-too-large', platform: 'android' }, newIn: 'after' as const },
   { ...chat('chat/menu/made-picture', 'menu'), session: 'wb-2', params: { seed: 'bubbles-media-picture' }, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
   chat('chat/switcher', 'menu'),

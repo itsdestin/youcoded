@@ -254,7 +254,7 @@ export function buildHydratePayload(): SerializedChatState {
   };
   if (phoneBrowser && phonePrompts[phoneBrowser]) state = chatReducer(state, { type: 'BROWSER_ASK_CHANGED', sessionId: 'wb-1', prompt: phonePrompts[phoneBrowser] });
 
-  // `?mediaAsk=approve|edit|chatgpt-only|no-provider|limit` (card #267): the media money card as the computer publishes it (session:live `media-ask`).
+  // `?mediaAsk=approve|edit|chatgpt-only|no-provider|limit|approve-sound|no-provider-sound` (card #267): the media money card as the computer publishes it (session:live `media-ask`).
   // The facts below are the real shape (shared/media-types.ts); the card is drawn from them exactly as in the app.
   const mediaAsk = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mediaAsk');
   const makers = [
@@ -262,11 +262,18 @@ export function buildHydratePayload(): SerializedChatState {
     { id: 'gpt-image', label: 'GPT Image', service: 'OpenAI', priceUsd: 0.04, priceKnown: true, approximate: true },
     { id: 'flux', label: 'FLUX', service: 'OpenRouter', priceUsd: 0.025, priceKnown: true, approximate: false },
   ];
+  const soundMakers = [
+    { id: 'gemini-voice', label: 'Gemini voice', service: 'Google', priceUsd: 0.001, priceKnown: true, approximate: true },
+    { id: 'openai-voice', label: 'GPT-4o mini voice', service: 'OpenAI', priceUsd: 0.004, priceKnown: true, approximate: true },
+  ];
   const mediaAsks: Record<string, import('../../../shared/media-types').MediaAskFact> = {
     approve: { id: 'ma_wb1', kind: 'approve', media: 'picture', prompt: 'A quiet mountain valley at sunset, purple hills and a low orange sun', makers, makerId: 'nano-banana', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     edit: { id: 'ma_wb2', kind: 'approve', media: 'picture', prompt: 'Make the sky stormy and add rain', makers, makerId: 'nano-banana', edit: { name: 'cabin.png', mediaId: 'm_5e1f2a3b4c5d6e7f' }, limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     'chatgpt-only': { id: 'ma_wb3', kind: 'chatgpt-only', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
     'no-provider': { id: 'ma_wb4', kind: 'no-provider', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
+    // Card #267 task 8: the same card for a sound (makers are the sound makers; the request is the text to be spoken), and its two notices.
+    'approve-sound': { id: 'ma_wb6', kind: 'approve', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', makers: soundMakers, makerId: 'gemini-voice', shape: 'voice Kore', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    'no-provider-sound': { id: 'ma_wb7', kind: 'no-provider', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', at: 0 },
     limit: { id: 'ma_wb5', kind: 'limit', media: 'picture', prompt: 'A quiet mountain valley at sunset', limit: { spentUsd: 5, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
   };
   if (mediaAsk && mediaAsks[mediaAsk]) state = chatReducer(state, { type: 'MEDIA_ASK_CHANGED', sessionId: 'wb-1', ask: mediaAsks[mediaAsk] });

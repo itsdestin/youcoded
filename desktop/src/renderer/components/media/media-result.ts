@@ -10,14 +10,14 @@ import type { ToolCallState } from '../../../shared/types';
 import { parseMediaLine, stripMediaLine } from '../../../shared/media-outcome';
 import type { MediaServiceKey } from '../../../shared/media-types';
 
-/** The app's OWN picture tool: the native make_picture, or this app's media relay (`mcp__youcoded-media-<8 hex>__make_picture`, the server id
+/** The app's OWN media tools: the native make_picture / make_sound / make_video, or this app's media relay (`mcp__youcoded-media-<8 hex>__make_picture`, the server id
  *  main mints in mcp-socket-relay.ts). WHY not any `__make_picture`: another MCP server's tool of that name is not ours, and its result must not draw as ours. */
-const MEDIA_TOOL = /^(make_picture|make_video|mcp__youcoded-media-[0-9a-f]{8}__make_(picture|video))$/;
+const MEDIA_TOOL = /^(make_picture|make_sound|make_video|mcp__youcoded-media-[0-9a-f]{8}__make_(picture|sound|video))$/;
 function isMediaPictureTool(toolName: string | undefined): boolean {
   return !!toolName && MEDIA_TOOL.test(toolName);
 }
 /** Which kind of making a tool name is (for the words of a failure notice). */
-const isVideoTool = (toolName: string | undefined): boolean => !!toolName && /make_video$/.test(toolName);
+const whatOf = (toolName: string | undefined): 'picture' | 'sound' | 'video' => (toolName && /make_video$/.test(toolName) ? 'video' : toolName && /make_sound$/.test(toolName) ? 'sound' : 'picture');
 
 export const SERVICE_NAMES: Record<MediaServiceKey, string> = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' };
 /** Every page a notice may open. Allow-listed: this is the only place an address for a media notice comes from. */
@@ -50,9 +50,11 @@ export interface MaybeCharged {
 }
 export type MediaOutcome =
   | { kind: 'picture'; mediaId: string }
+  /** A made sound: drawn as the sound box (play, wave, time). */
+  | { kind: 'sound'; mediaId: string }
   /** A video job: the card (making, then the finished card, or what became of it) is drawn from the media id. */
   | { kind: 'video'; mediaId: string }
-  | { kind: 'failure'; failure?: MediaFailure; maybeCharged?: MaybeCharged; /** Paid for and made, but it could not be saved here. */ unsaved?: true; /** Which kind of making failed, for the words. */ what?: 'picture' | 'video' };
+  | { kind: 'failure'; failure?: MediaFailure; maybeCharged?: MaybeCharged; /** Paid for and made, but it could not be saved here. */ unsaved?: true; /** Which kind of making failed, for the words. */ what?: 'picture' | 'sound' | 'video' };
 
 /** The sentence(s) before "Nothing was charged." / "Billing page:" / "Try again shortly": what the service said, kept whole. */
 function said(text: string): string {
@@ -74,17 +76,18 @@ export function mediaOutcome(tool: Pick<ToolCallState, 'toolUseId' | 'toolName' 
   const raw = `${tool.error ?? ''}\u0000${tool.response ?? ''}`;
   const hit = memo.get(key);
   if (hit && hit.raw === raw) return hit.out;
-  const out = classify(tool, isVideoTool(tool.toolName));
+  const out = classify(tool, whatOf(tool.toolName));
   memo.set(key, { raw, out });
   while (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value as string);
   return out;
 }
 
-function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, video: boolean): MediaOutcome | null {
+function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, what: 'picture' | 'sound' | 'video'): MediaOutcome | null {
   const raw = (tool.error ?? tool.response ?? '').trim();
   const line = parseMediaLine(raw);
   if (!line) return null;
   if (line.kind === 'picture') return line.id ? { kind: 'picture', mediaId: line.id } : null;
+  if (line.kind === 'sound') return line.id ? { kind: 'sound', mediaId: line.id } : null;
   if (line.kind === 'video') return line.id ? { kind: 'video', mediaId: line.id } : null;
   const text = stripMediaLine(raw);
   const maybeCharged: MaybeCharged | undefined = line.charged === 'maybe'
@@ -92,11 +95,11 @@ function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, vi
   const nothingCharged = line.charged === 'none';
   switch (line.kind) {
     case 'stopped': // Stopped before anything left: nothing failed, no notice. After it left: only the maybe-charged line.
-      return maybeCharged ? { kind: 'failure', maybeCharged, ...(video ? { what: 'video' as const } : {}) } : null;
+      return maybeCharged ? { kind: 'failure', maybeCharged, ...(what !== 'picture' ? { what } : {}) } : null;
     case 'other':
       // WHY drawn when money moved: a picture made and paid for but not saved must say so (the sentence alone is a plain tool card). Nothing charged = leave it alone.
-      if (line.charged === 'yes') return { kind: 'failure', unsaved: true, what: video ? 'video' : 'picture' };
-      return maybeCharged ? { kind: 'failure', maybeCharged, ...(video ? { what: 'video' as const } : {}) } : null;
+      if (line.charged === 'yes') return { kind: 'failure', unsaved: true, what };
+      return maybeCharged ? { kind: 'failure', maybeCharged, ...(what !== 'picture' ? { what } : {}) } : null;
     case 'declined':
       return null;
     default: {
@@ -106,7 +109,7 @@ function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, vi
         ...(line.kind === 'out-of-credit' && line.billing ? { billingUrl: BILLING_PAGES[line.billing] } : {}),
         ...(line.kind === 'not-set-up' && line.verify && VERIFY_PAGES[line.verify] ? { verifyUrl: VERIFY_PAGES[line.verify] } : {}),
       };
-      return { kind: 'failure', failure, ...(maybeCharged ? { maybeCharged } : {}), ...(video ? { what: 'video' as const } : {}) };
+      return { kind: 'failure', failure, ...(maybeCharged ? { maybeCharged } : {}), ...(what !== 'picture' ? { what } : {}) };
     }
   }
 }

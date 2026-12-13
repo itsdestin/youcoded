@@ -9,6 +9,7 @@
 // soon as media:info answers, so even a first load reserves the right height before the bytes arrive.
 import { useEffect, useState } from 'react';
 import type { MediaInfoResult, MediaReadResult } from '../../../shared/media-types';
+import { wavPeaks } from './media-audio';
 
 type Info = Extract<MediaInfoResult, { ok: true }>['info'];
 interface LoadedMedia {
@@ -17,6 +18,8 @@ interface LoadedMedia {
   src?: string;
   /** Why there is no picture: 'not-here' (made elsewhere or deleted) or 'too-large'. */
   missing?: 'not-here' | 'too-large';
+  /** A sound only: its wave (loudness 0 to 1 per bar), read from the WAV once when the bytes arrive. Absent = the box draws an even row. */
+  peaks?: number[];
 }
 /** `size` is the picture's own width/height once media:info has answered, so the placeholder can already have the right shape. */
 export type MediaLoad = { state: 'loading'; size?: { width: number; height: number } } | { state: 'gone' } | { state: 'ready'; media: LoadedMedia };
@@ -31,11 +34,13 @@ const cache = new Map<string, Entry>();
 const bridge = () => (window as any).claude?.media as { info: (s: string, m: string) => Promise<MediaInfoResult>; read: (s: string, m: string) => Promise<MediaReadResult> } | undefined;
 const keyOf = (sessionId: string, mediaId: string) => `${sessionId}:${mediaId}`;
 
-function blobUrl(mime: string, base64: string): { url: string; bytes: number } {
+function blobUrl(mime: string, base64: string): { url: string; bytes: number; peaks?: number[] } {
   const bin = atob(base64);
   const arr = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length };
+  // WHY here: the bytes are in hand now and nowhere else; a sound's wave costs one pass over them and is kept with the entry (nothing re-reads the audio later).
+  const peaks = mime.startsWith('audio/') ? wavPeaks(arr) ?? undefined : undefined;
+  return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length, ...(peaks ? { peaks } : {}) };
 }
 
 async function load(sessionId: string, mediaId: string, entry: () => Entry | undefined): Promise<MediaLoad> {
@@ -52,7 +57,7 @@ async function load(sessionId: string, mediaId: string, entry: () => Entry | und
   }
   const made = blobUrl(read.mime, read.base64);
   const e2 = entry(); if (e2) { e2.url = made.url; e2.bytes = made.bytes; } else URL.revokeObjectURL(made.url); // evicted while loading: nobody will ever show it
-  return { state: 'ready', media: { info: info.info, src: made.url } };
+  return { state: 'ready', media: { info: info.info, src: made.url, ...(made.peaks ? { peaks: made.peaks } : {}) } };
 }
 
 function release(key: string, e: Entry) {

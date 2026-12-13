@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { shortMakerName } from '../src/shared/media-names';
+import { DEFAULT_SOUND_MAKER_ID, listSoundMakers } from '../src/main/media/catalog';
 import { getSoundMaker, getVideoMaker, soundMakerIds, videoMakerIds, estimateSound, estimateVideo, clampDuration, computeSpeechCost, ceilingUsd, MEDIA_PRICE_TABLES } from '../src/main/media/catalog';
 
 describe('sound and video catalog', () => {
@@ -35,5 +37,9 @@ describe('sound and video catalog', () => {
     const lite = getVideoMaker('veo-lite')!;
     expect(clampDuration(lite, 5)).toBe(4); expect(clampDuration(lite, 7)).toBe(6); expect(clampDuration(lite, 30)).toBe(8);
     expect(clampDuration(lite, undefined)).toBe(8); expect(clampDuration(getVideoMaker('gemini-omni')!, 12)).toBe(12);
+  });
+  it('Google is the default sound maker, and each maker\'s name still means something once the service word is taken off', () => {
+    expect(DEFAULT_SOUND_MAKER_ID).toBe('gemini-voice');
+    for (const m of listSoundMakers()) expect(shortMakerName(m.label).split(' ').length, m.label).toBeGreaterThan(1); // "voice" alone says nothing
   });
 });

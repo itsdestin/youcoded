@@ -206,7 +206,7 @@ const GEMINI_VOICES = ['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Or
 
 const SOUND_MAKERS: readonly SoundMaker[] = [
   { id: 'gemini-voice', label: 'Google Gemini voice', service: 'google', model: 'gemini-3.8-flash-tts', voices: GEMINI_VOICES, defaultVoice: 'Kore' },
-  { id: 'openai-voice', label: 'OpenAI voice', service: 'openai', model: 'gpt-4o-mini-tts', voices: OPENAI_VOICES, defaultVoice: 'marin' },
+  { id: 'openai-voice', label: 'OpenAI GPT-4o mini voice', service: 'openai', model: 'gpt-4o-mini-tts', voices: OPENAI_VOICES, defaultVoice: 'marin' },
 ];
 /** Google's voice is the default sound maker (owner, 2026-12-13): OpenAI's speech models shut down 2027-01-06, so it is only used when chosen or when Google has no account. */
 export const DEFAULT_SOUND_MAKER_ID = 'gemini-voice';

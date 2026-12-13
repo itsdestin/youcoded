@@ -49,6 +49,7 @@ const NOTICE_TEXT = {
 } as const;
 /** The notice sentence for a kind of making. The picture sentences are FIXED-BY-DECK; the video one is the same sentence with the word changed (MOCKUP wording). */
 export function noticeText(kind: 'chatgpt-only' | 'no-provider', media: MediaAskFact['media']): string {
+  if (media === 'sound') return 'Making sounds here needs a paid sound provider. Connect one to continue.';
   return media === 'video' ? 'Making videos here needs a paid video provider. Connect one to continue.' : NOTICE_TEXT[kind];
 }
 export const LIMIT_LABEL = 'Spending limit reached';
