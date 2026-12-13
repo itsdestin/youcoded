@@ -1,0 +1,69 @@
+// One writer per chat, phase B: the holder writes a durable `seal` (its complete head) when it agrees to a move, and a taker that asked for a move waits for
+// that sealed head instead of taking its point from whatever it holds. Real services, virtual clock. Run: nice -n 15 npx vitest run tests/mesh/seal-handover.test.ts
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cc } from '../../src/main/mesh/store/fixtures';
+import { serviceWorld } from './service-world';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { await W?.stopAll(); });
+
+const SESSION = '8b1e4c07-2d5a-4f93-a6c1-7e0d9b3a5f12';
+const CHAT = `claude-code:${SESSION}`;
+type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
+const done = (n: number): Buffer[] => [cc.user(`question ${n}`, { sessionId: SESSION }), cc.block(`h${n}`, 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()];
+const fileOf = (d: Dev): string => { const dir = path.join(d.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${SESSION}.jsonl`); };
+const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
+
+async function two(history: Buffer[]) {
+  W = serviceWorld(['A', 'B']);
+  const A = await W.boot('A'); const B = await W.boot('B');
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
+  fs.writeFileSync(fileOf(A), Buffer.concat(history));
+  await A.svc.chatFeedPoke();
+  await W.until(async () => (await rowOf(B))?.lines === history.length, 'B holds the chat', 20_000);
+  return { A, B };
+}
+
+describe('the holder seals its head; the taker waits for it', () => {
+  it('the final head the holder names is written to the control log as a seal on the lease it holds, with its last finished reply, and B hears it', async () => {
+    const { A, B } = await two([...done(1), ...done(2)]);
+    const fin = (await A.svc.finalTranscriptOf(CHAT))!;
+    await A.svc.sealHead(CHAT, fin);
+    const s = await A.svc.sealOf(CHAT);
+    expect(s).toMatchObject({ lines: fin.lines, hash: fin.hash, replyEndLines: 5 });
+    await W.until(async () => (await B.svc.sealOf(CHAT))?.entry === s!.entry, 'B hears the seal', 20_000);
+    // writing the same head again adds nothing (a move retried three times writes one seal)
+    await A.svc.sealHead(CHAT, fin);
+    expect((await A.svc.sealOf(CHAT))!.entry).toBe(s!.entry);
+  }, 120_000);
+
+  it('a move (chip) with no named copy waits for the sealed head and is refused as "checking" while it has not arrived; a Continue-here (offline) never waits', async () => {
+    const { A, B } = await two([...done(1)]);
+    const fin = (await A.svc.finalTranscriptOf(CHAT))!;
+    // a seal naming lines nobody holds yet (the copy is still on its way)
+    await A.svc.sealHead(CHAT, { ...fin, lines: fin.lines + 3, hash: 'ab'.repeat(32) });
+    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 20_000);
+    // (the clock is virtual: it moves only while the world is asked to wait)
+    let refused = ''; let settled = false;
+    void B.svc.takeOver(CHAT, { reason: 'chip', finalWaitMs: 2_000 }).catch((e: Error) => { refused = e.message; }).finally(() => { settled = true; });
+    await W.until(() => settled, 'the takeover gives up waiting', 30_000);
+    expect(refused).toMatch(/checking/);
+    expect((await rowOf(B))!.hostDeviceName).toBe('A');
+    // the holder is gone: Continue here goes ahead from the best head it holds, no wait, no block
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    expect((await rowOf(B))!.hostDeviceName).toBe('B');
+  }, 120_000);
+
+  it('a move (chip) goes through once the sealed head is held', async () => {
+    const { A, B } = await two([...done(1), ...done(2)]);
+    const fin = (await A.svc.finalTranscriptOf(CHAT))!;
+    await A.svc.sealHead(CHAT, fin);
+    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 20_000);
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    expect((await rowOf(B))!.hostDeviceName).toBe('B');
+  }, 120_000);
+});

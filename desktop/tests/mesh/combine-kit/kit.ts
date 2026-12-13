@@ -1,5 +1,6 @@
 // Recheck kit: a small in-memory "mesh" of devices that run the REAL integrate code (HostChange duties, planRelation, decide, listChats) over
 // array-backed copies. Nothing touches disk or the network. Copies are lists of raw chat lines (Buffers); the real combine chain reads them.
+import { currentSeal } from '../../../src/main/mesh/control/seal';
 import { createHash } from 'node:crypto';
 import { Log, roster, DEVS, hexId, decide, planRelation, relatedPairs, makeEntry, readStored, encodeEntry, CHAT, M, type ParsedEntry, type DeviceIdentity, type NewEntry } from './harness';
 import { combineHeadFor, scanCombine, countsForCombine, COMBINE_RULE, type LineSource } from '../../../src/main/mesh/control/combine-chain';
@@ -55,6 +56,8 @@ export class SimDev {
     const ctl = {
       decision: async (chat: string, rv: unknown) => decide(chat, [...me.entries.values()], rv as never),
       entries: async () => [...me.entries.values()],
+      // the real log's seal lookup (control/seal.ts), over the same entries
+      currentSeal: async (chat: string, rv: unknown) => { const all = [...me.entries.values()]; return currentSeal(all, decide(chat, all, rv as never)); },
       claim: async (chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }) =>
         me.write(chat, { kind: 'claim', host: me.id.deviceId, ranHere: a.ranHere ? me.id.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) }),
       relation: async (chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }) => me.write(chat, { kind: 'relation', ...a }),

@@ -99,13 +99,18 @@ export class HostChange {
     let copy: Copy | undefined; let best = -1;
     // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
     // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
-    if (o.final) {
-      const f = o.final; const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
+    // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
+    let sealed: { lines: number; hash: string } | null = null;
+    if (!o.final && o.reason === 'chip') { const s = await this.#d.ctl.currentSeal(chat, this.#d.roster.decideView()); if (s) sealed = { lines: s.lines, hash: s.hash }; }
+    if (o.final || sealed) {
+      const f = o.final ?? { v: '', ...sealed! }; const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
       const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
       for (;;) {
-        const c = (await this.copies(chat)).find((x) => toHex(x.wire) === f.v);
+        // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
+        const c = (await this.copies(chat)).find((x) => (f.v ? toHex(x.wire) === f.v : x.writer === hostHex));
         if (c) { const h = await this.#d.store.head(c.local); if (h.lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash) { copy = c; break; } }
-        if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
+        if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines, sealed: !o.final }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
         await sleep(250);
       }
     }

@@ -239,6 +239,20 @@ describe('the running device names its final transcript', () => {
     const p = await run(b.prepare(CHAT, B, false)) as { refused: unknown; fin?: unknown };
     expect(p.refused).toBeNull(); expect(p.fin).toEqual(FIN);
   });
+  it('the head is sealed (made durable) BEFORE it is named, once per real move, and never for a check', async () => {
+    const w = new World(); w.runs.add(A); const order: string[] = [];
+    const a = w.add(A, { finalOf: async () => FIN, sealHead: async (_c: string, f: unknown) => { order.push(`seal ${(f as { lines: number }).lines}`); } });
+    w.add(B, { takeOver: async () => { order.push('take'); w.host = B; return { ok: true }; } });
+    await run(a.move(B, CHAT, true)); expect(order).toEqual([]);                 // a check writes nothing
+    await run(a.move(B, CHAT)); expect(order).toEqual(['seal 9', 'take']);       // the seal is in the log before the taker acts
+  });
+  it('a seal that cannot be written refuses the move as still checking and moves nothing', async () => {
+    const w = new World(); w.runs.add(A); let took = false;
+    const a = w.add(A, { finalOf: async () => FIN, sealHead: async () => { throw new Error('disk'); } });
+    w.add(B, { takeOver: async () => { took = true; w.host = B; return { ok: true }; } });
+    const r = await run(a.move(B, CHAT)) as { ok: boolean; reason?: string };
+    expect(r).toMatchObject({ ok: false, reason: 'chat-checking' }); expect(took).toBe(false);
+  });
   it('a device with nothing to name sends nothing, and the take-over gets none (the older rule applies)', async () => {
     const w = new World(); w.runs.add(A); const got: unknown[] = [];
     const a = w.add(A); w.add(B, { takeOver: async (_c, f) => { got.push(f); w.host = B; return { ok: true }; } });

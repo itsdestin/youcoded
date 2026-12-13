@@ -102,6 +102,8 @@ export interface MoveTargetPort {
   takeOver(chat: string, final?: FinalCopy): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
   /** This device's own final transcript of a chat it runs (its newest version, the lines it holds and the chain value at that count), after anything written to the chat's file was copied into the store. Null: none to name. */
   finalOf?(chat: string): Promise<FinalCopy | null>;
+  /** One writer per chat: make the head `finalOf` named durable (a signed seal in the control log) BEFORE it is answered. Throws when it cannot be written; the move is then refused as still checking. */
+  sealHead?(chat: string, fin: FinalCopy): Promise<void>;
   /** Could this device take the chat over now? Reads only. null = nothing in the way. `provider` = the provider the chat ran on (null: not known). */
   precheck(chat: string, provider: string | null, model: string | null): Promise<MoveRefusal | null>;
   /** Facts this device can PROVE about itself for the chat that the person should hear. Reads only. */
@@ -221,6 +223,8 @@ export class ChatMover {
       fin = (await this.#o.port.finalOf?.(chat).catch((e: unknown) => { behind = e instanceof Error && e.message === 'behind'; return null; /* benign: nothing is named; the taker then uses its older rule (or, when the store is behind the file, the move is refused just below) */ })) ?? null;   // WHY after the hold (see serve)
       // WHY refused when the store holds fewer lines than the chat's own file (run 13): a copy named from a stale head would send the next device off an older lineage and lose every turn since. Nothing is moved, nothing is lost; the person asks again in a moment.
       if (behind) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'chat-checking', notes }, notes, held: null, from: host, prov: null }; }
+      // WHY the head is made durable BEFORE it is answered (one writer per chat): the taker waits for the sealed head, and the seal is what survives a lost answer, a restart or a second taker. A check writes nothing: it moves nothing. A seal that cannot be written refuses the move as still checking, with nothing changed.
+      if (fin && !check) { try { await this.#o.port.sealHead?.(chat, fin); } catch { this.#o.log?.('move-seal-failed'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'chat-checking', notes }, notes, held: null, from: host, prov: null }; /* benign: nothing is moved; the person asks again */ } }
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
       const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
@@ -357,6 +361,8 @@ export class ChatMover {
         const fin = await port.finalOf?.(ask.chat).catch((e: unknown) => { behind = e instanceof Error && e.message === 'behind'; return null; /* benign: nothing is named; the taker then uses its older rule (or, when the store is behind the file, it is refused just below) */ }) ?? null;   // WHY here, after the hold: nothing new can be written to the chat once its sends are held
         // WHY (run 13): the same refusal as in prepare, for a move another device asked for
         if (behind) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'chat-checking' }, false); return; }
+        // WHY (see prepare): sealed before answered, never for a check
+        if (fin && !ask.check) { try { await port.sealHead?.(ask.chat, fin); } catch { this.#o.log?.('move-seal-failed'); this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'chat-checking' }, false); return; /* benign: nothing is moved; the asker is told it is still checking */ } }
         if (ask.check) this.releaseHold(ask.chat, ask.id);
         finish({ id: ask.id, ok: true, ...(prov ? { prov } : {}), ...(fin ? { fin: finText(fin) } : {}) }, false);
       } catch (e) { this.releaseHold(ask.chat, ask.id); this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }

@@ -1278,7 +1278,7 @@ export class MeshService {
   /** Chats this device let go that it cannot get back right now, by state and the NAMES of the devices they were let go on. */
   storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
-  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
+  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
@@ -1418,6 +1418,7 @@ export class MeshService {
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
         finalOf: async (chat) => this.finalTranscriptOf(chat),
+        sealHead: async (chat, fin) => this.sealHead(chat, fin),
         providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
         replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
@@ -1559,6 +1560,25 @@ export class MeshService {
     if (r?.behind) throw new Error('behind');   // still short after both: refused as "still checking", nothing moved
     return r && r.lines > 0 ? { v: r.v, lines: r.lines, hash: r.hash } : null;
   }
+  /**
+   * One writer per chat: the holder says, durably, "this is my complete head of the chat; I append nothing more to its main lineage" (control/seal.ts). Called when this device agrees to a move, after the feed has
+   * caught up to the chat's file (`finalTranscriptOf`). Only the holder of the chat's current host entry writes one; writing the same head again adds nothing (a move is retried up to three times).
+   */
+  async sealHead(chat: string, fin: { v: string; lines: number; hash: string }): Promise<void> {
+    const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
+    if (!ctl || !rep || !store) return;
+    const d = await this.hostChange.decision(chat); const mv = d.versions[d.main];
+    if (!mv?.hostEntry || mv.host !== toHex(this.id.deviceId)) return;   // not the holder: nothing to seal
+    const cur = await ctl.currentSeal(chat, this.roster.decideView());
+    if (cur && cur.lease === mv.hostEntry && cur.lines === fin.lines && cur.hash === fin.hash) return;
+    let ends: number[] = [];
+    try { ends = [...(await store.replyEnds(await rep.localId(Buffer.from(fin.v, 'hex')))).confirmed]; } catch { ends = []; /* benign: no readable copy here: no finished reply is named; the taker then uses its own rule for the point */ }
+    // the store gives a reply end as the 0-based position of its last line; the seal, like a takeover point, counts lines (+1), and never beyond the head
+    const replyEndLines = Math.min(fin.lines, ends.length ? Math.max(...ends) + 1 : 0);
+    await ctl.seal(chat, { lease: mv.hostEntry, lines: fin.lines, hash: fin.hash, replyEndLines });
+  }
+  /** The seal that counts for the chat's current host entry (control/seal.ts), or null. */
+  async sealOf(chat: string): Promise<import('./control/seal').SealInfo | null> { return this.#ctl ? this.#ctl.currentSeal(chat, this.roster.decideView()) : null; }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
   async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null; fin?: { v: string; lines: number; hash: string } }> {
     if (!this.#mover) return { refused: null, notes: [], held: null };
