@@ -137,6 +137,10 @@ export interface SessionInfo {
   skipPermissions: boolean;
   status: 'active' | 'idle' | 'destroyed';
   createdAt: number;
+  /** Epoch ms of the conversation's last message, from you or the assistant (card #232, Destin 2026-12-13).
+   *  WHY its own field: the idle pill reads "Idle · 10m", and the time must survive a restart and match on
+   *  every screen, so it comes from the saved conversation rather than this window's memory. Absent = unknown. */
+  lastMessageAt?: number;
   /** Which runtime backend this session runs — 'claude' (default), 'native' or 'shell' */
   provider: SessionProvider;
   /** provider='shell' only: the shell that was actually spawned, already
