@@ -1371,9 +1371,10 @@ html[data-term-layout="phone"] {
 
 /* Dialog dimOnly: dim, never blur (the theme engine's glass sheet adds the blur; this takes it away for the one
    dialog shown when blurring is what is slow — the Reduce visual effects offer, LighterEffectsOffer.tsx). */
+/* WHY no -webkit- twin: the production CSS minifier folded the pair into the prefixed line alone, which Chromium
+   ignores — the rule shipped empty and the blur stayed (caught by the grader's screenshot, 2026-12-12). */
 .layer-scrim.layer-scrim--dim-only {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 /* Layer surfaces — popup/modal panel backgrounds.

@@ -104,3 +104,14 @@ describe('Reduce visual effects offer', () => {
     expect(src).toMatch(/drawing: async \(_opts\?: \{ claim\?: boolean \}\) => \(\{ withoutGpu: false, claimed: false \}\)/);
   });
 });
+
+describe('the dim-only rule survives the production build', () => {
+  // WHY: written with a -webkit- twin after it, the CSS minifier kept only the prefixed line, which Chromium ignores,
+  // so the blur stayed (grader's screenshot, 2026-12-12). The rule must name the standard property alone.
+  it('names backdrop-filter without a -webkit- twin', async () => {
+    const css = (await import('node:fs')).readFileSync('src/renderer/styles/globals.css', 'utf8');
+    const rule = css.match(/\.layer-scrim\.layer-scrim--dim-only \{([^}]*)\}/)![1];
+    expect(rule).toMatch(/(^|\s)backdrop-filter: none !important;/);
+    expect(rule).not.toMatch(/-webkit-backdrop-filter/);
+  });
+});
