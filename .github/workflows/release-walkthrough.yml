@@ -28,7 +28,8 @@ jobs:
       - name: Get the packaged app
         env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run }}' }
         run: |
-          [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --limit 1 --json databaseId -q '.[0].databaseId')
+          # WHY --status success (fresh review F3): the newest scheduled run may have failed and uploaded no app
+          [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --status success --limit 1 --json databaseId -q '.[0].databaseId')
           echo "Testing builds from Desktop CI run $RUN" >> "$GITHUB_STEP_SUMMARY"
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n prepared-app -D prepared
           mkdir app && tar --zstd -xpf prepared/prepared.tar.zst -C app

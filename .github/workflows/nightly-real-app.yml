@@ -21,7 +21,9 @@ permissions:
 jobs:
   pick:
     # Only the scheduled nightly run — not every PR's CI run — triggers this.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'schedule'
+    # WHY also "success" (fresh review F3): a failed or cancelled nightly build uploads no app, so the download below would fail
+    # and send a second, misleading "real-app check failed" alert; Desktop CI already alerts on its own failure.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.p.outputs.run }}
@@ -35,7 +37,7 @@ jobs:
         run: |
           if [ -n "$FROM_RUN" ]; then run=$FROM_RUN sha=$FROM_SHA
           else  # manual or development run: the latest scheduled nightly
-            read -r run sha < <(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --limit 1 \
+            read -r run sha < <(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --status success --limit 1 \
               --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
           fi
           echo "Testing the builds from nightly run $run (code $sha)" | tee -a "$GITHUB_STEP_SUMMARY"

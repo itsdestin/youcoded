@@ -34,6 +34,12 @@ const CHECKS = [
   { name: 'Model details for custom providers', url: 'https://models.dev/api.json', expect: 'json' },
   // First-time setup downloads
   { name: 'Claude Code download (first-time setup)', url: 'https://registry.npmjs.org/@anthropic-ai/claude-code', expect: 'json' },
+  // WHY (fresh review F2, 2026-12-13): Install on Start runs Anthropic's own installer (prerequisite-installer.ts), which reads
+  // the "latest" pointer on downloads.claude.ai, and the progress bar reads the release manifests beside it
+  // (claude-install-watcher.ts). The npm entry above says nothing about whether these moved.
+  { name: 'Claude Code installer script, Mac and Linux (Install on Start)', url: 'https://claude.ai/install.sh', expect: 'ok' },
+  { name: 'Claude Code installer script, Windows (Install on Start)', url: 'https://claude.ai/install.ps1', expect: 'ok' },
+  { name: 'Claude Code latest-version pointer (Install on Start download and progress)', url: 'https://downloads.claude.ai/claude-code-releases/latest', expect: 'ok' },
   { name: 'Node download (first-time setup)', url: 'https://nodejs.org/dist/index.json', expect: 'json' },
   { name: 'Local model downloads', url: 'https://huggingface.co/api/models?limit=1', expect: 'json' },
 ];
