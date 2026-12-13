@@ -142,8 +142,11 @@ export function setSyncSpacesLeaseEventListener(fn: ((ev: LeaseEvent) => void) |
 // per-call inline credential helper: app/gh token when one exists (cached in
 // the client), null otherwise (system credential helper keeps working — the
 // no-migration guarantee). Failure-tolerant: a client error means "no token".
-function makeTransport(): GitTransport {
+function makeTransport(backup = false): GitTransport {
   return new GitTransport({
+    // WHY its own repository for the backup (switch-over, old and new never share files): the Mesh keeps each project's history in `.youcoded/sync.git` and moves its `main` there; the old engine commits,
+    // resets and moves `main` in the same place, so a push-only backup running there would have changed the Mesh's own history. The backup keeps to `backup.git`; it only READS the project's files.
+    ...(backup ? { gitDirName: 'backup.git' } : {}),
     deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
@@ -453,7 +456,7 @@ export async function syncBackupSpacesNow(): Promise<void> {
 }
 
 async function startEngine(log: (m: string) => void, pushOnly = false): Promise<void> {
-  const transport = makeTransport();
+  const transport = makeTransport(pushOnly);
   // Provision-on-demand hook for the engine: every sync cycle for a remote-less
   // space retries repo provisioning through here (poll, debounce, "Sync now"),
   // so a failed enable — gh missing, not signed in — self-heals once the user

@@ -1196,6 +1196,30 @@ describe('GitTransport push-only backup', () => {
     return { tmp, bare, mk, put, remoteRef, remoteFile, done: () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) };
   }
 
+  // WHY (switch-over: old and new never share files): the Mesh keeps a project's history in `.youcoded/sync.git`. A backup that committed there would move the Mesh's own `main`. It keeps to `backup.git`.
+  it('a backup keeps to its own repository and never touches the one the Mesh keeps in sync.git', async () => {
+    const w = await world();
+    try {
+      const a = new GitTransport({ deviceName: 'A', gitDirName: 'backup.git' });
+      const A = await w.mk('a', a);
+      // the Mesh's repository, standing in with one commit on main
+      const sg = path.join(A.root, '.youcoded', 'sync.git'); fs.mkdirSync(path.dirname(sg), { recursive: true });
+      execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', sg]);
+      const tree = execFileSync('git', ['--git-dir', sg, 'hash-object', '-t', 'tree', '-w', '--stdin'], { input: '', encoding: 'utf8' }).trim();
+      const mc = execFileSync('git', ['--git-dir', sg, '-c', 'user.name=M', '-c', 'user.email=m@m', 'commit-tree', tree, '-m', 'mesh'], { encoding: 'utf8' }).trim();
+      execFileSync('git', ['--git-dir', sg, 'update-ref', 'refs/heads/main', mc]);
+      const snapshot = (): string => execFileSync('git', ['--git-dir', sg, 'for-each-ref', '--format=%(refname) %(objectname)'], { encoding: 'utf8' }) + fs.readFileSync(path.join(sg, 'config'), 'utf8');
+      const before = snapshot();
+      w.put(A, 'notes/a.txt', 'one');
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      w.put(A, 'notes/a.txt', 'two');
+      expect((await a.push(A, 'backup', { pushOnly: { branch: BRANCH } })).pushed).toBe(true);
+      expect(snapshot()).toBe(before);                                    // the Mesh's repository: same refs, same settings
+      expect(fs.existsSync(path.join(A.root, '.youcoded', 'backup.git', 'HEAD'))).toBe(true);
+      expect(w.remoteFile(BRANCH, 'notes/a.txt')).toBe('two');            // and the backup still reached the remote
+    } finally { w.done(); }
+  });
+
   it('uploads to its own branch, never pulls, and leaves main exactly as another device left it', async () => {
     const w = await world();
     try {
