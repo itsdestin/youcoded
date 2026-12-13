@@ -26,7 +26,8 @@ type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
 
 const files = (dir: string): string[] => fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f)) : [];
 const reply = (sid: string, text: string): Buffer => nl({ type: 'assistant', uuid: `r-${text}`, sessionId: sid, message: { id: `m-${text}`, model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
-const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir() });
+// parentUuid null and a timestamp, as in a real first line (the list folds copies by those, never by words)
+const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir(), parentUuid: null, timestamp: '2026-12-13T13:50:31.000Z' });
 const marks = (sid: string): Buffer[] => [cc.title(), ...['mode', 'permission-mode', 'session-owner'].map((t) => nl({ type: t, sessionId: sid }))];
 
 describe('a chat resumed in place and moved back and forth keeps every turn', () => {
@@ -194,5 +195,28 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
       expect(shown, 'the list shows the chat once').toEqual([CHAT]);
       expect((await D.svc.chats()).length, 'the leftovers are still in the store').toBeGreaterThanOrEqual(3);   // nothing deleted
     }
+  });
+
+  // Destin's rule: words never fold chats; a real copy (the same message ids, in order) does
+  it('two genuine chats that both start with "hi" stay two entries', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    for (const [sid, tail] of [['aaaaaaaa-1111-4222-8333-444444444444', 'one'], ['bbbbbbbb-1111-4222-8333-444444444444', 'two']] as const) {
+      fs.writeFileSync(path.join(dir, `${sid}.jsonl`), Buffer.concat([prompt(sid, 'hi'), reply(sid, `hello ${tail}`), cc.turnDuration(), prompt(sid, `more ${tail}`), reply(sid, `ok ${tail}`)]));
+    }
+    await A.svc.chatFeedPoke();
+    expect((await A.svc.chatList()).length).toBe(2);
+  });
+
+  it('chats that share their first line but then differ stay two entries (only a real prefix folds)', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const first = prompt('aaaaaaaa-1111-4222-8333-444444444444', 'hi');
+    fs.writeFileSync(path.join(dir, 'aaaaaaaa-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('aaaaaaaa-1111-4222-8333-444444444444', 'one'), prompt('aaaaaaaa-1111-4222-8333-444444444444', 'more'), reply('aaaaaaaa-1111-4222-8333-444444444444', 'ok')]));
+    fs.writeFileSync(path.join(dir, 'bbbbbbbb-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('bbbbbbbb-1111-4222-8333-444444444444', 'different second line')]));
+    await A.svc.chatFeedPoke();
+    expect((await A.svc.chatList()).length).toBe(2);
   });
 });
