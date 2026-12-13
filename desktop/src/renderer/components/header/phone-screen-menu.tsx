@@ -420,7 +420,9 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
           <span className="block w-9 h-1 rounded-full bg-edge" />
           {moreDot && !open && <span className={`absolute top-1 left-1/2 ml-6 w-2 h-2 rounded-full ${moreDot}`} />}
         </button>
-        <div role="group" aria-label="Places" className="grid grid-cols-4 gap-2 px-4">
+        {/* WHY the column count follows the tabs: where Pages are hidden (the iPhone's first App Store version) the
+            bar has three tabs, and a fixed four columns left an empty slot at the right (seen on the phone, build 19). */}
+        <div role="group" aria-label="Places" className={`grid ${tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'} gap-2 px-4`}>
           {tabs.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
         </div>
         {/* The hidden row, just under the tabs and below the bar's edge until the bar rises. pt-3 matches the bar's own
