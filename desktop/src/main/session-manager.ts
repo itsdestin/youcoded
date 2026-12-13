@@ -16,6 +16,7 @@ import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaul
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
+import { mediaRelayAttachment } from './media/claude-code-media-mcp';
 import { deployClaudeCodePagesMcp, personalPagesRoot } from './claude-code-pages-mcp';
 
 // Optional — which may not be installed; fall back to bare command name
@@ -429,6 +430,10 @@ export class SessionManager extends EventEmitter {
       // the same rules native sessions get. Null until startup finished.
       const browserRelay = browserRelayAttachment();
       if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
+      // Media making (card 267 task 5): same shape. make_picture is pre-approved because the app's own money card is the only ask
+      // (a second permission card would double-ask, the Browser precedent). Null until startup finished.
+      const mediaRelay = mediaRelayAttachment();
+      if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
       if (mcpConfigPaths.length) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is

@@ -681,6 +681,8 @@ export class SessionRecords {
   /** The Browser card open for this conversation, or null (session-live.ts publishes only a change). */
   browserAskOf(sessionId: string): BrowserPrompt | null { return this.records.get(sessionId)?.browserAsk ?? null; }
   mediaAskOf(sessionId: string): MediaAskFact | null { return this.records.get(sessionId)?.mediaAsk ?? null; }
+  /** Has this chat's transcript shown this tool call start without a result yet? The media relay's check (task 5). */
+  toolIsRunning(sessionId: string, toolUseId: string): boolean { return this.records.get(sessionId)?.runningTools.has(toolUseId) ?? false; }
   hookPermissionModeOf(sessionId: string): string | null { return this.records.get(sessionId)?.hookPermissionMode ?? null; }
   /**
    * A transcript replay is about to run into this record: until its `replay-complete` is noted, human messages do not count as new

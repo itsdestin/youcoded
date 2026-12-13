@@ -127,6 +127,7 @@ import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
 import { createMediaSupport } from './media/wiring';
 import { installMediaSupport } from './media/service';
+import { startMediaRelay, stopMediaRelay } from './media/media-relay-main';
 import { SessionScreens } from './session-screens';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
@@ -451,6 +452,8 @@ export function registerIpcHandlers(
     log: (level, msg, data) => log(level, 'Media', msg, data as Record<string, unknown> | undefined),
   });
   installMediaSupport(mediaSupport);
+  // The Claude Code half: the relay hands make_picture to the same runner (task 5). Background start; stopped in cleanup().
+  startMediaRelay(sessionManager, runtime.records);
 
   // The Browser's open card becomes a session fact every screen gets, so a phone can draw it (card #205).
   setBrowserAskListener((id, prompt) => liveFacts.browserAsk(id, prompt));
@@ -2488,6 +2491,7 @@ export function registerIpcHandlers(
   };
   const cleanup = function cleanup(): Promise<void> {
     stopClaudeControlReceipts();
+    void stopMediaRelay();
     stopThemeWatcher();
     statusPush.stop();
     summaryPush.stop();
