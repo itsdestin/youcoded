@@ -147,6 +147,10 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#backup-ok-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
   { ...settings('settings/sync#backup-amber-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-amber', phone: '1' } },
   { ...settings('settings/sync#backup-failed-phone', 'dialog', 'error-state'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-failed', phone: '1' } },
+  // design-2 S-3: "Restore deleted files" under History, phones only: closed, open, and after one restore that had to keep a new name
+  { ...settings('settings/sync#trash-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
+  { ...settings('settings/sync#trash-open-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…'] },
+  { ...settings('settings/sync#trash-kept-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…', 'Restore notes/draft.md'] },
   { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore'] },
   { ...settings('settings/sync#ok', 'dialog'), params: { sync: 'ok' } },
   // Card #134: "Back up all now" fails (sync.force rejects), so the action says so with Try again.

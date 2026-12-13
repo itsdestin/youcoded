@@ -500,3 +500,18 @@ export const repairWords = {
   popupTitle: 'Pair this phone again',
   popupBody: 'This phone was unpaired from your other devices, so it is not syncing. Your chats and projects here are untouched. Pair it again to start syncing.',
 } as const;
+
+/** "Restore deleted files" (design-2 S-3, phones). The title is Destin's; the rest is DRAFT. */
+export const trashWords = {
+  title: 'Restore deleted files',
+  description: 'Files removed from your projects that this phone still holds',
+  restore: 'Restore',
+  restoreAll: 'Restore all',
+  none: 'No deleted files to restore.',
+  loadFailed: "Couldn't load your deleted files.",
+  removed: (ago: string) => `Removed ${ago}`,
+  restored: (n: number) => (n === 1 ? 'Restored 1 file.' : `Restored ${n} files.`),
+  // a file with the same name was already there, so the restored one is kept beside it under another name
+  keptAs: (path: string, keptAs: string) => `${path} was put back as ${keptAs}, because a file with that name is already there.`,
+  someFailed: (n: number) => (n === 1 ? "1 file couldn't be restored." : `${n} files couldn't be restored.`),
+} as const;

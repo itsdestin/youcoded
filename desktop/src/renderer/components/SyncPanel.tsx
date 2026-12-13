@@ -39,6 +39,7 @@ import { RemovedProjectsCard } from './RemovedProjectsCard';
 // devices list was a self-contained piece, moved unchanged.
 import { DevicesTab, type DeviceRow } from './SyncDevicesTab';
 import { BackupStatusAndRestore, backupProviders } from './mesh/BackupStatusAndRestore';
+import { RestoreDeletedFiles } from './mesh/RestoreDeletedFiles';
 import { Tooltip } from './ui';
 
 // --- Explainer content (updated for V2 multi-instance model) ---
@@ -1791,6 +1792,7 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
             {/* WHY a label (nothing-bare-2#N2-5): every card on this page has one. */}
             <div>
             <SectionLabel className="mb-2">History</SectionLabel>
+            <RestoreDeletedFiles />{/* design-2 S-3: phones only; renders nothing elsewhere */}
             <FoldRow
               title="Sync log"
               open={showLog}

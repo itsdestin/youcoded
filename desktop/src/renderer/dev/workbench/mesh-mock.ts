@@ -241,6 +241,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // Restore from backup (walkthrough-1 Q-1): the practice answer brings 12 chats
     restoreFromGithub: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
     restoreFromBackup: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
+    // design-2 S-3: removed files held on this phone (the `?mesh=trash` variants); one restore keeps its name taken
+    trashList: async () => ({ ok: true as const, projects: [{ project: 'p1', name: 'Thesis', files: [{ id: 't1', path: 'notes/draft.md', removedMs: Date.now() - 86_400_000, size: 1200 }, { id: 't2', path: 'chapter-2.docx', removedMs: Date.now() - 3 * 86_400_000, size: 52000 }] }, { project: 'p2', name: 'Garden plan', files: [{ id: 't3', path: 'beds.png', removedMs: Date.now() - 7 * 86_400_000, size: 880000 }] }] }),
+    trashRestore: async (ids: string[]) => ({ ok: true as const, restored: ids.map((id) => ({ id, path: 'notes/draft.md', keptAs: 'notes/draft (restored).md' })), failed: [] }),
+    trashRestoreAll: async () => ({ ok: true as const, restored: [], failed: [] }),
     // the phone's background-running ask (design-2 S-1): available, off, not asked yet
     batteryExemptionStatus: async () => ({ available: true, on: false }),
     batteryExemptionRequest: async () => ({ ok: true }),
