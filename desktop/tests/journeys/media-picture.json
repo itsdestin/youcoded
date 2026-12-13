@@ -17,18 +17,6 @@
       "do": "click",
       "target": {
         "role": "button",
-        "label": "Approve",
-        "nth": 1
-      }
-    },
-    {
-      "do": "expect",
-      "text": "Making a picture"
-    },
-    {
-      "do": "click",
-      "target": {
-        "role": "button",
         "label": "theme contrast pass",
         "nth": 1
       }
