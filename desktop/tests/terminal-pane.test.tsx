@@ -227,6 +227,9 @@ describe('what the program prints', () => {
   it.each([[true, 'the desktop window holds a sustained flood back until the terminal is shown'], [false, 'a phone or remote browser takes it all at once']])(
     'hidden flood, desktop window=%s: %s', (desktop) => {
       caps({ nativeWindows: desktop });
+      // WHY a frozen clock: the hidden allowance refills with real time (512 K chars a second), so on a busy
+      // machine the second ~0.84 M chunk could arrive >1 s after the first and pass in full (verify, load 36).
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
       // WHY a queue: answering "drawn" from inside the write nests one call per slice, and a long backlog then runs
       // out of stack on a busy machine. Draining in a loop keeps the same order, still synchronous, but flat.
       const drawnCbs: Array<() => void> = []; let draining = false;
@@ -243,6 +246,7 @@ describe('what the program prints', () => {
       rerender(ui('s1', true));
       expect(drawn()).toBe(chunk.length * 2);         // never dropped, only delayed
       expect(acks().reduce((a, b) => a + b, 0)).toBe(chunk.length * 2);
+      clock.mockRestore();
     });
 
   it('text cut out of a backlog while the window was out of sight asks the host for one repaint when it is back', () => {
