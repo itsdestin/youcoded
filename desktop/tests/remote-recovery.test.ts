@@ -20,7 +20,9 @@ describe('recovery never repeats an action and never loses a pairing', () => {
     // reload — produced the same ids and the host could answer about the wrong request.
     // Matched as a pattern rather than quoted: a literal template expression in a plain
     // string is banned by lint, and escaping it would obscure what is being pinned.
-    expect(shim).toMatch(/myDeviceId \|\| 'anon'\}:.\{connectionGeneration\}:.\{\+\+messageId\}/);
+    // A random per-page tag follows, so a reloaded page never re-sends an id the host remembers as answered.
+    expect(shim).toMatch(/myDeviceId \|\| 'anon'\}:.\{generation\}:.\{\+\+messageId\}:.\{pageNonce\}/);
+    expect(shim).toContain('makeRequestId(connectionGeneration)');
     expect(server).toContain("const deviceId = id.split(':')[0];");
   });
 

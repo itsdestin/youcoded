@@ -39,8 +39,7 @@ describe('scanSkills', () => {
   });
 
   it('discovers a plugin with a plugin.json and skills/ subdir', () => {
-    // Seed as a generic marketplace plugin (non-youcoded-prefixed name so source
-    // resolves to 'plugin', not the legacy 'youcoded-core' branch).
+    // Seed as a generic marketplace plugin (non-youcoded-prefixed name, so ids are namespaced).
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
     mkdir(path.join(root, 'skills', 'setup-wizard'));
@@ -51,6 +50,25 @@ describe('scanSkills', () => {
     // Non-youcoded plugins get namespaced ids: <plugin>:<skill>
     expect(ids).toEqual(['test-plugin:remote-setup', 'test-plugin:setup-wizard']);
     expect(skills.every((s: any) => s.source === 'plugin')).toBe(true);
+  });
+
+  it('a youcoded-* plugin NOT in the curated registry gets the bare skill id (pins the id rule)', () => {
+    // WHY: the bare-id rule keeps saved favourites like "journaling-assistant"
+    // resolving for first-party youcoded-* plugins. It must survive the
+    // youcoded-core retirement. "zz-uncurated" is deliberately absent from
+    // skill-registry.json so the curated spread (which would override source)
+    // is not in play; the root plugin.json is the manifest the scanner requires.
+    const root = path.join(tmpHome, '.claude', 'plugins', 'youcoded-foo');
+    write(path.join(root, 'plugin.json'), '{"name":"youcoded-foo"}');
+    mkdir(path.join(root, 'skills', 'zz-uncurated'));
+
+    const skills = scanSkills();
+    const skill = skills.find((s: any) => s.id === 'zz-uncurated');
+    expect(skill).toBeDefined();
+    expect(skills.map((s: any) => s.id)).not.toContain('youcoded-foo:zz-uncurated');
+    expect(skill?.pluginName).toBe('youcoded-foo');
+    // The legacy 'youcoded-core' label is retired; the "YC" badge keys on pluginName.
+    expect(skill?.source).toBe('plugin');
   });
 
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {
@@ -64,6 +82,19 @@ describe('scanSkills', () => {
 
     const skill = scanSkills().find((s: any) => s.id === 'test-plugin:setup-wizard');
     expect(skill?.description).toBe('Walks the user through first-run setup.');
+  });
+
+  it('reads the description from a SKILL.md saved with Windows (CRLF) line endings', () => {
+    const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
+    write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
+    write(path.join(root, 'skills', 'setup-wizard', 'SKILL.md'),
+      '---\r\nname: setup-wizard\r\ndescription: Does a thing\r\n---\r\n\r\nBody\r\n');
+    write(path.join(root, 'skills', 'block-one', 'SKILL.md'),
+      '---\r\nname: block-one\r\ndescription: >\r\n  Folded text\r\n  continues.\r\n---\r\n\r\nBody\r\n');
+
+    const skills = scanSkills();
+    expect(skills.find((s: any) => s.id === 'test-plugin:setup-wizard')?.description).toBe('Does a thing');
+    expect(skills.find((s: any) => s.id === 'test-plugin:block-one')?.description).toBe('Folded text continues.');
   });
 
   it('falls back to the generic description when a plugin skill has no SKILL.md', () => {

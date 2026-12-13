@@ -63,9 +63,19 @@ export function pdfjsAssetDirs(): { standardFontDataUrl?: string; cMapUrl?: stri
 export const DEFAULT_PDF_PAGES = 10;
 /** Widest range one call may ask for. */
 export const MAX_PDF_PAGES_PER_CALL = 20;
-/** A page with fewer non-whitespace characters than this is "no text layer" —
- *  a scanned image, or a blank page. A stray page number alone stays under it. */
+/** A page with fewer non-whitespace characters than this AND no letters is
+ *  "no text layer" — a scanned image, or a blank page with a stray page number.
+ *  WHY letters matter: short real text ("Meeting at 3pm", a short CJK title
+ *  page, a signature page) is under 20 characters too but is genuine text. */
 const MIN_TEXT_CHARS = 20;
+
+/** True when a page has no usable text: nothing at all, or only a few
+ *  letterless marks (a page number like "3" or "- 3 -"). */
+function hasNoTextLayer(text: string): boolean {
+  const compact = text.replace(/\s/g, '');
+  if (compact.length === 0) return true;
+  return compact.length < MIN_TEXT_CHARS && !/\p{L}/u.test(compact);
+}
 
 // ---------------------------------------------------------------------------
 // Serialization: never two extractions at once.
@@ -214,7 +224,7 @@ export async function readPdfAsToolResult(absPath: string, opts: ReadPdfOptions)
     return { text: `Read failed: ${detail}`, isError: true };
   }
 
-  const empty = ex.pages.filter((p) => p.text.replace(/\s/g, '').length < MIN_TEXT_CHARS).map((p) => p.page);
+  const empty = ex.pages.filter((p) => hasNoTextLayer(p.text)).map((p) => p.page);
   const coversWholeDoc = ex.range.from === 1 && ex.range.to === ex.totalPages;
   const pageWord = (n: number) => `${n} page${n === 1 ? '' : 's'}`;
 

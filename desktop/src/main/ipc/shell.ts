@@ -12,13 +12,16 @@ import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
 import { privateTempDirOrFresh } from '../private-temp-dir';
-import { defineChannel, type MainChannelDef } from './channel-def';
+import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
+import { pickLiveWindow } from '../live-window';
 
 /** The picker dialogs sit on the main window, which main builds. */
 let getMainWindow: () => BrowserWindow | null = () => null;
 export function bindShell(deps: { getMainWindow: () => BrowserWindow | null }): void { getMainWindow = deps.getMainWindow; }
 // Electron's typings want a window; the old handlers passed the (possibly absent) main window straight through.
-const parent = () => getMainWindow() as BrowserWindow;
+// WHY the asking window, not getMainWindow(): window 1 may be closed (a dead object that makes the dialog throw), and a
+// picker should open over the window the person clicked in.
+const parent = (ctx?: MainChannelCtx) => pickLiveWindow(ctx?.sender, getMainWindow()) as BrowserWindow;
 
 // Pasted images are written here and swept by an hourly timer once a paste has happened.
 const CLIPBOARD_MAX_AGE_MS = 60 * 60 * 1000;
@@ -47,7 +50,7 @@ export const shellChannels: MainChannelDef[] = [
   // File picker dialog (attachment paperclip).
   defineChannel({
     name: IPC.DIALOG_OPEN_FILE, kind: 'handle', desktopOnly: true,
-    handler: async () => {
+    handler: async (_p, ctx) => {
       // NO `filters` on purpose — do NOT re-add a filter list here. Destin's ask is "default to all files, on all
       // platforms", and Electron's dialog API cannot deliver an All-Files DEFAULT alongside a category dropdown:
       //   - Linux: a live D-Bus capture of org.freedesktop.portal.FileChooser.OpenFile (KDE Plasma, 2026-08-12) showed
@@ -61,7 +64,7 @@ export const shellChannels: MainChannelDef[] = [
       //   - macOS: filters are a selection allowlist, not a dropdown default, so a list adds nothing once All Files is present.
       // If a category dropdown is ever wanted, that means an upstream Electron patch or an in-app picker — not a filters
       // array. Pinned by tests/ipc-handlers.test.ts → "dialog:open-file attachment picker filters".
-      const result = await dialog.showOpenDialog(parent(), { properties: ['openFile', 'multiSelections'] });
+      const result = await dialog.showOpenDialog(parent(ctx), { properties: ['openFile', 'multiSelections'] });
       return result.canceled ? [] : result.filePaths;
     },
   }),
@@ -69,8 +72,8 @@ export const shellChannels: MainChannelDef[] = [
   // Sound file picker dialog — for custom notification sounds.
   defineChannel({
     name: IPC.DIALOG_OPEN_SOUND, kind: 'handle', desktopOnly: true,
-    handler: async () => {
-      const result = await dialog.showOpenDialog(parent(), {
+    handler: async (_p, ctx) => {
+      const result = await dialog.showOpenDialog(parent(ctx), {
         properties: ['openFile'],
         filters: [
           // AIFF/AIF/AIFC covers Apple system sounds in /System/Library/Sounds/. Chromium can't decode AIFF natively;
@@ -86,8 +89,8 @@ export const shellChannels: MainChannelDef[] = [
   // Folder picker dialog.
   defineChannel({
     name: IPC.DIALOG_OPEN_FOLDER, kind: 'handle', desktopOnly: true,
-    handler: async () => {
-      const result = await dialog.showOpenDialog(parent(), { properties: ['openDirectory'] });
+    handler: async (_p, ctx) => {
+      const result = await dialog.showOpenDialog(parent(ctx), { properties: ['openDirectory'] });
       return result.canceled ? null : result.filePaths[0];
     },
   }),
@@ -145,7 +148,7 @@ export const shellChannels: MainChannelDef[] = [
   // Copy or save a picture from a chat (card #143 a). desktopOnly: it uses the computer's clipboard and save window.
   defineChannel({
     name: IPC.PICTURE_ACTION, kind: 'handle', desktopOnly: true,
-    handler: async (payload) => runPictureAction(payload?.action, payload?.src, getMainWindow()),
+    handler: async (payload, ctx) => runPictureAction(payload?.action, payload?.src, parent(ctx)),
   }),
 
   // Open a local file with the OS default app (HTML to browser, .docx to Word, ...). Resolves with '' on success or an

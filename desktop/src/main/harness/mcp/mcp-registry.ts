@@ -120,6 +120,16 @@ function unwrapRefs(raw: unknown): Record<string, string> | undefined {
 function fromStored(raw: unknown): McpServerEntry | null {
   if (!isPlainObject(raw) || typeof raw.id !== 'string') return null;
   if (raw.id.length === 0 || raw.id.includes('__')) return null;
+  // WHY: a hand-edited entry with a missing/malformed transport would make
+  // McpManager throw on `transport.type` and deny every session ALL servers.
+  // Drop just the bad entry so the working ones still load.
+  const t = raw.transport;
+  if (!isPlainObject(t)) return null;
+  if (t.type === 'stdio') {
+    if (typeof t.command !== 'string') return null;
+  } else if (t.type === 'http') {
+    if (typeof t.url !== 'string') return null;
+  } else return null;
   return {
     id: raw.id,
     label: raw.label as McpServerEntry['label'],

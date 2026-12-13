@@ -5,16 +5,15 @@
 // written INSIDE it last, and only then is it renamed into place.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
 import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
+import { fetchToFile, type OpenWrite } from '../download-stream';
+import { sha256Hex } from '../file-digest';
 
 const execFileAsync = promisify(execFile);
-// Progress events throttled so a fast download doesn't flood IPC.
-const PROGRESS_INTERVAL_MS = 250;
 
 // On Windows, `tar` MUST be the System32 bsdtar (libarchive): it reads BOTH the
 // .zip Windows engine builds AND .tar.gz. A bare `tar` on PATH can resolve to
@@ -150,6 +149,8 @@ export class EngineAcquisition {
     private onMarkerUpdated?: () => void,
     /** Test seam only — see DeviceProbeTimeouts. */
     private probeTimeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
+    /** Test seam only — see OpenWrite. */
+    private openWrite: OpenWrite = fs.createWriteStream,
   ) {}
 
   installDir(version: string, backend: EngineBackend): string {
@@ -380,7 +381,7 @@ export class EngineAcquisition {
       });
 
       onProgress({ kind: 'verify' });
-      const hash = await sha256File(archivePath);
+      const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
         fs.rmSync(archivePath, { force: true });
         throw new Error('The downloaded engine failed its integrity check — please try installing again.');
@@ -398,7 +399,7 @@ export class EngineAcquisition {
           { offsetBytes: already, plannedTotal: planned.totalBytes, expectedBytes: planned.parts[1].bytes },
         );
         onProgress({ kind: 'verify' });
-        const runtimeHash = await sha256File(runtimePath);
+        const runtimeHash = await sha256Hex(runtimePath);
         if (runtimeHash !== asset.runtime.sha256) {
           // ONLY the corrupt one goes. The engine archive beside it passed its
           // own checksum moments ago, and now that download() skips a file that
@@ -526,58 +527,21 @@ export class EngineAcquisition {
       return;
     }
 
-    const res = await this.fetchImpl(url, {
-      headers: start > 0 ? { Range: `bytes=${start}-` } : undefined,
+    // WHY shared: the Range/416/200-restart/stream-error-guard mechanics are the same
+    // for every big download (download-stream.ts). What stays HERE is the engine's own:
+    // its sentences, and one progress stream across two archives (offset + planned total).
+    await fetchToFile({
+      fetchImpl: this.fetchImpl, url, dest, openWrite: this.openWrite,
+      errors: {
+        http: (status) => `Engine download failed: the server responded with HTTP ${status}.`,
+        empty: () => 'Engine download failed: empty response.',
+      },
+      onProgress: (received, ownTotal) => onProgress({
+        kind: 'download',
+        receivedBytes: offsetBytes + received,
+        totalBytes: plannedTotal ?? (ownTotal === null ? null : ownTotal + offsetBytes),
+      }),
     });
-    if (res.status === 416) {
-      fs.rmSync(dest, { force: true });
-      return this.download(url, dest, onProgress, opts);
-    }
-    if (!res.ok && res.status !== 206) {
-      throw new Error(`Engine download failed: the server responded with HTTP ${res.status}.`);
-    }
-    if (start > 0 && res.status !== 206) {
-      fs.rmSync(dest, { force: true });
-      start = 0;
-    }
-    if (!res.body) throw new Error('Engine download failed: empty response.');
-
-    const lenHeader = res.headers.get('content-length');
-    const ownTotal = lenHeader ? Number(lenHeader) + start : null;
-    const totalBytes = plannedTotal ?? (ownTotal === null ? null : ownTotal + offsetBytes);
-    const ws = fs.createWriteStream(dest, { flags: start > 0 ? 'a' : 'w' });
-    // A write-stream 'error' emitted OUTSIDE a pending write callback (disk
-    // full, EACCES, an async flush during end()) is otherwise unhandled — and
-    // an unhandled stream 'error' crashes the Electron main process. Capture it
-    // and surface it as a normal rejected install instead. Engine archives are
-    // hundreds of MB, so disk-full mid-download is a real path.
-    let streamError: Error | null = null;
-    ws.on('error', (e: Error) => { streamError = e; });
-    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-    let received = start;
-    let lastEmit = 0;
-    try {
-      for (;;) {
-        if (streamError) throw streamError;
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        await new Promise<void>((resolve, reject) => {
-          ws.write(value, (err) => (err ? reject(err) : resolve()));
-        });
-        const now = Date.now();
-        if (now - lastEmit >= PROGRESS_INTERVAL_MS) {
-          lastEmit = now;
-          onProgress({ kind: 'download', receivedBytes: offsetBytes + received, totalBytes });
-        }
-      }
-      onProgress({ kind: 'download', receivedBytes: offsetBytes + received, totalBytes });
-    } finally {
-      await reader.cancel().catch(() => {}); // release the response body on any exit path
-      await new Promise<void>((resolve) => ws.end(() => resolve()));
-    }
-    // A flush error surfacing only at end() must fail the install, not pass silently.
-    if (streamError) throw streamError;
   }
 }
 
@@ -734,13 +698,3 @@ async function listDevices(
   };
 }
 
-/** Streaming SHA-256 — engine archives are tens of MB; never buffer whole. */
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')));
-  });
-}

@@ -1411,7 +1411,27 @@ function safeId(id: string): string { return id.replace(/[^A-Za-z0-9_-]/g, '_').
 
 export function sanitizeFileName(name: string): string {
   // eslint-disable-next-line no-control-regex
-  const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 180);
+  const replaced = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_');
+  // WHY: Linux and macOS cap a file name at 255 BYTES, not characters. A long CJK name cut by character count could
+  // still be over 540 bytes, so saving failed; cutting by units could also split an emoji in half. Trim to 200 bytes
+  // (room for uniquePath's " (n)" or timestamp), keep whole characters, and keep the file extension.
+  const MAX = 200;
+  const byteLen = (t: string) => Buffer.byteLength(t);
+  if (byteLen(replaced) <= MAX) return replaced || 'download';
+  let ext = path.extname(replaced);
+  if (byteLen(ext) > 20) ext = ''; // an absurdly long "extension" is really part of the name
+  const trim = (t: string, limit: number) => {
+    let out = '';
+    let bytes = 0;
+    for (const ch of t) {
+      const n = byteLen(ch);
+      if (bytes + n > limit) break;
+      out += ch;
+      bytes += n;
+    }
+    return out;
+  };
+  const cleaned = trim(replaced.slice(0, replaced.length - ext.length), MAX - byteLen(ext)) + ext;
   return cleaned || 'download';
 }
 

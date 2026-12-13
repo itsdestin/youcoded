@@ -11,7 +11,7 @@
 
 import { usePhonePlaces, PhonePlaceTop } from '../header/phone-place-nav';
 import { useEscClose } from '../../hooks/use-esc-close';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
 import { useAccount } from '../../state/account-context';
 import { useTheme } from '../../state/theme-context';
@@ -201,12 +201,29 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   // A challenge arriving while the picker is open lands on the game it is FOR.
   // The reducer now keeps `challengeGame` (§3.1 item 3), so this is the real
   // game rather than the Connect 4 it used to always assume.
+  // WHY route once per challenge: this used to re-run whenever no game was open,
+  // so pressing Back with a challenge unanswered reopened the game at once and
+  // the picker could not be reached. Now it fires when a challenge arrives (keyed
+  // on the sender) and not again after the player backs out.
+  const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
-    if (state.challengeFrom && !openGame) {
+    const from = state.challengeFrom?.id ?? null;
+    if (!from) { routedChallengeFrom.current = null; return; }
+    if (routedChallengeFrom.current === from) return;
+    routedChallengeFrom.current = from;
+    if (!openGame) {
       const g = GAMES.find((x) => x.id === state.challengeGame);
       setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
+    } else if (openGame.kind === 'versus' && state.screen === 'lobby') {
+      // WHY: a challenge for the OTHER versus game, arriving while one game's
+      // lobby is open, used to show its Accept button in the wrong lobby and
+      // Accept joined the wrong game's room. Move to the lobby of the game it is
+      // for. Only from an idle lobby (never mid-setup or mid-match), and only
+      // here behind the once-per-challenge guard, so Back still reaches the picker.
+      const g = GAMES.find((x) => x.id === state.challengeGame);
+      if (g && g.kind === 'versus' && g.id !== openGame.id) setOpenGame(g);
     }
-  }, [state.challengeFrom, state.challengeGame, openGame]);
+  }, [state.challengeFrom, state.challengeGame, state.screen, openGame]);
 
   const inPlay = state.screen === 'playing' || state.screen === 'game-over';
 
@@ -357,7 +374,20 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
           </div>
         )}
 
-        {openGame?.id === 'chess' && (
+        {/* WHY a notice in place of the game: the server ended the room (idle, time limit, another device...).
+            Same ErrorState as the lobby's connection error. Try again goes to this game's lobby to start a new
+            one; Back to games goes to the picker. A normal win/loss never sets roomEnded. */}
+        {openGame?.kind === 'versus' && state.roomEnded && (
+          <div className="flex-1 flex flex-col justify-center px-4 py-8">
+            <ErrorState
+              message={state.roomEnded}
+              moreActions={[{ label: 'Back to games', onClick: leave }]}
+              onRetry={() => { activeConnection.leaveGame(); dispatch({ type: 'RETURN_TO_LOBBY' }); }}
+            />
+          </div>
+        )}
+
+        {openGame?.id === 'chess' && !state.roomEnded && (
           inPlay ? (
             <div className="relative flex flex-col flex-1 min-h-0">
               <ChessBoard connection={chessConnection} treatment={chessTreatment()} />
@@ -375,7 +405,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
           )
         )}
 
-        {openGame?.id === 'connect-four' && (
+        {openGame?.id === 'connect-four' && !state.roomEnded && (
           inPlay ? (
             <div className="relative flex flex-col flex-1 min-h-0">
               <ConnectFourBoard connection={connection} />

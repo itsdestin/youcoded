@@ -101,18 +101,36 @@ const FIRE_AND_FORGET_EVENTS = [
   'SubagentStop',
 ];
 
-// Replace the entry at `idx` (or append) — counting a replacement whose
-// command actually differed, which is what "a stale hook path" means for the
-// app's own entries. Replaces the launch-time pre-scan that only produced a
-// log line.
-function upsert(list, idx, entry, stats) {
-  if (idx >= 0) {
-    // Update in place — preserves position relative to other hooks
-    if (JSON.stringify(list[idx]) !== JSON.stringify(entry)) stats.repaired++;
-    list[idx] = entry;
-  } else {
-    list.push(entry);
-  }
+// WHY basename match, not substring: 'relay.js' also appears inside a user's
+// own 'node ~/bin/notify-relay.js'. Requiring a path separator/quote/space right
+// before the name means only a script actually called relay.js (the app's) matches.
+const isAppRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay\.js["']?\s*$/.test(h.command);
+const isAppBlockingRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay-blocking\.js["']?\s*$/.test(h.command);
+const isAppTitle = (h) => typeof h?.command === 'string' && /[\\/]title-update(\.sh)?["']?\s*$/.test(h.command);
+
+// Drop only the app's own hooks from a matcher group; a group goes away only
+// once nothing else is left in it.
+function stripAppHooks(group, isApp) {
+  if (!group || !Array.isArray(group.hooks) || !group.hooks.some(isApp)) return [group];
+  const kept = group.hooks.filter((h) => !isApp(h));
+  return kept.length ? [{ ...group, hooks: kept }] : [];
+}
+
+// Put the app's entry where its old hook was (or append), counting a change
+// as a repair. WHY per hook, not per group: a user's own hook may share the
+// app's matcher group; it must survive, and any duplicate app hooks in later
+// groups are removed so the app is registered exactly once.
+function upsert(list, isApp, entry, stats) {
+  const before = JSON.stringify(list);
+  const idx = list.findIndex((g) => g?.hooks?.some?.(isApp));
+  const rebuilt = [];
+  list.forEach((g, i) => {
+    if (i === idx) rebuilt.push(entry);
+    rebuilt.push(...stripAppHooks(g, isApp));
+  });
+  if (idx < 0) rebuilt.push(entry);
+  list.splice(0, list.length, ...rebuilt);
+  if (idx >= 0 && JSON.stringify(list) !== before) stats.repaired++;
 }
 
 // Mutate `settings` (the parsed ~/.claude/settings.json) so every app-owned
@@ -132,12 +150,8 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
       settings.hooks[event] = [];
     }
 
-    // Find any existing relay hook (may have a stale path from a previous install)
-    const existingIdx = settings.hooks[event].findIndex((matcher) =>
-      matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-    );
-
-    upsert(settings.hooks[event], existingIdx, {
+    // Replaces any existing app relay hook (may have a stale path from a previous install)
+    upsert(settings.hooks[event], isAppRelay, {
       matcher: '',
       hooks: [{ type: 'command', command: expectedRelayCmd, timeout: 10 }],
     }, stats);
@@ -152,15 +166,9 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
   }
 
   // Remove any old fire-and-forget relay for PermissionRequest
-  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].filter((matcher) =>
-    !matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-  );
+  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].flatMap((g) => stripAppHooks(g, isAppRelay));
 
-  const existingBlockingIdx = settings.hooks['PermissionRequest'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('relay-blocking.js'))
-  );
-
-  upsert(settings.hooks['PermissionRequest'], existingBlockingIdx, {
+  upsert(settings.hooks['PermissionRequest'], isAppBlockingRelay, {
     matcher: '',
     hooks: [{ type: 'command', command: expectedBlockingCmd, timeout: 10800 }],
   }, stats);
@@ -174,11 +182,7 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     settings.hooks['PostToolUse'] = [];
   }
 
-  const existingTitleIdx = settings.hooks['PostToolUse'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('title-update'))
-  );
-
-  upsert(settings.hooks['PostToolUse'], existingTitleIdx, {
+  upsert(settings.hooks['PostToolUse'], isAppTitle, {
     matcher: '',
     hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeTitlePath)}`, timeout: 10 }],
   }, stats);

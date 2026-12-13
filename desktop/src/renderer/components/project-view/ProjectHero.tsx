@@ -363,7 +363,7 @@ export function ProjectHero({
             aria-label="Project nickname"
             className="text-2xl font-semibold w-full"
             onChange={(e) => setNickname(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void commitRename(); if (e.key === 'Escape') { setNickname(shownName); setRenaming(false); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitRename(); if (e.key === 'Escape') { setNickname(shownName); setRenaming(false); } }}
             onBlur={() => void commitRename()}
           />
         ) : (
@@ -456,7 +456,7 @@ export function ProjectHero({
             onKeyDown={(e) => {
               // preventDefault so Enter commits instead of inserting the newline
               // a textarea would otherwise take.
-              if (e.key === 'Enter') { e.preventDefault(); void commitDescription(); }
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commitDescription(); }
               if (e.key === 'Escape') { setDescDraft(description ?? ''); setEditingDesc(false); }
             }}
             onBlur={() => void commitDescription()}

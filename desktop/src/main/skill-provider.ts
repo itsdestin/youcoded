@@ -384,7 +384,7 @@ export class LocalSkillProvider {
       // required hooks that need to land in settings.json before the user's
       // next Claude session starts.
       try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after install failed', { error: String(e) }); }
-      // Also reconcile MCP servers — packages like youcoded-core-messaging
+      // Also reconcile MCP servers — packages like youcoded-messaging
       // declare MCP servers that need to land in .claude.json on install.
       // reconcileMcp() is async (registry secrets decrypt via safeStorage);
       // awaited so a rejection is caught here, not left as an unhandled

@@ -1220,6 +1220,20 @@ describe('per-model settings', () => {
       await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); });
     });
 
+    // WHY: explaining a failure can wait ~250 ms for the engine's own words. A successful reload that
+    // lands in that gap must win; the late failure note used to overwrite it, leaving a red "failed to
+    // load" on a model that loads fine (and made "source 1" above flaky on slow Windows/macOS runners).
+    it('a load that succeeds while an earlier failure is still being explained keeps the error cleared', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch());
+      const explaining = mgr.explainLoadFailure('alpha', 500, '{"error":{"message":"failed to load model: unable to allocate buffer"}}');
+      await (mgr as any).noteLoadError('alpha', null);   // the reload's clear arrives first
+      await explaining;
+      await (mgr as any).loadNoteChain.get('alpha');
+      expect(storedFor('alpha')?.lastLoadError).toBeUndefined();
+    });
+
     it('source 2 — the startup rejection, for a model that never got a router row to fail on', async () => {
       plantInstall();
       // This model's saved flag is one llama-server does not know. The engine
@@ -1622,6 +1636,24 @@ describe('engine:set-config', () => {
       expect(mockSpawn).toHaveBeenCalledTimes(2);
       expect(children[0].kill).toHaveBeenCalledTimes(1);
       expect(engineSection().speed).toEqual({ speculative: true });
+    });
+
+    it('a context length changed WHILE a restart is running still gets applied afterwards', async () => {
+      const { reply } = await bootWithStream();
+      const m = mgr as any;
+      const realApplySpeed = m.applySpeed.bind(m);
+      let injected = false;
+      m.applySpeed = async () => {
+        // The user changes the context length mid-restart.
+        if (!injected) { injected = true; await mgr!.setConfig({ contextSize: 8_192 }); }
+        return realApplySpeed();
+      };
+      await mgr!.setConfig({ speed: { speculative: false } });
+      await reply.finish();
+      await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
+      await settled();
+      expect(m.needsReload).toBe(false);
+      expect(fs.readFileSync(presetPath(), 'utf8')).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     });
 
     it('a context length and a switch in ONE patch cost one restart and NO reload', async () => {

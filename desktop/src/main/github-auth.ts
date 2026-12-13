@@ -264,7 +264,14 @@ export async function pollForToken(
 
     // Wait the polling interval BEFORE hitting the endpoint — GitHub rejects
     // polls that arrive faster than `interval` with slow_down.
-    await sleepFn(interval);
+    // WHY: race the sleep against the abort signal so Cancel takes effect at
+    // once instead of after the full (5s+) polling wait.
+    await new Promise<void>((resolve, reject) => {
+      const sig = opts.signal;
+      const onAbort = () => resolve();
+      if (sig) sig.addEventListener('abort', onAbort, { once: true });
+      sleepFn(interval).then(resolve, reject).finally(() => sig?.removeEventListener('abort', onAbort));
+    });
 
     // Re-check abort after the (possibly long) sleep before spending a request.
     if (opts.signal?.aborted) throw new Error('cancelled');
@@ -285,6 +292,9 @@ export async function pollForToken(
         signal: opts.signal,
       });
     } catch {
+      // WHY: an abort mid-request makes fetch throw; that is the user
+      // cancelling, not a network failure.
+      if (opts.signal?.aborted) throw new Error('cancelled');
       throw new Error('network');
     }
 

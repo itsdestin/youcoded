@@ -413,7 +413,7 @@ export default React.memo(function HeaderBar({
   const [showToggleLabels, setShowToggleLabels] = useState(true);
 
   // WHY the phone layout rule, not the bare width (built 2026-12-06, youcoded-dev
-  // docs/active/design/2026-11-04-narrow-screens/): the phone app at any size and any screen under
+  // docs/archive/design/2026-11-04-narrow-screens/): the phone app at any size and any screen under
   // 640px get the phone bar — ☰ and the chat's name are ONE button at the left that opens the
   // full-screen menu, and Browser and Session files (no number) sit at top right beside the terminal
   // switch. A narrow computer window gets it too (Destin: "honestly maybe this should just use the

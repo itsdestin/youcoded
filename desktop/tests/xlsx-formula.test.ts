@@ -76,3 +76,19 @@ describe('evalFormula huge ranges', () => {
     expect(evalFormula('=COUNTA(A1:Z1048576)', r, { rows: 10, cols: 3 })).toBe(1);
   });
 });
+
+describe('ROUND matches Excel', () => {
+  const none = () => null as any;
+  it('rounds halves away from zero', () => {
+    expect(evalFormula('=ROUND(-2.5,0)', none)).toBe(-3);
+    expect(evalFormula('=ROUND(2.5,0)', none)).toBe(3);
+  });
+  it('does not lose 1.005 to float error', () => {
+    expect(evalFormula('=ROUND(1.005,2)', none)).toBe(1.01);
+    expect(evalFormula('=ROUND(-1.005,2)', none)).toBe(-1.01);
+  });
+  it('handles negative digits and tiny values', () => {
+    expect(evalFormula('=ROUND(1250,-2)', none)).toBe(1300);
+    expect(evalFormula('=ROUND(0.0000001,2)', none)).toBe(0);
+  });
+});

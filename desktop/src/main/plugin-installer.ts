@@ -56,6 +56,9 @@ function isContainedIn(child: string, parent: string): boolean {
   return resolvedChild.startsWith(resolvedParent + path.sep) || resolvedChild === resolvedParent;
 }
 
+// WHY only 'youcoded': the archived legacy core plugin used to be a second
+// "own marketplace" value. No live marketplace index carries it any more (only
+// 'youcoded' and 'anthropic'), so the extra check was dead code.
 /**
  * WHY: isContainedIn only compares path text. A folder in a downloaded repo that is itself a
  * symlink (e.g. `evil` -> ~/.ssh) passes that check, and copyDirSync then trusts the link's
@@ -76,7 +79,7 @@ async function isRealPathContainedIn(child: string, parent: string): Promise<boo
  * repo, while Anthropic upstream entries live in anthropics/claude-plugins-official.
  */
 function getMarketplaceRepo(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'https://github.com/itsdestin/wecoded-marketplace.git';
   }
   return MARKETPLACE_REPO;
@@ -84,11 +87,11 @@ function getMarketplaceRepo(sourceMarketplace?: string): string {
 
 /** Our own marketplace repo (exempt from per-install pinning; built-ins pin via bundled-plugin-pins). */
 function isOwnMarketplace(sourceMarketplace?: string): boolean {
-  return sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core';
+  return sourceMarketplace === 'youcoded';
 }
 
 function getCacheRepoName(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'wecoded-marketplace';
   }
   return 'claude-plugins-official';
@@ -579,6 +582,9 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<Ins
   }
 
   try {
+    // WHY: a retired folder left by an earlier update whose cleanup failed (e.g. antivirus
+    // holding a file) would make the rename below fail until the app restarts.
+    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: unknown) {
@@ -591,7 +597,9 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<Ins
     return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
   }
   // Cleanup AFTER the swap already succeeded; a failure here is not an upgrade failure.
-  fs.rmSync(retired, { recursive: true, force: true });
+  // WHY: the new version is already live, so a locked file in the old tree (Windows antivirus)
+  // must not make the update report failure and keep the Update badge showing.
+  try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
   return { status: 'installed', commit: fetched.commit };
 }
 
@@ -629,6 +637,8 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
     fs.rmSync(staging, { recursive: true, force: true });
     copyDirSync(sourceDir, staging);
     if (pin) await writePinMarker(staging, pin.commit);
+    // WHY: clear a retired folder left by an earlier update whose cleanup failed, or the rename below fails.
+    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: any) {

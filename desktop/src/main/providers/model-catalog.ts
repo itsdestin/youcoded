@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import type { CatalogModel, ModelBinding, ProviderModelInfo, ProviderStatus, ServiceEntry } from '../../shared/provider-types';
-import { DEFAULT_CONTEXT_PREFERENCES, type ContextPreferences } from '../../shared/context-preferences';
+import { DEFAULT_CONTEXT_PREFERENCES, type ContextMode, type ContextPreferences } from '../../shared/context-preferences';
 import { cloudContextLength } from './cloud-context';
 import { normalizeEndpoint } from '../../shared/endpoint-address';
 import { isLocalEndpoint } from '../../shared/provider-types';
@@ -536,13 +536,16 @@ export class ModelCatalog {
 
   /** HarnessSession asks this for context-window sizing. null when the model
    *  isn't in the catalog (custom endpoints, stale cache) — caller decides. */
-  async contextLengthFor(binding: ModelBinding, providers: ProviderStatus[], opts?: { cacheOnly?: boolean }): Promise<number | null> {
+  async contextLengthFor(binding: ModelBinding, providers: ProviderStatus[], opts?: { cacheOnly?: boolean; mode?: ContextMode }): Promise<number | null> {
     const models = await this.get(providers, opts);
     const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
     // WHY resolve here, not in get(): catalog metadata describes capability;
     // the saved preference limits only the session's operating budget. Read it
     // afresh on create/resume/model switch without invalidating the model cache.
     const type = providers.find((p) => p.id === binding.providerId)?.type;
-    return cloudContextLength(type, hit, this.contextPreferences());
+    // Card #342: a chat's OWN saved size (opts.mode) wins over the default for new
+    // chats, so changing the default never moves a chat already started.
+    const prefs = opts?.mode ? { openrouter: opts.mode, chatgpt: opts.mode } : this.contextPreferences();
+    return cloudContextLength(type, hit, prefs);
   }
 }

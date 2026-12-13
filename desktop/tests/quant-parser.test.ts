@@ -212,6 +212,24 @@ describe('quantDescription', () => {
     expect(quantDescription('MXFP4')).toMatch(/native/i);
     expect(quantDescription('MXFP4_MOE')).toMatch(/native/i);
   });
+
+  it('describes an IQ4 quant as 4-bit, never as the smallest', () => {
+    for (const q of ['IQ4_XS', 'UD-IQ4_XS', 'IQ4_NL', 'iq4_xs']) {
+      expect(quantDescription(q)).not.toMatch(/smallest/i);
+      expect(quantDescription(q)).toMatch(/4-bit/i);
+    }
+  });
+
+  it('only the 1- and 2-bit families read as the smallest', () => {
+    for (const q of ['Q2_K', 'IQ2_XXS', 'UD-IQ1_S', 'Q2_K_XL']) expect(quantDescription(q)).toMatch(/smallest/i);
+    for (const q of ['Q3_K_M', 'IQ3_XXS', 'Q4_0', 'Q5_K_M', 'Q6_K', 'Q8_0', 'BF16']) {
+      expect(quantDescription(q)).not.toMatch(/smallest/i);
+    }
+  });
+
+  it('keeps the unsloth line for a lowercase ud- prefix', () => {
+    expect(quantDescription('ud-q4_k_xl')).toBe(quantDescription('UD-Q4_K_XL'));
+  });
 });
 
 // Roadmap (local-models, 2026-09-05): whole publishers were invisible in search.

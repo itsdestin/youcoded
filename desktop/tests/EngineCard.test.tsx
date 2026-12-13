@@ -185,3 +185,19 @@ describe('EngineCard — what a rejected switch actually reads like', () => {
     expect(queryByText(/invoking remote method/)).toBeNull();
   });
 });
+
+describe('EngineCard — first status check fails', () => {
+  afterEach(() => { cleanup(); });
+  it('shows an error with Try again instead of nothing, and Try again re-runs the check', async () => {
+    mountClaude(installed('b1', 'b1'));
+    const status = vi.fn()
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValue(installed('b1', 'b1'));
+    (globalThis as any).window.claude.engine.status = status;
+    const { getByText, queryByText } = render(<EngineCard />);
+    await waitFor(() => expect(getByText("Couldn't load the engine status.")).toBeTruthy());
+    fireEvent.click(getByText('Try again'));
+    await waitFor(() => expect(queryByText("Couldn't load the engine status.")).toBeNull());
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+});

@@ -1,4 +1,4 @@
-// Phone menu alternative (youcoded-dev docs/active/design/2026-11-04-narrow-screens/
+// Phone menu alternative (youcoded-dev docs/archive/design/2026-11-04-narrow-screens/
 // phone-menu.json, 2026-11-28). Destin: "the session selection/creation menu becomes a
 // full-screen display ... work more like the traditional gpt/claude/gemini apps that just
 // show all prior sessions in a grouped 'Previous Sessions' section under the 'Active

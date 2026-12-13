@@ -22,6 +22,9 @@ export function detectDelimiter(text: string, ext?: string): string {
 }
 
 export function parseDelimited(text: string, delim: string): string[][] {
+  // WHY: Excel's "CSV UTF-8" files start with an invisible byte-order mark. Left in,
+  // it sits in the first field so a quoted first header is no longer seen as quoted.
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';

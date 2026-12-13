@@ -105,10 +105,18 @@ export function useChessGame(
       party: 'chess',
       room: code,
       username,
+      // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
+      // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
+      // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
+      onEnded: (message) => {
+        clientRef.current = null;
+        dispatch({ type: 'ROOM_ENDED', message });
+        lobbyStatusUpdate('idle');
+      },
       onMessage: (data) => {
         switch (data.type) {
           case 'player-joined': {
-            if (data.username === username) break;
+            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
 
             // A reconnection of the opponent we already had must NOT reset the
             // position — the server only marks `reconnect` on broadcasts to the
@@ -134,7 +142,7 @@ export function useChessGame(
           }
 
           case 'player-left': {
-            if (data.username !== username) dispatch({ type: 'OPPONENT_DISCONNECTED' });
+            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // WHY: only the other seat's departure is ever relayed here.
             break;
           }
 
@@ -146,7 +154,7 @@ export function useChessGame(
           }
 
           case 'move': {
-            if (data.username === username) break;
+            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
             const current = playRef.current;
             if (!current) break;
             // WHY: the room only relays, so a modified opponent could send a move that is legal for OUR colour
@@ -164,9 +172,7 @@ export function useChessGame(
           }
 
           case 'chat': {
-            if (data.username !== username) {
-              dispatch({ type: 'CHAT_MESSAGE', from: data.username, text: data.text });
-            }
+            dispatch({ type: 'CHAT_MESSAGE', from: data.username, text: data.text });
             break;
           }
 

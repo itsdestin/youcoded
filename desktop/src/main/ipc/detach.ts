@@ -58,11 +58,15 @@ function makeOps(deps: DetachDeps) {
   // Rejects if the source claim is stale (race protection). Emits ownership
   // events to both windows so renderers can update their reducers.
   function transferOwnership(sessionId: string, srcWindowId: number, targetWindowId: number, freshWindow: boolean,
-    draft?: DetachedHandoffDraft) {
+    draft?: DetachedHandoffDraft): boolean {
     const info = sessionManager.getSession(sessionId);
-    if (!info) return;
+    if (!info) return false;
+    // WHY: a chat started from a phone has no owner, yet the primary window's strip shows it, so the user can drag it
+    // out. Without this the registry refused the move and the new window opened empty. The window the user acted in
+    // is the one showing it, so it takes ownership first.
+    if (windowRegistry.getOwner(sessionId) === undefined) windowRegistry.assignSession(sessionId, srcWindowId);
     // Stale (another event already moved it) → transferSession refuses and changes nothing. Otherwise it assigns the target.
-    if (!windowRegistry.transferSession(sessionId, srcWindowId, targetWindowId)) return;
+    if (!windowRegistry.transferSession(sessionId, srcWindowId, targetWindowId)) return false;
     // WHY hold from here (one-core R5-2): the target has not been receiving this session's stream, and it is about to fill
     // from the record (session:open). A push that reached it before that answer would be applied to a session with no
     // history and then overlap the answer, so its pushes wait until the answer is out (audience-fill.ts).
@@ -81,6 +85,12 @@ function makeOps(deps: DetachDeps) {
     } else {
       pendingAcquire.enqueue(targetWindowId, payload);
     }
+    return true;
+  }
+
+  // WHY: when the move is refused (a stale or doubled request) the window made for it would sit empty forever, so close it.
+  function closeIfRefused(moved: boolean, win: BrowserWindow) {
+    if (!moved && !win.isDestroyed()) win.close();
   }
 
   // If a window was emptied by a detach/re-dock and another peer window
@@ -137,7 +147,8 @@ function makeOps(deps: DetachDeps) {
     if (draft !== undefined && !safeDraft) return;
     const { x, y } = screen.getCursorScreenPoint();
     const newWin = createAppWindow({ x: x - 60, y: y - 40, width: 900, height: 700 });
-    transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
+    const moved = transferOwnership(sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true, safeDraft ?? undefined);
+    closeIfRefused(moved, newWin);
     maybeAutoCloseEmpty(evt.sender.id);
   };
 
@@ -145,7 +156,8 @@ function makeOps(deps: DetachDeps) {
   // and hand off the session.
   const detachStart = (evt: Evt, payload: { sessionId: string; screenX: number; screenY: number }): void => {
     const newWin = createAppWindow({ x: payload.screenX - 60, y: payload.screenY - 40, width: 900, height: 700 });
-    transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
+    const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
+    closeIfRefused(moved, newWin);
     maybeAutoCloseEmpty(evt.sender.id);
     stopCursorTicker();
   };
@@ -167,7 +179,13 @@ function makeOps(deps: DetachDeps) {
     try { newWin.setIgnoreMouseEvents(true, { forward: true }); } catch { /* older electron */ }
     liveDragWindowId = newWin.webContents.id;
     liveDragSourceId = evt.sender.id;
-    transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
+    const moved = transferOwnership(payload.sessionId, evt.sender.id, newWin.webContents.id, /*freshWindow*/ true);
+    if (!moved) {
+      // Nothing moved, so there is no drag to follow: drop the empty window and its drag bookkeeping.
+      liveDragWindowId = null; liveDragSourceId = null;
+      closeIfRefused(moved, newWin);
+      return { windowId: newWin.webContents.id };
+    }
     // Defer maybeAutoCloseEmpty(source) to SESSION_DRAG_ENDED — if we close
     // the source mid-drag, its renderer dies and never fires pointerup, so
     // dragEnded never reaches main and the new window stays click-through.

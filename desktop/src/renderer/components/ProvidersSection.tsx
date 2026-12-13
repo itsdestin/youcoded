@@ -683,7 +683,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit(); }}
               placeholder={editing && initial?.hasKey ? 'Leave empty to keep the saved key' : 'Paste API key'}
               className="w-full"
             />

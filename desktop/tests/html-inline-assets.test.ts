@@ -14,6 +14,11 @@ beforeEach(() => {
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)));
 
 describe('resolveRelativeRef', () => {
+  it('decodes percent-encoded names and tolerates malformed escapes', () => {
+    expect(resolveRelativeRef('/proj/site/index.html', 'hero%20image.png?x=1')).toBe('/proj/site/hero image.png');
+    expect(resolveRelativeRef('/proj/site/index.html', 'caf%C3%A9.css')).toBe('/proj/site/café.css');
+    expect(resolveRelativeRef('/proj/site/index.html', '100%.css')).toBe('/proj/site/100%.css');
+  });
   it('resolves siblings, subdirs, and parent traversal against the html dir', () => {
     expect(resolveRelativeRef('/proj/site/index.html', 'styles.css')).toBe('/proj/site/styles.css');
     expect(resolveRelativeRef('/proj/site/index.html', './js/game.js')).toBe('/proj/site/js/game.js');
@@ -44,6 +49,12 @@ describe('inlineLocalAssets', () => {
     expect(out).not.toContain('src="game.js"');
     expect(out).toContain('https://cdn.example/x.css'); // remote untouched
     expect(out).toContain('/abs/only.js');              // absolute untouched
+  });
+
+  it('escapes a closing script tag inside an inlined script', async () => {
+    readBinary.mockResolvedValue({ ok: true, base64: b64("document.write('<script src=x></script>')") });
+    const out = await inlineLocalAssets('<html><head><script src="g.js"></script></head><body></body></html>', '/p/index.html');
+    expect(out.match(/<\/script>/gi)?.length).toBe(1);
   });
 
   it('turns relative images into data URIs', async () => {

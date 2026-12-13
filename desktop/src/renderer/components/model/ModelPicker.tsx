@@ -376,12 +376,12 @@ export default function ModelPicker({
   clearLabel?: string;
 }) {
   // WHY (one-core R4-1, seam S9; remote-access roadmap "the model picker offers models the browser cannot run"): the app's own
-  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on Android) the picker used
+  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on the old Kotlin Android app) the picker used
   // to list the computer's native models anyway; choosing one saved a default that quietly did nothing there, and "Add provider"
   // led to pages that screen hides. A screen that cannot run them is no longer offered them. The computer's own window is unchanged.
   // R6-1 (2026-10-01): a phone watching a current computer now DOES have `nativeSessions` (the session runs on the computer and the
   // phone drives it), so this same line lets the new-session and default-model pickers offer native models there; no per-screen
-  // exception is needed. Android's own runtime and an older computer still say false and still hide them.
+  // exception is needed. An older computer still says false and still hides them; the Android app runs the shared backend and says true (2026-10-14).
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
   // Native models were asked for but this screen cannot run them: a picker with nothing else in it says so instead of looking broken.
   const nativeHiddenHere = includeNativeWanted && !includeNative;
@@ -544,6 +544,7 @@ export default function ModelPicker({
   // closed (the pill's model name, a prefill), and a request lost during a phone's drop
   // left the list empty until the panel was opened (2026-09-11 phone pass sweep).
   const reconnectReloadRef = useRef(false);
+  const staleLoadRef = useRef(false);
   useOnRemoteReconnect(() => { reconnectReloadRef.current = true; setReload((n) => n + 1); });
 
   useEffect(() => {
@@ -551,8 +552,12 @@ export default function ModelPicker({
     // to show the model's name, and a prefill has to resolve). After that, only
     // an open, a finished download or a remote reconnect is worth re-asking for —
     // closing the panel is not.
-    if (everLoadedRef.current && !open && !reconnectReloadRef.current) return;
+    // WHY staleLoadRef: closing the panel cancels a fetch still in flight; without this the
+    // answer was thrown away and nothing asked again, leaving the pill without its name.
+    if (everLoadedRef.current && !open && !reconnectReloadRef.current && !staleLoadRef.current) return;
     reconnectReloadRef.current = false;
+    staleLoadRef.current = false;
+    let settled = false;
     everLoadedRef.current = true;
     let cancelled = false;
     // WHY no per-call `.catch(() => [])` (error inventory 2026-09-10, false message 9):
@@ -566,6 +571,7 @@ export default function ModelPicker({
       window.claude.providers.catalog(),
     ]).then(([list, cat]: [any, any]) => {
       if (cancelled) return;
+      settled = true;
       const providerRows: ProviderRow[] = Array.isArray(list) ? list : [];
       const catalogRows: CatalogRow[] = Array.isArray(cat) ? cat : [];
       setProviders(providerRows);
@@ -591,10 +597,11 @@ export default function ModelPicker({
     }).catch((e: unknown) => {
       // See the WHY above the Promise.all: the reason is kept so the panel can say
       // it could not load, instead of saying no providers are set up.
-      if (!cancelled) setLoadError(plainMessage(e));
+      if (!cancelled) { settled = true; setLoadError(plainMessage(e)); }
       setLoaded(true);
     });
-    return () => { cancelled = true; };
+    // WHY: a fetch cancelled before it answered must be redone by the next run.
+    return () => { cancelled = true; if (!settled) staleLoadRef.current = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reload]);
 

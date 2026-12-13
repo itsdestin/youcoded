@@ -158,6 +158,8 @@ function pruneDeadPluginHooks(settings: Settings, pluginRoots: string[]): number
       // (and kept as-is) instead of throwing, which would abort the whole launch chore cycle.
       if (!Array.isArray(entry?.hooks)) continue;
       entry.hooks = entry.hooks.filter((h) => {
+        // WHY: prompt/agent-type hooks have no command string; keep them untouched instead of throwing.
+        if (typeof h?.command !== 'string') return true;
         const scriptPath = extractScriptPath(h.command);
         if (!scriptPath) return true;
         const normalized = path.normalize(scriptPath);
@@ -237,6 +239,8 @@ function findMatchingEntry(
     if (!Array.isArray(entry?.hooks)) continue;
     for (let j = 0; j < entry.hooks.length; j++) {
       const h = entry.hooks[j];
+      // WHY: prompt/agent-type hooks have no command string; they can never match a script.
+      if (typeof h?.command !== 'string') continue;
       if (extractScriptBasename(h.command) === targetBasename) {
         // Same script name but a different owner: not "the same logical hook".
         if (ownership && !mayRewrite(h.command, spec, ownership.pluginDir, ownership.roots)) continue;
@@ -349,6 +353,8 @@ export function removePluginHooksInto(settings: Settings, pluginDir: string, man
       // (and kept as-is) instead of throwing, which would abort the whole launch chore cycle.
       if (!Array.isArray(entry?.hooks)) continue;
       entry.hooks = entry.hooks.filter((h) => {
+        // WHY: prompt/agent-type hooks have no command string; they are not ours, so keep them.
+        if (typeof h?.command !== 'string') return true;
         const ours = declared.has(h.command) || ownerRootOf(h.command, [pluginDir]) !== null;
         if (ours) removed++;
         return !ours;

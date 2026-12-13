@@ -105,10 +105,17 @@ export function deriveCharter(tools: readonly string[]): 'read-only' | 'read-wri
 }
 
 export function slugifyId(name: string): string {
-  return name
+  const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+  // WHY: a name with no a-z/0-9 at all (e.g. 代码审查) used to slugify to '',
+  // which the assistant can never address, and two such files collided. Give
+  // it a stable id derived from the name so it works and stays distinct.
+  if (slug === '' && name.trim() !== '') {
+    return 'agent-' + createHash('sha256').update(name.trim()).digest('hex').slice(0, 8);
+  }
+  return slug;
 }
 
 function filenameStem(filePath: string): string {

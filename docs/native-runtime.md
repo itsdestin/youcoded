@@ -171,7 +171,7 @@ Cloud-first slice: `~/.youcoded/` home, provider registry + keychain keys, `Harn
 
 Native sessions now write through the same Conversation Store (`conversations/service.ts`) CC sessions use, riding `sessionProvider='native'`. Full invariants (lane assertion, `PortableModelRef`, meta-write buffering) live in `docs/conversations.md` → "Native provider participation"; this is the native-runtime-specific surface.
 
-- **`session:get-meta`/`session:browse` are provider-aware on desktop IPC and the remote WS** — the 2026-07-19 hardcoded native refusal is retired. The renderer sentinel string survives the rename `NATIVE_META_UNSUPPORTED` → `META_UNSUPPORTED_FALLBACK` (still exercised by the Android stub below) rather than being deleted, so no renderer branch needed to change.
+- **`session:get-meta`/`session:browse` are provider-aware on desktop IPC and the remote WS** — the 2026-07-19 hardcoded native refusal is retired. The renderer sentinel string survives the rename `NATIVE_META_UNSUPPORTED` → `META_UNSUPPORTED_FALLBACK` (kept as the renderer's fallback text when a host sends no reason, e.g. an older phone app or computer) rather than being deleted, so no renderer branch needed to change.
 - **Resume ALWAYS offers the unified `ModelPicker` (`components/model/ModelPicker.tsx`, which replaced `NativeModelSelect`), pre-filled from the stored record's `lastUsedModel`.** This holds from every native-resume entry point (inline ResumeBrowser, MovedGate's `onResume`, ProjectView's `onResumeConversation` — the latter two pre-existing 3-arg callers wired through App.tsx's `pendingNativeResume` modal). The selection is applied as `resume(id, cwd, bindingOverride?)`'s `bindingOverride`, which wins over the stored header's binding, and is applied BEFORE the eager transcript load so the UI never flashes the stale binding.
 - **Naming (`session-namer.ts`, 2026-09-09) is shared with the CC lane** and replaced `native-title-feeder.ts`. A native session's reviews use the separately chosen naming model if there is one, else the session's own bound model (`providerRegistry.languageModel` + `generateText`, 15s abort, 3 attempts per review, synchronous in-flight guard), on the Off/Basic/AI policy in `naming-settings.ts`. It writes through the store's title path exactly like a CC auto-title and never touches the native session's own JSONL — titles are store-only metadata, not part of the replay log. Name ownership and the review schedule live in a separate synced sidecar: `docs/conversations.md` → Session name ownership.
 - **Takeover quiesces instead of interrupting** — see the `quiesce(id)` bullet above. The native session lease acquire (SessionStart-equivalent for native) is re-enabled behind `isSyncSpacesEnabled()` with warn-on-denied, mirroring the CC lease-acquire path; `pushMoved` now carries `provider` so the requester's resume flow launches the correct runtime.
@@ -501,8 +501,8 @@ Shipped as youcoded PRs #352, #353, #354, #355. What is now true, and why:
   encrypted/corrupt → pdf.js's own message. Uses the `pdfjs-dist` the renderer's viewer already
   ships (legacy build, lazy `import()` on first PDF), and **extractions are serialized through
   one promise chain** — the 2026-08-27 sidecar OOM was N concurrent parses of one file.
-  `offset`/`limit` are ignored for PDFs and the description says so. Desktop-only (Android
-  has no native harness). `electron-builder.yml` unpacks `pdfjs-dist/legacy`, `standard_fonts`,
+  `offset`/`limit` are ignored for PDFs and the description says so. Runs in the shared
+  backend, so Android has it too (not yet checked on a phone). `electron-builder.yml` unpacks `pdfjs-dist/legacy`, `standard_fonts`,
   `cmaps` from the asar — **unverified in a packaged build until someone reads a PDF in an
   installer**.
 - **Write** — refuses omission placeholders (`detectOmissionPlaceholder`, `tools/write.ts`):
@@ -943,8 +943,8 @@ minutes later still lands in the loop and finishes the turn as if nothing happen
   `remote-shim.ts`, `remote-server.ts` WS).
   Parity is pinned by `tests/ipc-channels.test.ts`. Retry is NOT interrupt:
   `retryStalledStep` resolves one promise, while `interrupt` cascades to foreground
-  specialist children and calls `broker.cancelSession`. Android hosts Claude Code sessions
-  only, so the channel no-ops there exactly as `native:send` already does; **remote
+  specialist children and calls `broker.cancelSession`. Android runs the same backend, so
+  `native:retry` works there like on desktop; **remote
   (phone → parked desktop) is fully live and must work.**
 
 ### Accepted limitations (declared, not bugs)
@@ -1004,7 +1004,7 @@ compressing bullets whose full text this document already carried:
   It was removed rather than migrated, because the accurate version is already here.
 - **Above, "Conversation store, resume & auto-title participation":** `lastUsedModel`
   portability (also in rule `conversations.md`), resume always offering `ModelPicker`,
-  auto-titling firing once, and "Android has none of this".
+  auto-titling firing once, and Android (same backend).
 - **Above, "Web tools, AskUserQuestion & presets":** the preset `modeFor` SEED bullet.
 - **Above, "Agent loop, core tools & permissions":** `PERMISSION_RESPOND`'s `native-`
   prefix routing (its file, `ipc-handlers.ts`, is not even in the rule's `paths:` globs).

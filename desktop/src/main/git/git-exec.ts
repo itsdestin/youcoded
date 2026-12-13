@@ -68,7 +68,11 @@ export async function resolveRepoRoot(dir: string): Promise<string | null> {
   if (hit !== undefined) return hit;
   const r = await execGit(dir, ['rev-parse', '--show-toplevel']);
   const root = r.code === 0 ? r.stdout.trim() : null;
-  rootCache.set(dir, root);
+  // WHY: never remember "not a repo". A folder that is not a repo today can
+  // become one (git init), and a failed/timed-out/missing-folder lookup is not
+  // a real answer. Nothing could ever clear a cached null, since no watcher
+  // exists for an unresolved folder, so the git panel would stay stuck.
+  if (root !== null) rootCache.set(dir, root);
   return root;
 }
 

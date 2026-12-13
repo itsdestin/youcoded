@@ -1,4 +1,4 @@
-// Pieces of the phone layout's session list (youcoded-dev docs/active/design/2026-11-04-narrow-screens/,
+// Pieces of the phone layout's session list (youcoded-dev docs/archive/design/2026-11-04-narrow-screens/,
 // built 2026-12-06): the full-screen panel's position and the status lights under the chat's name.
 // The menu's own content lives in phone-screen-menu.tsx.
 //

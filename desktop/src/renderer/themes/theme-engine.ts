@@ -684,6 +684,11 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   }
 
   // 3. Shape radius overrides
+  // WHY: clear every corner radius first so a theme (or the roundness override)
+  // that sets none doesn't inherit the previous theme's rounded corners.
+  for (const key of ['radius', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl', 'radius-2xl', 'radius-full']) {
+    root.style.removeProperty(`--${key}`);
+  }
   for (const [prop, value] of Object.entries(buildShapeCSS(theme.shape))) {
     root.style.setProperty(prop, value);
   }

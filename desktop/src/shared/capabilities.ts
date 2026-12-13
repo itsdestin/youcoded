@@ -55,8 +55,8 @@ export interface Capabilities {
   liveHandoff: boolean;
   /** The host keeps a numbered record of each session and publishes the shared lines (a model-switch or "Conversation
    *  cleared" divider, the compaction spinner, a prompt card, the messages queued on the computer) as events, so this screen
-   *  draws them from the record and does NOT infer them itself (one-core R5-4a). False only on the Android app's own runtime,
-   *  which has no such record: there the screen keeps drawing what it infers. */
+   *  draws them from the record and does NOT infer them itself (one-core R5-4a). False only for a screen whose host sends no
+   *  record (an older computer): there the screen keeps drawing what it infers. */
   sessionRecord: boolean;
   /** The Browser (the assistant's own web browser, 2026-10-13): its panel, ask cards and Settings section. Only the
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this

@@ -89,9 +89,22 @@ export interface ArtifactifyArgs {
  *  list. Moved from ToolBody (2026-08-25) so the SendUserFile card and the
  *  Write/Edit/Read preview card share ONE matcher. Internal records compare by
  *  relative path (suffix of the absolute), externals by absolutePath. */
-export function matchSessionArtifact(arts: ArtifactRecord[], absPath: string): ArtifactRecord | undefined {
+export function matchSessionArtifact(arts: ArtifactRecord[], absPath: string, cwd?: string): ArtifactRecord | undefined {
   if (!absPath) return undefined;
   const norm = absPath.replace(/\\/g, '/');
+  // WHY: an absolute path names exactly one file. When the session folder is
+  // known, rebuild each record's full path and require an exact match, so a
+  // same-named file elsewhere (another repo's package.json, /tmp/x/README.md)
+  // can't be mistaken for the project's root file. Same fix findBestMatch got.
+  if (cwd) {
+    const root = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const want = norm.toLowerCase();
+    return arts.find((a) => {
+      const p = ((a.kind === 'internal' ? a.path : a.absolutePath) ?? '').replace(/\\/g, '/').toLowerCase();
+      if (!p) return false;
+      return (a.kind === 'internal' ? `${root}/${p}` : p) === want;
+    });
+  }
   return arts.find((a) => {
     const aPath = (a.kind === 'internal' ? a.path : a.absolutePath) ?? '';
     const an = aPath.replace(/\\/g, '/');

@@ -140,6 +140,19 @@ beforeEach(() => { mockSpawn.mockReset(); mockMkdir.mockReset(); presetStore = n
 afterEach(async () => { await sup?.stop(); });
 
 describe('EngineSupervisor', () => {
+  it('a launch failure (binary vanished) is reported with its real reason, not an uncaught crash or a timeout', async () => {
+    // WHY: Node emits 'error' (never 'exit') when the program cannot be launched; unhandled, it kills the app.
+    mockSpawn.mockImplementation(() => {
+      const child = makeFakeChild();
+      setImmediate(() => child.emit('error', Object.assign(new Error('spawn C:/fake/llama-server.exe ENOENT'), { code: 'ENOENT' })));
+      return child;
+    });
+    sup = makeSupervisor(healthAfter(60_000));
+    const started = Date.now();
+    await expect(sup.ensureRunning()).rejects.toThrow(/ENOENT/);
+    expect(Date.now() - started).toBeLessThan(1500); // did not wait out the 2s ready deadline
+  });
+
   it('creates the models cache dir BEFORE spawning (router mode fatals on a missing --models-dir)', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
     sup = makeSupervisor(healthAfter(0));

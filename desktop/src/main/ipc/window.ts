@@ -14,6 +14,7 @@
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { applyThemeIcons } from '../theme-icon-swap';
+import { pickLiveWindow } from '../live-window';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 /** What main hands over: the main window, the window list, and the close-request queue (the "welcome back" prompt). */
@@ -26,7 +27,9 @@ interface WindowDeps {
 // close-request queue it owns. Each binds its own part.
 const deps: Partial<WindowDeps> = {};
 export function bindWindow(next: Partial<WindowDeps>): void { Object.assign(deps, next); }
-const mainWindow = (): BrowserWindow | null => deps.getMainWindow?.() ?? null;
+// WHY pickLiveWindow: the first window may be closed while another stays open; its dead object made zoom report 100% and
+// theme icons skip. Falls back to any open window.
+const mainWindow = (sender?: unknown): BrowserWindow | null => pickLiveWindow(sender, deps.getMainWindow?.() ?? null);
 /** The window that SENT a call (not the primary one), so window 2's caption buttons act on window 2. */
 const senderWindow = (sender: unknown): BrowserWindow | null => BrowserWindow.fromWebContents(sender as Electron.WebContents);
 
@@ -35,8 +38,8 @@ const ZOOM_STEP = 0.5; // ~12% per step
 const ZOOM_MIN = -3;   // ~50%
 const ZOOM_MAX = 5;    // ~300%
 const zoomLevelToPercent = (level: number): number => Math.round(Math.pow(1.2, level) * 100);
-function zoomBy(delta: number | 'reset' | 'get', door: 'desktop' | 'remote'): number {
-  const win = door === 'remote' ? BrowserWindow.getAllWindows()[0] : mainWindow();
+function zoomBy(delta: number | 'reset' | 'get', door: 'desktop' | 'remote', sender?: unknown): number {
+  const win = door === 'remote' ? BrowserWindow.getAllWindows()[0] : mainWindow(sender);
   if (!win || win.isDestroyed()) return 100;
   const wc = win.webContents;
   if (delta === 'get') return zoomLevelToPercent(wc.getZoomLevel());
@@ -76,7 +79,7 @@ export const windowChannels: MainChannelDef[] = [
   // Windows taskbar shortcuts, the Mac Dock (by the user's icon look) and the tray — theme-icon-swap.ts.
   defineChannel({
     name: IPC.WINDOW_SET_ICON, kind: 'handle', desktopOnly: true,
-    handler: ({ icons }) => applyThemeIcons(mainWindow(), icons),
+    handler: ({ icons }, ctx) => applyThemeIcons(mainWindow(ctx.sender), icons),
   }),
 
   // "Which window am I?" — used by SessionStrip to avoid treating its own directory entry as a remote session.
@@ -98,8 +101,8 @@ export const windowChannels: MainChannelDef[] = [
   }),
 
   // Zoom — also answered for a paired phone (see the header).
-  defineChannel({ name: IPC.ZOOM_IN, kind: 'handle', handler: (_p, ctx) => zoomBy(ZOOM_STEP, ctx.door) }),
-  defineChannel({ name: IPC.ZOOM_OUT, kind: 'handle', handler: (_p, ctx) => zoomBy(-ZOOM_STEP, ctx.door) }),
-  defineChannel({ name: IPC.ZOOM_RESET, kind: 'handle', handler: (_p, ctx) => zoomBy('reset', ctx.door) }),
-  defineChannel({ name: IPC.ZOOM_GET, kind: 'handle', handler: (_p, ctx) => zoomBy('get', ctx.door) }),
+  defineChannel({ name: IPC.ZOOM_IN, kind: 'handle', handler: (_p, ctx) => zoomBy(ZOOM_STEP, ctx.door, ctx.sender) }),
+  defineChannel({ name: IPC.ZOOM_OUT, kind: 'handle', handler: (_p, ctx) => zoomBy(-ZOOM_STEP, ctx.door, ctx.sender) }),
+  defineChannel({ name: IPC.ZOOM_RESET, kind: 'handle', handler: (_p, ctx) => zoomBy('reset', ctx.door, ctx.sender) }),
+  defineChannel({ name: IPC.ZOOM_GET, kind: 'handle', handler: (_p, ctx) => zoomBy('get', ctx.door, ctx.sender) }),
 ];

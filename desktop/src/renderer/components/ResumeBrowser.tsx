@@ -783,6 +783,40 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     document.addEventListener('click', swallow, true);
     return () => document.removeEventListener('click', swallow, true);
   }, []);
+  // WHY: a press that closes a menu may never produce a click (right-click,
+  // drag off and release, scroll-bar press, touch scroll). Without a reset the
+  // flag stayed armed and ate the user's next real click. A click, when there
+  // is one, arrives right after the release, so the flag is cleared just after
+  // mouseup or contextmenu. A press that never releases (scroll bar, release
+  // outside the window) is cleared by the NEXT press or key, which proves the
+  // old press is over. No timer for mouse presses: a timer from the press
+  // would expire during a slow press and let the release click through.
+  // A touch tap has no such tell (its mouse events are made up after the
+  // touch), so touch keeps a short timer.
+  const armSwallow = (armedBy: Event) => {
+    swallowNextClick.current = true;
+    const isTouch = armedBy.type === 'touchstart';
+    const disarm = () => {
+      document.removeEventListener('mouseup', onUp, true);
+      document.removeEventListener('contextmenu', disarm, true);
+      document.removeEventListener('mousedown', onNextPress, true);
+      document.removeEventListener('touchstart', onNextTouch, true);
+      document.removeEventListener('keydown', disarm, true);
+      clearTimeout(timer);
+      swallowNextClick.current = false;
+    };
+    const onUp = () => { setTimeout(disarm, 0); };
+    // Touch taps are followed by a made-up mousedown for the same tap; ignore it.
+    const onNextPress = (e: Event) => { if (e !== armedBy && !isTouch) disarm(); };
+    const onNextTouch = (e: Event) => { if (e !== armedBy) disarm(); };
+    const timer = isTouch ? setTimeout(disarm, 1000) : undefined; // WHY: touch-only fallback
+    document.addEventListener('mouseup', onUp, true);
+    document.addEventListener('contextmenu', disarm, true);
+    document.addEventListener('mousedown', onNextPress, true);
+    // WHY passive: this listener never cancels the touch, and a passive one cannot make a scroll wait for it.
+    document.addEventListener('touchstart', onNextTouch, { capture: true, passive: true });
+    document.addEventListener('keydown', disarm, true);
+  };
   useEffect(() => {
     if (!openPill) return;
     const handler = (e: Event) => {
@@ -791,7 +825,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
       // Inside the phone panel the panel itself stays; the click is still spent.
-      swallowNextClick.current = true;
+      armSwallow(e);
       setOpenPill(null);
     };
     document.addEventListener('mousedown', handler);
@@ -811,7 +845,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (filtersPopoverRef.current?.contains(target)) return;
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
-      swallowNextClick.current = true;
+      armSwallow(e);
       setFiltersOpen(false);
       setOpenPill(null);
     };

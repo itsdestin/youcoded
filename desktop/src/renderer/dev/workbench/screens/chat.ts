@@ -23,7 +23,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // before master the same state reads the old words and has no button.
   { ...chat('chat#phone-reconnecting', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, newIn: 'after' as const },
-  // Phone layout (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/): one picture per decided surface.
+  // Phone layout (built 2026-12-06, youcoded-dev docs/archive/design/2026-11-04-narrow-screens/): one picture per decided surface.
   // A phone browser on remote access: the pill row with the computer icon first.
   { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' }, newIn: 'after' as const },
   // A narrow computer window gets the phone bar too, beside its own window buttons.
@@ -68,6 +68,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // ChatGPT / OpenRouter / no-internet cards. The "before" of each is the same conversation on master.
   { ...chat('chat#signin-expired-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired' } },
   { ...chat('chat#signin-waiting-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', signIn: 'waiting' }, open: ['Sign in'], newIn: 'after' as const },
+  // Overnight bug hunt (2026-12-10): Claude Code's login process ended early — the card says so instead of spinning.
+  { ...chat('chat#signin-failed-cc', 'view', 'error-state'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', signIn: 'failed' }, open: ['Sign in'], waitMs: 4_000, newIn: 'after' as const },
   { ...chat('chat#signin-back-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired' }, open: ['Sign in'], waitMs: 5_000, newIn: 'after' as const },
   { ...chat('chat#signin-offline-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', online: '0' }, open: ['Sign in'], newIn: 'after' as const },
   { ...chat('chat#signin-expired-cc-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', platform: 'android' } },
@@ -152,6 +154,13 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
+  // Card #342: the rebuilt popup on the practice ChatGPT/OpenRouter chat (wb-2), one entry per state.
+  ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z }, newIn: 'after' as const })),
+  { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'tab', label: 'Count' } }], newIn: 'after' as const },
+  { ...chat('chat/context#size-ask', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'summary' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }], newIn: 'after' as const },
+  { ...chat('chat/context#size-busy', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }, 'Summarize'], newIn: 'after' as const },
+  { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }], newIn: 'after' as const },
   // A real, unexpired announcement — statusData otherwise always sends `null`.
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
   chat('chat/quick-chips', 'dialog'),
@@ -324,6 +333,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/games/chess/lobby', 'pane', 'games'), params: { signedIn: '1', autoplay: '0' } },
   { ...chat('chat/games/connect-four', 'pane', 'games'), params: { signedIn: '1' } },
   { ...chat('chat/games/connect-four/lobby', 'pane', 'games'), params: { signedIn: '1', autoplay: '0' } },
+  // Overnight bug hunt (2026-12-10): the game server ended the room — a notice in place of the board, one per kind of ending.
+  ...([['other-device', 4001], ['time-limit', 4010], ['idle', 4011], ['signed-out', 4014], ['unknown', 4099]] as const).map(([k, code]) => ({
+    ...chat(`chat/games/connect-four#ended-${k}`, 'pane', 'games', 'error-state'), params: { signedIn: '1', roomEnd: String(code) }, waitMs: 2_000, newIn: 'after' as const,
+    mark: 'chat/games/connect-four',
+  })),
   // The friends panel's states (backlog row 11; mock-shim `?friends=`): four friends with every
   // status, none yet, a request each way; then a phone and a 640×480 window. The chess lobby with
   // the same four friends shows a winning, a losing, an even and a never-played record.

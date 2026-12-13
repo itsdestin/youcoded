@@ -106,7 +106,7 @@ describe('mutating channels', () => {
     ['git:stage', { relPath: 'a' }, svc.gitStage, ['/work/proj', 'a']],
     ['git:unstage', { relPath: 'a' }, svc.gitUnstage, ['/work/proj', 'a']],
     ['git:discard', { relPath: 'a' }, svc.gitDiscard, ['/work/proj', 'a']],
-    ['git:commit', { message: 'hi' }, svc.gitCommit, ['/work/proj', 'hi']],
+    ['git:commit', { message: 'hi', relPath: 'a.ts' }, svc.gitCommit, ['/work/proj', 'hi', 'a.ts']],
   ];
 
   it.each(table)('%s runs, then announces git:changed with the resolved repo root and drops the root cache', async (name, extra, fn, args) => {

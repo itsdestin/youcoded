@@ -15,6 +15,7 @@
 // tabs are filled by later tasks. The project-deletion modal + project list stay
 // here (project-scoped). The "+ Add external file" affordance moved into
 // FilesTab (artifact-scoped) since it operates on the active project's artifacts.
+import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -203,8 +204,12 @@ export function matchProjectByPath<T extends { path: string }>(
 ): T | null {
   if (!cwd) return null;
   const slashed = cwd.replace(/\\/g, '/');
+  // WHY: indexed paths are canonical (only the drive letter lowercased, no
+  // trailing slash), so also compare against the canonical spelling of cwd.
+  const canonical = canonicalize(cwd, null);
   return projects.find(
-    (p) => p.path === cwd || p.path === slashed || p.path === slashed.toLowerCase(),
+    (p) => p.path === cwd || p.path === slashed || p.path === slashed.toLowerCase()
+      || p.path === canonical,
   ) ?? null;
 }
 

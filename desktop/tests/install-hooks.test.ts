@@ -45,3 +45,46 @@ describe('applyAppHooks and the retired write-guard hook', () => {
     expect(JSON.stringify(settings)).not.toContain('write-guard');
   });
 });
+
+// WHY: the relay/title hooks used to be found by substring and replaced as a
+// whole matcher group, deleting a user's own hooks that merely looked similar
+// or shared the group.
+describe('applyAppHooks leaves a user\'s own hooks alone', () => {
+  it("keeps a user's notify-relay.js hook and registers the app relay once", () => {
+    const settings: any = {
+      hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node ~/bin/notify-relay.js' }] }] },
+    };
+    applyAppHooks(settings, '/tmp/hooks');
+    const cmds = settings.hooks.PostToolUse.flatMap((g: any) => g.hooks.map((h: any) => h.command));
+    expect(cmds).toContain('node ~/bin/notify-relay.js');
+    expect(cmds.filter((c: string) => c.includes('"/tmp/hooks/relay.js"'))).toHaveLength(1);
+  });
+
+  it("keeps a user's hook sharing the app's relay group and removes duplicates", () => {
+    const old = 'node "/old/relay.js"';
+    const settings: any = {
+      hooks: { Stop: [
+        { matcher: 'x', hooks: [{ type: 'command', command: old }, { type: 'command', command: 'bash /u/mine.sh' }] },
+        { matcher: '', hooks: [{ type: 'command', command: old }] },
+      ] },
+    };
+    applyAppHooks(settings, '/tmp/hooks');
+    const cmds = settings.hooks.Stop.flatMap((g: any) => g.hooks.map((h: any) => h.command));
+    expect(cmds).toContain('bash /u/mine.sh');
+    expect(cmds.filter((c: string) => c.endsWith('relay.js"'))).toEqual(['node "/tmp/hooks/relay.js"']);
+  });
+
+  it("keeps a user's PermissionRequest hook and a hook sharing the title group", () => {
+    const settings: any = {
+      hooks: {
+        PermissionRequest: [{ matcher: '', hooks: [{ type: 'command', command: 'node ~/notify-relay.js' }] }],
+        PostToolUse: [{ matcher: '', hooks: [{ type: 'command', command: 'bash /old/title-update.sh' }, { type: 'command', command: 'bash /u/mine.sh' }] }],
+      },
+    };
+    applyAppHooks(settings, '/tmp/hooks');
+    expect(JSON.stringify(settings.hooks.PermissionRequest)).toContain('notify-relay.js');
+    const post = JSON.stringify(settings.hooks.PostToolUse);
+    expect(post).toContain('mine.sh');
+    expect(post).not.toContain('/old/title-update.sh');
+  });
+});

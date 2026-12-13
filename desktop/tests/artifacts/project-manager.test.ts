@@ -50,6 +50,24 @@ describe('ensureProject', () => {
     const idx = await readIndex(claudeDir);
     expect(idx.projects[0].id).toBe('pre-existing');
   });
+
+  it('gives a copied folder (same saved id, original still on disk) its own entry', async () => {
+    const sidecar = JSON.stringify({
+      $schema: 1, projectId: 'dup-id', name: 'foo',
+      createdAt: 'x', updatedAt: 'x',
+      artifacts: [], manualExcludes: [], manualIncludes: [],
+    });
+    const copyRoot = mkdtempSync(join(tmpdir(), 'pm-copy-'));
+    for (const r of [projectRoot, copyRoot]) {
+      mkdirSync(join(r, '.youcoded'));
+      writeFileSync(join(r, '.youcoded/artifacts.json'), sidecar);
+    }
+    await ensureProject(claudeDir, projectRoot, 'sess-1');
+    await ensureProject(claudeDir, copyRoot, 'sess-2');
+    const idx = await readIndex(claudeDir);
+    expect(idx.projects).toHaveLength(2);
+    expect(new Set(idx.projects.map((p) => p.id)).size).toBe(2);
+  });
 });
 
 describe('applyGitTreatment', () => {

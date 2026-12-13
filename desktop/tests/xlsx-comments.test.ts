@@ -1400,3 +1400,33 @@ describe('xlsx-comments — the fallback scan reports ambiguous wiring instead o
     });
   });
 });
+
+describe('xlsx-comments — deleting the last comment keeps a header/footer picture drawing', () => {
+  it('leaves the legacyDrawingHF relationship in place', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'xlsx-hf-'));
+    try {
+      const target = join(dir, 'hf.xlsx');
+      await writeMinimalXlsxTo(target);
+      const added = await addXlsxComment({ absolutePath: target, path: 'hf.xlsx', selector: cellSelector('A1'), text: 'only', author: 'user' });
+      expect(added.ok).toBe(true);
+      if (!added.ok) return;
+      // Add a header/footer picture drawing: same rel Type as the comments drawing.
+      const zip = await JSZip.loadAsync(await readFile(target));
+      const relsPath = 'xl/worksheets/_rels/sheet1.xml.rels';
+      const rels = await zip.file(relsPath)!.async('string');
+      zip.file(relsPath, rels.replace('</Relationships>', '<Relationship Id="rIdHF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawingHF1.vml"/></Relationships>'));
+      zip.file('xl/drawings/vmlDrawingHF1.vml', '<xml/>');
+      const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string');
+      zip.file('xl/worksheets/sheet1.xml', sheet.replace(/(<legacyDrawing [^>]*\/>)/, '$1<legacyDrawingHF r:id="rIdHF"/>'));
+      await writeFile(target, await zip.generateAsync({ type: 'nodebuffer' }));
+
+      const deleted = await deleteXlsxComment({ absolutePath: target, path: 'hf.xlsx', id: added.id });
+      expect(deleted).toEqual({ ok: true });
+      const out = await JSZip.loadAsync(await readFile(target));
+      expect(await out.file(relsPath)!.async('string')).toContain('rIdHF');
+      expect(await out.file('xl/worksheets/sheet1.xml')!.async('string')).toContain('legacyDrawingHF');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

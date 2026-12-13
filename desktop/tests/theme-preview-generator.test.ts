@@ -190,4 +190,34 @@ describe('preview HTML', () => {
     out = html();
     expect(out).not.toContain('svg+xml');
   });
+
+  // Pins the confinement fix: assets named by a theme must stay inside its folder.
+  it('refuses wallpaper/pattern paths that escape the theme folder (../, absolute, symlink) but still reads in-folder ones', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-outside-'));
+    try {
+      fs.writeFileSync(path.join(outside, 'secret.png'), 'SECRET');
+      fs.writeFileSync(path.join(outside, 'secret.svg'), '<svg>SECRET</svg>');
+      const secretB64 = Buffer.from('SECRET').toString('base64');
+
+      const rel = path.relative(dir, path.join(outside, 'secret.png'));
+      await generateThemePreview(dir, { background: { type: 'image', value: rel } });
+      expect(html()).not.toContain(secretB64);
+
+      await generateThemePreview(dir, { background: { type: 'image', value: path.join(outside, 'secret.png') } });
+      expect(html()).not.toContain(secretB64);
+
+      await generateThemePreview(dir, { background: { pattern: path.join(outside, 'secret.svg') } });
+      expect(html()).not.toContain('svg+xml');
+
+      fs.symlinkSync(path.join(outside, 'secret.png'), path.join(dir, 'link.png'));
+      await generateThemePreview(dir, { background: { type: 'image', value: 'link.png' } });
+      expect(html()).not.toContain(secretB64);
+
+      fs.writeFileSync(path.join(dir, 'ok.png'), 'OK');
+      await generateThemePreview(dir, { background: { type: 'image', value: 'ok.png' } });
+      expect(html()).toContain(Buffer.from('OK').toString('base64'));
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });

@@ -78,7 +78,7 @@ export const gitChannels: MainChannelDef[] = [
   }),
   defineChannel({ name: IPC.GIT_STAGE, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitStage(projectRoot, relPath)) }),
   defineChannel({ name: IPC.GIT_UNSTAGE, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitUnstage(projectRoot, relPath)) }),
-  defineChannel({ name: IPC.GIT_COMMIT, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, message }, ctx) => mutating(ctx, projectRoot, () => gitCommit(projectRoot, message)) }),
+  defineChannel({ name: IPC.GIT_COMMIT, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, message, relPath }, ctx) => mutating(ctx, projectRoot, () => gitCommit(projectRoot, message, relPath)) }),
   defineChannel({ name: IPC.GIT_DISCARD, kind: 'handle', remoteAllowed: false, handler: ({ projectRoot, relPath }, ctx) => mutating(ctx, projectRoot, () => gitDiscard(projectRoot, relPath)) }),
   defineChannel({
     name: IPC.GIT_WATCH, kind: 'handle', remoteAllowed: false,

@@ -279,8 +279,12 @@ function basenameOfPart(p: string): string {
  *  lives in, normalizing `..`/`.` segments — the general form of what OOXML
  *  relationship resolution always does, used for both workbook.xml.rels
  *  (base `xl`) and a worksheet's own rels (base `xl/worksheets`). */
-function resolveRelTarget(baseDir: string, target: string): string {
-  const segments = [...baseDir.split('/'), ...target.split('/')].filter((s) => s.length > 0);
+export function resolveRelTarget(baseDir: string, target: string): string {
+  // WHY: a leading '/' means package-root-relative in OOXML (openpyxl/SheetJS write
+  // these). Without this the base dir was prepended, giving 'xl/xl/worksheets/...'
+  // and the workbook's comments silently vanished.
+  const base = target.startsWith('/') ? [] : baseDir.split('/');
+  const segments = [...base, ...target.split('/')].filter((s) => s.length > 0);
   const out: string[] = [];
   for (const seg of segments) {
     if (seg === '.') continue;
@@ -1434,9 +1438,18 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   if (ctx.vmlPartPath) archive.zip.remove(ctx.vmlPartPath);
   if (ctx.threadedPartPath) archive.zip.remove(ctx.threadedPartPath);
 
+  // WHY: header/footer pictures use the same vmlDrawing relationship type as
+  // the comments drawing. Only drop the one `<legacyDrawing>` points at, or the
+  // header picture's link is lost while `<legacyDrawingHF>` still references it
+  // and Excel reports the file as corrupt.
+  const commentsVmlRelId = elementsByTag(ctx.worksheetDoc, 'legacyDrawing')[0]?.getAttribute('r:id') ?? null;
   for (const el of elementsByTag(ctx.relsDoc, 'Relationship')) {
     const type = el.getAttribute('Type');
-    if (type === COMMENTS_REL_TYPE || type === VML_REL_TYPE || type === THREADED_COMMENT_REL_TYPE) {
+    if (
+      type === COMMENTS_REL_TYPE ||
+      type === THREADED_COMMENT_REL_TYPE ||
+      (type === VML_REL_TYPE && el.getAttribute('Id') === commentsVmlRelId)
+    ) {
       el.parentNode?.removeChild(el as unknown as Node);
     }
   }

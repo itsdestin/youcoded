@@ -99,7 +99,7 @@ import { useAttentionSound } from './hooks/useAttentionSound';
 import { useRemoteWatch } from './hooks/useRemoteWatch';
 import { useActiveSessionModel } from './hooks/useActiveSessionModel';
 import { useCompactionWatchdog } from './hooks/useCompactionWatchdog';
-import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow, useTurnsWithUsage } from './hooks/useNativeSessionUsage';
+import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow, useNativeContextSize, useTurnsWithUsage } from './hooks/useNativeSessionUsage';
 import { useNativeSessionTotals } from './hooks/useNativeSessionTotals';
 import { useZoomControls } from './hooks/useZoomControls';
 import { useChromeMeasurements } from './hooks/useChromeMeasurements';
@@ -1512,7 +1512,7 @@ function AppInner() {
 
     // One-core R5-4a: the shared lines and live facts from the computer's record: the queue of waiting messages, the model label, the
     // model-switch and "Conversation cleared" dividers, the compaction spinner and prompt cards. Every screen draws them from here and none
-    // infers them (a host with no record, the Android app's own runtime, keeps inferring: capabilities.sessionRecord).
+    // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
       contextTokens: (sid) => statusData.sessionStatsMap[sid]?.contextTokens ?? null,
@@ -3303,6 +3303,7 @@ function AppInner() {
   // The CURRENT model's window (re-pushed on a swap), not the last turn's — see
   // nativeContextWindow in usage-snapshot.ts.
   const nativeContextWindow = useNativeContextWindow(isNativeSession ? sessionId : null);
+  const nativeContextSize = useNativeContextSize(isNativeSession ? sessionId : null);
   // NOT gated on isNativeSession — CC turns carry usage too (the transcript
   // watcher stamps it), and the reuse chip serves both runtimes.
   const turnsWithUsage = useTurnsWithUsage(sessionId);
@@ -4157,6 +4158,7 @@ function AppInner() {
                   nativeUsage={nativeStatusUsage}
                   nativeContextLength={nativeContextWindow}
                   nativeContextOverride={nativeContextOverride}
+                  nativeContextSize={nativeContextSize}
                   turnsWithUsage={turnsWithUsage}
                   nativeTotals={sessionTotals}
                 />

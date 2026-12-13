@@ -162,7 +162,10 @@ describe('EngineManager — on a temp home', () => {
     userData = path.join(root, 'userData');
     home = new NativeHome(root);
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  // WHY maxRetries: a background write the manager started (drive scans, status
+  // files) can land after the test ends; a bare rmSync then throws ENOTEMPTY into
+  // a passing test under load (test-suite-hygiene → teardown retries).
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
 
   /** Plant a fake usable install so status()/hook tests need no download. */
   function plantInstall(backend = 'cpu') {
@@ -1902,7 +1905,8 @@ describe('launch auto-update', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    fs.rmSync(root, { recursive: true, force: true });
+    // WHY maxRetries: same late-write teardown race as the suite above.
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
   /** Plant a usable install of an arbitrary version — the point of these tests is
@@ -1996,7 +2000,9 @@ describe('launch auto-update', () => {
       });
     }
 
-    it('a graphics build that will not start keeps the old engine and never falls back to the CPU build', async () => {
+    // WHY skipped on macOS: there is no Vulkan build for the Mac (engine-pin.ts lists only Metal there), so the
+    // install never starts and nothing is attempted — same reason as the user-pressed sibling below.
+    it.skipIf(process.platform === 'darwin')('a graphics build that will not start keeps the old engine and never falls back to the CPU build', async () => {
       const oldDir = plant(OLD, 'vulkan');
       await updateEngineConfig(home, { backend: 'vulkan' });
       const mgr = new EngineManager(home, userData, 9999);
