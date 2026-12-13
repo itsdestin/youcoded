@@ -14,6 +14,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pipeline } from 'stream/promises';
 import { createHash, randomBytes } from 'crypto';
 import type { CborValue } from '../crypto/cbor';
 import { writeFileDurable } from '../fs-durable';
@@ -210,7 +211,7 @@ export class FetchHolder {
     return { reason: null, look };
   }
 
-  private async begin(sender: string, b: { id: string; project: string; chat: string; repo?: boolean }): Promise<void> {
+  private async begin(sender: string, b: { id: string; project: string; chat: string; repo?: boolean; have?: string }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number; why?: CannotShareWhy } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
@@ -313,7 +314,7 @@ export class FetchHolder {
    * goes through the same pieces, checksum and cleanup as a first copy. Nothing arrives in the receiver's folder until the receiver has checked it (fetcher.ts). Refused as `no-project` when there is no ordinary
    * `.git` folder or it has no commit yet, which the receiver takes as "nothing to copy".
    */
-  private async beginRepo(sender: string, b: { id: string; project: string; chat: string }, k: string, ctl: AbortController, refuse: (r: HolderRefusal) => void): Promise<void> {
+  private async beginRepo(sender: string, b: { id: string; project: string; chat: string; have?: string }, k: string, ctl: AbortController, refuse: (r: HolderRefusal) => void): Promise<void> {
     const held = this.#o.port.projectById(b.project);
     const named = await this.#o.port.projectOfChat(b.chat);
     // WHY the same rule as a file copy: the chat must name this very project
@@ -328,7 +329,11 @@ export class FetchHolder {
       const git = new CarrierGit({ gitDir, cwd: held.folder, timeoutMs: 6 * 60 * 60 * 1000 });
       const head = (await git.run(['rev-parse', '-q', '--verify', 'HEAD'], { ok: true, signal: ctl.signal })).out.trim();
       if (!/^[0-9a-f]{40}$/.test(head)) return refuse('no-project');
-      await git.run(['bundle', 'create', '--quiet', file, '--all'], { signal: ctl.signal });
+      // WHY the content is sent once (owner: "halve the first copy"): the files already arrived in the first copy, and git history repeats them. Everything reachable from the tip the asker holds is left out of
+      // this pack; the asker has those objects and reads them from where they are (fetcher.ts). Any trouble here and the whole bundle is sent instead (slower, never wrong).
+      let thin = false;
+      if (b.have) { try { thin = await this.makeThinBundle(git, held.project, b.have, file, ctl.signal); } catch (e) { this.#o.log?.('fetch-repo-thin-failed', { err: String((e as Error).message).slice(0, 80) }); await fs.promises.rm(file, { force: true }); } }
+      if (!thin) await git.run(['bundle', 'create', '--quiet', file, '--all'], { signal: ctl.signal });
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
       const sha = await sha256OfFile(file, ctl.signal);
@@ -339,6 +344,26 @@ export class FetchHolder {
       await fs.promises.rm(file, { force: true });
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-repo-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
     } finally { this.#beingMade.delete(file); }
+  }
+
+  /** A git bundle (header of references + one pack) holding every object of the repository's branches, tags and HEAD EXCEPT those reachable from `have` in the project's files history. False: nothing to leave out (the whole bundle is used). */
+  private async makeThinBundle(git: CarrierGit, project: MeshProject, have: string, file: string, signal: AbortSignal): Promise<boolean> {
+    const held = await project.objectIdsAt(have);
+    if (!held || held.size === 0) return false;
+    const listed = (await git.run(['rev-list', '--objects', 'HEAD', '--branches', '--tags'], { signal })).out.split('\n').filter(Boolean).map((l) => l.slice(0, 40));
+    const send = listed.filter((id) => !held.has(id));
+    if (send.length === 0 || send.length === listed.length) return false;   // nothing saved: the ordinary bundle
+    const dir = `${file}.pk`; await fs.promises.rm(dir, { recursive: true, force: true }); await fs.promises.mkdir(dir, { recursive: true });
+    try {
+      const hash = (await git.run(['pack-objects', '--quiet', '--delta-base-offset', path.join(dir, 'p')], { input: `${send.join('\n')}\n`, signal })).out.trim();
+      if (!/^[0-9a-f]{40,64}$/.test(hash)) return false;
+      const refs = (await git.run(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/tags'], { signal })).out.split('\n').filter(Boolean);
+      const headId = (await git.run(['rev-parse', '--verify', 'HEAD'], { signal })).out.trim();
+      const header = `# v2 git bundle\n${headId} HEAD\n${refs.join('\n')}${refs.length ? '\n' : ''}\n`;
+      await fs.promises.writeFile(file, header);
+      await pipeline(fs.createReadStream(path.join(dir, `p-${hash}.pack`)), fs.createWriteStream(file, { flags: 'a' }));
+      return true;
+    } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
   }
 
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */
@@ -531,14 +556,14 @@ export class FetchClient {
   }
 
   /** Ask `to` to prepare the copy. The holder may need minutes for a big project; the same request is repeated every few seconds (a repeat is answered from memory, never worked twice). */
-  async begin(to: string, project: string, chat: string, signal?: AbortSignal, repo = false): Promise<BeginResult> {
+  async begin(to: string, project: string, chat: string, signal?: AbortSignal, repo = false, have?: string): Promise<BeginResult> {
     const id = newId(); const key = `${to}:${id}`;
     let answer: HeadBody | null = null;
     this.#heads.set(key, (b) => { answer = b; });
     try {
       const deadline = Date.now() + (this.#o.prepareMs ?? 30 * 60_000); let unsent = 0;
       while (!answer && Date.now() < deadline && !signal?.aborted) {
-        if (!this.send(to, KIND_FETCH_BEGIN, beginBody({ id, project, chat, ...(repo ? { repo: true } : {}) }))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
+        if (!this.send(to, KIND_FETCH_BEGIN, beginBody({ id, project, chat, ...(repo ? { repo: true } : {}), ...(repo && have ? { have } : {}) }))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
         const until = Date.now() + (this.#o.askWaitMs ?? 6000);
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
       }

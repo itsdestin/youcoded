@@ -277,6 +277,14 @@ export class MeshProject {
   /** Where a copy for another device is cut: inside this project's own hidden folder (same disk, never in the user's tree). */
   get outDir(): string { return path.join(this.meshDir, 'out'); }
 
+  /** The ids of every object reachable from `tip` in this project's files history (null: the tip is not here). Read only. Used to leave out of the git history copy what a first copy already carried. */
+  async objectIdsAt(tip: string): Promise<Set<string> | null> {
+    if (!SHA.test(tip)) return null;
+    const r = await this.sgit.run(['rev-list', '--objects', tip], { ok: true });
+    if (r.code !== 0) return null;
+    return new Set(r.out.split('\n').filter(Boolean).map((l) => l.slice(0, 40)));
+  }
+
   async head(): Promise<string | null> {
     const r = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
     return r.code === 0 ? r.out.trim() : null;
