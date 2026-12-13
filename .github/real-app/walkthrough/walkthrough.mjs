@@ -321,7 +321,10 @@ try {
     const end = Date.now() + timeout;
     let approved = 0;
     for (;;) {
-      if (await page.evaluate((a) => new RegExp(a).test(document.body.innerText), answer.source)) break;
+      // WHY the flags travel with the pattern (2026-12-13): only `answer.source` was sent, which drops the
+      // `i` of /kumquat/i, so the assistant's correctly capitalised "Kumquat" never matched and the step
+      // waited the full 180s with the right answer on screen.
+      if (await page.evaluate(([src, flags]) => new RegExp(src, flags).test(document.body.innerText), [answer.source, answer.flags])) break;
       if (Date.now() > end) throw new Error(`no answer after ${Math.round(timeout / 1000)}s${approved ? ` (pressed Yes on ${approved} permission card(s))` : ''}`);
       const yes = page.getByRole('button', { name: WORDS.approve }).first();
       if (await yes.isVisible().catch(() => false)) { await yes.click().catch(() => {}); approved++; }
