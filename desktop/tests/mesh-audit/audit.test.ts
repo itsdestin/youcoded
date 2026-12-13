@@ -71,6 +71,18 @@ describe('mesh audit', () => {
     fs.writeFileSync(f, Buffer.concat([Buffer.concat(lines('claude-code:c1', 4)), Buffer.from('{"type":"cost-state","x":1}\n{"type":"cost-state","x":2}\n')]));   // as many lines as the store, but one message short
     expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] })).differences.map((d) => d.kind)).toEqual(['disk-behind']);
   });
+  // review of run 14: a message typed while Claude was working is saved as an attachment line; a file without it has lost something the person wrote
+  it('a message typed while Claude was working counts: a file that has it is fine, a file that lacks it is reported', async () => {
+    const queued = Buffer.from(JSON.stringify({ type: 'attachment', uuid: 'q1', sessionId: 's', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'typed while busy' } }) + '\n');
+    made.set('claude-code:q', [...Array.from({ length: 5 }, (_, i) => cc.user(`q SECRET-WORDS ${i}`, { sessionId: 's' })), queued]);
+    const a = await device({ 'claude-code:q': 6 }); const b = await device({ 'claude-code:q': 6 });
+    const roots = tmp('audit-roots-'); const proj = path.join(roots, 'proj'); fs.mkdirSync(proj);
+    const f = path.join(proj, 'q.jsonl'); const all = made.get('claude-code:q')!;
+    fs.writeFileSync(f, Buffer.concat(all));
+    const x = await audit(a.mesh); expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] }))).toEqual({ same: true, differences: [] });
+    fs.writeFileSync(f, Buffer.concat([...all.slice(0, 5), Buffer.from('{"type":"cost-state"}\n')]));   // the same number of lines, but the typed message is gone
+    expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] })).differences.map((d) => d.kind)).toEqual(['disk-behind']);
+  });
   it('two devices holding the same chats give an empty diff, and the audit holds no chat text', async () => {
     const a = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 }); const b = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 });
     const [x, y] = [await audit(a.mesh), await audit(b.mesh)];

@@ -10,6 +10,7 @@
 // A kill leaves at most a stray temporary file, which the next run sweeps away before it starts (only temporaries of THIS chat file).
 import * as nodePath from 'node:path';
 import * as fsp from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import * as fsNode from 'node:fs';
 import { mkdirDurable, type Fs } from './store/fsio';
 import type { RuntimeKind } from './store/chain';
@@ -211,17 +212,28 @@ export function rewritingWriter(write: (bytes: Buffer) => Promise<void>, oldId: 
 /**
  * Is `b` a resume of `a`? Real Claude Code resumes (runs 10-12 transcripts) copy the resumed file's lines UNCHANGED (old session id and uuids kept) and then add their own; but the copy can stop short of the start file's
  * trailing lines (the unfinished tail after the resume point: attachment, stop-hook and duration lines, bookkeeping), so the two agree on most of `a` and then differ. So: the leading lines of `a` must be byte-identical in `b`,
- * and those identical lines must be at least half of `a`'s lines (measured: 42 of 53, 41 of 45, 79 of 87). Another conversation differs from its first line. Reads at most the first MiB of each file.
+ * and those identical lines must be at least half of `a`'s lines (measured: 42 of 53, 41 of 45, 79 of 87). Another conversation differs from its first line. Streams both files, so a first line of any length still compares.
  */
 export async function descendsFrom(a: string, b: string): Promise<boolean> {
-  const WINDOW = 1 << 20;
-  const read = async (f: string): Promise<string[] | null> => {
-    const h = await fsp.open(f, 'r').catch(() => null /* benign: a file that cannot be opened is not a parent of anything; nothing is bound */); if (!h) return null;
-    try { const buf = Buffer.alloc(WINDOW); const { bytesRead } = await h.read(buf, 0, WINDOW, 0); const text = buf.subarray(0, bytesRead).toString('utf8'); const parts = text.split('\n'); parts.pop(); /* the last piece is a whole line only if a newline followed it */ return parts; }
-    finally { await h.close(); }
+  // WHY streamed and compared by fingerprint (review): the old version read only the first MiB of each file, so a first line longer than that (a pasted document as the opening prompt) made every file look unrelated and the
+  // chat was silently left unbound. Now each whole line is fingerprinted as it streams past, however long, and memory stays flat. A line without its newline yet is not whole and is not counted.
+  const lines = async function* (f: string): AsyncGenerator<string> {
+    let h = createHash('sha1'); let size = 0;
+    try {
+      for await (const chunk of fsNode.createReadStream(f)) {
+        const buf = chunk as Buffer; let from = 0;
+        for (let i = buf.indexOf(10, from); i >= 0; i = buf.indexOf(10, from)) { h.update(buf.subarray(from, i)); size += i - from; yield size === 0 ? '' : h.digest('hex'); h = createHash('sha1'); size = 0; from = i + 1; }
+        if (from < buf.length) { h.update(buf.subarray(from)); size += buf.length - from; }
+      }
+    } catch { return; /* benign: a file that cannot be read is not a parent of anything; nothing is bound */ }
   };
-  const x = await read(a); const y = await read(b);
-  if (!x || !y || x.length === 0 || x[0] === '') return false;
-  let n = 0; while (n < x.length && n < y.length && x[n] === y[n]) n++;
-  return n >= Math.ceil(x.length / 2);
+  const ia = lines(a); const ib = lines(b);
+  let total = 0; let same = 0; let diverged = false; let first = true;
+  for await (const x of ia) {
+    if (first) { if (x === '') return false; first = false; }
+    total++;
+    if (!diverged) { const y = await ib.next(); if (!y.done && y.value === x) same++; else diverged = true; }
+  }
+  await ib.return(undefined);
+  return total > 0 && same >= Math.ceil(total / 2);
 }

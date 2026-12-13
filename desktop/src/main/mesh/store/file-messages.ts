@@ -1,8 +1,29 @@
 import * as fs from 'node:fs';
 import { analyseLine } from './classify';
+import type { ChatStore } from './store';
 
 /**
- * Whole lines of a transcript file that are real conversation (a person's message or Claude's reply), read only.
+ * A message the person typed while Claude was still working: Claude Code records it ONLY as an `attachment` line of type `queued_command` (mode prompt), which the store's own
+ * conversation chain does not count (transcript-watcher.ts shows it as a user message). WHY counted here (review of run 14): a copy that lacks one has lost something the person wrote.
+ */
+function isQueuedPrompt(line: Uint8Array): boolean {
+  if (line.length > 4 << 20 || !Buffer.from(line.buffer, line.byteOffset, line.byteLength).includes('queued_command')) return false;
+  try { const o = JSON.parse(Buffer.from(line.buffer, line.byteOffset, line.byteLength).toString('utf8')) as { type?: unknown; attachment?: { type?: unknown; commandMode?: unknown } }; return o?.type === 'attachment' && o.attachment?.type === 'queued_command' && o.attachment.commandMode === 'prompt'; }
+  catch { return false; /* benign: a line that is not JSON is not a queued prompt (the store's own rules keep such lines as conversation) */ }
+}
+/** Queued prompts among the first `lines` lines of a stored version (0 when part of it has been evicted: nothing can be said, so nothing is claimed). */
+export async function queuedPromptsInStore(store: ChatStore, version: Buffer, lines: number): Promise<number> {
+  let n = 0;
+  for (let from = 0; from < lines; from += 512) {
+    const batch = await store.read(version, 0, from, Math.min(lines, from + 512));
+    if (batch === 'evicted') return 0;
+    for (const l of batch) if (isQueuedPrompt(l)) n++;
+  }
+  return n;
+}
+
+/**
+ * Whole lines of a transcript file that are real conversation (a person's message, including one typed while Claude was working, or Claude's reply), read only.
  * WHY (run 14): the audit and the move's "is this copy behind the file" check counted EVERY line, so a single trailing bookkeeping line
  * (cost-state, last-prompt, a duration note) that one device had and the other lacked read as a difference, and flipped sides after a restart.
  * No message was ever missing. 0 when the file is gone or unreadable (then nothing is judged behind).
@@ -12,7 +33,7 @@ export async function messageLinesOf(file: string, runtime: 'claude-code' = 'cla
   try {
     for await (const chunk of fs.createReadStream(file)) {
       const b = Buffer.concat([rest, chunk as Buffer]); let from = 0;
-      for (let i = b.indexOf(10, from); i >= 0; i = b.indexOf(10, from)) { if (analyseLine(runtime, b.subarray(from, i + 1)).conversation) n++; from = i + 1; }
+      for (let i = b.indexOf(10, from); i >= 0; i = b.indexOf(10, from)) { if ((analyseLine(runtime, b.subarray(from, i + 1)).conversation || isQueuedPrompt(b.subarray(from, i + 1)))) n++; from = i + 1; }
       rest = b.subarray(from);
     }
   } catch { return 0; /* benign: an unreadable or missing file shows nothing missing; the older rule applies */ }

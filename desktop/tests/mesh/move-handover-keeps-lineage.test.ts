@@ -140,4 +140,27 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
     expect(done.ok).toBe(true);
   });
+
+  // review of run 14: "behind" used to refuse for ever when nothing made the store catch up (a wedged feed)
+  it('a feed that stopped copying does not leave the chat stuck: the move catches the store up from the chat\'s own file and goes through', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+    let runs = true;
+    bindMeshHost({ sessionIdForChat: () => (runs ? 'app' : null), chatIdForSession: () => (runs ? CHAT : null), instanceOf: () => null, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+    bindMoveHost({ hasSession: () => runs, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => { runs = false; return { windowId: 7 }; }, canStart: async () => null, startSession: async () => true });
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${SESSION}.jsonl`);
+    fs.writeFileSync(file, Buffer.concat([prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    // the feed wedges: its look-again does nothing, and the chat grows by two turns the store never sees
+    (A.svc as { chatFeedPoke: () => Promise<void> }).chatFeedPoke = async () => undefined;
+    fs.appendFileSync(file, Buffer.concat([prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()]));
+    const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
+    expect(done.ok).toBe(true);
+    const taken = (await B.svc.chats()).find((r) => r.chatId === CHAT);
+    expect(taken?.lines).toBeGreaterThanOrEqual(6);                              // B holds every line, including the two turns the wedged feed had not copied
+  });
 });

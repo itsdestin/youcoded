@@ -68,7 +68,7 @@ import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
-import { messageLinesOf } from './store/file-messages';
+import { messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
@@ -1538,14 +1538,25 @@ export class MeshService {
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
   async finalTranscriptOf(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
     await this.chatFeedPoke();
-    const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
-    if (!v || !rep || !store) return null;
-    const wire = Buffer.from(v, 'hex');
-    let local: Buffer; try { local = await rep.localId(wire); } catch { return null; /* benign: no copy set up here: nothing to name */ }
-    const h = await store.head(local);
-    // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named; the move is refused as "still checking" and nothing is lost
-    const file = this.#feed?.pathOf(chat); if (file && h.lines > 0 && (await messageLinesOf(file)) > h.conversationLines) throw new Error('behind');
-    return h.lines > 0 ? { v, lines: h.lines, hash: h.hash } : null;
+    const look = async (): Promise<{ v: string; lines: number; hash: string; behind: boolean } | null> => {
+      const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
+      if (!v || !rep || !store) return null;
+      let local: Buffer; try { local = await rep.localId(Buffer.from(v, 'hex')); } catch { return null; /* benign: no copy set up here: nothing to name */ }
+      const h = await store.head(local);
+      // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named
+      const file = this.#feed?.pathOf(chat);
+      // the file counts a message the person typed while Claude was working; the store's own count does not, so count them in the stored copy too before judging (only when the file looks ahead)
+      let behind = false;
+      if (file && h.lines > 0) { const inFile = await messageLinesOf(file); behind = inFile > h.conversationLines && inFile > h.conversationLines + (await queuedPromptsInStore(store as import('./store').ChatStore, local, h.lines)); }
+      return { v, lines: h.lines, hash: h.hash, behind };
+    };
+    let r = await look();
+    // WHY catching up here instead of only refusing (review): "still checking" is cleared by the store catching up; when the feed was wedged, a note failed to save or the chat was pointed at the wrong file, nothing ever did, and the chat could never move.
+    // First the ordinary catch-up (look at the file again from the feed's progress note); if the copy is STILL short, start a fresh copy from the file's line zero (the file holds MORE messages, so nothing is lost; older copies stay).
+    if (r?.behind) { this.o.log('move-catch-up', { step: 'rebind' }); await this.#feed?.rebind(chat); r = await look(); }
+    if (r?.behind) { this.o.log('move-catch-up', { step: 'restart' }); if (await this.#feed?.restartFromFile(chat)) r = await look(); }
+    if (r?.behind) throw new Error('behind');   // still short after both: refused as "still checking", nothing moved
+    return r && r.lines > 0 ? { v: r.v, lines: r.lines, hash: r.hash } : null;
   }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
   async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null; fin?: { v: string; lines: number; hash: string } }> {
@@ -2092,13 +2103,15 @@ export class MeshService {
    *  file from now on: the feed follows it into this device's version of the chat, so the chat's newest copy (what the next move names, what watchers show) is the one that holds the new turns.
    *  WHY: without this the new file was read as a chat of its own, the chat's version stayed at the placed lines, and the next move resumed from those (every turn since was lost). Only while the chat runs here.
    *  `startedOn` is the file the session was started on: it names which chat this is (the chat's bound file, else the file the feed follows for it). */
+  #refusedAdopt = new Set<string>();
   async adoptSessionFile(startedOn: string, file: string): Promise<void> {
     if (!startedOn || startedOn === file) return;
     // WHY the hook's report is checked, never trusted: the new file must sit in the SAME project folder as the file the session was started on, under one of this device's Claude chat folders (a forged or stray path binds nothing) ...
     const root = (this.o.chatRoots ?? []).find((r) => r.runtime === 'claude-code' && path.resolve(file).startsWith(path.resolve(r.dir) + path.sep));
     if (!root || path.dirname(path.resolve(file)) !== path.dirname(path.resolve(startedOn)) || !file.endsWith('.jsonl')) return;
     // ... and must really descend from it: a resume copies the started-on file whole, so its bytes are the start of the new file. Another conversation (an in-session /resume, a second chat of the project) fails this and stays its own chat.
-    if (!(await descendsFrom(startedOn, file))) return;
+    // WHY the refusal is named once per file (review): it used to return silently, so a chat left unbound could not be told apart from one that was never asked about
+    if (!(await descendsFrom(startedOn, file))) { if (!this.#refusedAdopt.has(file)) { this.#refusedAdopt.add(file); this.o.log('adopt-refused', { reason: 'not-a-resume-of-the-start-file' }); } return; }
     // WHY exact matches only: the chat whose bound file, followed file, or own id-named file IS the started-on file (no prefix-stripped ids, so two kinds of chat can never collide)
     const hits = new Set<string>();
     for (const [c, f] of this.#boundFile) if (f === startedOn) hits.add(c);

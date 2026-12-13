@@ -198,6 +198,19 @@ export class ChatFeed {
     else await this.scan();
     await this.runNow();
   }
+  /**
+   * Last resort for a move that finds the store behind the chat's own file even after a rebind: start the chat's next generation from line zero of its
+   * file, so the store holds EVERY line the file holds. WHY (review of run 14): a refusal that nothing could ever clear (a wedged feed, a failed note save,
+   * a wrong re-point) left the chat unmovable for good. The older copies stay in the store untouched; nothing is deleted. Resolves true when a new copy was started.
+   */
+  async restartFromFile(chatId: string): Promise<boolean> {
+    const c = this.#chats.get(chatId); if (!c || c.lane) return false;
+    await this.#running;   // (wait for the copy in hand; a half-finished read must not race the restart)
+    if (!(await this.nextGeneration(c, 'catch-up'))) return false;
+    c.attached = true; c.owes = false; c.seen = null; this.#dirty.add(chatId);
+    await this.runNow();
+    return true;
+  }
   /** The chat's file on this device (where the feed reads it), or null. */
   pathOf(chatId: string): string | null { return this.#chats.get(chatId)?.path ?? null; }
   /** The feed has seen a file for this chat and it is still there (memory only). */
