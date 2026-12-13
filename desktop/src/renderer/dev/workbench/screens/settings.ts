@@ -149,7 +149,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#backup-failed-phone', 'dialog', 'error-state'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-failed', phone: '1' } },
   // design-2 S-3: "Restore deleted files" under History, phones only: closed, open, and after one restore that had to keep a new name
   // WHY the scroll: on a phone the opened list starts below the fold (taller type, e.g. the halftone theme, pushes it further), so its rows are not on screen yet and the click found nothing; scrolling brings them up, the same step the account screens use
-  { ...settings('settings/sync#trash-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
+  { ...settings('settings/sync#trash-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, sameAs: { name: 'settings/sync#backup-ok-phone', why: 'the closed "Restore deleted files" row is part of every phone backup screen, so the plain phone screen already shows it' } },
   { ...settings('settings/sync#trash-open-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…', { do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/sync#trash-kept-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore deleted files…', { do: 'scroll', dir: 'down', times: 3 }, 'Restore notes/draft.md'] },
   { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore'] },
