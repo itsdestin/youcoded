@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // The offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer, 2026-12-10), and the "(Not Available)" mark.
+import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -38,6 +39,17 @@ describe('the offer popup', () => {
     await waitFor(() => expect(onStarted).toHaveBeenCalled());
     expect(continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:c1', talkOnly: true });
     expect(onFailed).not.toHaveBeenCalled(); expect(onClose).toHaveBeenCalled();
+  });
+  it('the Move popup removes the whole offer when it closes; the sign-in sentence must still show (offline-strip route)', async () => {
+    install(vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } })));
+    // WHY a parent like MoveChat: its onClose unmounts the offer, so closing before showing the sentence lost it
+    const Parent = () => { const [open, setOpen] = React.useState(true); return open ? <TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => setOpen(false)} onStarted={() => {}} onFailed={() => {}} /> : null; };
+    render(<Parent />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
+    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(/not signed in to Claude/)).toBeNull());
   });
   it('a refusal for no Claude sign-in shows the sign-in stop, not a failure toast about "that device"', async () => {
     install(vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } })));

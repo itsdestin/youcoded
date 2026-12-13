@@ -142,8 +142,10 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     setBusy(true);
     const r = await continueChat();
     if (alive.current) setBusy(false);
+    // WHY the popup is NOT closed for a missing sign-in (two-computer run 5): the Move popup (offline strip) closes by removing this whole component, so closing first lost the sign-in sentence silently. It closes when the sentence is answered.
+    if (!r.ok && r.failure.reason === 'signed-out') { setSignInStop(true); return; }
     onClose();
-    if (r.ok) onStarted(r); else if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure);
+    if (r.ok) onStarted(r); else onFailed(r.failure);
   }, [target, continueChat, onClose, onStarted, onFailed]);
 
   // Enable sync and download: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
@@ -181,7 +183,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     // no tab to show the copy in (the Resume list): the chat is taken over now, as before, but a refusal no longer touches the copy
     const r = await continueChat();
     if (alive.current) setBusy(false);
-    if (!r.ok) { onClose(); if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure); return; }
+    if (!r.ok) { if (r.failure.reason === 'signed-out') setSignInStop(true); else { onClose(); onFailed(r.failure); } return; }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
     void showChatHere(chat).then((shown) => { if (!shown) onFailed({ reason: 'error' }); });
@@ -190,7 +192,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
   const open = !!target;
-  if (signInStop) return <SignInHere onClose={() => setSignInStop(false)} />;
+  if (signInStop) return <SignInHere onClose={() => { setSignInStop(false); onClose(); }} />;
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
       <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
