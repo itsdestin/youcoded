@@ -1538,14 +1538,22 @@ export class MeshService {
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
   async finalTranscriptOf(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
     await this.chatFeedPoke();
-    const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
-    if (!v || !rep || !store) return null;
-    const wire = Buffer.from(v, 'hex');
-    let local: Buffer; try { local = await rep.localId(wire); } catch { return null; /* benign: no copy set up here: nothing to name */ }
-    const h = await store.head(local);
-    // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named; the move is refused as "still checking" and nothing is lost
-    const file = this.#feed?.pathOf(chat); if (file && h.lines > 0 && (await messageLinesOf(file)) > h.conversationLines) throw new Error('behind');
-    return h.lines > 0 ? { v, lines: h.lines, hash: h.hash } : null;
+    const look = async (): Promise<{ v: string; lines: number; hash: string; behind: boolean } | null> => {
+      const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
+      if (!v || !rep || !store) return null;
+      let local: Buffer; try { local = await rep.localId(Buffer.from(v, 'hex')); } catch { return null; /* benign: no copy set up here: nothing to name */ }
+      const h = await store.head(local);
+      // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named
+      const file = this.#feed?.pathOf(chat);
+      return { v, lines: h.lines, hash: h.hash, behind: !!file && h.lines > 0 && (await messageLinesOf(file)) > h.conversationLines };
+    };
+    let r = await look();
+    // WHY catching up here instead of only refusing (review): "still checking" is cleared by the store catching up; when the feed was wedged, a note failed to save or the chat was pointed at the wrong file, nothing ever did, and the chat could never move.
+    // First the ordinary catch-up (look at the file again from the feed's progress note); if the copy is STILL short, start a fresh copy from the file's line zero (the file holds MORE messages, so nothing is lost; older copies stay).
+    if (r?.behind) { this.o.log('move-catch-up', { step: 'rebind' }); await this.#feed?.rebind(chat); r = await look(); }
+    if (r?.behind) { this.o.log('move-catch-up', { step: 'restart' }); if (await this.#feed?.restartFromFile(chat)) r = await look(); }
+    if (r?.behind) throw new Error('behind');   // still short after both: refused as "still checking", nothing moved
+    return r && r.lines > 0 ? { v: r.v, lines: r.lines, hash: r.hash } : null;
   }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
   async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null; fin?: { v: string; lines: number; hash: string } }> {

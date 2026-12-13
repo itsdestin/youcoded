@@ -5,6 +5,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, native } from '../../src/main/mesh/store/fixtures';
 import { serviceWorld } from './service-world';
+import { repWorld } from './replicator-world';
+import { tmp } from './helpers';
+import { ChatFeed } from '../../src/main/mesh/chat-feed';
 import * as reportModule from '../../src/main/report-failure';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -61,6 +64,22 @@ describe('chat feed: crash states leave the store equal to the file, never a dup
       expect((await bytesOf(A.svc, version, 12)).equals(fs.readFileSync(f))).toBe(true);
     }, 120_000);
   }
+});
+
+describe('chat feed: restarting a chat from its own file (the move\'s last resort)', () => {
+  it('starts a new copy that holds every line of the file, and keeps the old copy', async () => {
+    const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
+    try {
+      const dir = tmp('restart-claude-'); const f = file(dir);
+      const feed = new ChatFeed({ dir: path.join(tmp('restart-feed-'), 'feed'), roots: [{ runtime: 'claude-code', dir }], setId: R.setId, self: A.id.deviceId, rep: A.rep as never, store: A.store, watch: false });
+      write(f, [...turnLines(1), ...turnLines(2)]);
+      await feed.poke();
+      append(f, turnLines(3));                                         // the file grows and the feed never looks (wedged)
+      expect(await feed.restartFromFile(`claude-code:${ID}`)).toBe(true);
+      const lines: number[] = []; for (const w of A.rep.versions()) if (A.rep.describe(w)?.chatId === `claude-code:${ID}`) lines.push((await A.store.head(await A.rep.localId(w))).lines);
+      expect(lines.sort()).toEqual([6, 9]);                            // the old copy is still there, and the new one holds the whole file
+    } finally { await R.stopAll?.(); }
+  });
 });
 
 describe('chat feed: a file that stops being an extension', () => {
