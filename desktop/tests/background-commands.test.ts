@@ -264,16 +264,27 @@ describe.skipIf(!posix)('running commands', () => {
   });
 
   it('old output files are swept past the retention time and fresh ones kept, in any session folder', async () => {
-    const sess = path.join(spillRoot(), `sweep-test-${process.pid}`);
-    fs.mkdirSync(sess, { recursive: true });
-    const old = path.join(sess, 'bash-old.txt'), fresh = path.join(sess, 'bash-fresh.txt');
-    fs.writeFileSync(old, 'x'); fs.writeFileSync(fresh, 'x');
-    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
-    fs.utimesSync(old, eightDaysAgo, eightDaysAgo);
-    await sweepOldSpillFiles();
-    expect(fs.existsSync(old)).toBe(false);
-    expect(fs.existsSync(fresh)).toBe(true);
-    fs.rmSync(sess, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+    // WHY an isolated tmpdir: the sweep walks EVERY session folder under the spill root, and the real one is shared by
+    // every run on the machine (measured 2026-12-13: ~3,500 folders / ~9,800 files, stat'd one by one). At load ~45 that
+    // walk alone passed the 30 s budget. Pointing os.tmpdir() at a private dir keeps the test about "old goes, fresh stays".
+    const priv = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-root-'));
+    // os.tmpdir() reads these on every call (POSIX: TMPDIR; Windows: TEMP/TMP), so stubbing the env redirects spillRoot().
+    for (const k of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(k, priv);
+    try {
+      const sess = path.join(spillRoot(), `sweep-test-${process.pid}`);
+      fs.mkdirSync(sess, { recursive: true });
+      const old = path.join(sess, 'bash-old.txt'), fresh = path.join(sess, 'bash-fresh.txt');
+      fs.writeFileSync(old, 'x'); fs.writeFileSync(fresh, 'x');
+      const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+      fs.utimesSync(old, eightDaysAgo, eightDaysAgo);
+      await sweepOldSpillFiles();
+      expect(fs.existsSync(old)).toBe(false);
+      expect(fs.existsSync(fresh)).toBe(true);
+    } finally {
+      // WHY finally: a failed assertion must not leave TMPDIR pointing at a dir about to be deleted for later tests.
+      vi.unstubAllEnvs();
+      fs.rmSync(priv, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+    }
   });
 });
 

@@ -61,8 +61,11 @@ describe('a merged cell stays readable wherever any part of it shows', () => {
 
 describe('Find marks what is on screen, also after scrolling, and only data cells', () => {
   it('marks matches in data cells only, re-marks rows that mount while scrolling, and marks the current match', async () => {
+    // WHY 400 × 20, not 2,000 × 100: the 200,000-cell sheet is the same cost that already made the next test shrink (it hit
+    // the 30 s budget at load ~45 on 2026-12-13, and the timeout then cascaded into 7 later tests failing with a half-torn-down
+    // render). Row 300 is still far below the first drawn window, so reaching it means scrolling, which is all this proves.
     const marks = installHighlights();
-    const view = render(<CsvView {...csvProps(bigCsv(2000, 100))} />);
+    const view = render(<CsvView {...csvProps(bigCsv(400, 20))} />);
     const bar = withBar(view.container);
     fireEvent.change(bar.getByLabelText('Find in document'), { target: { value: '1' } });
     const all = () => marks.get('artifact-find')!.ranges;
@@ -71,11 +74,11 @@ describe('Find marks what is on screen, also after scrolling, and only data cell
     expect(all().every((r) => !!(r.startContainer.parentElement as HTMLElement).closest('td[data-r]'))).toBe(true);
     expect(marks.get('artifact-find-current')?.ranges).toHaveLength(1);
     // scroll far down: rows that mount now must be marked too (no Next / Previous pressed)
-    scrollTo(scroller(view.container), 24 * 1300);
+    scrollTo(scroller(view.container), 24 * 300);
     act(() => notifySheetDrawn());
-    await until(() => expect(all().some((r) => /^r13\d\dc/.test(r.startContainer.textContent ?? ''))).toBe(true));
+    await until(() => expect(all().some((r) => /^r3\d\dc/.test(r.startContainer.textContent ?? ''))).toBe(true));
     const texts = all().map((r) => r.startContainer.textContent ?? '');
-    expect(texts.some((t) => /^r13\d\dc/.test(t))).toBe(true);
+    expect(texts.some((t) => /^r3\d\dc/.test(t))).toBe(true);
     expect(texts.some((t) => /^r0c/.test(t))).toBe(false);
   });
 
