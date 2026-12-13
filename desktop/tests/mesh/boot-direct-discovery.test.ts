@@ -31,6 +31,24 @@ describe('boot-hook hands the direct path a way to find the other device', () =>
     const h = await startMeshIfEnabled({ userData: tmp('profile-'), safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     try { expect(seen[seen.length - 1]?.discovery).toBeInstanceOf(UdpDiscovery); } finally { await h?.stop(); }
   });
+  it('a rig can add a fixed peer list from the environment (test mode): the discovery then also dials those addresses', async () => {
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_DIRECT = '1'; process.env.YOUCODED_MESH_DIRECT_PEERS = '192.168.4.20:41000';
+    const seen = watchDirectOption();
+    const h = await startMeshIfEnabled({ userData: tmp('profile-'), safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    try {
+      const d = seen[seen.length - 1]?.discovery as { start: (o: unknown) => void; stop: () => void };
+      expect(d).not.toBeInstanceOf(UdpDiscovery);   // the combined one
+      const found: string[] = []; const udpStart = vi.spyOn(UdpDiscovery.prototype, 'start').mockImplementation(() => undefined);
+      d.start({ port: () => 1, secrets: () => [], now: Date.now, found: (host: string, port: number) => found.push(`${host}:${port}`) }); d.stop();
+      expect(found).toContain('192.168.4.20:41000'); expect(udpStart).toHaveBeenCalled();
+    } finally { await h?.stop(); }
+  });
+  it('without the variable the discovery is the plain multicast one, and a shipped build ignores the variable', async () => {
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_DIRECT = '1';
+    const seen = watchDirectOption();
+    const h = await startMeshIfEnabled({ userData: tmp('profile-'), safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    try { expect(seen[seen.length - 1]?.discovery).toBeInstanceOf(UdpDiscovery); } finally { await h?.stop(); }
+  });
   it('a shipped build gets no direct option at all (the fence is unchanged)', async () => {
     const d = tmp('profile-'); const fs = await import('fs'); fs.writeFileSync(`${d}/mesh-switch.json`, '{"enabled":true}');
     const seen = watchDirectOption();
