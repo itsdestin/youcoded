@@ -21,6 +21,10 @@ export const MEETING_MAX_MESSAGE = 64 * 1024;
 const CHALLENGE_BYTES = 16; // host -> guest, first, fresh per connection
 const HELLO_BYTES = 48;     // guest -> host: guestNonce(16) | mac(32) over the host's challenge AND the guest's nonce
 const ACK_BYTES = 32;
+/** How long an unproven caller may hold a socket. WHY 2 s (review N2): a real guest sends its proof the moment it sees the challenge, so 5 s only helped idle holders. */
+export const MEETING_HANDSHAKE_MS = 2_000;
+/** How many unproven sockets (one per address) the host keeps at once. WHY more than 4 and with eviction (review N2): four addresses holding idle sockets used to block every real guest for the whole meeting. */
+export const MEETING_MAX_UNPROVEN = 16;
 
 export const localMeetingKey = (meetingPart: Uint8Array): Buffer => sha256(utf8(`${LABEL}direct/local-meet\0`), meetingPart);
 // WHY the host speaks first (review F16): a hello that only covered a guest-chosen number could be recorded and replayed to take the guest's seat. Now the proof covers
@@ -70,7 +74,8 @@ export class LocalMeetingHost extends EventEmitter {
   #port = 0;
   #closed = false;
   #life: NodeJS.Timeout | null = null;
-  readonly #pre = new Set<string>();
+  /** Unproven sockets by address, oldest first (a Map keeps insertion order): at most one per address, so the oldest can be dropped to make room. */
+  readonly #pre = new Map<string, net.Socket>();
   constructor(o: LocalMeetingOptions) { super(); this.#o = o; this.#key = localMeetingKey(o.meetingPart); }
   get port(): number { return this.#port; }
   async start(): Promise<number> {
@@ -94,12 +99,15 @@ export class LocalMeetingHost extends EventEmitter {
     sock.on('close', () => { this.#socks.delete(sock); });
     // One guest at a time, private callers only, and ONE unproven connection per address (review F17: one idle address used to lock everyone out).
     const addr = sock.remoteAddress ?? '';
-    if (this.#closed || this.#guest || this.#pre.has(addr) || this.#pre.size >= 4 || !okAddr(sock.remoteAddress, this.#o.allowLoopback === true)) { sock.destroy(); return; }
-    this.#pre.add(addr);
+    if (this.#closed || this.#guest || this.#pre.has(addr) || !okAddr(sock.remoteAddress, this.#o.allowLoopback === true)) { sock.destroy(); return; }
+    // WHY the oldest is dropped when full (review N2): a newcomer from a fresh address is as likely a real guest as an attacker; letting idle holders keep their seats let a few addresses starve pairing.
+    // Each address still holds at most one seat, so an attacker needs as many addresses as seats AND must keep reconnecting faster than real guests arrive.
+    while (this.#pre.size >= MEETING_MAX_UNPROVEN) { const [oldAddr, oldSock] = this.#pre.entries().next().value as [string, net.Socket]; this.#pre.delete(oldAddr); oldSock.destroy(); }
+    this.#pre.set(addr, sock);
     let proven = false; let released = false;
-    const release = (): void => { if (!released) { released = true; this.#pre.delete(addr); } };
+    const release = (): void => { if (!released) { released = true; if (this.#pre.get(addr) === sock) this.#pre.delete(addr); } };
     sock.on('close', release);
-    const deadline = setTimeout(() => { if (!proven) { release(); sock.destroy(); } }, this.#o.handshakeMs ?? 5_000);
+    const deadline = setTimeout(() => { if (!proven) { release(); sock.destroy(); } }, this.#o.handshakeMs ?? MEETING_HANDSHAKE_MS);
     deadline.unref?.();
     const challenge = random(CHALLENGE_BYTES);
     sock.write(challenge);

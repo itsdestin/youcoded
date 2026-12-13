@@ -2,7 +2,7 @@
 import net from 'net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHmac, randomBytes } from 'crypto';
-import { LocalMeetingGuest, LocalMeetingHost, localMeetingKey, MEETING_MAX_MESSAGE } from '../../src/main/mesh/direct/meeting';
+import { LocalMeetingGuest, LocalMeetingHost, localMeetingKey, MEETING_HANDSHAKE_MS, MEETING_MAX_MESSAGE, MEETING_MAX_UNPROVEN } from '../../src/main/mesh/direct/meeting';
 import { UdpDiscovery, type PacketSocket } from '../../src/main/mesh/direct/discovery';
 
 const part = Buffer.from('ABCDEFGHJKLMN');
@@ -124,5 +124,19 @@ describe('local meeting point: hostile callers and wrong codes', () => {
     await secondClosed; // (refused: one unproven connection per address)
     expect(await guest().connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
     idle.destroy();
+  });
+
+  // WHY Linux only: every 127.x.y.z address is the machine itself there, which gives the test as many "different callers" as it needs.
+  it.runIf(process.platform === 'linux')('N2: more idle holders than the host has seats cannot keep a real guest out (the oldest idle one is dropped), and the deadline for an unproven caller is short', async () => {
+    expect(MEETING_HANDSHAKE_MS).toBeLessThanOrEqual(2_000);
+    const { port } = await host({ handshakeMs: 60_000 });   // WHY long: the deadline must not be what frees a seat in this test; only the eviction may
+    const holders: net.Socket[] = [];
+    for (let i = 0; i < MEETING_MAX_UNPROVEN + 6; i++) {
+      const s = net.connect({ host: '127.0.0.1', port, localAddress: `127.0.0.${i + 2}` }); s.on('error', () => undefined); holders.push(s);
+      await new Promise<void>((r) => s.once('data', () => r()));   // it got its challenge: it holds a seat and says nothing more
+    }
+    closers.push(() => holders.forEach((h) => h.destroy()));
+    const g = guest();
+    expect(await g.connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
   });
 });
