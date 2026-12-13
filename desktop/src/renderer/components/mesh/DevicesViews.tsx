@@ -18,7 +18,7 @@ const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 /** What a row says under the name. */
 function rowStatus(d: MeshDeviceRow, now: number): string {
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
-  const status = d.pending ? W.notFinished : d.online ? W.online : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
+  const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
   return `${status} · ${d.alwaysOn ? `${W.alwaysOn} · ` : ''}${kindLabel(d.platform)}`;
 }
 

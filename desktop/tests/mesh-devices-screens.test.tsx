@@ -89,14 +89,25 @@ describe('the Settings row', () => {
   });
 });
 
+describe('how a connected device is reached (design-2 S-4)', () => {
+  it('direct says "Direct local connection", relay says it goes through the YouCoded mesh relay, and no path keeps the plain Connected', async () => {
+    current = state([DESKTOP, { ...PHONE, path: 'direct' }, { ...HOME, path: 'relay' }, { ...LAPTOP, path: 'offline' }]);
+    await openDevices();
+    expect(screen.getByText('Direct local connection · Android device')).toBeInTheDocument();
+    expect(screen.getByText('Connected via YouCoded mesh relay · Always on · Linux computer')).toBeInTheDocument();
+    expect(screen.getByText('Last on 2 days ago · Mac computer')).toBeInTheDocument();
+    expect(screen.queryByText(/^Online/)).toBeNull();
+  });
+});
+
 describe('the list (plain rows)', () => {
   it('shows this device first, then the others: online, last on, always on, kind; Remove only on the others', async () => {
     current = state([DESKTOP, PHONE, LAPTOP, HOME]);
     await openDevices();
     expect(screen.getByText('This device · Windows computer')).toBeInTheDocument();
-    expect(screen.getByText('Online · Android device')).toBeInTheDocument();
+    expect(screen.getByText('Connected · Android device')).toBeInTheDocument();
     expect(screen.getByText('Last on 2 days ago · Mac computer')).toBeInTheDocument();
-    expect(screen.getByText('Online · Always on · Linux computer')).toBeInTheDocument();
+    expect(screen.getByText('Connected · Always on · Linux computer')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Desktop' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3);
     expect(screen.getByRole('button', { name: 'Add a device' })).toBeInTheDocument();

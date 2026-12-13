@@ -13,9 +13,9 @@ const H = 3_600_000;
 const D = 24 * H;
 const dev = (id: string, name: string, platform: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform, isThis: false, online: false, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
 const DESKTOP = dev('desktop', 'Desktop', 'win32', { isThis: true });
-const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop' });
+const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop', path: 'direct' });
 const LAPTOP = dev('laptop', 'Laptop', 'darwin', { lastSeenMs: NOW - 2 * D, addedBy: 'Phone' });
-const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop' });
+const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop', path: 'relay' });
 const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, addedBy: 'Phone' });
 
 // A chat that runs on another device (watching deck / chats-3 O-2): this device is the Desktop (`?mesh=watch`) or the Phone (`?mesh=watch-phone`); the chat's state comes from `?watch=`.

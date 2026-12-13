@@ -72,7 +72,10 @@ export const W = {
   thisDevice: 'This device',
   // Destin, devices built-screens deck, R-2, 2026-12-07: the group is called "Paired devices".
   otherDevices: 'Paired devices',
-  online: 'Online',
+  // Destin, design-2 S-4: "Online" became "Connected"; then how: the engine's `path` says direct (same wifi) or through the relay. The two longer sentences are his words, DRAFT.
+  online: 'Connected',
+  direct: 'Direct local connection',
+  viaRelay: 'Connected via YouCoded mesh relay',
   offline: 'Offline',
   lastOn: (ago: string) => `Last on ${ago}`,
   alwaysOn: 'Always on',
