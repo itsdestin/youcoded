@@ -3489,13 +3489,16 @@ function AppInner() {
     if (d !== 'sessions') closePhoneMenuNow();
     if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
     if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
-    if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+    if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
     if (d === 'chat') return; // everything is closed: the chat is what is left
     if (d === 'sessions') openPhoneMenuSoon();
     else if (d === 'settings') setSettingsOpen(true);
     else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
     else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
     else if (d === 'pages') dispatchArtifact({ type: 'PAGE_VIEW_OPENED' });
+    // The Marketplace tab, where it stands in for Pages (OverflowMenu ScreenMenuFooter): the discovery page, no type
+    // chip, the same as the command drawer's way in.
+    else if (d === 'marketplace') { setMarketplaceInitialType(undefined); setActiveView('marketplace'); }
     else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
   }), [dispatchArtifact, gameDispatch]);
   phoneLayoutRef.current = phoneLayout;

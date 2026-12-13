@@ -58,12 +58,14 @@ describe('phone tab bar (ScreenMenuFooter)', () => {
     expect(tabs).toEqual(['Sessions', 'Projects', 'Pages', 'Settings']);
   });
 
-  it('where Pages are not offered, the bar has three tabs and no Pages way in', () => {
+  it('where Pages are not offered, Marketplace takes their place, so the bar keeps four tabs', () => {
     pagesOn = false;
     renderTiles();
     const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
-    expect(tabs).toEqual(['Sessions', 'Projects', 'Settings']);
+    expect(tabs).toEqual(['Sessions', 'Projects', 'Marketplace', 'Settings']);
     expect(screen.queryByRole('button', { name: /^Pages/ })).toBeNull();
+    fireEvent.click(tile(/^Marketplace/));
+    expect(sent).toEqual(['marketplace']);
   });
 
   it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {

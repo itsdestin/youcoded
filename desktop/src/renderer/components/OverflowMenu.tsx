@@ -19,9 +19,10 @@ import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
 import { goPhone, type PhoneDest } from './header/phone-tabs';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
 import { ChatIcon, GamepadIcon, GlobeIcon } from './Icons';
+import { MarketplaceIcon } from './screen-icons';
 
 /** The four tabs of the phone's bar. */
-export type PhoneTab = 'sessions' | 'projects' | 'pages' | 'settings';
+export type PhoneTab = 'sessions' | 'projects' | 'pages' | 'marketplace' | 'settings';
 import { useArtifactCount } from '../hooks/useArtifactCount';
 
 interface Props {
@@ -55,8 +56,12 @@ export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const tabs: PlaceTile[] = [
     { key: 'sessions', label: 'Sessions', icon: <ChatIcon />, onOpen: () => goPhone('sessions'), current: props.current === 'sessions' },
     tile('projects', 'projects'),
-    // Hidden where Pages are not offered (pages-offered.ts: the iPhone's first App Store version); three tabs then.
-    ...(pagesOffered() ? [tile('pages', 'pages')] : []),
+    // WHY Marketplace takes Pages' place where Pages are not offered (pages-offered.ts: the iPhone's first App Store
+    // version). Destin, 2026-12-13: "we should add a separate marketplace button for now if we're removing the page
+    // button so its still 4". The bar stays four tabs of the same size.
+    pagesOffered()
+      ? tile('pages', 'pages')
+      : { key: 'marketplace', label: 'Marketplace', icon: <MarketplaceIcon />, onOpen: () => goPhone('marketplace'), current: props.current === 'marketplace' },
     tile('settings', 'settings'),
   ];
   const games = tile('games', 'games');

@@ -13,7 +13,7 @@
 // The slides stay for what is not a tab switch: ☰ from the chat, and ✕ back to it.
 
 /** 'chat': close every screen and show the chat (the swipe that leaves a screen, phone-place-nav usePhonePlaceSwipe). */
-export type PhoneDest = 'chat' | 'sessions' | 'projects' | 'pages' | 'settings' | 'games' | { page: string };
+export type PhoneDest = 'chat' | 'sessions' | 'projects' | 'pages' | 'marketplace' | 'settings' | 'games' | { page: string };
 
 let go: ((d: PhoneDest) => void) | null = null;
 /** App registers the navigator while mounted; returns the cleanup. */

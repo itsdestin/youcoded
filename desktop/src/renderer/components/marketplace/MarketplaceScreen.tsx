@@ -491,7 +491,8 @@ export default function MarketplaceScreen({
         onToggleSettings={onToggleSettings}
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge}
-        active={null}
+        // Lights the phone bar's Marketplace tab where it has one (Pages hidden); nothing else reads 'marketplace'.
+        active="marketplace"
         icon={<MarketplaceIcon />}
         title={<span className="truncate">Marketplace</span>}
         onBack={onExit}
