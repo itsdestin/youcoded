@@ -22,6 +22,8 @@ export async function walkMp4(fh: fs.FileHandle, fileSize: number): Promise<Arra
       const big = head.readBigUInt64BE(8);
       if (big > BigInt(Number.MAX_SAFE_INTEGER)) throw new LabelError('MP4 box too large');
       size = Number(big);
+      // WHY: a 64-bit box is at least its own 16-byte header; smaller is corrupt.
+      if (size < 16) throw new LabelError('MP4 box size is smaller than its header');
     } else if (size === 0) {
       // WHY refuse: "runs to end of file" would swallow a box appended after it.
       throw new LabelError('MP4 has a box that extends to the end of the file');
@@ -34,22 +36,46 @@ export async function walkMp4(fh: fs.FileHandle, fileSize: number): Promise<Arra
   return boxes;
 }
 
-export async function appendMp4Label(filePath: string, xmp: Buffer): Promise<void> {
-  const fh = await fs.open(filePath, 'r+');
+const hasXmpBox = async (fh: fs.FileHandle, boxes: Array<{ pos: number; size: number; type: string }>): Promise<boolean> => {
+  const u = Buffer.alloc(24);
+  for (const b of boxes) {
+    if (b.type !== 'uuid' || b.size < 24) continue;
+    await fh.read(u, 0, 24, b.pos);
+    if (u.subarray(8, 24).equals(XMP_UUID)) return true;
+  }
+  return false;
+};
+
+/** Appends the label box. Returns false (file untouched) when an XMP box is already there. `open` is injectable for tests. */
+export async function appendMp4Label(
+  filePath: string,
+  xmp: Buffer,
+  open: (p: string) => Promise<fs.FileHandle> = (p) => fs.open(p, 'r+'),
+): Promise<boolean> {
+  const fh = await open(filePath);
   try {
     const { size: original } = await fh.stat();
-    await walkMp4(fh, original);
-    const box = Buffer.alloc(24);
-    box.writeUInt32BE(24 + xmp.length, 0);
-    box.write('uuid', 4, 'latin1');
-    XMP_UUID.copy(box, 8);
+    const boxes = await walkMp4(fh, original);
+    if (await hasXmpBox(fh, boxes)) return false;
+    const head = Buffer.alloc(24);
+    head.writeUInt32BE(24 + xmp.length, 0);
+    head.write('uuid', 4, 'latin1');
+    XMP_UUID.copy(head, 8);
+    const all = Buffer.concat([head, xmp]);
     try {
-      await fh.write(Buffer.concat([box, xmp]), 0, 24 + xmp.length, original);
+      // WHY loop: fh.write may report fewer bytes than asked (full disk) without throwing.
+      let done = 0;
+      while (done < all.length) {
+        const { bytesWritten } = await fh.write(all, done, all.length - done, original + done);
+        if (bytesWritten <= 0) throw new Error('disk write made no progress');
+        done += bytesWritten;
+      }
     } catch (e) {
       // WHY: a half-written box would corrupt the video; cut back to the original length.
       await fh.truncate(original).catch(() => {});
       throw e;
     }
+    return true;
   } finally {
     await fh.close();
   }

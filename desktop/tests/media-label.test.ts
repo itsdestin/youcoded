@@ -292,3 +292,112 @@ describe('mp4', () => {
     expect((await fs.readFile(p)).equals(bad)).toBe(true);
   });
 });
+
+// ---- reviewer follow-ups ----
+import { appendMp4Label } from '../src/main/media/label/mp4';
+import { buildXmp } from '../src/main/media/label/xmp';
+
+describe('mp4 short and failed writes', () => {
+  // A handle that really works but hands back short counts, like a nearly full disk.
+  async function openShort(p: string, perCall: number, failAfter = Infinity) {
+    const real = await fs.open(p, 'r+');
+    let calls = 0;
+    return new Proxy(real, {
+      get(t, k) {
+        if (k === 'write') {
+          return async (buf: Buffer, off: number, len: number, pos: number) => {
+            if (++calls > failAfter) return { bytesWritten: 0, buffer: buf };
+            return t.write(buf, off, Math.min(len, perCall), pos);
+          };
+        }
+        const v = (t as never)[k];
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    }) as unknown as fs.FileHandle;
+  }
+
+  it('keeps writing until the whole box is on disk', async () => {
+    const src = makeMp4();
+    const p = await tmp('s.mp4', src);
+    await appendMp4Label(p, buildXmp(INFO), async (f) => openShort(f, 7));
+    expectLabel(readLabel(await fs.readFile(p), 'mp4'));
+  });
+
+  it('a write that stops making progress truncates back and fails', async () => {
+    const src = makeMp4();
+    const p = await tmp('f.mp4', src);
+    await expect(appendMp4Label(p, buildXmp(INFO), async (f) => openShort(f, 7, 2))).rejects.toThrow();
+    expect((await fs.readFile(p)).equals(src)).toBe(true);
+  });
+
+  it('rejects a 64-bit box size smaller than its own header', async () => {
+    const ftyp = box('ftyp', Buffer.concat([Buffer.from('isom'), Buffer.alloc(8)]));
+    const weird = Buffer.alloc(16);
+    weird.writeUInt32BE(1, 0); weird.write('free', 4, 'latin1'); weird.writeBigUInt64BE(4n, 8);
+    const bytes = Buffer.concat([ftyp, weird, Buffer.alloc(40)]);
+    const p = await tmp('w.mp4', bytes);
+    expect((await writeLabel(p, 'mp4', INFO)).labelled).toBe(false);
+    expect((await fs.readFile(p)).equals(bytes)).toBe(true);
+  });
+});
+
+describe('wav padding', () => {
+  it('pcmToWav with odd PCM counts the pad byte in the RIFF size', () => {
+    const w = pcmToWav(Buffer.alloc(5));
+    expect(w.length).toBe(50);
+    expect(w.readUInt32LE(4) + 8).toBe(w.length);
+    expect(w.readUInt32LE(40)).toBe(5);
+    expect(readLabel(w, 'wav')).toBeNull();
+  });
+  it('labels an odd-PCM wav and the result still parses', async () => {
+    const p = await tmp('o.wav', pcmToWav(Buffer.alloc(5)));
+    expect(await writeLabel(p, 'wav', INFO)).toEqual({ labelled: true });
+    expectLabel(readLabel(await fs.readFile(p), 'wav'));
+  });
+  it('repairs a file whose last odd chunk is missing its pad byte', async () => {
+    const fmt = Buffer.alloc(16);
+    const d = Buffer.alloc(8);
+    d.write('data', 0, 'latin1'); d.writeUInt32LE(3, 4);
+    const body = Buffer.concat([Buffer.from('WAVE'), Buffer.from([0x66, 0x6d, 0x74, 0x20, 16, 0, 0, 0]), fmt, d, Buffer.alloc(3)]);
+    const h = Buffer.alloc(8);
+    h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(body.length, 4);
+    const p = await tmp('m.wav', Buffer.concat([h, body]));
+    expect(await writeLabel(p, 'wav', INFO)).toEqual({ labelled: true });
+    expectLabel(readLabel(await fs.readFile(p), 'wav'));
+  });
+});
+
+describe('jpeg with Exif', () => {
+  it('keeps the Exif segment first', async () => {
+    const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0, 12]), Buffer.from('Exif\0\0', 'latin1'), Buffer.alloc(4)]);
+    const src = Buffer.concat([Buffer.from([0xff, 0xd8]), exif, makeJpeg(false).subarray(2)]);
+    const p = await tmp('x.jpg', src);
+    expect(await writeLabel(p, 'jpeg', INFO)).toEqual({ labelled: true });
+    const out = await fs.readFile(p);
+    expect(out.subarray(2, 2 + exif.length).equals(exif)).toBe(true);
+    expectLabel(readLabel(out, 'jpeg'));
+  });
+});
+
+describe('xmp text cleaning', () => {
+  it('drops characters XML cannot hold instead of writing illegal references', () => {
+    const x = buildXmp({ maker: 'a\ud800b￾c￿d\x7fe\x01f😀', madeAt: 'x' }).toString('latin1');
+    expect(x).toContain('yc:Maker="abcdef&#x1F600;"');
+  });
+});
+
+describe('already labelled files', () => {
+  it('a second label is a no-op for every format', async () => {
+    const kinds: Array<['png' | 'jpeg' | 'webp' | 'mp3' | 'wav' | 'mp4', Buffer]> = [
+      ['png', makePng()], ['jpeg', makeJpeg(true)], ['webp', makeWebp('vp8')],
+      ['mp3', makeMp3('none')], ['wav', makeWav()], ['mp4', makeMp4()],
+    ];
+    for (const [kind, bytes] of kinds) {
+      const p = await tmp(`d.${kind}`, bytes);
+      await writeLabel(p, kind, INFO);
+      const once = await fs.readFile(p);
+      expect(await writeLabel(p, kind, { maker: 'Other', madeAt: '2027-01-01T00:00:00.000Z' })).toEqual({ labelled: true });
+      expect((await fs.readFile(p)).equals(once)).toBe(true);
+    }
+  });
+});

@@ -18,7 +18,8 @@ function esc(s: string): string {
     else if (ch === '>') out += '&gt;';
     else if (ch === '"') out += '&quot;';
     else if (ch === "'") out += '&apos;';
-    else if (c < 0x20 && c !== 9 && c !== 10 && c !== 13) out += ''; // illegal in XML 1.0
+    // WHY dropped, not referenced: these cannot appear in XML 1.0 even as numeric references.
+    else if ((c < 0x20 && c !== 9 && c !== 10 && c !== 13) || c === 0x7f || (c >= 0xd800 && c <= 0xdfff) || c === 0xfffe || c === 0xffff) out += '';
     else if (c > 0x7e || c < 0x20) out += `&#x${c.toString(16).toUpperCase()};`;
     else out += ch;
   }

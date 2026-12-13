@@ -42,7 +42,9 @@ export function embedJpeg(buf: Buffer, xmp: Buffer): Buffer {
   if (segLen > 0xffff) fail('label too large for a JPEG segment');
   let pos = 2;
   // WHY skip APP0: JFIF requires its APP0 to come right after SOI.
-  while (buf[pos] === 0xff && buf[pos + 1] === 0xe0) {
+  // WHY also Exif: readers expect an Exif APP1 first, right after SOI/JFIF.
+  const isExif = (p: number): boolean => buf[p + 1] === 0xe1 && buf.toString('latin1', p + 4, p + 10) === 'Exif\0\0';
+  while (buf[pos] === 0xff && (buf[pos + 1] === 0xe0 || isExif(pos))) {
     if (pos + 4 > buf.length) fail('JPEG segment is cut off');
     pos += 2 + buf.readUInt16BE(pos + 2);
   }
@@ -133,7 +135,9 @@ export function embedWav(buf: Buffer, xmp: Buffer): Buffer {
     pos += 8 + len + (len % 2);
     if (pos > end + 1) fail('WAV chunk runs past the end of the file');
   }
-  return riffWrap('WAVE', Buffer.concat([buf.subarray(12, end), riffChunk('_PMX', xmp)]));
+  // WHY: some writers leave off the pad after a last odd chunk; add it so _PMX starts word aligned.
+  const pad = pos === end + 1 ? Buffer.alloc(1) : Buffer.alloc(0);
+  return riffWrap('WAVE', Buffer.concat([buf.subarray(12, end), pad, riffChunk('_PMX', xmp)]));
 }
 
 // ---------- MP3 (ID3v2) ----------
@@ -186,7 +190,7 @@ export function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bits = 1
   const h = Buffer.alloc(44);
   const blockAlign = (channels * bits) / 8;
   h.write('RIFF', 0, 'latin1');
-  h.writeUInt32LE(36 + pcm.length, 4);
+  h.writeUInt32LE(36 + pcm.length + (pcm.length % 2), 4); // pad byte is part of the RIFF
   h.write('WAVEfmt ', 8, 'latin1');
   h.writeUInt32LE(16, 16);
   h.writeUInt16LE(1, 20); // PCM

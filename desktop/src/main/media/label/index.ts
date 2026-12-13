@@ -12,6 +12,7 @@ export { DIGITAL_SOURCE_TYPE, type LabelInfo } from './xmp';
 export type LabelKind = 'png' | 'jpeg' | 'webp' | 'mp3' | 'wav' | 'mp4';
 export type LabelResult = { labelled: true } | { labelled: false; reason: string };
 
+const ALREADY = Buffer.from('xmp:CreatorTool="YouCoded"', 'latin1');
 const EMBED = { png: embedPng, jpeg: embedJpeg, webp: embedWebp, mp3: embedMp3, wav: embedWav } as const;
 
 export async function writeLabel(filePath: string, kind: LabelKind, info: LabelInfo): Promise<LabelResult> {
@@ -25,6 +26,8 @@ export async function writeLabel(filePath: string, kind: LabelKind, info: LabelI
     const embed = EMBED[kind];
     if (!embed) return { labelled: false, reason: `unsupported kind ${String(kind)}` };
     const original = await fs.readFile(filePath);
+    // WHY unchanged: a second label would only duplicate the first; the packet is plain ASCII in every container.
+    if (original.includes(ALREADY)) return { labelled: true };
     const labelled = embed(original, xmp);
     // WHY temp + rename: the rename is atomic, so a crash or full disk can never leave a half-written image.
     tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.label-${process.pid}-${Date.now()}.tmp`);
