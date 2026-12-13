@@ -1,13 +1,13 @@
 // Read aloud, practice preview (card #267). WHY this file exists before the feature does: Destin could not
 // picture the ways of showing a message being read ("confused about the controls, i think i need to see this"),
 // and design pictures must come from the real app (deck rule, 2026-11-23). So the design is drawn INSIDE the real
-// chat, switched on only by the workbench's `?readAloud=h22|h20|h18` (workbench-mode.ts). Outside the workbench and the
+// chat, switched on only by the workbench's `?readAloud=1` (workbench-mode.ts). Outside the workbench and the
 // photo-only build the switch is null, nothing here mounts, and no message carries a Read aloud item. Nothing
 // speaks: playing is a timer. He picked the outline (2026-12-02; the box under the message and the floating strip
 // were dropped); once its final look is approved this becomes the real component and the practice store goes.
 import React from 'react';
 import { Tooltip } from '../ui';
-import { workbenchReadAloud, type ReadAloudVariant } from '../../workbench-mode';
+import { workbenchReadAloud } from '../../workbench-mode';
 
 // ── the practice store: which message is "reading", playing or paused, how far ──────────────
 // frozen: the photo's reading shows as playing but does not move, so every picture is the same.
@@ -51,7 +51,7 @@ const snapshot = () => current;
 function useReading(): Reading | null { return React.useSyncExternalStore(subscribe, snapshot, snapshot); }
 
 /** The switch, read once: it comes from the page address, which never changes while the page is open. */
-export const READ_ALOUD_VARIANT: ReadAloudVariant | null = workbenchReadAloud();
+export const READ_ALOUD_ON: boolean = workbenchReadAloud();
 
 // ── glyphs in the app's icon style, drawn small for the pill ──────────────────────────────────────────────────────────
 const G = ({ children, size }: { children: React.ReactNode; size: number }) => (
@@ -79,26 +79,22 @@ function ChipButton({ title, onClick, children, size }: { title: string; onClick
 // inside showed the wallpaper sharp through a tint while the reply around it showed it blurred — the "out of place"
 // look. Outside the bubble it takes the very same glass rule the reply does.
 
-// The chip stays where Destin settled it — across the reply's top outline, at the right (2026-12-08: "i've already said
-// it stays in the top right. this is refinement, not rebuilding"). Its depth is settled too: the outline runs through
-// its upper third (2026-12-08, picked "b" of three depths). What is being refined now is its height ("more like b with
-// tighter pill spacing vertically"): three heights of the same chip, less room above and below "Reading" each time.
-// The depth stays a third of the height, so the outline crosses it at the same place in all three.
-//   h22 — 22px tall (2px shorter than he saw), buttons 18px
-//   h20 — 20px tall, buttons 16px
-//   h18 — 18px tall, buttons 14px: the word and glyphs nearly touch the yellow line
-const SIZE: Record<ReadAloudVariant, { h: number; btn: number }> = { h22: { h: 22, btn: 18 }, h20: { h: 20, btn: 16 }, h18: { h: 18, btn: 14 } };
+// Settled with Destin, refinement by refinement (never a redesign — 2026-12-08: "i've already said it stays in the top
+// right. this is refinement, not rebuilding"): the chip sits across the reply's top outline at the right; the outline
+// runs through its upper third (picked "b" of three depths, 2026-12-08); and it is 20px tall with 16px buttons (picked
+// "Shorter" of three heights, 2026-12-12, after "tighter pill spacing vertically").
+const CHIP_H = 20;
+const BTN = 16;
 
 /** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over its top-right. */
 export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
-  if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
-  const { h, btn } = SIZE[READ_ALOUD_VARIANT];
+  if (!r || r.key !== bubbleKey || !READ_ALOUD_ON) return null;
   return (
-    <div style={{ top: `-${Math.round(h / 3)}px`, height: `${h}px` }} className="absolute right-10 flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
+    <div style={{ top: `-${Math.round(CHIP_H / 3)}px`, height: `${CHIP_H}px` }} className="absolute right-10 flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
       <span className="inline-flex items-center gap-1.5 pr-1.5"><span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>Reading</span>
-      <ChipButton size={btn} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
-      <ChipButton size={btn} title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
+      <ChipButton size={BTN} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
+      <ChipButton size={BTN} title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
     </div>
   );
 }
@@ -109,7 +105,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=h22|h20|h18&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=1&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {

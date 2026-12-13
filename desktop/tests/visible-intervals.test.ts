@@ -26,6 +26,7 @@ const ALLOWLIST: Record<string, string> = {
   'components/assistant-settings/AssistantSettings.tsx': 're-renders every 4s only while the Assistant dialog is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
   'components/BrailleSpinner.tsx': 'shared 40ms spinner tick; runs only while a spinner is mounted (interval-driven by design, see animation-frame-budget.test.ts)',
+  'components/read-aloud/ReadAloudPreview.tsx': 'workbench-only practice preview (card #267): the 250ms tick stands in for a voice reading aloud, which keeps playing while the window is hidden, and runs only while a reading is playing; the photo helper polls for at most 10s',
   'components/guide/GuideRing.tsx': '250ms anchor re-measure while a first-run tour ring is shown',
   'components/guide/GuideTour.tsx': '300ms anchor-presence check while a first-run tour is running',
   'components/LocalModelsSection.tsx': '2s settings re-read while a local-model dialog is open',
