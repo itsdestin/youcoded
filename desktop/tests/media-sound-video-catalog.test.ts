@@ -1,0 +1,39 @@
+import { describe, it, expect } from 'vitest';
+import { getSoundMaker, getVideoMaker, soundMakerIds, videoMakerIds, estimateSound, estimateVideo, clampDuration, computeSpeechCost, ceilingUsd, MEDIA_PRICE_TABLES } from '../src/main/media/catalog';
+
+describe('sound and video catalog', () => {
+  it('lists makers with voices and a default voice that exists', () => {
+    expect(soundMakerIds().sort()).toEqual(['gemini-voice', 'openai-voice']);
+    for (const id of soundMakerIds()) { const m = getSoundMaker(id)!; expect(m.voices).toContain(m.defaultVoice); }
+    expect(videoMakerIds().length).toBe(3);
+  });
+  it('sound estimates grow with text, are approximate, and a typical line is well under the $0.10 ceiling', () => {
+    for (const id of soundMakerIds()) {
+      const m = getSoundMaker(id)!;
+      const short = estimateSound(m, 'Hello there.'); const long = estimateSound(m, 'x'.repeat(1500));
+      expect(short.known).toBe(true); expect(short.approximate).toBe(true);
+      expect(long.usd).toBeGreaterThan(short.usd); expect(short.usd).toBeLessThan(ceilingUsd('sound'));
+    }
+    expect(ceilingUsd('sound')).toBe(0.1);
+  });
+  it('speech cost is text tokens plus audio tokens', () => {
+    const t = MEDIA_PRICE_TABLES.geminiSpeech;
+    expect(computeSpeechCost('google', 400, 10)).toBeCloseTo((100 * t.textInputPerM + 10 * t.audioTokensPerSec * t.audioOutputPerM) / 1e6, 10);
+  });
+  it('video estimates are rate x seconds; every default clip fits under the $2.00 ceiling', () => {
+    expect(ceilingUsd('video')).toBe(2);
+    const lite = getVideoMaker('veo-lite')!;
+    expect(estimateVideo(lite, 8)).toEqual({ usd: 0.4, known: true, approximate: false });
+    expect(estimateVideo(getVideoMaker('gemini-omni')!, 8).approximate).toBe(true);
+    for (const id of videoMakerIds()) { const m = getVideoMaker(id)!; expect(estimateVideo(m, m.defaultDuration).usd).toBeLessThan(2); }
+  });
+  it('an unpriced model is "unknown" at the ceiling', () => {
+    const odd = { ...getVideoMaker('veo-lite')!, model: 'nobody/new-model' };
+    expect(estimateVideo(odd, 8)).toEqual({ usd: 2, known: false, approximate: false });
+  });
+  it('durations clamp to what the service allows', () => {
+    const lite = getVideoMaker('veo-lite')!;
+    expect(clampDuration(lite, 5)).toBe(4); expect(clampDuration(lite, 7)).toBe(6); expect(clampDuration(lite, 30)).toBe(8);
+    expect(clampDuration(lite, undefined)).toBe(8); expect(clampDuration(getVideoMaker('gemini-omni')!, 12)).toBe(12);
+  });
+});

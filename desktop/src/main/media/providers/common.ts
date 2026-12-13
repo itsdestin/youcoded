@@ -78,3 +78,58 @@ export function fromBase64(b64: unknown): Uint8Array | null {
   const buf = Buffer.from(b64, 'base64');
   return buf.length ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : null;
 }
+
+// ---- shared by the sound and video clients (card 267 task 4) ----
+const OPENROUTER_BILLING_URL = 'https://openrouter.ai/settings/credits';
+
+/** A 2xx reply to a paid call that we could not make sense of. The money may be spent, so it stays 'unknown'. */
+export function unreadableReply(what: string, why: string, text: string, key: string): MediaProviderError {
+  return new MediaProviderError('unknown', `The service replied, but the ${what} could not be read.`, redact(`${why}. Reply began: ${text.slice(0, 400)}`, key));
+}
+
+/** Same OpenRouter failure mapping as the picture client: only what OpenRouter itself states. */
+export function mapOpenRouterFailure(failed: number, text: string, parsed: any, key: string): MediaProviderError {
+  const detail = describeFailure(failed, text, parsed, key);
+  if (failed === 402) {
+    const source = parsed?.error?.metadata?.limit_source;
+    if (source === 'openrouter_credits') return new MediaProviderError('out-of-credit', 'OpenRouter is out of credit.', detail, OPENROUTER_BILLING_URL);
+    if (source === 'openrouter_in_flight_budget') return new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
+    return unknownError(failed, text, parsed, key);
+  }
+  if (failed === 429) return new MediaProviderError('busy', 'OpenRouter is busy right now.', detail);
+  if (Array.isArray(parsed?.error?.metadata?.reasons)) return new MediaProviderError('refused', 'The request was refused.', detail);
+  return unknownError(failed, text, parsed, key);
+}
+
+/** Google: a 429 counts as busy only when its own message says rate limit (RESOURCE_EXHAUSTED also means quota/billing). */
+export function mapGoogleFailure(failed: number, text: string, parsed: any, key: string): MediaProviderError {
+  const detail = describeFailure(failed, text, parsed, key);
+  const msg = String(parsed?.error?.message ?? '');
+  if (failed === 429 && /rate.?limit|too many requests|requests per minute/i.test(msg)) return new MediaProviderError('busy', 'Google is busy right now.', detail);
+  return unknownError(failed, text, parsed, key);
+}
+
+/** Is this poll failure one a later poll could get past? Network trouble, timeouts, rate limits, 5xx. */
+export const isTransientStatus = (s: number): boolean => s === 408 || s === 429 || s >= 500;
+
+/** Like sendOnce, but keeps the body as BYTES. WHY: audio is binary; reading it with res.text() would corrupt it. */
+export async function sendOnceBytes(
+  fetchImpl: typeof fetch, url: string, init: RequestInit, key: string,
+): Promise<{ status: number; bytes: Buffer; text: string }> {
+  if (init.signal?.aborted) throw new MediaAbortError(false);
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { ...init, redirect: 'error' });
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+    const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
+    throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
+  }
+  let bytes: Buffer;
+  try { bytes = Buffer.from(await res.arrayBuffer()); } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+    throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
+  }
+  // The text view is only for error replies; a success body is never decoded.
+  return { status: res.status, bytes, text: res.status >= 200 && res.status < 300 ? '' : bytes.toString('utf8') };
+}

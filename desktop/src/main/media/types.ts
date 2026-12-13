@@ -23,3 +23,62 @@ export interface PictureResult {
   costUsd?: number;
   costComputed: boolean;
 }
+
+// ---- sound (card 267 task 4, design §2) ----
+export interface SoundRequest {
+  key: string;
+  model: string;
+  text: string;
+  /** A voice name as that service spells it (see catalog.voicesFor). */
+  voice: string;
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+export interface SoundResult {
+  bytes: Uint8Array;
+  /** 'audio/mpeg' (OpenAI) or 'audio/wav' (Gemini, wrapped from raw PCM). */
+  mime: string;
+  /** Known exactly only where the audio is raw PCM/WAV (Gemini). */
+  durationSec?: number;
+  costUsd?: number;
+  costComputed: boolean;
+}
+
+// ---- video (card 267 task 4, design §2/§6) ----
+type VideoAspect = '16:9' | '9:16';
+export type VideoProvider = 'openrouter' | 'google';
+
+export interface VideoStartRequest {
+  key: string;
+  model: string;
+  prompt: string;
+  aspect: VideoAspect;
+  durationSec: number;
+  signal?: AbortSignal;
+  fetch?: typeof fetch;
+}
+
+/** What the runner stores (with the account id) the moment the one paid POST returns. Never holds the key. */
+export interface VideoJob {
+  provider: VideoProvider;
+  jobId: string;
+  model: string;
+  durationSec: number;
+}
+
+export interface VideoPollOptions { key: string; signal?: AbortSignal; fetch?: typeof fetch }
+
+/** 'unknown' = this poll could not be answered (network drop, 5xx, 429, unreadable reply). Polling is free
+ *  and the job is still alive, so it is NOT a terminal state: ask again later. */
+export type VideoState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'expired' | 'unknown';
+
+export interface VideoPollResult {
+  state: VideoState;
+  progress?: number;
+  /** failed/cancelled/expired: what the service said. unknown: why this poll failed. Redacted. */
+  error?: string;
+  /** completed only. */
+  costUsd?: number;
+  costComputed?: boolean;
+}

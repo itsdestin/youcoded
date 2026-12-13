@@ -182,3 +182,99 @@ export function computeGoogleCost(u: GoogleUsage | undefined | null): number | u
   text += u.thoughtsTokenCount ?? 0; // thinking tokens bill at the text-output rate
   return ((u.promptTokenCount ?? 0) * t.inputPerM + image * t.imageOutputPerM + text * t.textOutputPerM) / 1e6;
 }
+
+// ======================= sound and video (card 267 task 4) =======================
+// Additive: pictures above are untouched. Sound/video makers are separate lists because their
+// tool enums, voices and durations differ.
+export interface SoundMaker extends Maker { voices: readonly string[]; defaultVoice: string }
+export interface VideoMaker extends Maker {
+  /** Durations the service accepts; the request is clamped to the nearest allowed one. */
+  durations: readonly number[]; defaultDuration: number;
+}
+
+// WHY these ids (verified 2026-12-13):
+//  - OpenAI TTS guide https://developers.openai.com/api/docs/guides/text-to-speech : gpt-4o-mini-tts, 13 voices.
+//    NOTE the page says tts-1, tts-1-hd and gpt-4o-mini-tts SHUT DOWN 2027-01-06 and /audio/speech has no
+//    replacement (the suggested gpt-realtime-2.1-mini is Realtime-only). The maker will start failing then.
+//  - Gemini TTS https://aistudio.google.com/docs/speech-generation : gemini-3.8-flash-tts, 30 prebuilt voices.
+//  - OpenRouter GET /api/v1/videos/models : google/veo-3.1-lite and google/veo-3.1-fast. Veo 3.1 (full) is
+//    $0.40/s with audio, so one 8 s clip is $3.20, over the $2.00 video ceiling, and is left out.
+//  - Google Omni https://aistudio.google.com/docs/omni : gemini-omni-1.2-flash. The old Veo models on the Gemini
+//    API were shut down 2026-10-22 (https://aistudio.google.com/docs/video), so Google video is Omni.
+const OPENAI_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'] as const;
+const GEMINI_VOICES = ['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat'] as const;
+
+const SOUND_MAKERS: readonly SoundMaker[] = [
+  { id: 'gemini-voice', label: 'Google Gemini voice', service: 'google', model: 'gemini-3.8-flash-tts', voices: GEMINI_VOICES, defaultVoice: 'Kore' },
+  { id: 'openai-voice', label: 'OpenAI voice', service: 'openai', model: 'gpt-4o-mini-tts', voices: OPENAI_VOICES, defaultVoice: 'marin' },
+];
+export const getSoundMaker = (id: string): SoundMaker | undefined => SOUND_MAKERS.find((m) => m.id === id);
+export const soundMakerIds = (): string[] => SOUND_MAKERS.map((m) => m.id);
+
+const OR_VEO_DURATIONS = [4, 6, 8] as const;
+const VIDEO_MAKERS: readonly VideoMaker[] = [
+  { id: 'veo-lite', label: 'Google Veo 3.1 Lite', service: 'openrouter', model: 'google/veo-3.1-lite', durations: OR_VEO_DURATIONS, defaultDuration: 8 },
+  { id: 'veo-fast', label: 'Google Veo 3.1 Fast', service: 'openrouter', model: 'google/veo-3.1-fast', durations: OR_VEO_DURATIONS, defaultDuration: 8 },
+  { id: 'gemini-omni', label: 'Google Gemini Omni', service: 'google', model: 'gemini-omni-1.2-flash', durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], defaultDuration: 8 },
+];
+export const getVideoMaker = (id: string): VideoMaker | undefined => VIDEO_MAKERS.find((m) => m.id === id);
+export const videoMakerIds = (): string[] => VIDEO_MAKERS.map((m) => m.id);
+
+/** The service's allowed duration nearest the request (ties go shorter: cheaper). */
+export function clampDuration(maker: VideoMaker, want: number | undefined): number {
+  if (!Number.isFinite(want)) return maker.defaultDuration;
+  let best = maker.durations[0];
+  for (const d of maker.durations) if (Math.abs(d - want!) < Math.abs(best - want!)) best = d;
+  return best;
+}
+
+// ---- pinned sound/video prices (dollars), verified 2026-12-13 ----
+export const MEDIA_PRICE_TABLES = {
+  verifiedAt: '2026-12-13',
+  /** Speech reads about 15 characters a second; used only to guess length from text. */
+  charsPerSecond: 15,
+  openaiSpeech: {
+    // https://developers.openai.com/api/docs/models/gpt-4o-mini-tts : $0.60/M text in, $12/M audio out.
+    textInputPerM: 0.6, audioOutputPerM: 12,
+    // The page gives no audio-tokens-per-second; 21/s is derived from OpenAI's long-standing ~$0.015/min
+    // figure for this model. A guess, so every OpenAI sound estimate is approximate.
+    audioTokensPerSec: 21,
+  },
+  geminiSpeech: {
+    // https://aistudio.google.com/docs/pricing : gemini-3.8-flash-tts Standard. Prices DOUBLE on 2027-01-01
+    // ($0.50/$9 until then, $1/$18 after); the later rate is pinned so a spending limit never under-counts.
+    textInputPerM: 1.0, audioOutputPerM: 18,
+    // $0.0045 per 10 s at $18/M => 250 tokens per 10 s.
+    audioTokensPerSec: 25,
+  },
+  // Per second of 720p video with sound.
+  // OpenRouter: GET https://openrouter.ai/api/v1/videos/models (pricing_skus.duration_seconds_with_audio_720p).
+  // Google: https://aistudio.google.com/docs/pricing says Omni 720p is "about $0.07/s".
+  videoPerSec720p: { 'google/veo-3.1-lite': 0.05, 'google/veo-3.1-fast': 0.10, 'gemini-omni-1.2-flash': 0.07 } as Record<string, number>,
+} as const;
+
+/** Dollars for reading `text` aloud, from a known (or guessed) audio length. */
+export function computeSpeechCost(service: 'openai' | 'google', textChars: number, audioSec: number): number {
+  const t = service === 'openai' ? MEDIA_PRICE_TABLES.openaiSpeech : MEDIA_PRICE_TABLES.geminiSpeech;
+  const textTokens = Math.ceil(textChars / 4);
+  return (textTokens * t.textInputPerM + audioSec * t.audioTokensPerSec * t.audioOutputPerM) / 1e6;
+}
+
+/** Price before a sound call, from text length. Always approximate: nobody knows the spoken length beforehand. */
+export function estimateSound(maker: SoundMaker, text: string): { usd: number; known: boolean; approximate: boolean } {
+  const sec = Math.max(1, text.length / MEDIA_PRICE_TABLES.charsPerSecond);
+  return { usd: computeSpeechCost(maker.service === 'openai' ? 'openai' : 'google', text.length, sec), known: true, approximate: true };
+}
+
+/** Dollars for a clip at the pinned per-second rate, or undefined when the model has no pinned rate. */
+export function computeVideoCost(model: string, durationSec: number): number | undefined {
+  const per = MEDIA_PRICE_TABLES.videoPerSec720p[model];
+  return per === undefined ? undefined : per * durationSec;
+}
+
+/** Price before a video call. OpenRouter rates are flat per second (exact); Google's page says "about". */
+export function estimateVideo(maker: VideoMaker, durationSec: number): { usd: number; known: boolean; approximate: boolean } {
+  const usd = computeVideoCost(maker.model, durationSec);
+  if (usd === undefined) return { usd: ceilingUsd('video'), known: false, approximate: false };
+  return { usd, known: true, approximate: maker.service === 'google' };
+}
