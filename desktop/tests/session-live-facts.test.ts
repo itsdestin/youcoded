@@ -478,6 +478,14 @@ describe('a /compact Claude Code is still running', () => {
     timers.shift()!();                                              // answered (backstop) and still quiet: now it ends
     expect(h.lives().at(-1)).toMatchObject({ kind: 'compact-end', outcome: 'failed' });
   });
+  it('forgets the running /compact when the chat ends', () => {
+    const h = host({ setTimer: vi.fn(), clearTimer: vi.fn() });
+    h.live.directCommandStarted(S, { kind: 'command', command: 'compact' });
+    const running = (h.live as unknown as { compactsRunning: Map<string, string> }).compactsRunning;
+    expect(running.size).toBe(1);
+    h.live.forget(S);
+    expect(running.size).toBe(0);
+  });
   it('a second /compact the computer ignored does not keep the first one alive', () => {
     let t = 1_000_000;
     const timers: Array<() => void> = [];
