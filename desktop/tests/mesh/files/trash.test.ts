@@ -113,7 +113,9 @@ describe('holding place', () => {
     try {
       const day = new Date('2026-12-11T00:00:00Z');
       for (const c of ['one', 'two']) { fs.writeFileSync(path.join(root, 'a.txt'), c); expect(await removeToTrash(root, 'a.txt', { today: day })).toBe('held'); }
-      expect(fs.readdirSync(path.join(root, '.youcoded', 'deleted', '2026-12-11')).sort()).toEqual(['a.txt', 'a.txt.2']);
+      // the second goes into a numbered day folder so its original path stays exact (restorable)
+      expect(fs.readdirSync(path.join(root, '.youcoded', 'deleted')).sort()).toEqual(['2026-12-11', '2026-12-11.2']);
+      expect(fs.readFileSync(path.join(root, '.youcoded', 'deleted', '2026-12-11.2', 'a.txt'), 'utf8')).toBe('two');
     } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
   });
 });

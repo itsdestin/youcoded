@@ -17,7 +17,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -388,6 +388,21 @@ export class MeshDevicesUi {
       if (withProblem.length > 0) { try { for (const c of await svc.projectChats()) chats.set(c.id, c.chatIds); } catch (cause) { reportFailure({ what: 'read which chats belong to the projects with sync problems', cause, where: 'mesh.syncProblems' }); } }
       return { ok: true, canResetup: true, projects: withProblem.map((r) => ({ project: r.id, name: path.basename(r.folder) || r.folder, folder: r.folder, items: r.attention, chatIds: chats.get(r.id) ?? [] })) };
     } catch (cause) { reportFailure({ what: 'read which projects have sync problems', cause, where: 'mesh.syncProblems' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  /** "Restore deleted files": removed files held on this device, grouped by project. Ids are what `trashRestore` takes. */
+  async trashList(): Promise<MeshTrashListResult> {
+    try {
+      const rows = await this.#svc.heldFiles();
+      return { ok: true, projects: rows.map((r) => ({ project: r.project, name: r.name, files: r.files.map((f) => ({ id: `${r.project}|${f.id}`, path: f.path, removedMs: f.removedMs, size: f.size })) })) };
+    } catch (cause) { reportFailure({ what: 'list the removed files held on this device', cause, where: 'mesh.trashList' }); return { ok: false, failure: { reason: 'error' } }; }
+  }
+  /** Restore some held files, or all of them (`ids` null). A file already at the original path is never replaced: the restored one is kept beside it (`keptAs`). */
+  async trashRestore(ids: string[] | null): Promise<MeshTrashRestoreResult> {
+    try {
+      const all = ids ?? (await this.#svc.heldFiles()).flatMap((p) => p.files.map((f) => `${p.project}|${f.id}`));
+      const r = await this.#svc.restoreHeldFiles(all);
+      return { ok: true, restored: r.restored, failed: r.failed };
+    } catch (cause) { reportFailure({ what: 'restore removed files', cause, where: 'mesh.trashRestore' }); return { ok: false, failure: { reason: 'error' } }; }
   }
   /** "Set up sync again" for one project: the engine re-creates sync from the files as they are. The engine throws when it cannot (the folder is not here, it is another project's, the history is fine). */
   async resetupProject(project: string): Promise<MeshResetupResult> {

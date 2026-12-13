@@ -61,6 +61,10 @@ export const meshChannels: MainChannelDef[] = [
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
+  // "Restore deleted files": window-only like the rest. With the Mesh off: an empty list / a named "off".
+  defineChannel({ name: IPC.MESH_TRASH_LIST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.trashList(), { ok: true as const, projects: [] }) }),
+  defineChannel({ name: IPC.MESH_TRASH_RESTORE, kind: 'handle', remoteAllowed: false, handler: ({ ids }) => live((ui) => ui.trashRestore(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []), OFF) }),
+  defineChannel({ name: IPC.MESH_TRASH_RESTORE_ALL, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.trashRestore(null), OFF) }),
   // Battery exemption (phone only; DECISIONS §2). Window-only like the rest. Status: `available` is false off a phone. Request opens Android's own question; the screen asks Status again when the person returns (no push).
   // The "asked once after pairing" memory is this device's own small file (mesh/battery.ts).
   defineChannel({ name: IPC.MESH_BATTERY_EXEMPTION_STATUS, kind: 'handle', remoteAllowed: false, handler: async () => { const h = await import('../headless/host-bridge'); return (await import('../mesh/battery')).batteryStatus({ has: h.hasHost, call: h.hostCall }); } }),

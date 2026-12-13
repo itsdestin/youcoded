@@ -133,6 +133,11 @@ export interface MeshState {
   stale?: MeshStaleOffer | null;
 }
 
+/** "Restore deleted files": files removed by another device, held on this one, grouped by project. `id` is opaque (give it to restore). `removedMs` is the day it was removed (start of the day, UTC). */
+export type MeshTrashListResult = { ok: true; projects: Array<{ project: string; name: string; files: Array<{ id: string; path: string; removedMs: number; size: number }> }> } | { ok: false; failure: MeshFailure };
+/** `restored[].keptAs` equals `path` unless a file was already there, in which case the restored one has a "(from <device>, <date>)" name. `failed` ids stay held. */
+export type MeshTrashRestoreResult = { ok: true; restored: Array<{ id: string; path: string; keptAs: string }>; failed: string[] } | { ok: false; failure: MeshFailure };
+
 /** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
 export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here'; names: string[]; by: string }
 
@@ -304,6 +309,9 @@ export interface MeshChannelTypes {
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
   'mesh:backup-now': { request: Record<string, never>; response: MeshBackupNowResult };
+  'mesh:trash-list': { request: Record<string, never>; response: MeshTrashListResult };
+  'mesh:trash-restore': { request: { ids: string[] }; response: MeshTrashRestoreResult };
+  'mesh:trash-restore-all': { request: Record<string, never>; response: MeshTrashRestoreResult };
   'mesh:battery-exemption-status': { request: Record<string, never>; response: { available: boolean; on: boolean } };
   'mesh:battery-exemption-request': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:battery-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
@@ -365,6 +373,10 @@ export interface MeshBridge {
   batteryExemptionRequest?(): Promise<{ ok: boolean }>;
   /** The one-time "asks once after pairing" memory, kept on this device. */
   batteryAskShown?(): Promise<{ shown: boolean }>;
+  /** "Restore deleted files" (removed files held on this device; see MeshTrashListResult). */
+  trashList?(): Promise<MeshTrashListResult>;
+  trashRestore?(ids: string[]): Promise<MeshTrashRestoreResult>;
+  trashRestoreAll?(): Promise<MeshTrashRestoreResult>;
   setBatteryAskShown?(shown: boolean): Promise<{ ok: boolean }>;
   restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
