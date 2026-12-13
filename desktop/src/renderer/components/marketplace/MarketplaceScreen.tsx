@@ -303,13 +303,14 @@ export default function MarketplaceScreen({
     return m;
   }, [mp.themeEntries]);
 
-  // Set of slugs that count as "Featured picks" — prefer the rail explicitly
-  // titled "Destin's picks" in the registry for tight scoping; fall back to
-  // the union of all rails so the chip still does something if the rail gets
-  // renamed in the marketplace registry.
+  // Set of slugs that count as "Featured picks" — prefer the curated rail in
+  // the registry for tight scoping; fall back to the union of all rails so the
+  // chip still does something if the rail gets renamed again.
+  // WHY both names (Destin, 2026-12-13: rename "Destin's picks" to "Editor's Choice"): the registry is fetched live, so
+  // this build may read either title while the rename rolls out.
   const pickSlugs = useMemo(() => {
     const rails = mp.featured.rails || [];
-    const named = rails.find((r) => r.title.toLowerCase() === "destin's picks");
+    const named = rails.find((r) => ["editor's choice", "destin's picks"].includes(r.title.toLowerCase()));
     const source = named ? [named] : rails;
     return new Set(source.flatMap((r) => r.slugs));
   }, [mp.featured.rails]);
