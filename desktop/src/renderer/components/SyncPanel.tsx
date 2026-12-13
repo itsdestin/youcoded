@@ -38,6 +38,7 @@ import { RemovedProjectsCard } from './RemovedProjectsCard';
 // WHY its own file (final review F53): SyncPanel grew past its line budget on this branch; the
 // devices list was a self-contained piece, moved unchanged.
 import { DevicesTab, type DeviceRow } from './SyncDevicesTab';
+import { BackupStatusAndRestore, backupProviders } from './mesh/BackupStatusAndRestore';
 import { Tooltip } from './ui';
 
 // --- Explainer content (updated for V2 multi-instance model) ---
@@ -1141,6 +1142,9 @@ function SyncPopup({ popupRef, initialStatus, onClose, onRefresh }: SyncPopupPro
                   onRetry={() => { const retry = actionFailure.retry; setActionFailure(null); retry(); }} />
               </div>
             )}
+
+            {/* WHY first (walkthrough-1 Q-1/Q-2): the GitHub backup's status pill and the one "Restore from backup" row; they draw nothing where this device has no cloud backup of its own. `configured` = the backups this device has set up. */}
+            <BackupStatusAndRestore configured={backupProviders(status?.backends, !!spacesStatus?.enabled)} />
 
             {/* ============================================================
                 PRIMARY — Cross-device backup & sync box (redesign 2026-07-15).

@@ -1,0 +1,152 @@
+// BackupStatusAndRestore.tsx — the two Mesh pieces of Settings → Backup & sync (walkthrough-1, Destin's picks):
+//   * Q-2 "the pill": the GitHub backup's row with a tinted pill at the right — the time of the last upload, amber after 48 hours, "Failed" in red with the app's red notice under it.
+//   * Q-1 "backup": ONE "Restore from backup" row, whichever backup is configured (GitHub today; Drive and iCloud appear here the moment the engine wires their restore).
+// WHY its own file: SyncPanel.tsx is at its line budget, and none of this belongs to the old two-way sync it draws.
+// Reused, nothing new: Pill (the friends panel's Online pill), ErrorState (the red notice with Try again), CARD_LEVEL_1 rows, SectionLabel, ConnectGithubModal (the app's existing GitHub sign-in again).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, CARD_LEVEL_1, Dialog, ErrorState, Pill, SectionLabel } from '../ui';
+import type { PillTone } from '../ui/Pill';
+import ConnectGithubModal from '../ConnectGithubModal';
+import { relativeMs } from '../device-activity-label';
+import { getCapabilities } from '../../platform';
+import { useScreenOpen } from '../../shoot-mode';
+import type { MeshState, MeshRestoreFromGithubResult } from '../../../shared/mesh-devices-types';
+import { backupWords as B } from './mesh-words';
+
+/** The backup turns amber after this long without an upload (the engine's own number, switchover/lane.ts AMBER_AFTER_MS). */
+export const AMBER_AFTER_MS = 48 * 3_600_000;
+type Provider = 'github' | 'drive' | 'icloud';
+type Backup = NonNullable<MeshState['backup']>;
+
+/** What the status shows. Pure, so the screens and the tests use the same ladder. */
+export function backupLook(b: Backup, now: number): { label: string; tone: PillTone; pill: string; failed: boolean } {
+  if (b.failures.length > 0) return { label: B.failedLabel, tone: 'danger', pill: B.failedPill, failed: true };
+  if (b.lastOkMs === null) return { label: B.never, tone: 'neutral', pill: B.neverPill, failed: false };
+  const late = now - b.lastOkMs > AMBER_AFTER_MS;
+  return { label: late ? B.stale : B.recent, tone: late ? 'warning' : 'ok', pill: relativeMs(b.lastOkMs, now), failed: false };
+}
+
+/** The status row and, below it, its red notice when the upload failed. `onSignIn` is given only when the cause is the GitHub sign-in (the app's usual "sign in again"). */
+export function BackupStatusRow({ backup, now, onTryAgain, onSignIn }: { backup: Backup; now: number; onTryAgain: () => void; onSignIn?: () => void }) {
+  const look = backupLook(backup, now);
+  return (
+    <div data-backup-status={look.failed ? 'failed' : look.tone}>
+      <SectionLabel className="mb-2">{look.label}</SectionLabel>
+      <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-fg min-w-0">{B.title}</div>
+          <Pill tone={look.tone} dot={!look.failed}>{look.pill}</Pill>
+        </div>
+        {look.failed && (
+          // WHY the sign-in case reuses the existing notice (Q-3): only a cause the person can fix is shown; everything else the engine retries by itself and says nothing until it is a failure
+          <ErrorState message={backup.failures.some((f) => f.code === 'github-auth') ? 'GitHub sign-in needed. Reconnect GitHub to resume backups.' : B.failedBody} onRetry={onTryAgain}
+            {...(onSignIn ? { moreActions: [{ label: 'Reconnect GitHub', onClick: onSignIn }] } : {})} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The one Restore row. Pressing it restores from the one wired backup, or asks which when several are. */
+function RestoreRow({ providers, busy, result, onRestore }: {
+  providers: Provider[]; busy: boolean; result: MeshRestoreFromGithubResult | null; onRestore: (p: Provider) => void;
+}) {
+  const [pick, setPick] = useState(false);
+  // photo-only: the choice, opened by its name
+  useScreenOpen('settings/sync/restore-pick', () => setPick(true));
+  const press = (): void => { if (providers.length === 1) onRestore(providers[0]); else setPick(true); };
+  return (
+    <div data-restore-row="">
+      <SectionLabel className="mb-2">{B.restoreLabel}</SectionLabel>
+      <div className={`${CARD_LEVEL_1} p-3 space-y-2.5`}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-fg">{B.restoreTitle}</div>
+            <div className="text-2xs mt-0.5 leading-relaxed text-fg-muted">{B.restoreBody}</div>
+          </div>
+          <Button variant="secondary" size="sm" className="shrink-0" disabled={busy} onClick={press}>{busy ? B.restoring : B.restoreButton}</Button>
+        </div>
+        {result && <RestoreResult result={result} onTryAgain={press} />}
+      </div>
+      <Dialog open={pick} onClose={() => setPick(false)} size="panel" title={B.pickTitle} screen="settings/sync/restore-pick">
+        <div className="flex flex-col gap-2">
+          {providers.map((p) => <Button key={p} variant="secondary" onClick={() => { setPick(false); onRestore(p); }}>{B.providerName[p]}</Button>)}
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromGithubResult; onTryAgain: () => void }) {
+  if (result.ok) {
+    const n = result.notOnDevice + result.keptAsVersion;
+    return <p className="text-2xs leading-relaxed text-fg-muted" data-restore-result="ok">{!result.complete ? B.restoredPartial : n === 0 ? B.restoredNone : B.restored(n)}</p>;
+  }
+  const r = result.failure.reason;
+  // a plain, accurate sentence for what the engine named; `failed` is the general one (never a guessed cause)
+  if (r === 'not-paired') return <p className="text-2xs text-fg-muted" data-restore-result="not-paired">{B.notPaired}</p>;
+  if (r === 'off') return <p className="text-2xs text-fg-muted" data-restore-result="off">{B.notSwitchedOn}</p>;
+  if (r === 'no-github') return <p className="text-2xs text-fg-muted" data-restore-result="no-github">{B.noGithub}</p>;
+  return <ErrorState message={B.failed} onRetry={onTryAgain} />;
+}
+
+const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
+/** Which configured backups can be restored FROM, right now: only those whose restore is wired (never a dead button). */
+export function wiredProviders(configured: Provider[], mesh: ReturnType<typeof bridge>): Provider[] {
+  return configured.filter((p) => (p === 'github' ? !!(mesh?.restoreFromBackup || mesh?.restoreFromGithub) : !!mesh?.restoreFromBackup));
+}
+async function runRestore(p: Provider, mesh: NonNullable<ReturnType<typeof bridge>>): Promise<MeshRestoreFromGithubResult> {
+  // GitHub keeps its own channel until the engine's neutral one is there; Drive and iCloud only ever use the neutral one
+  try {
+    if (p === 'github' && mesh.restoreFromGithub) return await mesh.restoreFromGithub();
+    if (mesh.restoreFromBackup) return await mesh.restoreFromBackup({ provider: p });
+  } catch { /* benign: a thrown call is the general "could not restore" below, no cause is known */ }
+  return { ok: false, failure: { reason: 'failed' } };
+}
+
+/** The pieces, placed at the top of Backup & sync. `configured` = the backups this device has set up. Draws nothing where this device has no cloud backup of its own (an iPhone, a screen that only watches a computer). */
+export function BackupStatusAndRestore({ configured }: { configured: Provider[] }) {
+  const [state, setState] = useState<MeshState | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<MeshRestoreFromGithubResult | null>(null);
+  const [signIn, setSignIn] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const read = useCallback(() => {
+    const m = bridge();
+    if (!m) return Promise.resolve();
+    // WHY a failed read keeps what is shown: the status is a fact the engine last told us; a missed poll proves nothing
+    return m.state().then((s) => { if (alive.current) { setState(s); setNow(Date.now()); } }, (cause) => console.warn('[backup-status] could not read the backup state', cause));
+  }, []);
+  useEffect(() => {
+    void read();
+    const t = setInterval(() => { void read(); }, 20_000);
+    return () => clearInterval(t);
+  }, [read]);
+  const restore = useCallback((p: Provider) => {
+    const m = bridge(); if (!m) return;
+    setBusy(true); setResult(null);
+    void runRestore(p, m).then((r) => { if (!alive.current) return; setBusy(false); setResult(r); if (r.ok) void read(); });
+  }, [read]);
+  if (!getCapabilities().cloudSync) return null;
+  const providers = wiredProviders(configured, bridge());
+  const backup = state?.on ? state.backup : undefined;
+  if (!backup && providers.length === 0) return null;
+  const authFailed = !!backup?.failures.some((f) => f.code === 'github-auth');
+  return (
+    <div className="space-y-4">
+      {backup && <BackupStatusRow backup={backup} now={now} onTryAgain={() => { void read(); }} onSignIn={authFailed ? () => setSignIn(true) : undefined} />}
+      {providers.length > 0 && <RestoreRow providers={providers} busy={busy} result={result} onRestore={restore} />}
+      {signIn && <ConnectGithubModal onClose={() => setSignIn(false)} onConnected={() => { setSignIn(false); void read(); }} />}
+    </div>
+  );
+}
+
+/** Which backups this device has set up (GitHub: the main backup is on, or a GitHub destination exists; Drive and iCloud: a destination of that kind). Kept here so SyncPanel stays at its line budget. */
+export function backupProviders(backends: ReadonlyArray<{ type: Provider }> | undefined, mainOn: boolean): Provider[] {
+  const out: Provider[] = [];
+  if (mainOn || backends?.some((b) => b.type === 'github')) out.push('github');
+  for (const t of ['drive', 'icloud'] as const) if (backends?.some((b) => b.type === t)) out.push(t);
+  return out;
+}

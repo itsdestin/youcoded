@@ -136,6 +136,18 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Card #213 (density-review D-4): on a phone Additional backups folds into one row; this is it opened.
   { ...settings('settings/sync#phone-additional-open', 'dialog', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Additional backups…'], newIn: 'after' as const },
   { ...settings('settings/sync#log-open', 'dialog', 'fold'), params: { sync: 'ok' }, open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Sync log', { do: 'scroll', dir: 'down', times: 8 }] },
+  // Walkthrough-1 Q-2 (the pill) and Q-1 (Restore from backup), computer then phone; the phone is the Android app (`phone=1`) at its own width.
+  { ...settings('settings/sync#backup-ok', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' } },
+  { ...settings('settings/sync#backup-amber', 'dialog'), params: { sync: 'ok', mesh: 'backup-amber' } },
+  { ...settings('settings/sync#backup-failed', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-failed' } },
+  { ...settings('settings/sync#backup-sign-in', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-auth' } },
+  { ...settings('settings/sync#restore-done', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' }, open: ['Restore', 'GitHub'] },
+  // more than one backup is set up: Restore asks which one first
+  { ...settings('settings/sync/restore-pick', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' } },
+  { ...settings('settings/sync#backup-ok-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
+  { ...settings('settings/sync#backup-amber-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-amber', phone: '1' } },
+  { ...settings('settings/sync#backup-failed-phone', 'dialog', 'error-state'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-failed', phone: '1' } },
+  { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore', 'GitHub'] },
   { ...settings('settings/sync#ok', 'dialog'), params: { sync: 'ok' } },
   // Card #134: "Back up all now" fails (sync.force rejects), so the action says so with Try again.
   // Destin N2: the same failure while the dialog is scrolled to the bottom - the notice is scrolled into view.

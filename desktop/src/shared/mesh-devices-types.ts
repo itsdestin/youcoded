@@ -235,7 +235,7 @@ export interface MeshSyncProblemProject { project: string; name: string; folder:
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
 /** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
-type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
+export type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
@@ -343,6 +343,8 @@ export interface MeshBridge {
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
   /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
   restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
+  /** Provider-neutral restore (IPC `mesh:restore-from-backup`, argument `{ provider }`). The engine builder adds the main side; until it does, this is absent and Backup & sync offers Restore only for GitHub. */
+  restoreFromBackup?(req: { provider: 'github' | 'drive' | 'icloud' }): Promise<MeshRestoreFromGithubResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;

@@ -428,3 +428,32 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     default: return { general: true };
   }
 }
+
+/** Backup & sync: the GitHub backup's status (walkthrough-1 Q-2, the pill) and "Restore from backup" (Q-1). The sentences are from the owner's drawings; every one is DRAFT until the wording pass. */
+export const backupWords = {
+  title: 'Backup to GitHub',
+  // the label above the status, one per state (from the drawing)
+  recent: 'Uploaded recently',
+  stale: 'Not uploaded for 48 hours',
+  failedLabel: 'Upload failed',
+  // DRAFT: no upload has reached GitHub yet
+  never: 'No upload yet',
+  neverPill: 'Not yet',
+  failedPill: 'Failed',
+  failedBody: "Couldn't upload your backup to GitHub.",
+  restoreLabel: 'Restore',
+  restoreTitle: 'Restore from backup',
+  restoreBody: 'Bring your chats and projects from your backup onto this device.',
+  restoreButton: 'Restore',
+  restoring: 'Restoring…',
+  // DRAFT sentences below: what the restore says when it ends
+  restoredNone: 'Everything in your backup is already on this device.',
+  restored: (n: number) => (n === 1 ? 'Brought 1 chat from your backup onto this device.' : `Brought ${n} chats from your backup onto this device.`),
+  restoredPartial: 'Some of your backup could not be brought over yet. Press Restore again to finish.',
+  notPaired: 'Join your devices first, then restore.',
+  notSwitchedOn: 'Devices is not switched on.',
+  noGithub: 'No GitHub backup was found.',
+  failed: "Couldn't restore from your backup.",
+  pickTitle: 'Restore from which backup?',
+  providerName: { github: 'GitHub', drive: 'Google Drive', icloud: 'iCloud' } as const,
+} as const;

@@ -62,6 +62,9 @@ export interface Capabilities {
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
    *  release (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
+  /** This device itself can back up to a cloud (GitHub, Google Drive, iCloud) and restore from it: Settings' Backup & sync is the device's own. FALSE for a screen that only watches a computer, and for an iPhone app that has no
+   *  cloud backup of its own yet. WHY a capability (walkthrough-1 Q-1): "Restore from backup" must not show where pressing it can do nothing. */
+  cloudSync: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -83,6 +86,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  cloudSync: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -111,6 +115,8 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // lines itself. A host WITH a record says true explicitly in its handshake (remote-server.ts), never by this default (review fix, R5-4a F3).
   sessionRecord: false,
   assistantBrowser: false,
+  // FALSE on purpose: a screen watching a computer has no backup of its own, and a host that says nothing (an older one) has none to offer
+  cloudSync: false,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -135,6 +141,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: false,
+  cloudSync: true,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

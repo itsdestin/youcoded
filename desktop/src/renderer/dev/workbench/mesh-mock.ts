@@ -53,6 +53,11 @@ function meshVariant(v: string | null): MeshState {
     case 'notice-added': case 'notice-removed': case 'notice-together': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     // WHY not in a set (the sample showed NO notice): the app closes "removed from your devices" by itself as soon as this device is in a set again (DeviceNotices.tsx), so a sample that says "in a set" erased its own notice.
     case 'notice-removed-here': return base([DESKTOP], { inSet: false });
+    // Backup & sync's GitHub backup status (walkthrough-1 Q-2): uploaded 2 hours ago, 3 days ago (amber), failed, and failed because the GitHub sign-in expired
+    case 'backup-ok': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 2 * 3_600_000, failures: [] } });
+    case 'backup-amber': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 3 * D, failures: [] } });
+    case 'backup-failed': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'error' }] } });
+    case 'backup-auth': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'github-auth' }] } });
     case 'watch': return base([DESKTOP, PHONE, LAPTOP]);
     case 'watch-phone': return base([PHONE_HERE, DESKTOP_THERE, LAPTOP]);
     default: return { on: false };
@@ -228,6 +233,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
     chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },
     openChat: async () => ({ ok: true, sessionId: 'wb-watched' }),
+    // Restore from backup (walkthrough-1 Q-1): the practice answer brings 12 chats
+    restoreFromGithub: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
+    restoreFromBackup: async () => ({ ok: true as const, notOnDevice: 12, keptAsVersion: 0, complete: true }),
   };
 }
 
