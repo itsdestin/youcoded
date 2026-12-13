@@ -292,6 +292,20 @@ describe('moving a chat safely: the hold comes first, holds have owners, a slow 
     x.letGo(CHAT, px.held); await vi.advanceTimersByTimeAsync(100);
     expect(c.sendHeld(CHAT)).toBeNull();
   });
+  it('two devices both waiting for a running reply: when it ends, exactly one gets the chat and the other is refused busy', async () => {
+    const w = new World(); w.host = C; const x = w.add(A); const y = w.add(B); const c = w.add(C); w.runs.add(C); w.replying.add(C);
+    const both = async () => { const px = x.prepare(CHAT, A, false); const py = y.prepare(CHAT, B, false); await vi.advanceTimersByTimeAsync(100); return [await px, await py]; };
+    // while the reply runs, both are told to wait and nobody holds anything
+    const waiting = await both();
+    expect(waiting.map((r) => r.refused)).toEqual([expect.objectContaining({ reason: 'reply-running' }), expect.objectContaining({ reason: 'reply-running' })]);
+    expect(waiting.every((r) => r.held === null)).toBe(true); expect(c.sendHeld(CHAT)).toBeNull();
+    // the reply ends and both try again in the same moment
+    w.replying.delete(C);
+    const next = await both();
+    expect(next.filter((r) => r.held !== null), 'exactly one is let through').toHaveLength(1);
+    expect(next.filter((r) => r.refused && !r.refused.ok && r.refused.reason === 'busy'), 'the other is refused busy').toHaveLength(1);
+    void c;
+  });
   it('M1: a move and a hand-over on one chat keep separate holds', () => {
     const w = new World(); const a = w.add(A);
     a.holdSends(CHAT, 20_000, 'Desktop', 'req1'); a.holdSends(CHAT, 20_000, 'Desktop', 'handover');
