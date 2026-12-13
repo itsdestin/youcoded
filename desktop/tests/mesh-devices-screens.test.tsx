@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
-import { takeOpenDevices } from '../src/renderer/components/mesh/open-devices';
+import { takeOpenDevices, takeOpenJoin } from '../src/renderer/components/mesh/open-devices';
 import { clockWords } from '../src/renderer/components/mesh/mesh-words';
 import { MeshNoticeGate, MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
@@ -156,6 +156,7 @@ describe('this phone must be paired again (design-2 S-2)', () => {
     await openDevices();
     expect(screen.getByText('Desktop · Unavailable - please re-pair your device.')).toBeInTheDocument();
     expect(screen.queryByText('This device · Windows computer')).toBeNull();
+    expect(screen.getByTestId('repair-dot').className).toContain('bg-red-500');
     fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
     expect(await screen.findByLabelText('Code')).toBeInTheDocument();
     cleanup();
@@ -172,6 +173,7 @@ describe('this phone must be paired again (design-2 S-2)', () => {
     expect(await screen.findByText('Pair this phone again')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
     expect(asked).toHaveBeenCalled();
+    expect(takeOpenJoin()).toBe(true); // straight into pairing, not the list
     takeOpenDevices(); // the request is remembered for the next Devices row; this test answers it so later tests start clean
     await waitFor(() => expect(screen.queryByText('Pair this phone again')).toBeNull());
     window.removeEventListener('youcoded:open-devices', asked);

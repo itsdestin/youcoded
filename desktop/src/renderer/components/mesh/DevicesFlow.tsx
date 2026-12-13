@@ -14,7 +14,7 @@ import { CameraScan, canScan, codeFromScan } from './CameraScan';
 import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
 import { BatteryAsk } from './BatteryAsk';
 import { clockWords, nothingToCombine, W } from './mesh-words';
-import { OPEN_DEVICES_EVENT, takeOpenDevices } from './open-devices';
+import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
 const POLL_MS = 1500;
@@ -69,14 +69,16 @@ const icon = (
 /** The Settings row, under Backup & sync. Renders nothing at all unless the Mesh is switched on. */
 export function MeshDevicesRow() {
   const [open, setOpen] = useState(false);
+  const [startJoin, setStartJoin] = useState(false);
   const { state, refresh } = useMeshState(false);
   useEffect(() => { void refresh(); }, [refresh]);
   // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup already re-reads every 1.5 s).
   useEffect(() => bridge()?.onNoticesChanged?.(() => { void refresh(); }), [refresh]);
   // "Manage devices…" in a chat's device menu: open this popup (open-devices.ts). Checked once on arrival (Settings was not drawn when the request went out) and then live.
   useEffect(() => {
-    if (takeOpenDevices()) setOpen(true);
-    const on = () => { if (takeOpenDevices()) setOpen(true); };
+    const take = () => { if (takeOpenDevices()) { setStartJoin(takeOpenJoin()); setOpen(true); } };
+    take();
+    const on = take;
     window.addEventListener(OPEN_DEVICES_EVENT, on);
     return () => window.removeEventListener(OPEN_DEVICES_EVENT, on);
   }, []);
@@ -89,7 +91,7 @@ export function MeshDevicesRow() {
   return (
     <>
       <SettingRow icon={icon} title={W.rowTitle} description={description} onClick={() => setOpen(true)} />
-      <DevicesDialogMemo open={open} onClose={closeDevices} />
+      <DevicesDialogMemo open={open} onClose={closeDevices} startJoin={startJoin} />
     </>
   );
 }
@@ -97,7 +99,7 @@ export function MeshDevicesRow() {
 type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove';
 
 const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
-function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; onClose: () => void; startJoin?: boolean }) {
   const { state: s, refresh } = useMeshState(open);
   const [view, setView] = useState<View>('list');
   const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
@@ -146,6 +148,13 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   // ---- the person's actions
   const openAdd = async () => { setNote(null); setView('add'); await run(() => b!.addOpen()); };
   const openJoin = () => { setNote(null); setFailure(null); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
+  // WHY: the "Pair again" window opens Devices already on the join screen, once per opening
+  const joinedAtOpen = useRef(false);
+  useEffect(() => {
+    if (!open) { joinedAtOpen.current = false; return; }
+    if (startJoin && !joinedAtOpen.current) { joinedAtOpen.current = true; openJoin(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
+  }, [open, startJoin]);
   const join = async (code: string) => { const r = await run(() => b!.join(code)); if (r && !r.ok) setView('join-type'); };
   // WHY the yes carries the pairing and the number the person SAW: main refuses a yes meant for a different or newer question (`question-changed`).
   const doAdd = async () => { const r = await run(() => b!.addDecide(true, { id: hosting?.id ?? '', number: hosting?.number ?? '' })); if (r?.ok) setView('list'); };
