@@ -38,4 +38,23 @@ describe('busy()', () => {
     r.note(S, 'transcript:event', user(1));
     expect(r.busy(S).reply).toBe(true);
   });
+  it('a reply paused on a permission question is still busy (the turn has not ended)', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.note(S, 'transcript:event', user(1));
+    r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a1', tool_name: 'Bash' }, timestamp: 2 });
+    expect(r.busy(S).reply).toBe(true);
+  });
+  it('an unanswered question or pop-up blocks the move even when no turn is running; answering it frees the move', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a1', tool_name: 'Bash' }, timestamp: 1 });
+    expect(r.facts(S)?.working).toBe(false);
+    expect(r.busy(S).reply).toBe(true);
+    r.note(S, 'hook:event', { type: 'PermissionResolved', sessionId: S, payload: { _requestId: 'a1' }, timestamp: 2 });
+    expect(r.busy(S).reply).toBe(false);
+    const p = new SessionRecords(); p.begin(S);
+    p.note(S, 'session:live', { sessionId: S, kind: 'prompt-show', promptId: 'p1', title: 'Switch model?' });
+    expect(p.busy(S).reply).toBe(true);
+    p.note(S, 'session:live', { sessionId: S, kind: 'prompt-dismiss', promptId: 'p1' });
+    expect(p.busy(S).reply).toBe(false);
+  });
 });

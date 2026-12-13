@@ -762,7 +762,10 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec) return { reply: false, waiting: false };
     const inFlight = rec.lastSendAt > rec.lastTurnEndAt && now - rec.lastSendAt < SEND_IN_FLIGHT_MS;
-    return { reply: rec.facts.working || inFlight, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
+    // WHY an open permission question, password question or pop-up counts as a reply still running: the person has not answered it, and a move now would lose it (it lives only in this device's session). Usually `working` is
+    // already true then (the turn has not ended), but a question kept open after its turn, or a pop-up between turns, must hold the move too: a waiting move, never a lost prompt.
+    const asking = rec.asks.size + rec.passwordAsks.size + rec.prompts.size > 0;
+    return { reply: rec.facts.working || inFlight || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
   }
 
   facts(sessionId: string): SessionFacts | null {
