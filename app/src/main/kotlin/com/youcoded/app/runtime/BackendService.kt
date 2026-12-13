@@ -122,6 +122,8 @@ class BackendService : Service() {
         foregroundWatcher?.let { (application as android.app.Application).unregisterActivityLifecycleCallbacks(it); foregroundWatcher = null }
         networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         setKeepAwake(false)
+        // WHY: a held multicast lock outlives the service otherwise and keeps the wifi radio in its costly listening mode
+        setMulticastLock(false)
         scope.cancel()
         _state.value = State.Starting("Stopped")
         super.onDestroy()
