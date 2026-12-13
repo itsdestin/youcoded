@@ -17,7 +17,7 @@ import { pageEventToActions } from './transcript-page-actions';
 import { appendAbovePending, hasMarker, markerAnchor, appendSystemMarker, matchingCompaction, replaceTrailingModelMarker } from './timeline-boundaries';
 import { reconcilePageSources } from './page-source-anchors';
 import { localUserMessage } from './local-user-message';
-import { reconcileQueueBubbles, boundPendingIndex, recordedUserMessage } from './queue-bubbles';
+import { reconcileQueueBubbles, sendingBubblesFromStrip, boundPendingIndex, recordedUserMessage } from './queue-bubbles';
 import { reduceSendsStale } from './stale-sends';
 import { isPlaceholderModelId } from '../../shared/model-ids';
 import { addTurnUsage, addSubagentUsage, addPatchLines, mergeTotals } from './session-totals';
@@ -1119,10 +1119,12 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const session = next.get(action.sessionId);
       if (!session) return state;
       const cur = session.queuedMessages;
-      const { timeline, movedToStrip } = reconcileQueueBubbles(session.timeline, action.queue, action.bound);
+      const reconciled = reconcileQueueBubbles(session.timeline, action.queue, action.bound), movedToStrip = reconciled.movedToStrip;
+      // A strip row Claude Code just took starts its turn now: the thinking spinner shows under its new bubble.
+      const { timeline, added: startedTurn } = sendingBubblesFromStrip(reconciled.timeline, cur, action.queue, action.sending, action.bound, action.at, nextMessageId);
       // Bounded host rows include epoch/pause/checkout/status; equal text is not equal ownership.
       if (timeline === session.timeline && JSON.stringify(cur) === JSON.stringify(action.queue)) return state;
-      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}) }); // a bubble moved to the strip started no turn
+      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}), ...(startedTurn ? { isThinking: true } : {}) }); // a bubble moved to the strip started no turn; one taken from it did
       return next;
     }
 

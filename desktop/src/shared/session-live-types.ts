@@ -23,7 +23,7 @@ export type SessionLiveBody =
   /** History may be open while optional tool connections are not ready for a turn. */
   | { kind: 'native-startup'; state: NativeStartupState }
   /** The queue as it is NOW (a snapshot, so a screen that missed events is right after the next one). Native sessions only. */
-  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[] }
+  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[]; /** Sends Claude Code has, or is being given, that the strip does not list (card #354). */ sending?: string[] }
   /** The session's model changed: the raw model id or alias the chip is drawn from. */
   | { kind: 'model'; model: string }
   /** The thin "Model switched to Opus" divider. `id` is deterministic, so a replay cannot draw it twice. */

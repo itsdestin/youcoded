@@ -1,4 +1,6 @@
 import type { TimelineEntry } from './chat-types';
+import type { QueuedItem } from '../../shared/session-live-types';
+import { lastTurnId } from './local-user-message';
 
 /**
  * Bring this screen's instant queue bubbles in line with the host's queue (WHY: 2026-10-22, the bubble is drawn at Send).
@@ -23,6 +25,36 @@ export function reconcileQueueBubbles(timeline: TimelineEntry[], queue: readonly
     out?.push(e);
   }
   return { timeline: out ?? timeline, movedToStrip };
+}
+
+/**
+ * Strip rows that just left because Claude Code has the message (the host lists them in `sending`) become chat bubbles at
+ * once, waiting for Claude Code's record like any instant bubble (WHY: card #354, Destin 2026-12-13: after sending, the
+ * message "just disappears entirely for a few seconds" — the row left the strip, and the chat drew nothing until the record).
+ * A row that left for any other reason (cancelled, edited, dismissed) is in no list and draws nothing. Returns the same array
+ * when nothing is added.
+ */
+export function sendingBubblesFromStrip(timeline: TimelineEntry[], before: readonly QueuedItem[], after: readonly QueuedItem[],
+  sending: readonly string[] | undefined, bound: readonly { sendId: string; uuid: string }[] | undefined, at: number | undefined, newId: () => string): { timeline: TimelineEntry[]; added: boolean } {
+  if (!sending?.length || !before.length || at === undefined) return { timeline, added: false };
+  const still = new Set(after.map(q => q.sendId).filter(Boolean)), going = new Set(sending);
+  const uuidOf = new Map((bound ?? []).map(b => [b.sendId, b.uuid]));
+  let out: TimelineEntry[] | null = null;
+  for (const row of before) {
+    const sendId = row.sendId;
+    // A slash command gets no bubble, the same as at Send (submit-outgoing.ts): it may get no echo, and would sit pinned waiting.
+    if (!sendId || still.has(sendId) || !going.has(sendId) || row.content.trimStart().startsWith('/')) continue;
+    const list: TimelineEntry[] = out ?? timeline;
+    // Never twice: a bubble with this send already drawn, or Claude Code's record of it already in the chat.
+    const uuid = uuidOf.get(sendId);
+    if (list.some(e => e.kind === 'user' && (e.sendId === sendId || (!!uuid && e.uuid === uuid)))) continue;
+    const files = row.attachments?.length ? row.attachments : undefined;
+    out = [...list, { kind: 'user', message: { id: newId(), role: 'user', content: row.content, timestamp: at, ...(files ? { attachments: files } : {}) },
+      // sendAccepted: Claude Code has it, so a missing echo never turns into "Not sure this was sent" + Send again (a duplicate).
+      // If delivery fails instead, the host lists the row in the strip again and reconcileQueueBubbles takes this bubble back.
+      pending: true, sendId, sendTransport: 'queue', sendAccepted: true, sentAfterTurn: lastTurnId(list), ...(uuid ? { boundUuid: uuid } : {}) }];
+  }
+  return { timeline: out ?? timeline, added: !!out };
 }
 
 /** The pending queue bubble the host bound to this transcript line, or -1. */
