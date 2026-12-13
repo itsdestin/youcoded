@@ -9,18 +9,19 @@ import { carryDraft } from './swap-tab';
 
 type Box = Parameters<typeof carryDraft>[0];
 export interface HandOverFollow {
-  /** A new tab was created; `previous` is the tab that was selected just before the window selected it. */
-  created(id: string, previous: string | null): void;
+  /** A new tab was created; `previous` is the tab that was selected just before the window selected it. Returns false when the window must NOT select it (a hand-over already said the person is on a different chat). */
+  created(id: string, previous: string | null): boolean;
   /** One `session:destroyed` event. Returns the tab to select now (or null: leave the choice to the usual rule) and a tab to show as soon as it appears. */
   destroyed(i: { id: string; focusId: string | null; selected: string | null; existingIds: string[]; box: Box }): { select: string | null; wait: string | null };
 }
 
 export function createHandOverFollow(): HandOverFollow {
   const wasOnScreen = new Set<string>();       // old tabs that ended while on screen
+  const keepOff = new Set<string>();           // new tabs named by a hand-over before they existed, while a different chat was on screen: never select them on creation
   const before = new Map<string, string | null>(); // new tab -> the tab selected before it
   const bounded = <T,>(s: Set<T> | Map<T, unknown>) => { if (s.size > 50) s.delete(s.keys().next().value as T); };
   return {
-    created(id, previous) { before.set(id, previous); bounded(before); },
+    created(id, previous) { before.set(id, previous); bounded(before); return !keepOff.delete(id); },
     destroyed(i) {
       if (!i.focusId) {
         // the first event: the old tab ends. Noted while it is still known whether it was on screen.
@@ -34,6 +35,8 @@ export function createHandOverFollow(): HandOverFollow {
       if (onScreen) return i.existingIds.includes(i.focusId) ? { select: i.focusId, wait: null } : { select: null, wait: i.focusId };
       // a different chat was on screen: the window selected the new tab on creation; put the person back
       if (i.selected === i.focusId && prev && prev !== i.id && i.existingIds.includes(prev)) return { select: prev, wait: null };
+      // WHY (review): the new tab does not exist yet and the person is on a different chat; remember it so its creation does not select it and pull them away.
+      if (!i.existingIds.includes(i.focusId)) { keepOff.add(i.focusId); bounded(keepOff); }
       return { select: null, wait: null };
     },
   };
