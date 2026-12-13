@@ -26,7 +26,8 @@ type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
 
 const files = (dir: string): string[] => fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f)) : [];
 const reply = (sid: string, text: string): Buffer => nl({ type: 'assistant', uuid: `r-${text}`, sessionId: sid, message: { id: `m-${text}`, model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
-const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir() });
+// parentUuid null and a timestamp, as in a real first line (the list folds copies by those, never by words)
+const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir(), parentUuid: null, timestamp: '2026-12-13T13:50:31.000Z' });
 const marks = (sid: string): Buffer[] => [cc.title(), ...['mode', 'permission-mode', 'session-owner'].map((t) => nl({ type: t, sessionId: sid }))];
 
 describe('a chat resumed in place and moved back and forth keeps every turn', () => {
@@ -162,5 +163,60 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     expect(done.ok).toBe(true);
     const taken = (await B.svc.chats()).find((r) => r.chatId === CHAT);
     expect(taken?.lines).toBeGreaterThanOrEqual(6);                              // B holds every line, including the two turns the wedged feed had not copied
+  });
+
+  // run 15: the Laptop's Resume list showed the moved chat four times (leftover placed files, fed as chats of their own)
+  it('a moved chat is ONE entry in the chat list on both devices, though leftover copies of it sit in the store; nothing is deleted', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+    let runs = true;
+    bindMeshHost({ sessionIdForChat: () => (runs ? 'app' : null), chatIdForSession: () => (runs ? CHAT : null), instanceOf: () => null, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+    bindMoveHost({ hasSession: () => runs, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => { runs = false; return { windowId: 7 }; }, canStart: async () => null, startSession: async () => true });
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${SESSION}.jsonl`);
+    const lines = [prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration(), prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()];
+    fs.writeFileSync(file, Buffer.concat(lines));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.lines === 6, 'B holds the chat', 30_000);
+    const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
+    expect(done.ok).toBe(true);
+    // leftovers: older placed files of the chat, each under another session id, found by the feed as chats of their own (on both devices)
+    const STRAY1 = '11111111-2222-4333-8444-555555555555'; const STRAY2 = '66666666-7777-4888-9999-000000000000';
+    fs.writeFileSync(path.join(dir, `${STRAY1}.jsonl`), Buffer.concat(lines.slice(0, 3)));
+    const dirB = path.join(B.claudeDir, '-synthetic-project'); fs.mkdirSync(dirB, { recursive: true });
+    fs.writeFileSync(path.join(dirB, `${STRAY2}.jsonl`), Buffer.concat(lines.slice(0, 6)));
+    await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
+    await W.until(async () => (await A.svc.chats()).length >= 3 && (await B.svc.chats()).length >= 3, 'the leftovers are in both stores', 30_000);
+    for (const D of [A, B]) {
+      const shown = (await D.svc.chatList()).map((r) => r.chatId);
+      expect(shown, 'the list shows the chat once').toEqual([CHAT]);
+      expect((await D.svc.chats()).length, 'the leftovers are still in the store').toBeGreaterThanOrEqual(3);   // nothing deleted
+    }
+  });
+
+  // Destin's rule: words never fold chats; a real copy (the same message ids, in order) does
+  it('two genuine chats that both start with "hi" stay two entries', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    for (const [sid, tail] of [['aaaaaaaa-1111-4222-8333-444444444444', 'one'], ['bbbbbbbb-1111-4222-8333-444444444444', 'two']] as const) {
+      fs.writeFileSync(path.join(dir, `${sid}.jsonl`), Buffer.concat([prompt(sid, 'hi'), reply(sid, `hello ${tail}`), cc.turnDuration(), prompt(sid, `more ${tail}`), reply(sid, `ok ${tail}`)]));
+    }
+    await A.svc.chatFeedPoke();
+    expect((await A.svc.chatList()).length).toBe(2);
+  });
+
+  it('chats that share their first line but then differ stay two entries (only a real prefix folds)', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); await A.svc.createSet(); await W.quiet();
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const first = prompt('aaaaaaaa-1111-4222-8333-444444444444', 'hi');
+    fs.writeFileSync(path.join(dir, 'aaaaaaaa-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('aaaaaaaa-1111-4222-8333-444444444444', 'one'), prompt('aaaaaaaa-1111-4222-8333-444444444444', 'more'), reply('aaaaaaaa-1111-4222-8333-444444444444', 'ok')]));
+    fs.writeFileSync(path.join(dir, 'bbbbbbbb-1111-4222-8333-444444444444.jsonl'), Buffer.concat([first, reply('bbbbbbbb-1111-4222-8333-444444444444', 'different second line')]));
+    await A.svc.chatFeedPoke();
+    expect((await A.svc.chatList()).length).toBe(2);
   });
 });
