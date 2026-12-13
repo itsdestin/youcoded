@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react';
 import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
 import type { ArtifactRecord } from '../src/shared/artifacts/types';
 import { COPY } from '../src/shared/chatsearch-refs';
@@ -73,6 +73,11 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
+  // WHY unmount FIRST: hooks run last-registered-first, so this file's afterEach beat the shared unmount in
+  // setup-dom.ts and un-stubbed IntersectionObserver while a just-painted file row's thumbnail effect was still
+  // queued. The effect then ran with no observer: "ReferenceError: IntersectionObserver is not defined" (CI
+  // 49169269488, only when the test ended right as the held list painted). Unmounting cancels the queued effect.
+  cleanup();
   window.removeEventListener(APP_NOTICE_EVENT, onToast);
   mocks.listeners.clear();
   __resetMissingArtifactsCache();
