@@ -1120,12 +1120,11 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       if (!session) return state;
       const cur = session.queuedMessages;
       const reconciled = reconcileQueueBubbles(session.timeline, action.queue, action.bound), movedToStrip = reconciled.movedToStrip;
-      const timeline = sendingBubblesFromStrip(reconciled.timeline, cur, action.queue, action.sending, action.bound, action.at, nextMessageId);
       // A strip row Claude Code just took starts its turn now: the thinking spinner shows under its new bubble.
-      const startedTurn = timeline !== reconciled.timeline;
+      const { timeline, added: startedTurn } = sendingBubblesFromStrip(reconciled.timeline, cur, action.queue, action.sending, action.bound, action.at, nextMessageId);
       // Bounded host rows include epoch/pause/checkout/status; equal text is not equal ownership.
       if (timeline === session.timeline && JSON.stringify(cur) === JSON.stringify(action.queue)) return state;
-      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}), ...(startedTurn ? { isThinking: true } : {}) }); // a bubble moved to the strip started no turn
+      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}), ...(startedTurn ? { isThinking: true } : {}) }); // a bubble moved to the strip started no turn; one taken from it did
       return next;
     }
 

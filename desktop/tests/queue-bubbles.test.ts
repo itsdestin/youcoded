@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
+import { dueStaleSends, GIVE_UP_MS } from '../src/renderer/state/stale-sends';
 
 const SID = 's1';
 const row = { queueId: 'q-1', content: 'follow up', timestamp: 1, sendEpoch: 'e', sendId: 'send-1' };
@@ -39,6 +40,27 @@ describe('a strip row Claude Code takes', () => {
     const s = run([listed, recorded('u1'),
       { type: 'QUEUE_SYNCED', sessionId: SID, queue: [], sending: ['send-1'], bound: [{ sendId: 'send-1', uuid: 'u1' }], at: 5 }]);
     expect(tl(s).filter(e => e.kind === 'user')).toHaveLength(1);
+  });
+
+  it('draws no bubble for a slash command, which may get no echo', () => {
+    const slash = { ...row, content: '/compact' };
+    const s = run([{ type: 'QUEUE_SYNCED', sessionId: SID, queue: [slash] }, { type: 'QUEUE_SYNCED', sessionId: SID, queue: [], sending: ['send-1'], at: 5 }]);
+    expect(tl(s)).toEqual([]);
+    expect(s.get(SID)!.isThinking).toBe(false);
+  });
+
+  it('never says "Not sure this was sent" when the echo is slow: Claude Code already has it', () => {
+    let s = run([listed, { type: 'QUEUE_SYNCED', sessionId: SID, queue: [], sending: ['send-1'], at: 5 }]);
+    const now = 5 + GIVE_UP_MS + 1;
+    s = chatReducer(s, { type: 'SENDS_STALE', sessionId: SID, messageIds: dueStaleSends(tl(s), now), now });
+    expect(tl(s)[0]).toMatchObject({ pending: true, sendStale: true });
+    expect(tl(s)[0].sendNote).toBeUndefined();
+  });
+
+  it('goes back to the strip when delivery fails and the host lists it again', () => {
+    const s = run([listed, { type: 'QUEUE_SYNCED', sessionId: SID, queue: [], sending: ['send-1'], at: 5 }, listed]);
+    expect(tl(s)).toEqual([]);
+    expect(s.get(SID)!.queuedMessages).toHaveLength(1);
   });
 
   it('stays in the strip while it is still listed there', () => {

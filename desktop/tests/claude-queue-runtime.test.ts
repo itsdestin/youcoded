@@ -56,6 +56,16 @@ describe('instance-owned Claude queue runtime', () => {
    await f.runtime.close();
   } finally { vi.useRealTimers(); }
  });
+ it('shows an idle send in the strip at once when a question is waiting, without the grace', async () => {
+  let block: QueueInputBlock | null = null;
+  const f=await fixture({ inputBlock: () => block }); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  const send=(sendId:string)=>f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:sendId,displayContent:sendId,attachments:[]}});
+  await send('a');
+  expect(f.publish.mock.lastCall?.[1]).toMatchObject({queue:[]});
+  block='question'; f.setSafe(false); await send('b');
+  expect((f.publish.mock.lastCall?.[1] as {queue:{sendId?:string}[]}).queue.map(q=>q.sendId)).toEqual(['a','b']);
+  await f.runtime.close();
+ });
  it('says whether it ever accepted a send, without sending anything', async () => {
   const f=await fixture(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
   await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'arrived',originalText:'hi',displayContent:'hi',attachments:[]}});

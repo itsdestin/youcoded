@@ -170,7 +170,7 @@ export class ClaudeQueueRuntime {
    if (left <= 0) return false;
    const ready = i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id));
    // A send waiting on text in the terminal's box (or on a question) shows at once, with its note, rather than as a bubble that looks sent.
-   const lasting = this.composerBusy.has(id) || this.options.inputBlock?.(id) === 'question';
+   const lasting = this.composerBusy.has(id) || (i.status === 'waiting' && this.options.inputBlock?.(id) === 'question');
    if (!ready || lasting) {
     if (lasting || i.status !== 'waiting') return false;
     const since = reveals.since.get(i.queueItemId) ?? now; reveals.since.set(i.queueItemId, since);
