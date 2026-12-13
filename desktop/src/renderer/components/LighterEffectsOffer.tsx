@@ -37,7 +37,11 @@ export function LighterEffectsOffer() {
     const perf = window.claude?.performance;
     if (!perf?.drawing) return;
     let cancelled = false;
+    // WHY (pre-merge review #6): a graphics reset in the first seconds must not open the window during start-up
+    // either; change signals count only once the first, deferred ask has run.
+    let started = false;
     const ask = () => {
+      started = true;
       perf.drawing({ claim: true }).then((r) => {
         if (!cancelled && r.claimed) setOpen(true);
       }).catch(() => { /* benign: no answer means "do not show" — the offer must never appear by mistake */ });
@@ -50,7 +54,7 @@ export function LighterEffectsOffer() {
       idle = ric ? ric(ask, { timeout: 3000 }) : window.setTimeout(ask, 500);
     });
     // A graphics reset that ends in processor drawing: ask again (main still hands out only one claim per launch).
-    const off = perf.onDrawingChanged?.((s) => { if (s.withoutGpu) ask(); });
+    const off = perf.onDrawingChanged?.((s) => { if (s.withoutGpu && started) ask(); });
     return () => {
       cancelled = true; off?.(); cancelAnimationFrame(frame);
       const cic = (window as any).cancelIdleCallback as ((id: number) => void) | undefined;

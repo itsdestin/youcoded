@@ -54,7 +54,7 @@ describe('Reduce visual effects offer', () => {
     expect(screen.queryByText('Reduce visual effects?')).toBeNull();
   });
 
-  it('the Settings switch at the top turns the setting on at once and leaves the window open; Dismiss closes it', async () => {
+  it('the Settings switch in the window turns the setting on at once and leaves the window open; Dismiss closes it', async () => {
     setBridge({ withoutGpu: true, claimed: true });
     render(<LighterEffectsOffer />);
     await screen.findByText('Reduce visual effects?');
