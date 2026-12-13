@@ -227,6 +227,28 @@ describe('direct path: hostile or broken input from the network', () => {
   });
 });
 
+describe('direct path: slow and heavy records (review N4)', () => {
+  it('N4: a record that starts arriving and then trickles is dropped after the record deadline, not after the idle window', async () => {
+    const w = await mk(['A', 'C'], { limits: { recordMs: 300 } });
+    const ini = new Initiator({ identity: w.devs.C.id, signKeyFor: (d) => w.devs.C.roster.signKeyFor(d) }, secret, Date.now());
+    const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
+    let buf = Buffer.alloc(0); let closed = false;
+    s.on('error', () => undefined); s.on('close', () => { closed = true; });
+    s.on('connect', () => s.write(ini.m1()));
+    // after the handshake: a header promising a 1 MB record, then four bytes of it, then silence
+    s.on('data', (d) => { buf = Buffer.concat([buf, d]); if (buf.length === M2_BYTES) { s.write(Buffer.concat([ini.m2(buf), Buffer.from([0, 0x10, 0, 0]), Buffer.from([1, 2, 3, 4])])); } });
+    await vi.waitFor(() => expect(w.devs.A.direct.hasPeer(w.devs.C.hex)).toBe(true));
+    await vi.waitFor(() => expect(w.devs.A.direct.hasPeer(w.devs.C.hex)).toBe(false), { timeout: 3_000 });
+    await vi.waitFor(() => expect(closed).toBe(true));
+  });
+  it('N4: frames handed over and not yet answered are counted across the whole device; over the total, that connection is dropped', async () => {
+    const w = await mk(['A', 'B'], { connect: true, limits: { heldBytes: 100 } });
+    w.devs.A.direct.setAcceptor(() => new Promise<boolean>(() => undefined));   // never answers: the frame stays held
+    void w.devs.B.direct.hold('g', 's', 1, Buffer.alloc(200)).catch(() => undefined);
+    await vi.waitFor(() => expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(false), { timeout: 3_000 });
+  });
+});
+
 describe('direct path: choosing a path and switching mid-stream (no frame lost or doubled)', () => {
   const count = (arr: string[]): Map<string, number> => { const m = new Map<string, number>(); for (const x of arr) m.set(x, (m.get(x) ?? 0) + 1); return m; };
   it('relay, then direct (relay cut), then relay again: every frame arrives exactly once', async () => {

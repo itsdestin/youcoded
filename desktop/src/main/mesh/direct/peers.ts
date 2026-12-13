@@ -41,8 +41,12 @@ export interface DirectLimits {
   keyedGlobal: number;
   /** First wait before dialling an address again after a failure (doubles up to 60 s). */
   dialRetryMs: number;
+  /** A record that has started arriving must be whole within this, or its connection is dropped (review N4: a big record trickled in a few bytes at a time held memory and CPU for the whole idle window). */
+  recordMs: number;
+  /** All bytes of handed-over frames that are waiting to be answered, across every connection (review N4: 256 queued holds of 8 MB each was 2 GB). Over it, the connection that would add more is dropped; its sender offers the frame again. */
+  heldBytes: number;
 }
-const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000 };
+const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, heldBytes: 64 * 1024 * 1024 };
 const MAX_INBOUND_QUEUE = 256;
 
 export interface DirectOptions {
@@ -76,6 +80,7 @@ class Peer {
   queued = 0;
   closed = false;
   ping: NodeJS.Timeout | null = null;
+  stopRec: (() => void) | null = null;
   constructor(readonly sock: net.Socket, readonly chan: Channel, readonly weDialed: boolean, readonly endpoint: string | null, now: number) { this.hex = chan.peer.toString('hex'); this.lastRx = now; }
 }
 
@@ -86,6 +91,7 @@ export class DirectCarrier implements Carrier {
   readonly #servers = new Map<string, net.Server>();
   readonly #pre = new Map<string, number>();   // handshakes in progress, by caller address
   #preTotal = 0;
+  #held = 0;   // bytes of handed-over frames waiting to be answered (see DirectLimits.heldBytes)
   #keyed = 0;
   readonly #replay = new ReplayCache();
   readonly #dialing = new Set<string>();
@@ -329,23 +335,29 @@ export class DirectCarrier implements Carrier {
     }
     this.#peers.set(p.hex, p);
     const chunks: Buffer[] = []; let have = 0;
+    // WHY `need` and a timer (review N4): the packets of a record are joined ONCE, when the whole record is here (it used to re-join on every packet: quadratic CPU for an 8 MB record sent in tiny pieces),
+    // and a record that has begun must finish within recordMs, so a slow trickle cannot hold memory for the idle window.
+    let need = 4; let recTimer: NodeJS.Timeout | null = null;
+    const clearRec = (): void => { if (recTimer) { clearTimeout(recTimer); recTimer = null; } };
     const feed = (d: Buffer): void => {
       p.lastRx = this.now(); chunks.push(d); have += d.length;
       try {
         for (;;) {
-          if (have < 4) return;
+          if (have < need) { if (have > 0 && !recTimer) { recTimer = setTimeout(() => { this.log('direct-record-too-slow'); this.drop(p, 'record-too-slow'); }, this.#lim.recordMs); recTimer.unref?.(); } return; }
           const head = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
           chunks.length = 0; chunks.push(head);
           const len = head.readUInt32BE(0);
           if (len < 16 || len > MAX_RECORD_BYTES) throw new RangeError('record length'); // WHY before reading the body: a hostile length must not make us wait for or allocate gigabytes
-          if (have < 4 + len) return;
+          need = 4 + len;
+          if (have < need) { if (!recTimer) { recTimer = setTimeout(() => { this.log('direct-record-too-slow'); this.drop(p, 'record-too-slow'); }, this.#lim.recordMs); recTimer.unref?.(); } return; }
           const rec = head.subarray(4, 4 + len);
           const rest = head.subarray(4 + len);
-          chunks.length = 0; if (rest.length) chunks.push(rest); have = rest.length;
+          chunks.length = 0; if (rest.length) chunks.push(rest); have = rest.length; need = 4; clearRec();
           this.onRecord(p, parseAsk(p.chan.open(rec)));
         }
-      } catch { this.log('direct-protocol-error'); this.drop(p, 'protocol-error'); }
+      } catch { this.log('direct-protocol-error'); clearRec(); this.drop(p, 'protocol-error'); }
     };
+    p.stopRec = clearRec;
     sock.on('data', feed);
     sock.on('close', () => this.drop(p, 'closed'));
     p.ping = setInterval(() => {
@@ -369,6 +381,7 @@ export class DirectCarrier implements Carrier {
     if (p.closed) return;
     p.closed = true;
     if (p.ping) clearInterval(p.ping);
+    p.stopRec?.();
     p.sock.destroy();
     for (const e of p.pending.values()) { clearTimeout(e.timer); e.done('retry'); } // a hold in flight fails; the link offers the same bytes again
     p.pending.clear();
@@ -380,11 +393,15 @@ export class DirectCarrier implements Carrier {
     if (a.t === 'pass') { this.#pass.forEach((cb) => cb(a.g, p.hex, a.f)); return; }
     // A hold: answered in the order received, one at a time, so acknowledgements keep the sender's order.
     if (p.queued >= MAX_INBOUND_QUEUE) throw new RangeError('queue');
+    // WHY counted across all connections (review N4): the per-connection queue alone allowed 256 x 8 MB from one peer; over the total, this connection is dropped and the sender offers again
+    const size = a.f.length;
+    if (this.#held + size > this.#lim.heldBytes) { this.log('direct-held-over-limit'); throw new RangeError('held bytes'); }
+    this.#held += size;
     p.queued++;
     p.chain = p.chain.then(async () => {
       let r: 'kept' | 'retry' = 'retry';
       try { r = this.#acceptor && (await this.#acceptor(a.g, a.f, p.hex)) ? 'kept' : 'retry'; } catch (cause) { reportFailure({ what: 'accept a frame handed over on the direct path (the sender offers it again)', cause, where: 'mesh.direct' }); }
-      p.queued--;
+      p.queued--; this.#held -= size;
       this.write(p, { t: 'ack', i: a.i, r });
     });
   }
