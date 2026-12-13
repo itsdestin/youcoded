@@ -18,3 +18,25 @@ describe('UdpDiscovery multicast lock', () => {
     expect(() => { start(d); d.stop(); }).not.toThrow();
   });
 });
+
+// Two-computer run 8: the real multicast socket must really LISTEN on the discovery port. A send before the bind finished gave it a random port instead (and hid the bind error).
+import dgram from 'node:dgram';
+import { vi } from 'vitest';
+const DISCOVERY_PORT = 47653;
+/** Is the discovery port free to bind WITHOUT sharing? If not (another program holds it) or the environment forbids it, the test cannot say anything, and says why. */
+function portFree(): Promise<string | null> {
+  return new Promise((r) => { const s = dgram.createSocket('udp4'); s.once('error', (e) => r(`cannot probe port ${DISCOVERY_PORT}: ${(e as NodeJS.ErrnoException).code}`)); s.bind(DISCOVERY_PORT, () => s.close(() => r(null))); });
+}
+describe('the real discovery socket listens on the discovery port (review, run 8)', () => {
+  it('after start() the port is held (a probe that does not share it is refused), and a close lets go', async () => {
+    const why = await portFree();
+    if (why) { console.warn(`skipped: ${why}`); return; }   // WHY a visible skip reason: a silent pass here would hide exactly the failure this test exists for
+    const { UdpDiscovery } = await import('../../src/main/mesh/direct/discovery');
+    const d = new UdpDiscovery({ interfaces: () => ['127.0.0.1'], multicastLock: { acquire: () => undefined, release: () => undefined }, log: () => undefined });
+    d.start({ port: () => 4242, secrets: () => [Buffer.alloc(32, 1)], now: Date.now, found: () => undefined });   // the first announcement is asked for at once, before the bind can have finished
+    try {
+      await vi.waitFor(async () => { expect(await portFree()).not.toBeNull(); }, { timeout: 5_000, interval: 50 });
+    } finally { d.stop(); }
+    await vi.waitFor(async () => { expect(await portFree()).toBeNull(); }, { timeout: 5_000, interval: 50 });
+  });
+});

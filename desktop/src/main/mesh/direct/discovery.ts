@@ -127,23 +127,44 @@ export interface PacketSocket {
   onPacket(cb: (pkt: Buffer, fromHost: string) => void): void;
   close(): void;
 }
-/** The real multicast socket: joins the group on each private interface, TTL 1, one send per interface. Errors are reported through `onError` (a network that refuses multicast must not crash anything). */
+/** The real multicast socket: joins the group on each private interface, TTL 1, one send per interface. Errors are reported through `onError` (a network that refuses multicast must not crash anything).
+ *  WHY it waits to be bound before it joins or sends (two-computer run 8): a send on a socket that is not bound yet binds it to a RANDOM port by itself, and the explicit bind to the discovery port then fails, so the app never
+ *  listened on the port and heard nobody. Now nothing is sent or joined until 'listening'; what is asked before that is held (a few packets) and sent once ready. A bind that fails is tried again, 1 s, 2 s ... up to 30 s. */
 function multicastSocket(ifaces: () => string[], onError: (why: string) => void): PacketSocket {
-  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   const cbs: Array<(pkt: Buffer, fromHost: string) => void> = [];
-  const joined = new Set<string>();
-  sock.on('error', (e) => onError((e as NodeJS.ErrnoException).code ?? 'error'));
-  sock.on('message', (m, r) => { if (m.length === ANNOUNCE_BYTES) cbs.forEach((cb) => cb(m, r.address)); });
-  // F5 (review): bound to the GROUP address where the platform allows it (Linux, macOS), so the socket receives only our group's packets and not unicast to the
-  // port on any interface. Windows cannot bind a group address, so there it stays on every interface and the sender-address check is the only guard.
-  // WHAT STILL LEAKS: group membership is per interface (we join only private ones), but Linux's IP_MULTICAST_ALL delivers a joined group's packets from ANY
-  // interface to a socket bound to it, so a VPN with a 10.x address can still deliver an announcement; it fails the keyed check unless the sender holds the newest secret.
-  sock.bind(MULTICAST_PORT, process.platform === 'win32' ? undefined : MULTICAST_GROUP, () => { try { sock.setMulticastTTL(1); sock.setMulticastLoopback(true); } catch { onError('multicast-setup'); } });
-  const join = (iface: string): void => { if (joined.has(iface)) return; try { sock.addMembership(MULTICAST_GROUP, iface); joined.add(iface); } catch { onError('multicast-join'); } };
+  let sock: dgram.Socket | null = null; let ready = false; let closed = false; let wait = 0; let retry: NodeJS.Timeout | null = null;
+  const joined = new Set<string>(); const held: Array<{ pkt: Buffer; iface: string }> = [];
+  const code = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? 'error';
+  const join = (s: dgram.Socket, iface: string): void => { if (joined.has(iface)) return; try { s.addMembership(MULTICAST_GROUP, iface); joined.add(iface); } catch (e) { onError(`multicast-join:${code(e)}`); } };
+  const out = (s: dgram.Socket, pkt: Buffer, iface: string): void => { join(s, iface); try { s.setMulticastInterface(iface); s.send(pkt, MULTICAST_PORT, MULTICAST_GROUP, (e) => { if (e) onError(`multicast-send:${code(e)}`); }); } catch (e) { onError(`multicast-send:${code(e)}`); } };
+  const failBind = (s: dgram.Socket, why: string): void => {
+    onError(why);
+    try { s.close(); } catch { /* benign: the socket never finished opening, so there is nothing to close */ }
+    if (sock === s) { sock = null; ready = false; }
+    if (closed || retry) return;
+    wait = Math.min(30_000, wait ? wait * 2 : 1_000);
+    retry = setTimeout(() => { retry = null; open(); }, wait); retry.unref?.();
+  };
+  const open = (): void => {
+    if (closed) return;
+    // reuseAddr: another program (or a second copy of the app on a test machine) may already hold the discovery port
+    const s = dgram.createSocket({ type: 'udp4', reuseAddr: true }); sock = s; ready = false; joined.clear();
+    s.on('error', (e) => { if (!ready) failBind(s, `multicast-bind:${code(e)}`); else onError(`multicast:${code(e)}`); });
+    s.on('message', (m, r) => { if (m.length === ANNOUNCE_BYTES) cbs.forEach((cb) => cb(m, r.address)); });
+    s.once('listening', () => {
+      // F5 (review): bound to the GROUP address where the platform allows it (Linux, macOS), so the socket receives only our group's packets and not unicast to the port on any interface.
+      try { s.setMulticastTTL(1); s.setMulticastLoopback(true); } catch (e) { onError(`multicast-setup:${code(e)}`); }
+      ready = true; wait = 0;
+      for (const h of held.splice(0)) out(s, h.pkt, h.iface);
+    });
+    // WHAT STILL LEAKS: Windows cannot bind a group address, so there the socket stays on every interface and the sender-address check is the only guard; and Linux's IP_MULTICAST_ALL delivers a joined group's packets from ANY interface.
+    try { s.bind(MULTICAST_PORT, process.platform === 'win32' ? undefined : MULTICAST_GROUP); } catch (e) { failBind(s, `multicast-bind:${code(e)}`); }
+  };
+  open();
   return {
-    send(pkt, iface) { join(iface); try { sock.setMulticastInterface(iface); sock.send(pkt, MULTICAST_PORT, MULTICAST_GROUP, (e) => { if (e) onError('multicast-send'); }); } catch { onError('multicast-send'); } },
+    send(pkt, iface) { if (ready && sock) { out(sock, pkt, iface); return; } if (held.length < 8) held.push({ pkt, iface }); },
     onPacket(cb) { cbs.push(cb); },
-    close() { try { sock.close(); } catch { /* benign: the socket was never bound or is already closed */ } },
+    close() { closed = true; if (retry) clearTimeout(retry); retry = null; try { sock?.close(); } catch { /* benign: the socket was never bound or is already closed */ } sock = null; ready = false; },
   };
 }
 
@@ -166,12 +187,15 @@ export class UdpDiscovery implements Discovery {
     if (this.#keyMemo?.id !== id) this.#keyMemo = { id, keys: candidateSlotKeys(list, now) };
     return this.#keyMemo.keys;
   }
+  // WHY each reason once (two-computer run 8): the old code swallowed a failed bind and nobody could tell why the app never heard the other device; a retry loop must not repeat the same line forever either.
+  readonly #told = new Set<string>();
+  private reportOnce(why: string): void { if (this.#told.has(why)) return; this.#told.add(why); this.o.log?.('direct-discovery-problem', { why }); }
   /** `allowLoopback` is for tests (a fake network on 127.0.0.1); a real run never sets it. */
-  constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean;
+  constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean; log?: (event: string, fields?: Record<string, string>) => void;
     /** Taken while discovery runs. Default: the phone app's lock for the REAL socket, none for an injected one (a test's fake network needs none). */
     multicastLock?: MulticastLock }) {}
   start(a: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number) => void }): void {
-    const sock = this.o.socket ? this.o.socket() : multicastSocket(this.o.interfaces, () => { /* benign: a network that refuses multicast just never announces; ManualPeers is the way around it */ });
+    const sock = this.o.socket ? this.o.socket() : multicastSocket(this.o.interfaces, (why) => this.reportOnce(why));
     this.#sock = sock;
     // WHY before the first packet: Android drops multicast packets the app has not asked for, so the lock must be on before we listen or announce
     const lock = this.o.multicastLock ?? (this.o.socket ? null : hostMulticastLock);

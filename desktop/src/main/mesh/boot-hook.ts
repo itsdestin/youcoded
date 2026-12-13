@@ -146,7 +146,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
         ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(new NativeHome().root, 'sessions') }] : undefined,
       // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
       // WHY discovery is built here (two-computer run 7): the fence below decides whether the direct path starts at all, but nothing used to hand it a way to FIND the other device
-      direct: sw.testMode ? { env: process.env, discovery: (await import('./direct')).defaultDiscovery(process.env) } : undefined,
+      direct: sw.testMode ? { env: process.env, discovery: (await import('./direct')).defaultDiscovery(process.env, event) } : undefined,
       // Project files over the mesh: on with the gate (the service's own fence reads YOUCODED_MESH_FILES, so it is set here unless a rig turned it off).
       files: { env: { ...process.env, YOUCODED_MESH_FILES: on('YOUCODED_MESH_FILES') ? '1' : '0' } },
       // WHY passed straight through: the host's answer decides whether project files can exist here at all (undefined = yes, today's behaviour)
