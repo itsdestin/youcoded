@@ -814,6 +814,26 @@ describe('heartbeat staleness', () => {
   // empirically while writing these tests).
   const fakeStaleTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
+  // WHY (load flake 2026-12-13): the staleness tests proved their point under the
+  // fake clock, then ALSO awaited the run's completion under it. Completion is
+  // ordinary real work (real Glob/fs I/O, ledger writes) that no fake clock
+  // should be pacing; under heavy machine load that tail wedged until the 30s
+  // test timeout (whole file 37s, passes alone in <100ms). So: hand time back to
+  // the real clock BEFORE releasing the child, and bound the wait on a REAL timer
+  // so a wedge fails fast with a message saying what was being waited for.
+  async function finishRunOnRealClock(release: () => void, runPromise: Promise<{ report: string }>) {
+    vi.useRealTimers();
+    release();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(
+        'Specialist run did not finish within 20s after the hanging child was released (staleness was already proven). '
+        + 'Next step: re-run this file alone; if it passes, the machine was overloaded; if it fails, the child\'s completion path (tool result -> final report) is stuck.',
+      )), 20_000);
+    });
+    try { return await Promise.race([runPromise, bound]); } finally { clearTimeout(timer); }
+  }
+
   /** Boots a host with a REAL ledger wired in (the plain `boot`/`withParent`
    *  helpers elsewhere in this file never pass a NativeHome) and a model
    *  whose first doStream call locates the freshly-minted child, then hangs
@@ -962,8 +982,7 @@ describe('heartbeat staleness', () => {
     expect(ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId)?.stale).toBe(false);
 
     // The run still finishes normally — staleness never touched it.
-    release();
-    const { report } = await runPromise;
+    const { report } = await finishRunOnRealClock(release, runPromise);
     expect(report).toContain('REPORT: done');
   });
 
@@ -1005,8 +1024,7 @@ describe('heartbeat staleness', () => {
     await waitForWrite();
     expect(ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId)?.stale).toBe(true);
 
-    release();
-    await runPromise;
+    await finishRunOnRealClock(release, runPromise);
   });
 
   it('an unresolved tool call uses the longer in-tool threshold', async () => {
@@ -1039,8 +1057,7 @@ describe('heartbeat staleness', () => {
     expect(ledger.listFor(root, 'root-1').find((r: any) => r.childId === childId)?.stale).toBe(true);
 
     // The tool result arrives — the run finishes normally afterward.
-    release();
-    const { report } = await runPromise;
+    const { report } = await finishRunOnRealClock(release, runPromise);
     expect(report).toContain('REPORT: done');
   });
 
