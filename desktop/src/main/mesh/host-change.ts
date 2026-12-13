@@ -86,12 +86,15 @@ export class HostChange {
     // the takeover point: the last finished reply of the host's copy in THIS device's store
     let atLines = 0; let atHash = ZERO;
     const hostHex = typeof mv.host === 'string' ? mv.host : null;
-    // WHY the copy the decision names, else the longest, and NOT "the first copy by that device" (two-computer run 10: a device that was host, moved away and came back holds several copies of the chat; the first was its
-    // oldest and shortest, so the takeover point landed early in the chat, the taker's own older file "reached" it, and the conversation went on without the newest turns). Same rule as chat-read.ts.
+    // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
+    // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
     const all = await this.copies(chat);
-    const hostCopies = all.filter((c) => c.writer === hostHex);
-    let copy: Copy | undefined = mv.hostEntry ? hostCopies.find((c) => this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`) : undefined;
-    if (!copy) { let best = -1; for (const c of hostCopies) { const n = (await this.#d.store.head(c.local)).lines; if (n > best) { best = n; copy = c; } } }
+    let copy: Copy | undefined; let best = -1;
+    for (const c of all.filter((x) => x.writer === hostHex)) {
+      const n = (await this.#d.store.head(c.local)).lines;
+      const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
+      if (n > best || (n === best && named)) { best = n; copy = c; }
+    }
     copy ??= all[0];
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');

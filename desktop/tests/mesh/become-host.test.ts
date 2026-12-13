@@ -185,6 +185,23 @@ describe('Continue here: the new host can carry the chat on', () => {
     expect(resumed, 'and the reply to it (the takeover point is a finished reply, so only a trailing timing line may stay behind)').toContain('"id":"h5"');
     expect(resumed.split('\n').length - 1).toBeGreaterThanOrEqual(aLines - 1);
   }, 600_000);
+  // two-computer run 11: the host (B) held two versions of the chat: the one its takeover made (shorter) and a longer one its runtime's file made (the file was no longer a pure extension, so the feed started a new version).
+  // The next taker took the point from the takeover's copy, which was the SHORTER one, and resumed without B's newest turns.
+  it('the point comes from the host\'s newest (longest) version even when its takeover made a shorter one', async () => {
+    const { A, B } = await three([...done(1), ...done(2)], { chatInUse: () => false });
+    await B.svc.takeOver(CHAT, { reason: 'chip' });
+    fs.appendFileSync(fileOf(B), cat(done(3))); await B.svc.chatFeedPoke();
+    const mid = fs.readFileSync(fileOf(B));
+    // the runtime rewrites a line in the middle of the file and goes on: not a pure extension any more, so the feed makes a new, longer version of the chat
+    fs.writeFileSync(fileOf(B), Buffer.concat([Buffer.from(mid.toString().replace('question 1', 'question 1 (edited)')), cat(done(5))]));
+    await B.svc.chatFeedPoke();
+    const bNow = fs.readFileSync(fileOf(B)); const bLines = bNow.toString().split('\n').length - 1;
+    await W.until(async () => (await rowOf(A))!.versions.some((v) => v.writer === hexOf(B) && v.lines >= bLines), 'A holds B\'s longest version', 60_000);
+    expect((await rowOf(A))!.versions.filter((v) => v.writer === hexOf(B)).length, 'B holds more than one version').toBeGreaterThan(1);
+    await A.svc.takeOver(CHAT, { reason: 'chip' });
+    const st = A.svc.hostStatus(CHAT) as { outcome: string; file: string };
+    expect(fs.readFileSync(st.file).toString(), `A resumes (${st.outcome}) a file holding B's newest turn`).toContain('question 5');
+  }, 600_000);
   it('A -> B -> C -> B: B comes back and resumes a file that contains C\'s reply; its older file keeps every byte', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)], { chatInUse: () => false });
     A.carrier.setOnline(false);
