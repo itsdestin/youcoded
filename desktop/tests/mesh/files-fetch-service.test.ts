@@ -55,6 +55,9 @@ describe('copy a chat\'s project through two real services', () => {
     const started = await settle(B.svc.fetchProject(CHAT), 'the start'); expect(started.ok).toBe(true);
     await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
     expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    // one summary line per copy: numbers only, no path or name in it
+    const timing = W.logs.filter((l) => l.includes(' fetch-timing '));
+    expect(timing).toHaveLength(1); expect(timing[0]).toMatch(/"outcome":"done","prepareMs":\d+,"piecesMs":\d+,"otherMs":\d+,"bytes":\d+,"kBps":\d+\}$/); expect(timing[0]).not.toContain(folderA);
     expect(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8')).toBe('from A\n'); expect(fs.existsSync(path.join(dest, '.env'))).toBe(false);
     expect(B.svc.projectShared(dest)).toBe(true);                                           // sync is on for it on this device
     expect(await B.svc.localProjectFolder(folderA)).toBe(dest);                             // and the chat's recorded folder means this place

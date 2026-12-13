@@ -321,6 +321,8 @@ export class ProjectFetcher {
     let result: FetchFailure | { held: string[]; syncing: boolean } | null = null;
     const file = path.join(temp, '.youcoded', 'mesh-files', `fetch-${job}.bundle`);
     const stateFile = path.join(temp, PARTIAL_STATE);
+    // WHY these numbers (live run 9: a 200 MB copy over a 6 ms link took 2m42s and nobody could say where the time went): how long the other device took to prepare the copy, how long the pieces took, and the rest (check, unpack, place). One summary line per copy, at its end.
+    const tm = { beginMs: 0, downloadMs: 0, bytes: 0, began: false }; const runStart = Date.now();   // (real time, not the app clock: these are durations)
     try {
       if (!o.resumed) {
         madeParent = await firstMissingAncestor(parent);
@@ -348,7 +350,9 @@ export class ProjectFetcher {
       // 4a + 4b. the holder prepares, this device pulls; a cut waits and tries again, continuing from what arrived
       for (;;) {
         if (!waited) this.progress(job, 'preparing', 0, 0, emit);   // after a wait the window keeps showing `waiting` with the real numbers
+        const tb = Date.now();
         const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
+        tm.beginMs += Date.now() - tb;
         if (!b.ok) {
           if (b.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
           // WHY one quiet look again: the other device restarted since the confirmation and forgot the id it gave for a project it had not shared yet. It is asked once more; if it names the same project under a new id,
@@ -400,12 +404,14 @@ export class ProjectFetcher {
         // WHY a trailing timer: at most four updates a second, but the LAST number seen is always sent (a stall right after a burst must still show how far it got)
         let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: haveBytes, tot: total }; shown = { done: haveBytes, total };
         const flush = (): void => { pending = null; last = Date.now(); this.progress(job, 'downloading', latest.done, latest.tot, emit); };
+        const td = Date.now();
         const dl = await this.#o.client.download(f.holder, b.id, b.head, file, (done, tot) => {
           latest = { done, tot }; shown = { done, total: tot };
           if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
           else if (!pending) pending = setTimeout(flush, 250);
         }, ctl.signal, { have, chunk, save, sized: (c) => { void save(new Set(), c).catch(() => undefined /* benign: the next save writes it again */); } });
         if (pending) clearTimeout(pending);
+        tm.downloadMs += Date.now() - td; tm.bytes = latest.done; tm.began = true;
         if (dl.ok) break;
         if (dl.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
         if (dl.reason === 'disk') { result = { reason: 'cannot-write' }; throw new Stop(); }
@@ -462,6 +468,8 @@ export class ProjectFetcher {
         if (result.reason === 'error') reportFailure({ what: 'copy a project from another device', cause: e, where: 'mesh.fetch' });
       }
     }
+    // WHY one line, numbers only (no path, no name, no content): where the time of a copy went. `otherMs` = everything that is neither the holder preparing nor the pieces arriving (waiting for the holder, checking, unpacking, placing).
+    if (tm.began) this.#o.log?.('fetch-timing', { outcome: published ? 'done' : 'not-finished', prepareMs: tm.beginMs, piecesMs: tm.downloadMs, otherMs: Math.max(0, Date.now() - runStart - tm.beginMs - tm.downloadMs), bytes: tm.bytes, kBps: tm.downloadMs > 0 ? Math.round(tm.bytes / 1.024 / tm.downloadMs) : 0 });
     // WHY a suspend (this device is stopping) keeps everything: the copy continues at the next launch; only a person's Stop or a real failure removes it
     if (!published && !past && ctl.signal.aborted && ctl.signal.reason === 'suspend') return;
     if (published) {
