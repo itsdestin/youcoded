@@ -18,6 +18,7 @@ import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, 
 import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
 import { keepThroughLastPrompt } from './real-prompt';
+import { messageLinesInStore } from './store/file-messages';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -123,7 +124,9 @@ export class HostChange {
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');
     {
-      const ends = (await this.#d.store.replyEnds(copy.local)).confirmed;
+      // WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal (and that already reached this device) are ITS tail, a labelled side version; they never move the point
+      const sealedAt = o.final?.lines ?? sealed?.lines ?? null;
+      const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => sealedAt === null || n < sealedAt);
       // WHY +1 (a moved chat arrived on the other device WITHOUT its last reply, so the assistant there did not know it and the watcher showed the last question unanswered): the store gives a reply end as the
       // 0-based position of its LAST LINE, but the takeover point is a COUNT of lines kept. Using the position as the count cut the finished reply's own final line off, every time.
       atLines = ends.length ? Math.max(...ends) + 1 : 0;
@@ -189,7 +192,10 @@ export class HostChange {
     const copies = await this.copies(chat);
     const out: string[] = [];
     for (const t of d.tails) {
-      if (t.owner === null || t.fate !== 'waiting') continue;
+      // WHY a chip takeover whose old host kept writing is looked at too (one writer per chat, phase C): a move owes nothing by design (fate 'none'), but a REAL message the old holder wrote after its seal must not
+      // vanish from every list. Only the old holder itself speaks for it, and only when the lines after the takeover point hold a real message (see below); exit bookkeeping never does.
+      const lateChip = t.fate === 'none' && t.kind === 'takeover' && !t.loser && !t.release && t.owner === this.#self;
+      if (t.owner === null || (t.fate !== 'waiting' && !lateChip)) continue;
       const mine = t.owner === this.#self;
       if (!mine && !(onBehalf && d.isRemoved(t.owner))) continue;
       const copy = copies.find((c) => c.writer === t.owner);
@@ -208,6 +214,8 @@ export class HostChange {
           lastReplyEnd = ends.length ? Math.max(...ends) : null;
         }
       }
+      // WHY nothing is written for a late tail with no real message in it (the exit bookkeeping Claude Code writes when its session ends): that would make a second version, or a "discarded" notice, out of nothing
+      if (lateChip) { if (!copy || tailLines === 0 || (await messageLinesInStore(this.#d.store, copy.local, point, point + tailLines, chat.startsWith('native:') ? 'native' : 'claude-code')) === 0) continue; }
       const key = `${t.entry}|${t.owner}|${t.loser ? 'self' : 'parent'}|${tailLines}`;
       if (written.has(key)) continue;
       written.add(key);

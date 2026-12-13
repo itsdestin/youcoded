@@ -39,3 +39,17 @@ export async function messageLinesOf(file: string, runtime: 'claude-code' = 'cla
   } catch { return 0; /* benign: an unreadable or missing file shows nothing missing; the older rule applies */ }
   return n;
 }
+
+/**
+ * Real conversation lines (a message, a reply, a prompt typed while Claude worked) among lines [from, to) of a stored version. 0 means "bookkeeping only" (last-prompt, cost-state, a title, a duration note, an attachment with no
+ * user content), which is what Claude Code writes when its session exits. Unreadable (evicted) = counted as real, so nothing is ever called bookkeeping on a guess.
+ */
+export async function messageLinesInStore(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number> {
+  let n = 0;
+  for (let at = from; at < to; at += 512) {
+    const batch = await store.read(version, 0, at, Math.min(to, at + 512));
+    if (batch === 'evicted') return Math.max(1, to - from);
+    for (const l of batch) if (analyseLine(runtime, l).conversation || isQueuedPrompt(l)) n++;
+  }
+  return n;
+}

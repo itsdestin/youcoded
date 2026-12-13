@@ -1002,7 +1002,11 @@ export class MeshService {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
+      const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: async (chat) => {
+          // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the seal (a stray write, a slow exit); the duty pass writes the release that keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
+          if (!this.#hostEntries.get(chat)) { await this.#hostChange?.duties(chat); return; }
+          await this.summaryIfHost(chat);
+        }, binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed; this.#feedAt = this.now();
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
