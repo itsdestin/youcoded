@@ -61,7 +61,7 @@ import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/sess
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
-import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
+import { carryDraft, chooseAfterDestroyedHere, showCarriedDraftTab } from './state/swap-tab';
 import { setOwnedTabs } from './state/owned-tabs';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
@@ -335,6 +335,8 @@ function AppInner() {
   // without re-subscribing on every change (e.g. the artifact tool-use handler
   // which needs to resolve cwd by sessionId).
   const sessionsRef = useRef<any[]>([]);
+  // a carried draft's tab that was not in the list yet when it was named: shown as soon as it appears (swap-tab.ts showCarriedDraftTab)
+  const showWhenItAppearsRef = useRef<string | null>(null);
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -1394,7 +1396,12 @@ function AppInner() {
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       // WHY (review): a watch tab replaced by this device's own session of the same chat keeps what was typed in it; the main process names that session as the focus
-      if (focusSessionId) carryDraft(inputBarRef.current, id, focusSessionId);
+      if (focusSessionId) {
+        // WHY the new tab is also SHOWN when text was carried (run 11): the old tab's own end already selected another tab, so the carried text sat unseen. Nothing is sent.
+        const show = showCarriedDraftTab({ carried: carryDraft(inputBarRef.current, id, focusSessionId), focusId: focusSessionId, existingIds: sessionsRef.current.map((s) => s.id) });
+        if (show.select) setSessionId(show.select);
+        else if (show.wait) showWhenItAppearsRef.current = focusSessionId;
+      }
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         // Auto-switch to another session when closing the active one
@@ -3197,6 +3204,7 @@ function AppInner() {
   // Deliver a kept text (and keep the person where they were) once a tab of the chat exists again.
   useEffect(() => {
     setOwnedTabs(sessions.map((s) => s.id));
+    if (showWhenItAppearsRef.current && sessions.some((s) => s.id === showWhenItAppearsRef.current)) { setSessionId(showWhenItAppearsRef.current); showWhenItAppearsRef.current = null; }
     for (const step of planStashDelivery(switchStashRef.current, sessions)) {
       switchStashRef.current.delete(step.chat);
       clearRecoveryDraft(`composer:switch:${step.chat}`);
