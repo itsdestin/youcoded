@@ -31,7 +31,9 @@ import {
 export interface FetchLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; bulk?: boolean }): boolean;
   /** Milliseconds until the link has room for more bulk pieces (0: now). Absent: no limit. */
-  roomInMs?(): number;
+  roomInMs?(to?: string): number;
+  /** Is this device on a live same-wifi link right now? Absent: no. */
+  directTo?(deviceHex: string): boolean;
 }
 export interface FetchFrame { header: { kind: string; from: Buffer }; body: unknown }
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -462,7 +464,7 @@ export class FetchHolder {
       // WHY (review): a device that went away must not keep this loop (up to 200 s a piece) alive; the transfer is kept for it to continue (as for any idle drop)
       if (this.#o.online && !this.#o.online(sender)) { void this.drop(k, true).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) })); return; }
       if (this.#o.link.sendLive({ group: GROUP_FETCH, kind: KIND_FETCH_CHUNK, body: chunkBody({ id: g.id, index: g.index, bytes: buf }), to: Buffer.from(sender, 'hex'), bulk: true })) return;
-      const ms = this.#o.link.roomInMs?.() ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker re-asks
+      const ms = this.#o.link.roomInMs?.(sender) ?? 0; if (ms <= 0) return;   // not for lack of room (offline): the asker re-asks
       await new Promise<void>((r) => { const t = setTimeout(r, Math.min(ms, 1000)); t.unref?.(); });
     }
   }
@@ -512,7 +514,7 @@ export interface ClientOptions {
   /** The most time a holder gets to prepare a copy (the whole history is cut into one file). */
   prepareMs?: number;
   /** How long a piece may be missing before it is asked for again, and how many times; and how many pieces are asked for at once. */
-  pieceWaitMs?: number; pieceTries?: number; window?: number;
+  pieceWaitMs?: number; pieceTries?: number; window?: number; /** pieces in flight on a same-wifi link (default 32) */ directWindow?: number;
   /** Is that device on right now (the presence the relay reports)? Asked when a piece is late: a device that is known to be off ends the wait at once instead of after every retry. Absent: only retries decide. */
   isOnline?: (deviceHex: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -590,7 +592,9 @@ export class FetchClient {
     const total = head.total!;
     // WHY a size of its own that can change: a half-finished copy continues at the size it started with (resume.chunk); a holder that does not understand the asked size is met at 256 KiB (below)
     let chunk = resume?.chunk ?? this.chunkBytes; let parts = Math.max(1, Math.ceil(total / chunk));
-    const key = `${to}:${id}`; const wait = this.#o.pieceWaitMs ?? 8000; const tries = this.#o.pieceTries ?? 5; const win = this.#o.window ?? 6;
+    const key = `${to}:${id}`; const wait = this.#o.pieceWaitMs ?? 8000; const tries = this.#o.pieceTries ?? 5;
+    // WHY read again every turn: the window follows the path. About 32 pieces in flight on a same-wifi link (the relay's allowance does not apply there); the moment the link is gone the next turn asks for no more than 6, so nothing new is asked beyond what the relay can pace. Pieces already asked still arrive (or are asked again after their wait); `got` never lets one count twice.
+    const winNow = (): number => this.#o.link.directTo?.(to) === true ? (this.#o.directWindow ?? 32) : (this.#o.window ?? 6);
     const got = new Set<number>(resume?.have ?? []); const asked = new Map<number, { at: number; n: number }>();
     const sizeOf = (i: number): number => (i === parts - 1 ? total - i * chunk : chunk);
     let done = 0; for (const i of got) done += sizeOf(i);
@@ -622,7 +626,7 @@ export class FetchClient {
         if (this.#o.isOnline && [...asked].some(([i, a]) => !got.has(i) && a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
         if (got.size === 0 && chunk !== FETCH_CHUNK_LEGACY && [...asked.values()].some((a) => now - a.at > wait)) { toLegacy(); continue; }
         for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: i, ...(chunk !== FETCH_CHUNK_LEGACY ? { size: chunk } : {}) }))) { a.n--; a.at = now - wait + 500; } } }
-        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: next, ...(chunk !== FETCH_CHUNK_LEGACY ? { size: chunk } : {}) }))) break; asked.set(next, { at: now, n: 1 }); next++; inFlight++; }   // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
+        while (!failed && inFlight < winNow() && next < parts) { if (got.has(next)) { next++; continue; } if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: next, ...(chunk !== FETCH_CHUNK_LEGACY ? { size: chunk } : {}) }))) break; asked.set(next, { at: now, n: 1 }); next++; inFlight++; }   // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
         await sleep(10, signal);
         // every two seconds what is certainly on disk is recorded, so a crash of this app loses at most a couple of seconds of pieces
         if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; const snap = new Set(stored); await fh.sync(); await resume.save(snap, chunk); }   // WHY the snapshot BEFORE the sync: a piece that lands during the sync is not yet synced and must not be recorded

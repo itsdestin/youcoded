@@ -466,6 +466,22 @@ describe('link: the live lane', () => {
     expect(devs.A.link.roomInMs()).toBeGreaterThan(0);
     expect(devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('answer') })).toBe(true);   // an answer still goes
   });
+  it('bulk pieces to a device on a direct link skip the relay allowance; the moment the link goes, the relay limits apply again', async () => {
+    const { devs } = await world(['A', 'B']);
+    const B = devs.B.id.deviceId; const carrier = devs.A.carrier as unknown as { directPeer?: (h: string) => boolean; passDirect?: (g: string, to: string, f: Uint8Array) => boolean };
+    let up = true; let direct = 0;
+    carrier.directPeer = (h) => up && h === B.toString('hex');
+    carrier.passDirect = (_g, to) => { if (!up || to !== B.toString('hex')) return false; direct++; return true; };
+    const used = devs.A.link.budget.used().messages;
+    let taken = 0; for (let i = 0; i < 400; i++) if (devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('x'), to: B, bulk: true })) taken++;
+    expect(taken).toBe(400); expect(direct).toBe(400);                                       // all went direct, none refused
+    expect(devs.A.link.budget.used().messages).toBe(used);                                   // the relay's allowance was never touched
+    expect(devs.A.link.roomInMs(B.toString('hex'))).toBe(0); expect(devs.A.link.directTo(B.toString('hex'))).toBe(true);
+    up = false;                                                                               // the link drops
+    taken = 0; for (let i = 0; i < 400; i++) if (devs.A.link.sendLive({ group: 'g', kind: 'note', body: noteBody('x'), to: B, bulk: true })) taken++;
+    expect(taken + used).toBe(RELAY_BULK_MAX);                                                // straight back to the relay's cap
+    expect(devs.A.link.roomInMs(B.toString('hex'))).toBeGreaterThan(0); expect(devs.A.link.directTo(B.toString('hex'))).toBe(false);
+  });
   it('a live frame addressed to one device is not handed to the others', async () => {
     const { devs } = await world(['A', 'B', 'C']);
     for (const n of ['A', 'B', 'C']) devs[n].carrier.deviceHex = devs[n].id.deviceId.toString('hex');
