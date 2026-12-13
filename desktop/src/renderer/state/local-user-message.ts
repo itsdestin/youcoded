@@ -47,7 +47,7 @@ export function localUserMessage(session: SessionChatState, action: LocalUserAct
 
 /** The reply a new bubble is drawn after ('' = none yet). WHY (2026-11-18): stale-sends.ts puts a settled bubble straight back after it,
  *  by identity — reply times are when a reply LAST changed, and a phone's clock may not match the computer's. Stops at the first reply found. */
-function lastTurnId(timeline: readonly TimelineEntry[]): string {
+export function lastTurnId(timeline: readonly TimelineEntry[]): string {
   for (let i = timeline.length - 1; i >= 0; i--) { const e = timeline[i]; if (e.kind === 'assistant-turn') return e.turnId; }
   return '';
 }

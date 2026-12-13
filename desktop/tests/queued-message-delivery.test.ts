@@ -274,6 +274,33 @@ describe('a chat\'s queue as the screens see it (wired the way the app wires it)
     expect(await dismissing).toEqual({ status: 'done', restore: { text: 'hi', attachments: [] } }); await g.runtime.close();
   });
 
+  // WHY: an idle send is drawn as a bubble; a screen that reads not-ready for an instant must not make it hop into the strip and back.
+  it('keeps an idle send out of the strip through a brief busy reading, and keeps it in the strip once moved there', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const f = await wired(); f.setSafe(); await f.send('a');
+      const sending = () => (f.publish.mock.lastCall?.[2] as { sending?: string[] }).sending;
+      expect(f.shown().queue).toEqual([]); expect(sending()).toEqual(['a']);
+      // The terminal reads as not ready for a moment; a second send (not idle, so listed) makes the host publish meanwhile.
+      f.setSafe(false); await f.send('b');
+      expect(f.shown().queue.map((q) => q.sendId)).toEqual(['b']); expect(sending()).toEqual(['a']);
+      // The reason outlasted the grace: now the strip lists it.
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(f.shown().queue.map((q) => q.sendId)).toEqual(['a', 'b']);
+      // Ready again: it does not hop back to a hidden bubble.
+      f.setSafe(true); await f.send('c');
+      expect(f.shown().queue.map((q) => q.sendId)).toEqual(['a', 'b', 'c']); await f.runtime.close();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('shows an idle send in the strip at once when a question is waiting, without the grace', async () => {
+    let block: QueueInputBlock | null = null;
+    const f = await wired({ block: () => block }); f.setSafe(); await f.send('a');
+    expect(f.shown().queue).toEqual([]);
+    block = 'question'; f.setSafe(false); await f.send('b');
+    expect(f.shown().queue.map((q) => q.sendId)).toEqual(['a', 'b']); await f.runtime.close();
+  });
+
   it('Send now waits for cleanup, and a message it cannot send yet says why: differently per reason, only on the pressed one, and not for a passing reason', async () => {
     let block: QueueInputBlock | null = 'question'; const f = await wired({ block: () => block });
     const first = await f.send('first'); const second = await f.send('second');

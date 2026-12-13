@@ -75,7 +75,8 @@ function applyStaleSends(session: SessionChatState, messageIds: readonly string[
     if (entry.sendStale || age < GIVE_UP_MS) continue;
     // A refused draft already says it did not send; a dismissed doubt is not raised again; a bubble with no sendId has no buttons to offer;
     // a slash command often gets no echo at all by design, and "Send again" would run it twice (code review, 2026-11-18).
-    const quiet = entry.sendNote || entry.sendRefused || entry.sendNoteDismissed || !entry.sendId || entry.message.content.trimStart().startsWith('/');
+    // A bubble the queue said Claude Code already took (queue-bubbles.ts sendingBubblesFromStrip) was delivered: no doubt to raise.
+    const quiet = entry.sendNote || entry.sendRefused || entry.sendNoteDismissed || entry.sendAccepted || !entry.sendId || entry.message.content.trimStart().startsWith('/');
     const note = quiet ? {} : { sendNote: 'unsure' as const };
     const updated: UserEntry = { ...entry, ...note, sendStale: true };
     timeline = timeline.slice(); timeline[idx] = updated;

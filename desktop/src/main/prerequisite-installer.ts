@@ -602,10 +602,15 @@ export function downloadFile(url: string, dest: string): Promise<void> {
     let settled = false;
     // WHY: every failure path ends here so the half-written file is removed and the
     // promise always settles exactly once.
-    const fail = (err: Error) => {
+    let current: fs.WriteStream | undefined; // the open download file, so a late request error (a stall mid-body) cleans it up the same way
+    const fail = (err: Error, file: fs.WriteStream | undefined = current) => {
       if (settled) return;
       settled = true;
-      fs.unlink(dest, () => {}); // best-effort cleanup
+      // WHY wait for the stream's close (CI 2026-12-13, prerequisite-download test): a write stream opens its file
+      // asynchronously, so unlinking right away can run BEFORE the open and the open then recreates the half-written
+      // file. destroy() finishes any pending open before 'close', so unlinking there always removes it.
+      if (file && !file.closed) { file.once('close', () => fs.unlink(dest, () => {})); file.destroy(); }
+      else fs.unlink(dest, () => {}); // best-effort cleanup
       reject(err);
     };
     const request = (targetUrl: string, hops: number) => {
@@ -638,10 +643,11 @@ export function downloadFile(url: string, dest: string): Promise<void> {
           }
 
           const file = fs.createWriteStream(dest);
+          current = file;
           // WHY: a mid-download connection reset is emitted on the response; with no
           // listener it crashed the main process.
-          res.on('error', (err) => { file.destroy(); fail(err); });
-          res.on('aborted', () => { file.destroy(); fail(new Error('Download connection was interrupted')); });
+          res.on('error', (err) => fail(err, file));
+          res.on('aborted', () => fail(new Error('Download connection was interrupted'), file));
           res.pipe(file);
           file.on('finish', () => {
             file.close(() => {
@@ -650,7 +656,7 @@ export function downloadFile(url: string, dest: string): Promise<void> {
               resolve();
             });
           });
-          file.on('error', fail);
+          file.on('error', (err) => fail(err));
         });
       } catch (err) {
         fail(err as Error);
