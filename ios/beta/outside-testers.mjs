@@ -72,7 +72,9 @@ const NOTES = [
 ].join('\n');
 
 const DESCRIPTION = 'YouCoded is an AI assistant that runs on your own AI account: a Claude or ChatGPT plan, OpenRouter, or an API key. Chat, work on files on your phone, install skills and themes from the community marketplace, and run Claude Code on the phone itself (iOS 27 or later).';
-const WHAT_TO_TEST = 'Thanks for trying YouCoded on iPhone! Please try: signing in (Log in with Claude, or Use an API key), chatting, opening files the assistant makes, the Marketplace (install a theme or skill), and switching themes. Tell us anything that looks wrong or feels slow: take a screenshot in TestFlight to send feedback, or write to support@youcoded.ai.';
+// WHY no sign-in named first: testers use their own accounts, all treated equally (Destin, 2026-12-13); Apple's
+// reviewer, who also reads this, is pointed at the API key by their own notes.
+const WHAT_TO_TEST = 'Thanks for trying YouCoded on iPhone! Please try: signing in with whichever you have (a Claude plan, a ChatGPT plan, OpenRouter, or an API key), chatting, opening files the assistant makes, the Marketplace (install a theme or skill), and switching themes. Tell us anything that looks wrong or feels slow: take a screenshot in TestFlight to send feedback, or write to support@youcoded.ai.';
 
 async function main() {
   const app = (await api('GET', `/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data[0];
