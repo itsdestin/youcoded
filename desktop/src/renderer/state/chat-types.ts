@@ -654,6 +654,10 @@ export type ChatAction =
       queue: QueuedItem[];
       /** Recent Claude Code queue sends and the transcript line each became. */
       bound?: { sendId: string; uuid: string }[];
+      /** Sends being delivered that the strip does not list: a strip row that leaves into this list becomes a chat bubble at once. */
+      sending?: string[];
+      /** When this screen received the snapshot (the reducer stays pure); the time a strip row's new bubble is stamped with. */
+      at?: number;
     }
   | {
       // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).
