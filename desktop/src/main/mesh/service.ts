@@ -1423,7 +1423,8 @@ export class MeshService {
       // WHY one loop per chat (review F5): a second ask for the same chat while the first still retries joins it instead of starting a parallel loop
       openWatch: (chat, windowId, endedSessionId) => {
         const going = this.#openWatching.get(chat); if (going) return going;
-        const run = openWatchRetrying(async () => activeMeshUi()?.openChat(chat, windowId ?? undefined), () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), 6, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }).finally(() => { this.#openWatching.delete(chat); });
+        let lastRefusal = 'none';
+        const run = openWatchRetrying(async () => { const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined); if (r && !r.ok) lastRefusal = r.reason; return r; }, () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), undefined, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }).then((ok) => { if (!ok) this.o.log('handover-open-refused', { reason: lastRefusal }); return ok; }).finally(() => { this.#openWatching.delete(chat); });   // WHY the reason: run 11 said only "failed"
         this.#openWatching.set(chat, run); return run;
       },
     });

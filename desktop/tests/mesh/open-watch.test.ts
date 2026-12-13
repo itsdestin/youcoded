@@ -7,6 +7,11 @@ describe('showing a moved chat again on the device that runs it now', () => {
     const ok = await openWatchRetrying(async () => (++asks < 4 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const }), async () => undefined);
     expect(ok).toBe(true); expect(asks).toBe(4);
   });
+  it('keeps asking for about half a minute by default: a copy listed 20 asks (16 s) late still opens (run 11: five seconds ended in an empty window)', async () => {
+    let asks = 0;
+    expect(await openWatchRetrying(async () => (++asks < 21 ? { ok: false as const, reason: 'copy-not-here-yet' } : { ok: true as const }), async () => undefined)).toBe(true);
+    expect(asks).toBe(21);
+  });
   it('stops at once for a reason waiting cannot change', async () => {
     let asks = 0;
     expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'device-offline' }; }, async () => undefined)).toBe(false);
