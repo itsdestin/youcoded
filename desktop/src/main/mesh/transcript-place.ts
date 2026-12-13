@@ -233,6 +233,8 @@ export async function descendsFrom(a: string, b: string): Promise<boolean> {
     if (first) { if (x === '') return false; first = false; }
     total++;
     if (!diverged) { const y = await ib.next(); if (!y.done && y.value === x) same++; else diverged = true; }
+    // WHY stop early (review): once the files part, the matching lines are fixed and the total only grows, so as soon as more than twice as many lines have passed as matched, half can never be reached; the rest of a big file is not read
+    else if (total > 2 * same) { await ib.return(undefined); await ia.return(undefined); return false; }
   }
   await ib.return(undefined);
   return total > 0 && same >= Math.ceil(total / 2);

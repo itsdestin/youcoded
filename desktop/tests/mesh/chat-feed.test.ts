@@ -80,6 +80,45 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
       expect(lines.sort()).toEqual([6, 9]);                            // the old copy is still there, and the new one holds the whole file
     } finally { await R.stopAll?.(); }
   });
+  // review: each restart spends one of the chat's 16 generations; retries on a file that did not change must spend nothing
+  it('a restart is made once per file state: retries on the unchanged file are refused and spend no generation, so the chat is never given up', async () => {
+    const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
+    try {
+      const dir = tmp('restart2-claude-'); const f = file(dir);
+      const feed = new ChatFeed({ dir: path.join(tmp('restart2-feed-'), 'feed'), roots: [{ runtime: 'claude-code', dir }], setId: R.setId, self: A.id.deviceId, rep: A.rep as never, store: A.store, watch: false, maxGenerations: 4 });
+      write(f, [...turnLines(1), ...turnLines(2)]);
+      await feed.poke();
+      const answers: boolean[] = []; for (let i = 0; i < 20; i++) answers.push(await feed.restartFromFile(`claude-code:${ID}`));
+      expect(answers.filter(Boolean).length, 'only the first restart is made').toBe(1);
+      const count = (): number => { let n = 0; for (const w of A.rep.versions()) if (A.rep.describe(w)?.chatId === `claude-code:${ID}`) n++; return n; };
+      expect(count()).toBe(2);                                          // one new copy, not twenty
+      append(f, turnLines(3)); await feed.poke();                       // and the chat is still followed (it would not be after the generations ran out)
+      expect(feed.status().faults).toEqual([]);
+      expect(await feed.restartFromFile(`claude-code:${ID}`), 'a changed file may be restarted once more').toBe(true);
+    } finally { await R.stopAll?.(); }
+  });
+  // review: the restart used to run beside the copy loop
+  it('a restart while a writer keeps appending leaves the new copy holding every line of the file exactly once', async () => {
+    const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
+    try {
+      const dir = tmp('restart3-claude-'); const f = file(dir);
+      const feed = new ChatFeed({ dir: path.join(tmp('restart3-feed-'), 'feed'), roots: [{ runtime: 'claude-code', dir }], setId: R.setId, self: A.id.deviceId, rep: A.rep as never, store: A.store, watch: false });
+      write(f, turnLines(1));
+      await feed.poke();
+      let stop = false; let n = 2;
+      const writer = (async () => { while (!stop) { append(f, turnLines(n++)); await new Promise((r) => setImmediate(r)); } })();   // a live writer, as fast as the loop allows
+      const racing = [feed.restartFromFile(`claude-code:${ID}`), feed.poke(), feed.restartFromFile(`claude-code:${ID}`), feed.poke()];
+      await Promise.all(racing); stop = true; await writer;
+      await feed.poke();
+      const heads: Array<{ lines: number; wire: Buffer }> = [];
+      for (const w of A.rep.versions()) if (A.rep.describe(w)?.chatId === `claude-code:${ID}`) heads.push({ lines: (await A.store.head(await A.rep.localId(w))).lines, wire: w });
+      const best = heads.reduce((m, h) => (h.lines > m.lines ? h : m));
+      const total = fs.readFileSync(f).toString('utf8').split('\n').length - 1;
+      expect(best.lines, 'the newest copy holds every line of the file').toBe(total);
+      const got = Buffer.concat(await A.store.read(await A.rep.localId(best.wire), 0, 0, best.lines) as Buffer[]);
+      expect(got.equals(fs.readFileSync(f)), 'byte for byte, nothing twice').toBe(true);
+    } finally { await R.stopAll?.(); }
+  });
 });
 
 describe('chat feed: a file that stops being an extension', () => {

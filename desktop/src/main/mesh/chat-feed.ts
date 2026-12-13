@@ -102,6 +102,8 @@ const hash16 = (s: string): string => createHash('sha256').update(s).digest('hex
 
 interface Chat {
   chatId: string; runtime: RuntimeKind; path: string;
+  /** moves waiting for a restart from the file (see restartFromFile) and the file state the last restart was made at */
+  restartWaiters?: Array<(ok: boolean) => void>; restartedSig?: string;
   gen: number; version: Buffer | null; state: AdapterState; attached: boolean;
   /** size, mtime and inode seen BEFORE the last read: a file that still looks the same needs no read at all. */
   seen: string | null;
@@ -208,11 +210,16 @@ export class ChatFeed {
    */
   async restartFromFile(chatId: string): Promise<boolean> {
     const c = this.#chats.get(chatId); if (!c || c.lane) return false;
-    await this.#running;   // (wait for the copy in hand; a half-finished read must not race the restart)
-    if (!(await this.nextGeneration(c, 'catch-up'))) return false;
-    c.attached = true; c.owes = false; c.seen = null; this.#dirty.add(chatId);
-    await this.runNow();
-    return true;
+    // WHY once per file state (review): every restart spends one of the chat's few generations (16, then it is no longer followed). A retry on a file that has not changed since the last restart cannot give a different
+    // answer, so it is refused here and spends nothing; a file that changed (a live writer, a new turn) is a new state and may be restarted once.
+    let sig: string; try { const st = await fsp.lstat(c.path); sig = `${st.size}:${st.mtimeMs}:${st.ino}`; } catch { return false; /* benign: no file to restart from */ }
+    if (c.restartedSig === sig) return false;
+    // WHY through the work queue (review): the restart is done by the copy loop itself (ingest, below), never beside it, so a timer-driven round cannot be half way through reading this chat while its version is replaced
+    return new Promise<boolean>((resolve) => {
+      let done = false; const settle = (ok: boolean): void => { if (!done) { done = true; resolve(ok); } };
+      (c.restartWaiters ??= []).push(settle); this.#dirty.add(chatId);
+      void this.runNow().then(() => { if (c.restartWaiters?.includes(settle)) { c.restartWaiters = c.restartWaiters.filter((w) => w !== settle); settle(false); } }, () => settle(false));
+    });
   }
   /** The chat's file on this device (where the feed reads it), or null. */
   pathOf(chatId: string): string | null { return this.#chats.get(chatId)?.path ?? null; }
@@ -530,6 +537,17 @@ export class ChatFeed {
   }
 
   private async ingest(c: Chat, backfill = false): Promise<void> {
+    // a restart asked for by a move (restartFromFile) is carried out here, inside the queue, before anything is read; the move is answered once the file has been read into the new copy
+    const waiters = c.restartWaiters?.length ? c.restartWaiters : null; if (waiters) c.restartWaiters = [];
+    let restarted = false;
+    if (waiters) {
+      const st = await fsp.lstat(c.path).catch(() => null /* benign: the file is gone; nothing to restart from */);
+      try { if (st && !this.#o.isFrozen?.(c.chatId) && (await this.nextGeneration(c, 'catch-up'))) { c.attached = true; c.owes = false; c.seen = null; c.restartedSig = `${st.size}:${st.mtimeMs}:${st.ino}`; restarted = true; } }
+      catch (e) { for (const w of waiters) w(false); throw e; }
+    }
+    try { await this.ingestOnce(c, backfill); } finally { if (waiters) for (const w of waiters) w(restarted); }
+  }
+  private async ingestOnce(c: Chat, backfill = false): Promise<void> {
     // WHY nothing is read for a frozen chat: "Continue in a new chat" left it exactly as it was; its old file may still grow, and that growth belongs to the new chat
     if (this.#o.isFrozen?.(c.chatId)) { c.fault = 'frozen: this chat was continued in a new chat'; return; }
     if (!c.attached) await this.attach(c);
