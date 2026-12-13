@@ -80,7 +80,7 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
       expect(lines.sort()).toEqual([6, 9]);                            // the old copy is still there, and the new one holds the whole file
     } finally { await R.stopAll?.(); }
   });
-  // review: each restart spends one of the chat's 16 generations; retries on a file that did not change must spend nothing
+  // each restart spends one of the chat's 16 generations; retries on a file that did not change must spend nothing
   it('a restart is made once per file state: retries on the unchanged file are refused and spend no generation, so the chat is never given up', async () => {
     const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
     try {
@@ -97,7 +97,7 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
       expect(await feed.restartFromFile(`claude-code:${ID}`), 'a changed file may be restarted once more').toBe(true);
     } finally { await R.stopAll?.(); }
   });
-  // review: the restart used to run beside the copy loop
+  // the restart used to run beside the copy loop
   it('a restart while a writer keeps appending leaves the new copy holding every line of the file exactly once', async () => {
     const R = await repWorld(['A'], { bound: true }); const A = R.devs.A;
     try {
@@ -105,10 +105,11 @@ describe('chat feed: restarting a chat from its own file (the move\'s last resor
       const feed = new ChatFeed({ dir: path.join(tmp('restart3-feed-'), 'feed'), roots: [{ runtime: 'claude-code', dir }], setId: R.setId, self: A.id.deviceId, rep: A.rep as never, store: A.store, watch: false });
       write(f, turnLines(1));
       await feed.poke();
-      let stop = false; let n = 2;
-      const writer = (async () => { while (!stop) { append(f, turnLines(n++)); await new Promise((r) => setImmediate(r)); } })();   // a live writer, as fast as the loop allows
+      // WHY bounded (full check under load: the unbounded writer outran the reader and the test never ended): a live writer appends WRITES turns, one per turn of the event loop, then stops; the restarts race it
+      const WRITES = 60; let n = 2; let wrote = 0;
+      const writer = (async () => { while (wrote < WRITES) { append(f, turnLines(n++)); wrote++; await new Promise((r) => setImmediate(r)); } })();
       const racing = [feed.restartFromFile(`claude-code:${ID}`), feed.poke(), feed.restartFromFile(`claude-code:${ID}`), feed.poke()];
-      await Promise.all(racing); stop = true; await writer;
+      await Promise.all([writer, ...racing]);
       await feed.poke();
       const heads: Array<{ lines: number; wire: Buffer }> = [];
       for (const w of A.rep.versions()) if (A.rep.describe(w)?.chatId === `claude-code:${ID}`) heads.push({ lines: (await A.store.head(await A.rep.localId(w))).lines, wire: w });
