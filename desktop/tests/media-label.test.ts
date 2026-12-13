@@ -310,7 +310,8 @@ describe('mp4 short and failed writes', () => {
             return t.write(buf, off, Math.min(len, perCall), pos);
           };
         }
-        const v = (t as never)[k];
+        // WHY Reflect.get: indexing through `never` typechecked as never and broke `tsc` on tests.
+        const v: unknown = Reflect.get(t, k);
         return typeof v === 'function' ? v.bind(t) : v;
       },
     }) as unknown as fs.FileHandle;
