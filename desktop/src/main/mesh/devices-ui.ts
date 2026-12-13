@@ -325,7 +325,7 @@ export class MeshDevicesUi {
       }
       return fail('error');
     }
-    try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
+    try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, ...(hold.fin ? { final: hold.fin } : {}) }); } catch (e) {
       svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below

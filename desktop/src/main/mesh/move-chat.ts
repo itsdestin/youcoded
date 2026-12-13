@@ -22,6 +22,7 @@
 import { asMap, asText, asUint, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
+import type { FinalCopy } from './host-change';
 import { randomBytes } from 'node:crypto';
 
 export const GROUP_MOVE = 'mesh.move';
@@ -53,8 +54,11 @@ const LIMBO_SILENT_MS = 12_000;
 const LIMBO_STEP_MS = 3_000;
 const NONE = '-';
 
-interface AskBody { id: string; chat: string; check: boolean; role: MoveRole; /** the device the asker saw running the chat ('-' = none) */ from: string; /** when the asker made the request (ms) */ at: number; /** the provider id the chat was running on ('-' = unknown) */ prov: string; /** for release / cancel: the request it is about ('-' = none) */ ref: string; /** a Claude Code model alias the person picked because this target lacked the chat's own ('-' or absent = none, the chat's own model) */ mdl?: string }
-interface AnswerBody { id: string; ok: boolean; reason?: string; notes?: string; /** hold answers: the provider the chat is running on */ prov?: string }
+interface AskBody { /** take requests: the running device's final transcript (wire form, see FinalCopy) */ fin?: string; id: string; chat: string; check: boolean; role: MoveRole; /** the device the asker saw running the chat ('-' = none) */ from: string; /** when the asker made the request (ms) */ at: number; /** the provider id the chat was running on ('-' = unknown) */ prov: string; /** for release / cancel: the request it is about ('-' = none) */ ref: string; /** a Claude Code model alias the person picked because this target lacked the chat's own ('-' or absent = none, the chat's own model) */ mdl?: string }
+interface AnswerBody { id: string; ok: boolean; reason?: string; notes?: string; /** hold answers: the provider the chat is running on */ prov?: string; /** hold answers: the running device's final transcript of the chat (see FinalCopy) */ fin?: string }
+const FIN = /^[0-9a-f]{2,128}\.[0-9]{1,10}\.[0-9a-f]{64}$/;
+const finText = (f: FinalCopy): string => `${f.v}.${f.lines}.${f.hash}`;
+const finParse = (s: string | undefined): FinalCopy | undefined => { if (!s || !FIN.test(s)) return undefined; const [v, l, h] = s.split('.'); return { v, lines: Number(l), hash: h }; };
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const CHAT = /^[A-Za-z0-9._:-]{1,200}$/;
 const DEV = /^([0-9a-f]{32}|-)$/;
@@ -65,36 +69,39 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 
 function parseAsk(body: unknown): AskBody {
   return guard(() => {
-    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'check', 'role', 'from', 'at', 'prov', 'ref', 'mdl'], 'move.ask');
+    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'check', 'role', 'from', 'at', 'prov', 'ref', 'mdl', 'fin'], 'move.ask');
     const chat = asText(m.chat, 'chat', 200); if (!CHAT.test(chat)) throw new MeshCryptoError('malformed', 'chat');
     if (typeof m.check !== 'boolean') throw new MeshCryptoError('malformed', 'check');
     const role = asText(m.role, 'role', 16); if (!ROLES.includes(role)) throw new MeshCryptoError('malformed', 'role');
     const ref = text(m.ref, 'ref', /^([A-Za-z0-9]{8,64}|-)$/, 64);
-    return { id: id(m.id, 'id'), chat, check: m.check, role: role as MoveRole, from: text(m.from, 'from', DEV, 32), at: asUint(m.at, 'at'), prov: text(m.prov, 'prov', PROV, 80), ref, mdl: m.mdl === undefined ? NONE : text(m.mdl, 'mdl', MODEL, 80) };   // WHY absent is allowed: a frame from before the picker existed names no model
+    return { id: id(m.id, 'id'), chat, check: m.check, role: role as MoveRole, from: text(m.from, 'from', DEV, 32), at: asUint(m.at, 'at'), prov: text(m.prov, 'prov', PROV, 80), ref, mdl: m.mdl === undefined ? NONE : text(m.mdl, 'mdl', MODEL, 80), ...(m.fin === undefined ? {} : { fin: text(m.fin, 'fin', FIN, 300) }) };   // WHY absent is allowed: a frame from before the picker existed names no model
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
   return guard(() => {
-    const m = asMap(body, 'move.answer'); onlyKeys(m, ['id', 'ok', 'reason', 'notes', 'prov'], 'move.answer');
+    const m = asMap(body, 'move.answer'); onlyKeys(m, ['id', 'ok', 'reason', 'notes', 'prov', 'fin'], 'move.answer');
     if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
     const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
     if (reason !== undefined && !REFUSALS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
     const notes = m.notes === undefined ? undefined : asText(m.notes, 'notes', 80);
     if (notes !== undefined && notes.split(',').some((n) => !NOTES.includes(n))) throw new MeshCryptoError('malformed', 'notes');
     const prov = m.prov === undefined ? undefined : text(m.prov, 'prov', PROV, 80);
-    return { id: id(m.id, 'id'), ok: m.ok, ...(reason === undefined ? {} : { reason }), ...(notes === undefined ? {} : { notes }), ...(prov === undefined ? {} : { prov }) };
+    const fin = m.fin === undefined ? undefined : text(m.fin, 'fin', FIN, 300);
+    return { id: id(m.id, 'id'), ok: m.ok, ...(reason === undefined ? {} : { reason }), ...(notes === undefined ? {} : { notes }), ...(prov === undefined ? {} : { prov }), ...(fin === undefined ? {} : { fin }) };
   }) as AnswerBody;
 }
 
 /** What the asker is told. `no-answer`: nothing came back in time (the target may or may not have acted: the asker checks the control log before saying so). `offline`: the frame could not even be sent. */
 export type MoveOutcome =
-  | { ok: true; notes: MoveNote[]; /** the provider a hold answer named */ prov?: string }
+  | { ok: true; notes: MoveNote[]; /** the provider a hold answer named */ prov?: string; /** the running device's final transcript a hold answer named */ fin?: FinalCopy }
   | { ok: false; reason: MoveRefusal | 'offline' | 'no-answer'; notes: MoveNote[] };
 
 /** What the target's own device is asked to do. Both throw nothing: they answer by name. */
 export interface MoveTargetPort {
   /** Run this device's own take-over of the chat. `ok` also when the chat is ALREADY this device's (a repeat after a restart). Answers a named refusal otherwise. Nothing is left half done when it refuses. */
-  takeOver(chat: string): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
+  takeOver(chat: string, final?: FinalCopy): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
+  /** This device's own final transcript of a chat it runs (its newest version, the lines it holds and the chain value at that count), after anything written to the chat's file was copied into the store. Null: none to name. */
+  finalOf?(chat: string): Promise<FinalCopy | null>;
   /** Could this device take the chat over now? Reads only. null = nothing in the way. `provider` = the provider the chat ran on (null: not known). */
   precheck(chat: string, provider: string | null, model: string | null): Promise<MoveRefusal | null>;
   /** Facts this device can PROVE about itself for the chat that the person should hear. Reads only. */
@@ -135,7 +142,7 @@ export interface MoverOptions {
 /** One hold: who asked for it (a request id, or 'handover'), and whom the refusal names. */
 export interface MoveHold { device: string; owner: string; /** the name a refused message says */ to?: string }
 interface Held { cancel(): void; to: string }
-interface AskOpts { /** the model alias the person picked for the target (take requests only) */ model?: string; tries?: number; waitMs?: number; id?: string; from?: string; prov?: string; ref?: string; /** set by the asker when the move must stop: the next try gives this refusal */ abort?: { reason?: MoveRefusal } }
+interface AskOpts { /** take requests: the running device's final transcript, named so the target resumes exactly that */ fin?: FinalCopy; /** the model alias the person picked for the target (take requests only) */ model?: string; tries?: number; waitMs?: number; id?: string; from?: string; prov?: string; ref?: string; /** set by the asker when the move must stop: the next try gives this refusal */ abort?: { reason?: MoveRefusal } }
 
 const REMEMBER = 200;
 export class ChatMover {
@@ -187,7 +194,7 @@ export class ChatMover {
       void this.askRole(target, chat, 'cancel', false, { tries: 2, waitMs: 3000, ref: takeId }).then((c) => { if (c.ok) { abort.reason = reason; this.#waiting.get(takeId)?.({ id: takeId, ok: false, reason }); } });
     });
     let taken: MoveOutcome;
-    try { taken = await this.askRole(target, chat, 'take', check, { ...o, id: takeId, abort, from: p.from ?? NONE, prov: p.prov ?? NONE }); } finally { stopKeeping(); }
+    try { taken = await this.askRole(target, chat, 'take', check, { ...o, id: takeId, abort, from: p.from ?? NONE, prov: p.prov ?? NONE, ...(p.fin ? { fin: p.fin } : {}) }); } finally { stopKeeping(); }
     // WHY the session ends BEFORE the hold is let go, and not only when the control log arrives: the old session must be gone the moment the target says yes, whatever the window does next (a closed popup, a failed open).
     if (taken.ok && !check) { try { await this.#o.onMoved?.(chat, target); } catch { this.#o.log?.('move-end-failed'); /* benign: the control-log path ends the session too, and its note survives a kill */ } }
     this.letGo(chat, p.held);
@@ -197,11 +204,11 @@ export class ChatMover {
 
   /** The first half of any hand-over of a chat TO `taker` (hex; this device for "Continue here"): the device the chat runs on now stops taking new messages FIRST, and only then is it asked whether a reply is running (so a reply cannot
    *  start in between). `held` says where the hold is, to be let go with `letGo`. Not used when the chat already runs on `taker`. An unreadable control log is a refusal, never a silent skip. */
-  async prepare(chat: string, taker: string, check: boolean, owner = this.newId()): Promise<{ refused: MoveOutcome | null; notes: MoveNote[]; held: MoveHold | null; from: string | null; prov: string | null }> {
+  async prepare(chat: string, taker: string, check: boolean, owner = this.newId()): Promise<{ refused: MoveOutcome | null; notes: MoveNote[]; held: MoveHold | null; from: string | null; prov: string | null; fin?: FinalCopy }> {
     const notes: MoveNote[] = [];
     let host: string | null = null;
     try { host = (await this.#o.hostOf?.(chat)) ?? null; } catch { this.#o.log?.('move-host-read-failed'); return { refused: { ok: false, reason: 'error', notes }, notes, held: null, from: null, prov: null }; }
-    let held: MoveHold | null = null; let prov: string | null = null;
+    let held: MoveHold | null = null; let prov: string | null = null; let fin: FinalCopy | null = null;
     if (host === this.#o.self && taker !== this.#o.self) {
       // WHY one move at a time: another move's hold on this chat means it is mid-move; a second would be told "moved" too while only one can win
       if (this.otherHolds(chat, owner)) return { refused: { ok: false, reason: 'busy', notes }, notes, held: null, from: host, prov: null };
@@ -210,15 +217,16 @@ export class ChatMover {
       if (this.#o.port.replyRunning(chat)) { this.noteWaiting(chat, 'reply-running', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
       if (this.#o.port.messageWaiting(chat)) { this.noteWaiting(chat, 'message-waiting', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
       prov = this.#o.port.providerOf(chat);
+      fin = (await this.#o.port.finalOf?.(chat).catch(() => null /* benign: nothing is named; the taker then uses its older rule */)) ?? null;   // WHY after the hold (see serve)
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
       const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
       if (!r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) { this.noteWaiting(chat, r.reason, 'asked'); return { refused: r, notes, held: null, from: host, prov: null }; }
       if (!r.ok && r.reason === 'busy') return { refused: r, notes, held: null, from: host, prov: null };
       // a running device that is off or silent is not running the chat for anyone: nothing to hold, and the target's own checks decide
-      if (r.ok) { notes.push(...r.notes); prov = r.prov ?? null; if (!check) held = { device: host, owner }; }
+      if (r.ok) { notes.push(...r.notes); prov = r.prov ?? null; fin = r.fin ?? null; if (!check) held = { device: host, owner }; }
     }
-    return { refused: null, notes, held, from: host, prov };
+    return { refused: null, notes, held, from: host, prov, ...(fin ? { fin } : {}) };
   }
   /** Let a hold taken by `prepare` go (the move finished or was given up). Only THIS asker's hold: another move's hold on the same chat stays. */
   letGo(chat: string, held: MoveHold | null): void {
@@ -264,7 +272,7 @@ export class ChatMover {
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
     const at = this.now();
     let sentOnce = false;
-    const body = { id: reqId, chat, check, role, from: o.from ?? NONE, at, prov: o.prov ?? NONE, ref: o.ref ?? NONE, mdl: o.model ?? NONE };
+    const body = { id: reqId, chat, check, role, from: o.from ?? NONE, at, prov: o.prov ?? NONE, ref: o.ref ?? NONE, mdl: o.model ?? NONE, ...(o.fin ? { fin: finText(o.fin) } : {}) };
     for (let i = 0; i < tries; i++) {
       if (o.abort?.reason) return { ok: false, reason: o.abort.reason, notes: [] };
       const answer = this.listen(reqId, waitMs);
@@ -296,7 +304,7 @@ export class ChatMover {
     });
   }
   private outcome(a: AnswerBody): MoveOutcome {
-    return a.ok ? Object.assign({ ok: true as const, notes: notesOf(a.notes) }, a.prov ? { prov: a.prov } : {}) : { ok: false, reason: a.reason as MoveRefusal, notes: notesOf(a.notes) };
+    return a.ok ? Object.assign({ ok: true as const, notes: notesOf(a.notes) }, a.prov ? { prov: a.prov } : {}, finParse(a.fin) ? { fin: finParse(a.fin) } : {}) : { ok: false, reason: a.reason as MoveRefusal, notes: notesOf(a.notes) };
   }
   private async logNames(chat: string, target: string): Promise<boolean> {
     try { return ((await this.#o.hostOf?.(chat)) ?? null) === target; } catch { this.#o.log?.('move-host-read-failed'); return false; /* benign: the log could not be read, so "moved" is not claimed */ }
@@ -312,7 +320,7 @@ export class ChatMover {
   }
 
   private reply(to: string, a: AnswerBody): void {
-    this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.notes ? { notes: a.notes } : {}), ...(a.prov ? { prov: a.prov } : {}) }, to: Buffer.from(to, 'hex') });
+    this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.notes ? { notes: a.notes } : {}), ...(a.prov ? { prov: a.prov } : {}), ...(a.fin ? { fin: a.fin } : {}) }, to: Buffer.from(to, 'hex') });
   }
   private remember(a: AnswerBody): void { this.#done.set(a.id, a); if (this.#done.size > REMEMBER) this.#done.delete(this.#done.keys().next().value as string); }
 
@@ -342,8 +350,9 @@ export class ChatMover {
         if (port.replyRunning(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'reply-running' }, false); return; }
         if (port.messageWaiting(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'message-waiting' }, false); return; }
         const prov = port.providerOf(ask.chat);
+        const fin = await port.finalOf?.(ask.chat).catch(() => null /* benign: nothing is named; the taker then uses its older rule */) ?? null;   // WHY here, after the hold: nothing new can be written to the chat once its sends are held
         if (ask.check) this.releaseHold(ask.chat, ask.id);
-        finish({ id: ask.id, ok: true, ...(prov ? { prov } : {}) }, false);
+        finish({ id: ask.id, ok: true, ...(prov ? { prov } : {}), ...(fin ? { fin: finText(fin) } : {}) }, false);
       } catch (e) { this.releaseHold(ask.chat, ask.id); this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }
       return;
     }
@@ -367,7 +376,7 @@ export class ChatMover {
       // the last moment a cancel can still stop it; from the next line on the request is committing
       if (this.#cancelled.has(ask.id)) { finish({ id: ask.id, ok: false, reason: 'stale' }, false); return; }
       this.#committing = ask.id;
-      let r = await port.takeOver(ask.chat);
+      let r = await port.takeOver(ask.chat, finParse(ask.fin));
       // WHY the log is read again before "ok": two moves of one chat can both write a take-over entry, and the log alone picks the winner. A device whose entry lost must not tell its asker "moved".
       if (r.ok && (await port.hostNow(ask.chat)) !== this.#o.self) r = { ok: false, reason: 'stale' };
       // WHY the chat is started AFTER the answer is decided but before it is sent: the person's next message from the asking device must find a chat that runs. A failure to start is logged and leaves the chat this device's (the log already says so).

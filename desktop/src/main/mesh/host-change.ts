@@ -31,7 +31,14 @@ export interface HostChangeDeps {
   /** This device's id. */
   self: Buffer;
   log?: (event: string, fields?: Record<string, string | number | boolean>) => void;
+  /** The service's clock (virtual in tests); the default is real time. */
+  sleep?(ms: number): Promise<void>;
+  now?(): number;
 }
+/** The old host's final transcript of a chat, as it names it at a hand-over: the version (wire id, hex), how many lines it holds and the chain value at that many. */
+export interface FinalCopy { v: string; lines: number; hash: string }
+/** How long a takeover waits for the old host's final copy to arrive before it gives up (inside the move's own wait of three tries of six seconds). */
+const FINAL_WAIT_MS = 12_000;
 type Dec = Decision & DecisionTools;
 interface Copy { wire: Buffer; local: Buffer; writer: string }
 
@@ -70,7 +77,7 @@ export class HostChange {
 
   // ---------------------------------------------------------------- actions
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
-  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean } = {}): Promise<string> {
+  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
     if (!mv || mv.deleted) throw new Error('no-such-chat');
@@ -90,7 +97,19 @@ export class HostChange {
     // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
     const all = await this.copies(chat);
     let copy: Copy | undefined; let best = -1;
-    for (const c of all.filter((x) => x.writer === hostHex)) {
+    // WHY exact when the old host named its final transcript (run 11: "the longest copy" is a guess, and a copy still arriving looks shorter): the takeover waits for THAT version, with at least that many lines and the same
+    // chain value at that count, and takes its point from it. Never from anything shorter. It never arriving is the move's normal failure ("still checking"), with nothing written.
+    if (o.final) {
+      const f = o.final; const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+      const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
+      for (;;) {
+        const c = (await this.copies(chat)).find((x) => toHex(x.wire) === f.v);
+        if (c) { const h = await this.#d.store.head(c.local); if (h.lines >= f.lines && (await this.#d.store.hashAt(c.local, 0, f.lines)) === f.hash) { copy = c; break; } }
+        if (now() >= until) { this.#d.log?.('takeover-final-missing', { lines: f.lines }); throw new Error('checking: the old host\'s final copy of the chat has not arrived yet'); }
+        await sleep(250);
+      }
+    }
+    if (!copy) for (const c of all.filter((x) => x.writer === hostHex)) {
       const n = (await this.#d.store.head(c.local)).lines;
       const named = !!mv.hostEntry && this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`;
       if (n > best || (n === best && named)) { best = n; copy = c; }

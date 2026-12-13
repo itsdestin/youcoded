@@ -224,3 +224,24 @@ describe('the window that lost the chat is told the old tab and the new tab', ()
     expect(asked).toEqual([[1, 'old-tab']]);
   });
 });
+
+// run 11, made exact: the device that runs the chat names its final transcript; it travels with the move to the target, whoever asks
+describe('the running device names its final transcript', () => {
+  const FIN = { v: 'ab'.repeat(32), lines: 9, hash: 'cd'.repeat(32) };
+  it('a move from the running device hands its final transcript to the target\'s take-over', async () => {
+    const w = new World(); w.runs.add(A); const got: unknown[] = [];
+    const a = w.add(A, { finalOf: async () => FIN }); w.add(B, { takeOver: async (_c, f) => { got.push(f); w.host = B; return { ok: true }; } });
+    const r = await run(a.move(B, CHAT)) as { ok: boolean };
+    expect(r.ok).toBe(true); expect(got).toEqual([FIN]);
+  });
+  it('a hold answer from a third device carries it back to the asker (the one that takes the chat over itself)', async () => {
+    const w = new World(); w.runs.add(A); w.add(A, { finalOf: async () => FIN }); const b = w.add(B);
+    const p = await run(b.prepare(CHAT, B, false)) as { refused: unknown; fin?: unknown };
+    expect(p.refused).toBeNull(); expect(p.fin).toEqual(FIN);
+  });
+  it('a device with nothing to name sends nothing, and the take-over gets none (the older rule applies)', async () => {
+    const w = new World(); w.runs.add(A); const got: unknown[] = [];
+    const a = w.add(A); w.add(B, { takeOver: async (_c, f) => { got.push(f); w.host = B; return { ok: true }; } });
+    await run(a.move(B, CHAT)); expect(got).toEqual([undefined]);
+  });
+});

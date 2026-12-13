@@ -962,7 +962,7 @@ export class MeshService {
       signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
       onChange: (chat) => { this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); },
     });
-    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped });
+    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
     this.#ctl = ctl;
     await ctl.start();
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
@@ -1268,7 +1268,7 @@ export class MeshService {
   /** Chats this device let go that it cannot get back right now, by state and the NAMES of the devices they were let go on. */
   storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
-  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+  async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
@@ -1280,7 +1280,7 @@ export class MeshService {
     await this.onControlChanged(chat);
     return entry;
   }
-  private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+  private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
     const p = this.#policy;
     const facts = p ? (await this.storageFacts()).find((c) => c.chatId === chat) : undefined;
     if (!p || !facts) return this.hostChange.takeOver(chat, o);
@@ -1378,8 +1378,8 @@ export class MeshService {
       onMoved: async (chat, target) => { await this.#handOver?.learned(chat, target, { record: true }); },
       port: {
         // WHY the same call "Continue here" makes, with the same named refusals: nothing about taking a chat over is decided anywhere else.
-        takeOver: async (chat) => {
-          try { await this.takeOver(chat, { reason: 'chip', knowing: true }); } catch (e) {
+        takeOver: async (chat, final) => {
+          try { await this.takeOver(chat, { reason: 'chip', knowing: true, ...(final ? { final } : {}) }); } catch (e) {
             const m = e instanceof Error ? e.message : '';
             // already this device's (a repeat after a restart, or a second request): the chat IS here, which is what was asked
             if (m.startsWith('already-host')) return { ok: true };
@@ -1405,6 +1405,8 @@ export class MeshService {
         // WHY the picked model is written BEFORE the start: the start reads it (factsOf), and so does any later on-demand start on this device
         startHere: async (chat, prov, picked) => { if (picked) await this.#modelChoices.set(chat, picked); if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } await this.startChatHere(chat); },
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
+        // WHY the feed is poked first: whatever the running session wrote to the chat's file must be in the store before the final transcript is named (see FinalCopy)
+        finalOf: async (chat) => this.finalTranscriptOf(chat),
         providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
         replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
@@ -1523,8 +1525,18 @@ export class MeshService {
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }
+  /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
+  async finalTranscriptOf(chat: string): Promise<{ v: string; lines: number; hash: string } | null> {
+    await this.chatFeedPoke();
+    const v = this.#feed?.versionOf(chat); const rep = this.#rep; const store = this.#repStore;
+    if (!v || !rep || !store) return null;
+    const wire = Buffer.from(v, 'hex');
+    let local: Buffer; try { local = await rep.localId(wire); } catch { return null; /* benign: no copy set up here: nothing to name */ }
+    const h = await store.head(local);
+    return h.lines > 0 ? { v, lines: h.lines, hash: h.hash } : null;
+  }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
-  async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null }> {
+  async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null; fin?: { v: string; lines: number; hash: string } }> {
     if (!this.#mover) return { refused: null, notes: [], held: null };
     const p = await this.#mover.prepare(chat, toHex(this.id.deviceId), check);
     return p;
