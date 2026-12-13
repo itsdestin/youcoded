@@ -86,7 +86,13 @@ export class HostChange {
     // the takeover point: the last finished reply of the host's copy in THIS device's store
     let atLines = 0; let atHash = ZERO;
     const hostHex = typeof mv.host === 'string' ? mv.host : null;
-    const copy = (await this.copies(chat)).find((c) => c.writer === hostHex) ?? (await this.copies(chat))[0];
+    // WHY the copy the decision names, else the longest, and NOT "the first copy by that device" (two-computer run 10: a device that was host, moved away and came back holds several copies of the chat; the first was its
+    // oldest and shortest, so the takeover point landed early in the chat, the taker's own older file "reached" it, and the conversation went on without the newest turns). Same rule as chat-read.ts.
+    const all = await this.copies(chat);
+    const hostCopies = all.filter((c) => c.writer === hostHex);
+    let copy: Copy | undefined = mv.hostEntry ? hostCopies.find((c) => this.#d.rep.describe(c.wire)?.token === `${hostHex}:${mv.hostEntry}`) : undefined;
+    if (!copy) { let best = -1; for (const c of hostCopies) { const n = (await this.#d.store.head(c.local)).lines; if (n > best) { best = n; copy = c; } } }
+    copy ??= all[0];
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');
     {

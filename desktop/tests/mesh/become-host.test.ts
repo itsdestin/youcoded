@@ -163,6 +163,28 @@ describe('Continue here: the new host can carry the chat on', () => {
     expect(fs.readFileSync(fileOf(B)).equals(other)).toBe(true);
   }, 300_000);
 
+  // two-computer run 10: A runs the chat, it moves to B (B writes), back to A (A resumes in a NEW file, beside its older one, and writes more), then to B again. B resumed its own stale file and the conversation
+  // went on without A's newest turns.
+  it('A -> B -> A -> B: B resumes a file holding every line A wrote since, never its own shorter, older file', async () => {
+    const { A, B } = await three([...done(1), ...done(2)], { chatInUse: () => false });
+    await A.svc.chatFeedPoke();
+    await B.svc.takeOver(CHAT, { reason: 'chip' });
+    fs.appendFileSync(fileOf(B), cat(done(3))); await B.svc.chatFeedPoke();
+    const bOld = fs.readFileSync(fileOf(B));
+    await W.until(async () => (await rowOf(A))!.versions.some((v) => v.writer === hexOf(B) && v.lines >= bOld.toString().split('\n').length - 1), 'A holds B\'s lines', 30_000);
+    await A.svc.takeOver(CHAT, { reason: 'chip' });
+    const aSt = A.svc.hostStatus(CHAT) as { outcome: string; file: string };
+    fs.appendFileSync(aSt.file, cat(done(4))); fs.appendFileSync(aSt.file, cat(done(5))); await A.svc.chatFeedPoke();
+    const aNow = fs.readFileSync(aSt.file); const aLines = aNow.toString().split('\n').length - 1;
+    expect(aLines, 'A has more than B ever had').toBeGreaterThan(bOld.toString().split('\n').length - 1);
+    await W.until(async () => (await rowOf(B))!.versions.some((v) => v.writer === hexOf(A) && v.lines >= aLines), 'B holds all of A\'s lines', 60_000);
+    await B.svc.takeOver(CHAT, { reason: 'chip' });
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; lines?: number };
+    const resumed = fs.readFileSync(st.file).toString();
+    expect(resumed, `B resumes (${st.outcome}) a file that holds A's newest turns`).toContain('question 5');
+    expect(resumed, 'and the reply to it (the takeover point is a finished reply, so only a trailing timing line may stay behind)').toContain('"id":"h5"');
+    expect(resumed.split('\n').length - 1).toBeGreaterThanOrEqual(aLines - 1);
+  }, 600_000);
   it('A -> B -> C -> B: B comes back and resumes a file that contains C\'s reply; its older file keeps every byte', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)], { chatInUse: () => false });
     A.carrier.setOnline(false);
