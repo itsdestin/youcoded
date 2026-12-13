@@ -241,6 +241,15 @@ describe('a phone reading the head of a file (fs:read-head)', () => {
     expect((await computer('fs:read-head', { filePath: path.join(project, 'notes.md') })).ok).toBe(true);
   });
 
+  it('a request with a relative path, an empty path or no path is refused before any file is opened', async () => {
+    // 'package.json' exists relative to where the tests run, so a phone that got past the check would be handed it.
+    for (const filePath of ['package.json', '../package.json', '', undefined, 42]) {
+      const answer = await phone('fs:read-head', { filePath });
+      expect(answer.ok).toBe(false);
+      expect(answer.content ?? answer.data ?? answer.head).toBeUndefined();
+    }
+  });
+
   it.skipIf(!canSymlink)('a link placed in the upload folder that points at a project file is refused', async () => {
     fs.mkdirSync(uploadDir(), { recursive: true });
     const link = path.join(uploadDir(), `deny-test-link-${process.pid}.txt`);

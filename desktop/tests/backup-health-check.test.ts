@@ -75,6 +75,43 @@ describe('sync health check', () => {
     });
   });
 
+  it('a backup the app finds by itself counts as set up and is remembered; the check hands back exactly what it decided to show', async () => {
+    await setPrimarySync(false);
+    const { svc } = makeService();
+    (svc as any).autoDetectBackend.mockResolvedValue('gdrive');
+    expect(await svc.runHealthCheck()).toEqual([]);
+    expect(await codes()).toEqual([]);
+    const saved = JSON.parse(fs.readFileSync(path.join(toolkitState, 'config.json'), 'utf8'));
+    expect(saved.PERSONAL_SYNC_BACKEND).toBe('gdrive');
+
+    // With nothing found, what the check returns is what the panel shows.
+    (svc as any).autoDetectBackend.mockResolvedValue(null);
+    fs.rmSync(path.join(toolkitState, 'config.json'));
+    const returned = await svc.runHealthCheck();
+    expect(returned.map((w) => w.code)).toEqual(await codes());
+    expect(returned).toHaveLength(1);
+  });
+
+  it('extra backups count as stale only after a full day, and a damaged marker file raises nothing', async () => {
+    await setPrimarySync(true);
+    fs.writeFileSync(path.join(toolkitState, 'config.json'), JSON.stringify({
+      storage_backends: [{ id: 'drive-1', type: 'drive', label: 'Personal Drive', syncEnabled: true, config: {} }],
+    }));
+    const marker = path.join(toolkitState, '.sync-marker');
+    const hoursAgo = (h: number) => String(Math.floor(Date.now() / 1000) - h * 3600);
+    const { svc } = makeService();
+    fs.writeFileSync(marker, hoursAgo(20));
+    await svc.runHealthCheck(noProbe);
+    expect(await codes()).toEqual([]);
+    fs.writeFileSync(marker, hoursAgo(26));
+    await svc.runHealthCheck(noProbe);
+    expect(await codes()).toEqual(['PERSONAL_STALE']);
+    expect((await readWarnings())[0].dismissible).toBe(true); // an old extra backup is worth a notice, not a blocker
+    fs.writeFileSync(marker, 'not a number');
+    await svc.runHealthCheck(noProbe);
+    expect(await codes()).toEqual([]); // a marker we cannot read is not evidence of a stale backup
+  });
+
   it('"No internet" needs two failed checks in a row, clears when the network returns, and stays dismissed once dismissed', async () => {
     await setPrimarySync(true);
     const { svc, net } = makeService(false);

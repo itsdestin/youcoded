@@ -25,13 +25,14 @@
  *        [--versus tests/old-a.test.ts,tests/old-b.test.ts]   # second set, same breaks
  *        [--count 20] [--seed 1] [--lines 40-200]             # --lines only with ONE --src
  *        [--timeout 120] [--list] [--json out.json] [--no-baseline]
+ *        [--only 3,5,9]   # rerun just those #numbers from an earlier run (same --src/--seed/--count/--lines)
  *   --list      only print the possible breaks (no test runs)
  *   --timeout   seconds before a run is killed; a hang counts as CAUGHT (infinite-loop break)
  *   --tests / --versus take paths or vitest filters (same as `vitest run <filter>`).
  *
  * Safety: the source file is always put back, on normal finish, Ctrl-C, SIGTERM and
  * crashes. For a hard kill (SIGKILL) a backup copy is kept in the OS temp folder and the
- * next run restores it first. Always check `git status` shows your src file clean after.
+ * next run restores it first (several runs on different files may go at once). Always check `git status` shows your src file clean after.
  * Run it only in a worktree, never against the live app. Never edit src while it runs.
  *
  * Reading the result: MISSED is not automatically a gap. Some breaks change nothing a
@@ -64,6 +65,7 @@ function parseArgs(argv) {
     else if (a === '--timeout') o.timeout = Number(next());
     else if (a === '--lines') o.lines = next().split('-').map(Number);
     else if (a === '--json') o.json = next();
+    else if (a === '--only') o.only = next().split(',').map(Number); // rerun just these #ids from an earlier run (same seed/count/src)
     else if (a === '--list') o.list = true;
     else if (a === '--no-baseline') o.baseline = false;
     else { console.error(`unknown argument ${a}`); process.exit(2); }
@@ -178,7 +180,12 @@ function parses(file, text) {
 }
 
 // ---------- always restore the file ----------
-const backupPath = path.join(os.tmpdir(), 'youcoded-mutation-check-backup.json');
+// WHY one backup file PER RUN (not one shared file): two runs on different source files can
+// go at once, and a shared file made the second run's start-up "recovery" put the first run's
+// source back while that run's break was being tested, giving it a false MISSED. A run now
+// recovers only backups whose owning process is gone.
+const backupPrefix = 'youcoded-mutation-check-backup-';
+const backupPath = path.join(os.tmpdir(), `${backupPrefix}${process.pid}.json`);
 const originals = new Map(); // absolute path -> original text
 function persistBackup() {
   fs.writeFileSync(backupPath, JSON.stringify(Object.fromEntries(originals)));
@@ -188,16 +195,23 @@ function restoreAll() {
     try { fs.writeFileSync(p, text); } catch { /* best effort: the backup file still has it */ }
   }
 }
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
 function recoverOldBackup() {
-  if (!fs.existsSync(backupPath)) return;
-  try {
-    const old = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-    for (const [p, text] of Object.entries(old)) {
-      fs.writeFileSync(p, text);
-      console.error(`restored ${p} from an earlier interrupted run`);
-    }
-  } catch { /* unreadable backup: nothing safe to do */ }
-  fs.rmSync(backupPath, { force: true });
+  for (const name of fs.readdirSync(os.tmpdir())) {
+    const m = name.startsWith(backupPrefix) && /-(\d+)\.json$/.exec(name);
+    if (!m || Number(m[1]) === process.pid || pidAlive(Number(m[1]))) continue;
+    const file = path.join(os.tmpdir(), name);
+    try {
+      const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [p, text] of Object.entries(old)) {
+        fs.writeFileSync(p, text);
+        console.error(`restored ${p} from an earlier interrupted run`);
+      }
+    } catch { /* unreadable backup: nothing safe to do */ }
+    fs.rmSync(file, { force: true });
+  }
 }
 let finished = false;
 function cleanup() {
@@ -275,6 +289,7 @@ if (opts.baseline) {
 
 const results = [];
 for (let i = 0; i < picked.length; i++) {
+  if (opts.only && !opts.only.includes(i + 1)) continue;
   const m = picked[i];
   const abs = m.file;
   if (!originals.has(abs)) originals.set(abs, sources.get(abs));
