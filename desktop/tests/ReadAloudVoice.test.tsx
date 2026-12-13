@@ -9,6 +9,7 @@ function install(mode: 'builtin' | 'cloud', accounts = true, builtin: any = { st
   const remove = vi.fn(async () => { state.builtin = { state: 'needs-download', sizeMb: 65 }; return { ok: true }; });
   const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode, makerId: null, voice: null, ...p } }));
   (window as any).claude = {
+    capabilities: { mediaOwner: true },
     media: { prefsGet: async () => ({ readAloud: { mode, makerId: null, voice: null } }), prefsSet },
     tts: { remove, status: async () => ({ settings: { mode }, route: mode, builtin: state.builtin, cloud: { ready: accounts, makerLabel: 'x', service: 'Google', voice: 'Kore' },
       makers: [{ id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck'], defaultVoice: 'Kore', hasAccount: accounts }] }),
@@ -18,6 +19,13 @@ function install(mode: 'builtin' | 'cloud', accounts = true, builtin: any = { st
 }
 
 describe('the Read-aloud voice card', () => {
+  it('is not drawn on a paired phone or remote browser (the setting belongs to the computer)', async () => {
+    install('builtin');
+    (window as any).claude.capabilities = { mediaOwner: false };
+    const { container } = render(<ReadAloudVoice />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe('');
+  });
   it('shows the built-in line and no pickers on Built-in', async () => {
     install('builtin');
     render(<ReadAloudVoice />);

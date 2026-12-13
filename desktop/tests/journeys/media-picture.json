@@ -1,0 +1,73 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mediaAsk=approve&seed=bubbles-media-picture"
+  },
+  "steps": [
+    {
+      "do": "expect",
+      "text": "Making a picture"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Approve",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Making a picture"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "theme contrast pass",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "valley-sunset.png"
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "Open"
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "button",
+        "label": "View in folder"
+      }
+    },
+    {
+      "do": "open",
+      "screen": "chat/menu/made-picture"
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "menuitem",
+        "label": "Copy image"
+      }
+    },
+    {
+      "do": "expect",
+      "control": {
+        "role": "menuitem",
+        "label": "Save image as\u2026"
+      }
+    }
+  ]
+}

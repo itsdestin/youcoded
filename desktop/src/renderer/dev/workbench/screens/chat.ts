@@ -67,6 +67,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#media-sound-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android' }, newIn: 'after' as const },
   { ...chat('chat#media-sound-phone-playing', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-here', platform: 'android', soundDemo: 'playing' }, open: ['Play'], newIn: 'after' as const },
   { ...chat('chat#media-sound-phone-too-large', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-sound-too-large', platform: 'android' }, newIn: 'after' as const },
+  // Card #267 task 11 (design §11, the phone table): the pictures above ending `-phone` are the ANDROID APP on its own phone backend, which now shows Open (the
+  // phone's own viewer) and no View in folder (the Files app cannot see the app's private folder). These three are a phone PAIRED to a computer: the files are on the
+  // computer, so neither button is offered (no dead button).
+  ...([['picture', 'bubbles-media-picture'], ['sound', 'bubbles-media-sound-here'], ['video-done', 'bubbles-media-video-done']] as const).map(([k, seed]) => ({
+    ...chat(`chat#media-${k}-phone-paired`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed, platform: 'android', connection: 'remote' }, newIn: 'after' as const,
+  })),
   { ...chat('chat/menu/made-picture', 'menu'), session: 'wb-2', params: { seed: 'bubbles-media-picture' }, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
   chat('chat/switcher', 'menu'),

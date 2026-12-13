@@ -621,6 +621,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  mediaOwner: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 

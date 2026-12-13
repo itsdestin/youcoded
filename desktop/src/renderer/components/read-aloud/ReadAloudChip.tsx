@@ -5,6 +5,7 @@ import React from 'react';
 import { Tooltip } from '../ui';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
+import { isWorkbenchMode } from '../../workbench-mode';
 
 // ── the real store (card 267 task 9) ────────────────────────────────────────────────────────
 // ── glyphs in the app's icon style, drawn small for the pill ──────────────────────────────────────────────────────────
@@ -65,6 +66,8 @@ export function useIsReading(bubbleKey: string): boolean {
  *  without that address. */
 export function ReadAloudDemo({ sessionId }: { sessionId: string }) {
   React.useEffect(() => {
+    // WHY the workbench check (card 267 task 11): this is a photo helper. In the real app an address that happened to carry the switch must not start a pretend reading.
+    if (!isWorkbenchMode()) return;
     const demo = new URLSearchParams(location.search).get('readAloudDemo');
     if (!demo || demo === 'cloud' || demo === 'removed') return; // these only set the settings card's state (tts-mock.ts)
     let tries = 0;

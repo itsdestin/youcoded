@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Card 267 task 11: lets the phone hand a made picture, sound or video to its own viewer ("Open" on a media box).
+  WHY the whole home folder here: this file can only name folders, not "every Generated Media folder". The real limit is in
+  code (runtime/MediaOpen.kt): it refuses everything except a picture, sound or video in a media folder before any link is made,
+  and the provider is not exported, so no other app can ask it for anything.
+-->
+<paths>
+    <files-path name="home" path="home/" />
+</paths>

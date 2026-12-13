@@ -62,6 +62,11 @@ export interface Capabilities {
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
    *  release (spec docs/active/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
+  /** This screen belongs to the backend it talks to (the computer's own window, or the Android app on its own phone backend), so it may open the files
+   *  made media lives in and change the Read-aloud voice setting. A paired phone or remote browser is a visitor: it sees the media but its
+   *  Open button, voice card and recordings are not offered (card 267 task 11, design §11). Separate from openInOs: the Android app can open a
+   *  made file in the phone's viewer but cannot show a folder, because the Files app cannot see the app's private storage. */
+  mediaOwner: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -83,6 +88,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  mediaOwner: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -111,6 +117,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // lines itself. A host WITH a record says true explicitly in its handshake (remote-server.ts), never by this default (review fix, R5-4a F3).
   sessionRecord: false,
   assistantBrowser: false,
+  mediaOwner: false,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -135,6 +142,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: false,
+  mediaOwner: true,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select } from '../ui';
 import type { ReadAloudSettings, TtsStatus } from '../../../shared/tts-types';
-import { getPlatform } from '../../platform';
+import { getCapabilities, getPlatform } from '../../platform';
 
 const SAMPLE_TEXT = 'Hello, this is how I sound.'; // my wording: the approved picture has the button, not the sentence it plays
 const MODE_TEXT = {
@@ -47,6 +47,8 @@ export default function ReadAloudVoice() {
       .catch(() => { if (mounted.current) { setSettings(before); setError('That choice could not be saved.'); } });
   };
 
+  // WHY hidden on a paired phone or remote browser (card 267 task 11): the voice setting belongs to the computer, and its channels refuse a visitor, so the card would only show an error.
+  if (!getCapabilities().mediaOwner) return null;
   if (error && !settings) return <section className={`${CARD_LEVEL_1} px-3 py-2.5`} aria-label="Read-aloud voice"><ErrorState message={error} onRetry={load} /></section>;
   if (!settings || !status) return null;
 

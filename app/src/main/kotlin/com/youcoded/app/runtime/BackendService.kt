@@ -237,6 +237,18 @@ class BackendService : Service() {
             } else if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open link", url, view)
             null
         }
+        // Card 267 task 11: "Open" on a made picture, sound or video. The backend resolves the file from its own list (the page only sends an id).
+        // The backend also sends this for "show in folder" with a FOLDER path: Android's Files app cannot see this app's private storage, so a folder is refused.
+        "openPath" -> {
+            val decision = MediaOpen.decide(params.optString("path"), installer.home)
+            if (decision !is MediaOpen.Decision.Allowed) throw IllegalArgumentException("The phone can only open a picture, sound or video YouCoded made.")
+            val uri = androidx.core.content.FileProvider.getUriForFile(applicationContext, "$packageName.mediafiles", decision.file)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, decision.mime)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Same rule as links: an app that is off screen cannot start another app, so the file waits in a notification.
+            if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open file", decision.file.name, view)
+            null
+        }
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
         "bringToFront" -> { SignInReturn.bringBack(applicationContext); null }
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }

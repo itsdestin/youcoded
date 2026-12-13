@@ -75,5 +75,17 @@
                 android:value="Runs the on-device AI assistant the user is chatting with, so replies and tool runs it started keep going while the screen is off." />
         </service>
 
+        <!-- WHY (card 267 task 11): "Open" on a made picture, sound or video hands the file to the phone's own viewer through a
+             one-time read link. Not exported: only a link this app creates and grants works (runtime/MediaOpen.kt picks which files). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.mediafiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/media_file_paths" />
+        </provider>
+
     </application>
 </manifest>

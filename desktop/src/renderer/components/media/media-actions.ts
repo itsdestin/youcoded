@@ -1,8 +1,8 @@
 // What a person can do with a made file (card #267, design §8 "Picture menu"): Copy image, Save image as, Open file, View in folder.
 // WHY by media id and never by path: main resolves the path from its own file index (media:*), so a screen, a transcript or a phone can never
 // make main open an arbitrary file.
-// WHY Open, View in folder and the save dialog are computer-only (Destin: paired phones are allowed, but these act on the COMPUTER's files): on a
-// phone or remote browser they are not offered at all, so there is no dead button; Save image as there downloads the bytes the page already has.
+// WHY Open, View in folder and the save dialog are for the device that owns the files (Destin: paired phones are allowed, but these act on the COMPUTER's files): on a
+// paired phone or remote browser they are not offered at all, so there is no dead button; Save image as there downloads the bytes the page already has.
 import { getCapabilities } from '../../platform';
 import { canCopyImageHere, copyImageFromPage } from '../context-menu/clipboard';
 
@@ -17,7 +17,9 @@ const bridge = (): FileActionsBridge => ((window as any).claude?.media ?? {}) as
 /** True on the computer's own windows (the only place the OS can open a file or show a folder). */
 const onComputer = (): boolean => !!getCapabilities().openInOs;
 
-export const canOpenMedia = (): boolean => onComputer() && typeof bridge().openFile === 'function';
+// WHY Open is wider than View in folder (card 267 task 11): the Android app opens a made file in the phone's own viewer, but Android's Files app cannot see
+// the app's private folder, so there is no honest "View in folder" there. A paired phone or remote browser has neither: the files are on the computer.
+export const canOpenMedia = (): boolean => (onComputer() || !!getCapabilities().mediaOwner) && typeof bridge().openFile === 'function';
 export const canRevealMedia = (): boolean => onComputer() && typeof bridge().revealFile === 'function';
 export const canClearUnconfirmed = (): boolean => typeof bridge().clearUnconfirmed === 'function';
 export const canCopyMadePicture = (): boolean => canCopyImageHere();
