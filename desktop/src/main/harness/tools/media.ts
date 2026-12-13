@@ -6,10 +6,9 @@
 // model's simplified presentation. `permissionSubject: () => undefined` and the always-allowed set: the media card is the ONLY ask
 // (a second permission card would double-ask; same precedent as the Browser).
 //
-// make_sound is not registered yet (task 8 adds it next to these).
 import { z } from 'zod';
-import { makerIds, videoMakerIds } from '../../media/catalog';
-import { MAKE_PICTURE_DESCRIPTION, MAKE_PICTURE_SHORT, MAKE_VIDEO_DESCRIPTION, MAKE_VIDEO_SHORT } from '../../media/instructions';
+import { makerIds, soundMakerIds, videoMakerIds } from '../../media/catalog';
+import { MAKE_PICTURE_DESCRIPTION, MAKE_PICTURE_SHORT, MAKE_SOUND_DESCRIPTION, MAKE_SOUND_SHORT, MAKE_VIDEO_DESCRIPTION, MAKE_VIDEO_SHORT } from '../../media/instructions';
 import { defineTool } from './registry';
 import type { NativeTool } from './types';
 
@@ -31,6 +30,28 @@ const MakePicture = defineTool({
     if (!media) return { text: 'Making pictures is not available in this session.', isError: true };
     const r = await media.run({
       sessionId: ctx.sessionId, tool: 'make_picture', args: args as Record<string, unknown>, cwd: ctx.cwd,
+      chatRowId: ctx.binding?.providerId ?? null, signal: ctx.signal,
+    });
+    return { text: r.text, ...(r.isError ? { isError: true } : {}) };
+  },
+});
+
+const soundIds = soundMakerIds() as [string, ...string[]];
+const MakeSound = defineTool({
+  name: 'make_sound',
+  description: MAKE_SOUND_DESCRIPTION,
+  shortDescription: MAKE_SOUND_SHORT,
+  inputSchema: z.object({
+    text: z.string().describe('Exactly what the voice should say.'),
+    maker: z.enum(soundIds).optional().describe('Which maker. Leave out for the user\'s last choice.'),
+    voice: z.string().optional().describe('A voice name for that maker. Leave out for its default.'),
+  }).strict(),
+  permissionSubject: () => undefined,
+  async execute(args, ctx) {
+    const media = ctx.services?.media;
+    if (!media) return { text: 'Making sounds is not available in this session.', isError: true };
+    const r = await media.run({
+      sessionId: ctx.sessionId, tool: 'make_sound', args: args as Record<string, unknown>, cwd: ctx.cwd,
       chatRowId: ctx.binding?.providerId ?? null, signal: ctx.signal,
     });
     return { text: r.text, ...(r.isError ? { isError: true } : {}) };
@@ -62,7 +83,7 @@ const MakeVideo = defineTool({
 });
 
 let built: NativeTool[] | null = null;
-export function mediaTools(): NativeTool[] { return (built ??= [MakePicture as NativeTool, MakeVideo as NativeTool]); }
+export function mediaTools(): NativeTool[] { return (built ??= [MakePicture as NativeTool, MakeSound as NativeTool, MakeVideo as NativeTool]); }
 
 /** Attach or remove the media tools on a session's tool map (idempotent both ways, run per buildAiTools like syncBrowserTools). */
 export function syncMediaTools(toolByName: Map<string, NativeTool>, wanted: boolean): void {

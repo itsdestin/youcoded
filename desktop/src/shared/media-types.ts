@@ -63,6 +63,8 @@ interface MediaInfo {
   maker?: string;
   costUsd?: number;
   costComputed?: boolean;
+  /** Sound: the price rests on a guess (an audio rate nobody published), so the box says "about". */
+  costApproximate?: boolean;
   madeAt?: string;
   width?: number;
   height?: number;
@@ -117,15 +119,15 @@ export interface MediaJobFact {
 //   [media kind=<kind> charged=<none|maybe|yes> id=<m_…> service=<google|openai|openrouter> charge=<ch_…> billing=<service> verify=<service>]
 //
 // Keys are space separated key=value with values of [A-Za-z0-9_-]; `kind` and `charged` are always there, the rest only when they apply.
-//   kind     picture | refused | busy | out-of-credit | not-set-up | unknown | declined | stopped | other   (other = nothing for the chat to draw)
+//   kind     picture | sound | video | refused | busy | out-of-credit | not-set-up | unknown | declined | stopped | other   (other = nothing for the chat to draw)
 //   charged  none = certainly no money moved; maybe = the request left and the service did not say; yes = a picture was made and paid for
-//   id       the made picture's media id (kind=picture), or the video job's media id (kind=video: the job card, then the finished card, is drawn from it)
+//   id       the made picture's or sound's media id (kind=picture, kind=sound), or the video job's media id (kind=video: the job card, then the finished card, is drawn from it)
 //   service  the paying service (for "check your <service> account")
 //   charge   the ledger charge id (when charged=maybe), so Clear can remove it from the total
 //   billing  out-of-credit: whose billing page the chat may offer (the renderer owns the allow-listed address)
 //   verify   not-set-up: whose verification page the chat may offer (same rule)
 // It is always the LAST line, and only a last line is read, so a sentence a service sends back cannot forge one. Format/parse: shared/media-outcome.ts.
-export const MEDIA_OUTCOME_KINDS = ['picture', 'video', 'refused', 'busy', 'out-of-credit', 'not-set-up', 'unknown', 'declined', 'stopped', 'other'] as const;
+export const MEDIA_OUTCOME_KINDS = ['picture', 'sound', 'video', 'refused', 'busy', 'out-of-credit', 'not-set-up', 'unknown', 'declined', 'stopped', 'other'] as const;
 export type MediaOutcomeKind = (typeof MEDIA_OUTCOME_KINDS)[number];
 export const MEDIA_SERVICES = ['google', 'openai', 'openrouter'] as const;
 export type MediaServiceKey = (typeof MEDIA_SERVICES)[number];

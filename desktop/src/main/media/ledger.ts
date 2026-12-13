@@ -47,6 +47,10 @@ export interface FileRecord {
   path: string; kind: string; chatKey: string;
   // What media:info shows (task 4). Optional so records written before these existed still read.
   name?: string; maker?: string; costUsd?: number; costComputed?: boolean; madeAt?: string; width?: number; height?: number; mime?: string;
+  /** Sound: how long it plays (WHY stored: the box shows it and the player reads it before the audio loads). */
+  durationSec?: number;
+  /** Sound: the cost is a guess, shown as "about $x". */
+  costApproximate?: boolean;
 }
 interface LedgerFile {
   v: 1; aliases: Record<string, string>; chats: Record<string, ChatEntry>; files: Record<string, FileRecord>;

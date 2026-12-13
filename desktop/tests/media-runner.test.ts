@@ -300,8 +300,8 @@ describe('refusals before anything is reserved', () => {
     expect((await call({})).text).toMatch(/prompt is required/);
     expect((await call({ prompt: 'x', aspect: '5:7' })).text).toMatch(/aspect must be/);
   });
-  it('sound and video are not here yet', async () => {
-    expect((await runner.run({ sessionId: S, tool: 'make_video', args: { prompt: 'x' }, cwd })).text).toMatch(/not available yet/);
+  it('make_sound is not available when no sound client is installed', async () => {
+    expect((await runner.run({ sessionId: S, tool: 'make_sound', args: { text: 'x' }, cwd })).text).toMatch(/not available/);
   });
   it('no connected service: the no-provider notice shows, nothing is reserved', async () => {
     rows.google = []; runner = makeRunner();
@@ -617,5 +617,127 @@ describe('making a video', () => {
   it('is not available when the poller is not installed', async () => {
     runner = makeRunner();
     expect((await callVideo()).text).toMatch(/not available/);
+  });
+});
+
+
+// Card 267 task 8: spoken audio from a chat. Same steps as pictures (card, reserve, markSent, ONE paid call, label, index, settle).
+describe('making a sound', () => {
+  let makeSound: ReturnType<typeof vi.fn>;
+  const wav = () => new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]);
+  const okSound = (over: Record<string, unknown> = {}) => async () => ({ bytes: wav(), mime: 'audio/wav', durationSec: 31.2, costUsd: 0.04, costComputed: true, approximate: false, ...over });
+  const callSound = (args: Record<string, unknown> = { text: 'Rain on a tin roof, soft and slow.' }, over: Record<string, unknown> = {}) =>
+    runner.run({ sessionId: S, tool: 'make_sound', args, cwd, ...over } as any);
+  beforeEach(() => {
+    makeSound = vi.fn(okSound());
+    runner = makeRunner({ sound: makeSound as any });
+  });
+
+  it('asks first (a sound card, Google\'s voice by default), then makes, saves a labelled .wav, records its length and settles', async () => {
+    const p = callSound();
+    await waitCard();
+    expect(open()).toMatchObject({ kind: 'approve', media: 'sound', makerId: 'gemini-voice' });
+    expect(open().makers!.map((m) => m.id)).toEqual(['gemini-voice']);
+    expect(open().prompt).toContain('Rain on a tin roof');
+    expect(makeSound).not.toHaveBeenCalled(); // nothing is paid before Approve
+    await answer('approve');
+    const r = await p;
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toMatch(/^Saved 2026-12-13 rain on a tin roof\.wav; cost \$0\.04; media id m_[0-9a-f]{16}\./);
+    const file = path.join(cwd, 'Generated Media', '2026-12-13 rain on a tin roof.wav');
+    expect((await fs.stat(file)).size).toBe(12);
+    expect(labels[0]).toMatchObject({ f: file, k: 'wav', info: { maker: 'Google Gemini voice' } });
+    expect(makeSound.mock.calls[0][0]).toBe('google');
+    expect(makeSound.mock.calls[0][1]).toMatchObject({ key: 'key-g1', model: 'gemini-3.8-flash-tts', voice: 'Kore', text: 'Rain on a tin roof, soft and slow.' });
+    const rec = ledger.fileInfo(r.mediaId!)! as any;
+    expect(rec).toMatchObject({ kind: 'sound', chatKey: S, mime: 'audio/wav', durationSec: 31.2, costUsd: 0.04 });
+    expect(rec.costApproximate).toBeFalsy();
+    expect(spent().spentUsd).toBeCloseTo(0.04);
+    expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
+    expect(parseMediaLine(r.text)).toEqual({ kind: 'sound', charged: 'yes', id: r.mediaId, service: 'google' });
+  });
+  it('an approximate cost (OpenAI) is settled at that figure and recorded as approximate, so the box can say "about"', async () => {
+    rows.google = []; rows.openai = [row('o1', 'openai')]; runner = makeRunner({ sound: makeSound as any });
+    makeSound.mockImplementation(okSound({ costUsd: 0.013, costComputed: false, approximate: true, mime: 'audio/wav' }));
+    const p = callSound(); await waitCard();
+    expect(open()).toMatchObject({ makerId: 'openai-voice' });
+    expect(open().makers![0]).toMatchObject({ priceKnown: true, approximate: true }); // before the call the price is always "about"
+    await answer('approve'); const r = await p;
+    expect(spent().spentUsd).toBeCloseTo(0.013);
+    expect((ledger.fileInfo(r.mediaId!) as any).costApproximate).toBe(true);
+    expect(makeSound.mock.calls[0][0]).toBe('openai');
+    expect(makeSound.mock.calls[0][1].voice).toBe('marin');
+  });
+  it('a cost the service did not state settles at the estimate', async () => {
+    makeSound.mockImplementation(okSound({ costUsd: undefined }));
+    const p = callSound(); await waitCard(); const est = open().makers![0].priceUsd; await answer('approve'); await p;
+    expect(spent().spentUsd).toBeCloseTo(est);
+  });
+  it('the last sound maker is remembered; an mp3 is saved as .mp3 and labelled mp3', async () => {
+    const update = vi.fn(async () => ({ v: 1, lastMaker: {}, voice: null }));
+    runner = makeRunner({ sound: makeSound as any, prefs: { get: async () => ({ v: 1, lastMaker: {}, voice: null }), update } as any });
+    makeSound.mockImplementation(okSound({ mime: 'audio/mpeg', durationSec: undefined }));
+    const p = callSound(); await answer('approve'); const r = await p;
+    expect(update).toHaveBeenCalledWith({ lastMaker: { sound: 'gemini-voice' } });
+    expect(r.text).toContain('.mp3'); expect(labels[0].k).toBe('mp3');
+  });
+  it('bad arguments are refused before any card: no text, too long, unknown maker, a voice the maker does not have', async () => {
+    expect((await callSound({ text: '' })).text).toMatch(/text is required/);
+    expect((await callSound({ text: 'x'.repeat(4001) })).text).toMatch(/too long/);
+    expect((await callSound({ text: 'x', maker: 'nope' })).text).toMatch(/not available here/);
+    const v = await callSound({ text: 'x', voice: 'Nobody' });
+    expect(v.isError).toBe(true); expect(v.text).toMatch(/voice "Nobody" is not one of Google Gemini voice's voices: Kore/);
+    expect(open()).toBeFalsy();
+  });
+  it('a named voice is passed on', async () => {
+    const p = callSound({ text: 'hello', voice: 'Puck' }); await answer('approve'); await p;
+    expect(makeSound.mock.calls[0][1].voice).toBe('Puck');
+  });
+  it('with no sound account it says so and shows the notice', async () => {
+    rows.google = [];
+    const r = await callSound();
+    expect(r.text).toMatch(/no paid sound provider/);
+    expect(facts.filter(Boolean).at(-1)).toMatchObject({ kind: 'no-provider', media: 'sound' });
+    expect(spent().charges).toEqual([]);
+  });
+  it('declined: nothing paid, charge released', async () => {
+    const p = callSound(); await answer('decline'); const r = await p;
+    expect(makeSound).not.toHaveBeenCalled(); expect(spent().charges).toEqual([]); expect(spent().spentUsd).toBe(0); // a released charge leaves no row
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'declined', charged: 'none' });
+  });
+  it('a refusal releases the charge and says nothing was charged (same words as pictures)', async () => {
+    makeSound.mockRejectedValue(new MediaProviderError('refused', 'The request was refused.', 'blocked'));
+    const p = callSound(); await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(spent().charges).toEqual([]); expect(spent().spentUsd).toBe(0); // a released charge leaves no row
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'refused', charged: 'none' });
+  });
+  it('a dropped connection after sending is "may have been charged" at the estimate, never retried', async () => {
+    makeSound.mockRejectedValue(new Error('socket hang up'));
+    const p = callSound(); await answer('approve'); const r = await p;
+    expect(makeSound).toHaveBeenCalledTimes(1);
+    expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'unknown', charged: 'maybe', service: 'google' });
+  });
+  it('Stop after sending is unconfirmed; before sending it is released', async () => {
+    makeSound.mockRejectedValue(new MediaAbortError(true));
+    const p = callSound(); await answer('approve'); const r = await p;
+    expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'stopped', charged: 'maybe' });
+  });
+  it('a sound made but not saved is still settled, and the line says money moved', async () => {
+    runner = makeRunner({ sound: makeSound as any, homeDir: home });
+    await fs.mkdir(path.join(cwd, 'Generated Media'), { recursive: true });
+    await fs.chmod(path.join(cwd, 'Generated Media'), 0o500);
+    const p = callSound(); await answer('approve'); const r = await p;
+    await fs.chmod(path.join(cwd, 'Generated Media'), 0o700);
+    expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'other', charged: 'yes' });
+  });
+  it('the limit is checked against the SOUND estimate, so a tight limit stops it before any card', async () => {
+    await ledger.init();
+    const r = await ledger.reserve(S, 4.9995, 'g1'); expect(r.ok).toBe(true);
+    const p = callSound(); await vi.waitFor(() => expect(lastShown()?.kind).toBe('limit'), { timeout: 5000, interval: 2 });
+    expect(lastShown()).toMatchObject({ media: 'sound' });
+    await answer('decline'); await p;
   });
 });

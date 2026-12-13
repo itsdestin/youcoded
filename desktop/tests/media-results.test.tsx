@@ -48,7 +48,7 @@ describe('reading a media call (G4/G5: only from the machine line, only our own 
     expect(mediaOutcome(tool({ toolName: RELAY, response: SAVED }))).toEqual({ kind: 'picture', mediaId: MID });
   });
   it('does not accept another MCP server\'s make_picture, nor a lookalike relay name', () => {
-    for (const toolName of ['mcp__someone-else__make_picture', 'mcp__youcoded-media__make_picture', 'mcp__youcoded-media-xyz__make_picture', 'xmake_picture', 'mcp__youcoded-media-0a1b2c3d__make_sound'])
+    for (const toolName of ['mcp__someone-else__make_picture', 'mcp__youcoded-media__make_picture', 'mcp__youcoded-media-xyz__make_picture', 'xmake_picture', 'mcp__youcoded-media-0a1b2c3d__make_music', 'mcp__someone-else__make_sound'])
       expect(mediaOutcome(tool({ toolName, response: SAVED })), toolName).toBeNull();
   });
   it('without the line nothing is guessed from the sentences', () => {

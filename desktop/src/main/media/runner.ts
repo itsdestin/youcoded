@@ -1,6 +1,7 @@
 // The media runner (card 267, design §1): ONE runner for both chat kinds. Native sessions reach it through the
 // `make_picture` NativeTool (harness/tools/media.ts); Claude Code reaches it through the relay (task 5), which calls `run()`.
 //
+// (make_sound follows the same steps; its 'paid call' is one text-to-speech request.)
 //   0. resolve the chat key, refuse if unknown        4. money card (unless Allow for this chat / Full Auto passed)
 //   1. Full Auto gate                                  5. ONE provider call with the paying account's key (never retried)
 //   2. estimate per maker                              6. save the file, write the AI label, record it
@@ -18,11 +19,11 @@ import type { MediaAskMaker, MediaOutcomeLine } from '../../shared/media-types';
 import { formatMediaLine } from '../../shared/media-outcome';
 import { shortMakerName } from '../../shared/media-names';
 import { MediaAbortError, MediaProviderError } from './errors';
-import { DEFAULT_MAKER_ID, clampDuration, estimate, estimateVideo, getMaker, getVideoMaker, listMakers, listVideoMakers, makerIds, videoMakerIds, type Maker, type OrModel, type VideoMaker } from './catalog';
+import { DEFAULT_MAKER_ID, DEFAULT_SOUND_MAKER_ID, clampDuration, estimate, estimateSound, estimateVideo, getMaker, getSoundMaker, getVideoMaker, listMakers, listSoundMakers, listVideoMakers, makerIds, soundMakerIds, videoMakerIds, type Maker, type OrModel, type SoundMaker, type VideoMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
 import { readImageInfo } from './image-size';
-import type { PictureAspect, PictureRequest, PictureResult, VideoJob, VideoProvider, VideoStartRequest } from './types';
+import type { PictureAspect, PictureRequest, PictureResult, SoundRequest, SoundResult, VideoJob, VideoProvider, VideoStartRequest } from './types';
 import type { MediaJobs } from './jobs';
 import type { MediaAsks, AskOutcome } from './ask';
 import type { MediaLedger } from './ledger';
@@ -78,6 +79,8 @@ export interface MediaRunnerDeps {
   session: { fullAutoInput(sessionId: string): FullAutoInput; humanUserUuid(sessionId: string): string | undefined };
   providers: Record<'google' | 'openai' | 'openrouter', PictureProvider>;
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
+  /** Sound (task 8): the one paid text-to-speech request, by service. Absent = make_sound says it is not available. */
+  sound?: (service: 'openai' | 'google', req: SoundRequest) => Promise<SoundResult>;
   /** Video (task 7): the one paid POST, and the poller that finishes the job afterwards. Absent = make_video says it is not available. */
   video?: { startVideo(req: VideoStartRequest & { provider: VideoProvider }): Promise<VideoJob> };
   jobs?: Pick<MediaJobs, 'start' | 'reserve' | 'discard'>;
@@ -88,7 +91,7 @@ export interface MediaRunnerDeps {
 }
 
 interface HeldCharge { chatKey: string | null; chargeId: string | null }
-interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string; /** Video: the length THIS maker will make (it rounds the request to what it allows). */ durationSec?: number }
+interface Offer { maker: Maker; /** Sound: the voice THIS maker will use. */ voice?: string; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string; /** Video: the length THIS maker will make (it rounds the request to what it allows). */ durationSec?: number }
 // WHY a default outcome of kind `other`: a result with nothing for the chat to draw (a bad argument, a timeout, the limit not raised) still ends
 // with its line, so the chat never has to guess from the sentence; `other` means "leave the ordinary tool card".
 const OTHER: MediaOutcomeLine = { kind: 'other', charged: 'none' };
@@ -124,9 +127,8 @@ export class MediaRunner {
 
   private async runInner(req: MediaRunRequest, held: HeldCharge): Promise<MediaRunResult> {
     const { sessionId, signal } = req;
-    if (req.tool === 'make_sound') return err(`${req.tool} is not available yet.`);
     // WHY parsed after the chat key and the Full Auto gate for video (and before them for pictures, as it always was): the video path parses its own arguments.
-    const args = req.tool === 'make_video' ? ({ prompt: '', aspect: '1:1' } as ParsedArgs) : parseArgs(req.args);
+    const args = req.tool !== 'make_picture' ? ({ prompt: '', aspect: '1:1' } as ParsedArgs) : parseArgs(req.args);
     if ('error' in args) return err(args.error);
 
     // 0. chat key
@@ -153,6 +155,7 @@ export class MediaRunner {
     }
 
     if (req.tool === 'make_video') return this.runVideo(req, held, chatKey, skipCard);
+    if (req.tool === 'make_sound') return this.runSound(req, held, chatKey, skipCard);
 
     // 2. makers and prices
     const orModels = await this.d.orModels.get();
@@ -225,7 +228,7 @@ export class MediaRunner {
   /** Steps 3 and 4 for every kind: reserve against the limit, then (unless Allow for this chat / Full Auto passed) the money card. The offer may change if he picks another maker. */
   private async approveAndReserve(
     req: MediaRunRequest, chatKey: string, held: HeldCharge, skipCard: boolean, offers: Offer[], first: Offer, prompt: string,
-    media: 'picture' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null,
+    media: 'picture' | 'sound' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null,
   ): Promise<{ offer: Offer; chargeId: string } | { result: MediaRunResult }> {
     const { sessionId, signal } = req;
     let offer = first;
@@ -325,6 +328,73 @@ export class MediaRunner {
       mediaId, outcome: { kind: 'video', charged: 'yes', id: mediaId, service: svc },
     };
   }
+  // ---- sound (task 8): the same steps as a picture, with one text-to-speech request as the paid call ----
+  private async runSound(req: MediaRunRequest, held: HeldCharge, chatKey: string, skipCard: boolean): Promise<MediaRunResult> {
+    const { signal } = req;
+    if (!this.d.sound) return err('make_sound is not available yet.');
+    const args = parseSoundArgs(req.args);
+    if ('error' in args) return err(args.error);
+    const prefs = await this.d.prefs.get();
+    const offers = await this.soundOffers(args, req.chatRowId);
+    if (offers.length === 0) return this.noProvider(req, { prompt: args.text }, 'sound');
+    let offer: Offer | undefined;
+    // WHY the voice can pick the maker: a voice name belongs to one service ("marin" is OpenAI's). Naming it without a maker means that maker.
+    const byVoice = args.voice && !args.maker ? offers.find((o) => voiceOf(o.maker as SoundMaker, args.voice!)) : undefined;
+    if (args.maker) {
+      offer = offers.find((o) => o.maker.id === args.maker);
+      if (!offer) return err(`Maker "${args.maker}" is not available here. Pick from: ${offers.map((o) => o.maker.id).join(', ')}.`);
+    } else offer = byVoice ?? offers.find((o) => o.maker.id === prefs.lastMaker.sound) ?? offers.find((o) => o.maker.id === DEFAULT_SOUND_MAKER_ID) ?? offers[0];
+    if (args.voice && !voiceOf(offer.maker as SoundMaker, args.voice)) {
+      const m = offer.maker as SoundMaker;
+      return err(`voice "${args.voice}" is not one of ${m.label}'s voices: ${m.voices.join(', ')}. Leave voice out to use ${m.defaultVoice}.`);
+    }
+    const wantedVoice = args.voice;
+    const voiceFor = (m: SoundMaker) => (wantedVoice ? voiceOf(m, wantedVoice) : undefined) ?? m.defaultVoice;
+    for (const o of offers) o.voice = voiceFor(o.maker as SoundMaker);
+
+    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.text, 'sound', `voice ${offer.voice}`);
+    if ('result' in reserved) return reserved.result;
+    offer = reserved.offer; const chargeId = reserved.chargeId;
+    await this.d.prefs.update({ lastMaker: { sound: offer.maker.id } }).catch(() => {});
+
+    const key = await this.d.registry.keyForRow(offer.row.id);
+    if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
+    if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
+    // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
+    await this.d.ledger.markSent(chatKey, chargeId);
+    held.chargeId = null;
+    let sound: SoundResult;
+    try {
+      // The ONE paid request, never retried (providers/sound.ts).
+      sound = await this.d.sound(offer.maker.service as 'openai' | 'google', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, signal, fetch: this.d.fetch });
+    } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
+
+    // WHY the estimate's "about" flag is used only when the service gave no price: the estimate always guesses the spoken length; a stated or computed price carries its own flag.
+    const cost = sound.costUsd ?? offer.est.usd;
+    const costKnown = sound.costUsd !== undefined || offer.est.known;
+    const approximate = sound.costUsd !== undefined ? sound.approximate : offer.est.approximate;
+    let saved: Awaited<ReturnType<MediaRunner['saveSound']>>;
+    try { saved = await this.saveSound(req, chatKey, offer, args.text, sound, cost, costKnown, approximate); }
+    catch (e) {
+      await this.safeSettle(chatKey, chargeId, cost);
+      return err(`The sound was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`, { kind: 'other', charged: 'yes', service: offer.maker.service });
+    }
+    await this.safeSettle(chatKey, chargeId, cost);
+    const tail = saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`;
+    const price = costKnown ? `${approximate ? 'about ' : ''}${formatUsd(cost)}` : 'price unknown';
+    return { text: `Saved ${saved.name}; cost ${price}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'sound', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
+  }
+  private async soundOffers(args: ParsedSoundArgs, chatRowId?: string | null): Promise<Offer[]> {
+    const out: Offer[] = [];
+    for (const maker of listSoundMakers()) {
+      const rows = this.d.registry.rowsOfType(SERVICE_TYPE[maker.service]);
+      const row = choosePayingRow(chatRowId, rows);
+      if (!row || !(await this.d.registry.keyForRow(row.id))) continue;
+      const enabled = rows.filter((r) => r.enabled).length;
+      out.push({ maker, row, est: estimateSound(maker, args.text), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
+    }
+    return out;
+  }
   private async videoOffers(args: ParsedVideoArgs, chatRowId?: string | null): Promise<Offer[]> {
     const out: Offer[] = [];
     for (const maker of listVideoMakers()) {
@@ -352,11 +422,12 @@ export class MediaRunner {
     }
     return out;
   }
-  private noProvider(req: MediaRunRequest, args: { prompt: string }, media: 'picture' | 'video' = 'picture'): MediaRunResult {
+  private noProvider(req: MediaRunRequest, args: { prompt: string }, media: 'picture' | 'sound' | 'video' = 'picture'): MediaRunResult {
     const chatType = req.chatRowId ? this.chatRowType(req.chatRowId) : undefined;
     // WHY pictures only: the ChatGPT plan's image-generation note says nothing true about video.
     const chatgpt = chatType === 'chatgpt' && media === 'picture';
     this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media, prompt: args.prompt.slice(0, 300) });
+    if (media === 'sound') return notDone('Not done: no paid sound provider is connected (a Google or OpenAI key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the sound.');
     if (media === 'video') return notDone('Not done: no paid video provider is connected (an OpenRouter or Google key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the video.');
     return notDone(chatgpt
       ? 'Not done: this chat runs on a ChatGPT plan, which only includes image generation on chatgpt.com, and no paid image provider is connected. Tell the user, and offer free ways to get the picture.'
@@ -370,7 +441,7 @@ export class MediaRunner {
   }
 
   // ---- reserve + limit card ----
-  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
+  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'sound' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await this.d.ledger.reserve(chatKey, offer.est.usd, offer.row.id);
       if (r.ok) return { chargeId: r.chargeId };
@@ -441,21 +512,26 @@ export class MediaRunner {
   }
 
   // ---- files ----
-  private async save(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, p: PictureResult, cost: number, costKnown: boolean) {
+  /** Writes `bytes` into the project's Generated Media folder under a name nobody has used (never overwrites). */
+  private async writeUnique(req: MediaRunRequest, stemWords: string, ext: string, bytes: Uint8Array): Promise<{ name: string; dir: string; file: string; now: Date }> {
     const now = (this.d.now ?? (() => new Date()))();
     const home = path.resolve(this.d.homeDir);
     // WHY: a chat with no project (its folder is the home folder) must not fill the home folder.
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
     await fs.mkdir(dir, { recursive: true });
-    const ext = p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/webp' ? 'webp' : 'png';
-    const stem = `${now.toISOString().slice(0, 10)} ${shortWords(prompt)}`;
+    const stem = `${now.toISOString().slice(0, 10)} ${stemWords}`;
     let name = '', file = '';
     for (let n = 1; n < 1000; n++) {
       name = `${stem}${n === 1 ? '' : ` (${n})`}.${ext}`;
       file = path.join(dir, name);
-      try { await fs.writeFile(file, p.bytes, { flag: 'wx' }); break; } // wx: never overwrite
+      try { await fs.writeFile(file, bytes, { flag: 'wx' }); break; } // wx: never overwrite
       catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n === 999) throw e; }
     }
+    return { name, dir, file, now };
+  }
+  private async save(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, p: PictureResult, cost: number, costKnown: boolean) {
+    const ext = p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/webp' ? 'webp' : 'png';
+    const { name, dir, file, now } = await this.writeUnique(req, shortWords(prompt), ext, p.bytes);
     const madeAt = now.toISOString();
     const label = await this.d.writeLabel(file, ext === 'jpg' ? 'jpeg' : (ext as 'png' | 'webp'), { maker: offer.maker.label, madeAt });
     const real = await fs.realpath(file);
@@ -463,6 +539,21 @@ export class MediaRunner {
     await this.d.ledger.recordFile(mediaId, {
       path: real, kind: 'picture', chatKey, name, maker: offer.maker.label, ...(costKnown ? { costUsd: cost } : {}),
       costComputed: p.costComputed, madeAt, width: p.width, height: p.height, mime: p.mime,
+    });
+    return { name, dir, mediaId, labelled: label.labelled, labelReason: label.labelled ? '' : label.reason };
+  }
+  private async saveSound(req: MediaRunRequest, chatKey: string, offer: Offer, text: string, s: SoundResult, cost: number, costKnown: boolean, approximate: boolean) {
+    const mp3 = s.mime === 'audio/mpeg';
+    const ext = mp3 ? 'mp3' : 'wav';
+    const { name, dir, file, now } = await this.writeUnique(req, shortWords(text, 'sound'), ext, s.bytes);
+    const madeAt = now.toISOString();
+    const label = await this.d.writeLabel(file, ext, { maker: offer.maker.label, madeAt });
+    const real = await fs.realpath(file);
+    const mediaId = 'm_' + randomUUID().replace(/-/g, '').slice(0, 16);
+    await this.d.ledger.recordFile(mediaId, {
+      path: real, kind: 'sound', chatKey, name, maker: offer.maker.label, ...(costKnown ? { costUsd: cost } : {}),
+      costComputed: s.costComputed, ...(costKnown && approximate ? { costApproximate: true } : {}), madeAt, mime: mp3 ? 'audio/mpeg' : 'audio/wav',
+      ...(s.durationSec !== undefined ? { durationSec: s.durationSec } : {}),
     });
     return { name, dir, mediaId, labelled: label.labelled, labelReason: label.labelled ? '' : label.reason };
   }
@@ -502,6 +593,19 @@ function parseArgs(a: Record<string, unknown>): ParsedArgs | { error: string } {
   if (a.edit_image !== undefined && (typeof a.edit_image !== 'string' || !a.edit_image)) return { error: 'edit_image must be a file path.' };
   return { prompt, aspect, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.edit_image === 'string' ? { editImage: a.edit_image } : {}) };
 }
+
+interface ParsedSoundArgs { text: string; maker?: string; voice?: string }
+const MAX_SPEECH_CHARS = 4000;
+function parseSoundArgs(a: Record<string, unknown>): ParsedSoundArgs | { error: string } {
+  const text = typeof a.text === 'string' ? a.text.trim() : '';
+  if (!text) return { error: 'text is required: say what the voice should speak.' };
+  if (text.length > MAX_SPEECH_CHARS) return { error: `text is too long (${MAX_SPEECH_CHARS} characters at most). Split it and ask the user before making a second sound.` };
+  if (a.maker !== undefined && (typeof a.maker !== 'string' || !getSoundMaker(a.maker))) return { error: `Maker "${String(a.maker)}" is not available here. Pick from: ${soundMakerIds().join(', ')}.` };
+  if (a.voice !== undefined && (typeof a.voice !== 'string' || !a.voice.trim())) return { error: 'voice must be a voice name.' };
+  return { text, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.voice === 'string' ? { voice: a.voice.trim() } : {}) };
+}
+/** The maker's own spelling of a voice name (matched ignoring case), or undefined when it has no such voice. */
+function voiceOf(m: SoundMaker, want: string): string | undefined { return m.voices.find((v) => v.toLowerCase() === want.toLowerCase()); }
 
 interface ParsedVideoArgs { prompt: string; maker?: string; aspect: '16:9' | '9:16'; durationSec?: number }
 function parseVideoArgs(a: Record<string, unknown>): ParsedVideoArgs | { error: string } {

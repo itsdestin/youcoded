@@ -17,6 +17,7 @@ import { downloadVideo, pollVideo, startVideo } from './providers/video';
 import * as google from './providers/google';
 import * as openai from './providers/openai';
 import * as openrouter from './providers/openrouter';
+import { makeSound } from './providers/sound';
 
 /** Largest made file main will hand to a window, and to a phone (a phone's link is slower and smaller-screened). */
 const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
@@ -83,7 +84,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
       fullAutoInput: (id): FullAutoInput => ({ isClaude: d.isClaude(id), mode: d.records.facts(id)?.permissionMode ?? null, hookMode: d.records.hookPermissionModeOf(id) }),
       humanUserUuid: (id) => d.records.facts(id)?.humanUserUuid,
     },
-    providers: { google, openai, openrouter }, writeLabel, video: { startVideo }, jobs, homeDir: d.homeDir ?? os.homedir(), log: d.log,
+    providers: { google, openai, openrouter }, writeLabel, video: { startVideo }, sound: makeSound, jobs, homeDir: d.homeDir ?? os.homedir(), log: d.log,
   });
 
   /** A made file this chat owns, or why not. The chat key is resolved HERE from the session id: a screen never names a path or a chat. */
@@ -134,7 +135,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
       if (v.jobState) return { ok: true, info: { mediaId, kind: 'video', name: rec.name ?? '', maker: rec.maker, jobState: v.jobState, jobReason: v.jobReason, chargeId: v.chargeId, service: v.service, jobDetail: v.jobDetail, onThisComputer: false } };
       return { ok: true, info: {
         ...(v.durationSec !== undefined ? { durationSec: v.durationSec } : {}),
-        mediaId, kind: rec.kind, name: rec.name ?? path.basename(rec.path), maker: rec.maker, costUsd: rec.costUsd, costComputed: rec.costComputed,
+        mediaId, kind: rec.kind, name: rec.name ?? path.basename(rec.path), maker: rec.maker, costUsd: rec.costUsd, costComputed: rec.costComputed, ...(rec.costApproximate ? { costApproximate: true } : {}),
         madeAt: rec.madeAt, width: rec.width, height: rec.height, mime: rec.mime, onThisComputer: !!f, ...(f ? { sizeBytes: f.size } : {}),
       } };
     },

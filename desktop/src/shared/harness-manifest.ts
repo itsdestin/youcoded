@@ -67,8 +67,8 @@ export const CONDITIONAL_TOOL_NAMES = [
   // model's simplified presentation (harness-session.ts syncBrowserTools).
   'BrowserNavigate', 'BrowserHistory', 'BrowserZoom', 'BrowserSnapshot', 'BrowserAct', 'BrowserScreenshot', 'BrowserTabs', 'BrowserWait', 'BrowserAskUser',
   // Media (card 267): attached only when the desktop host injects the media runner, for root sessions on non-simplified profiles
-  // (harness-session.ts syncMediaTools). make_video joins in task 7, make_sound in task 8.
-  'make_picture', 'make_video',
+  // (harness-session.ts syncMediaTools). make_sound and make_video are the other two.
+  'make_picture', 'make_sound', 'make_video',
 ] as const;
 
 // Fix: with `limits.maxTokens` left undefined, streamText omits `max_tokens`

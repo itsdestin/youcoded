@@ -1,4 +1,5 @@
 // media:info / media:read by session id, the native tool's gating, the doctrine flag and the session-live plumbing (card 267 task 4).
+import { MEDIA_DOCTRINE } from '../src/main/media/instructions';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -43,6 +44,11 @@ describe('media:info and media:read resolve in main, by session id', () => {
     expect(i).toMatchObject({ ok: true, info: { name: 'p.png', maker: 'Google Nano Banana 2.1', costUsd: 0.04, width: 8, onThisComputer: true } });
     const r: any = await support.read('n1', 'm_0123456789abcdef');
     expect(r.ok).toBe(true); expect(Buffer.from(r.base64, 'base64').length).toBe(r.sizeBytes); expect(r.mime).toBe('image/png');
+  });
+  it('a made sound tells its length and whether its price is only about', async () => {
+    const f = path.join(home, 's.wav'); await fs.writeFile(f, Buffer.from('RIFF'));
+    await support.ledger.recordFile('m_5555555555555555', { path: await fs.realpath(f), kind: 'sound', chatKey: 'n1', name: 's.wav', maker: 'OpenAI voice', costUsd: 0.013, costApproximate: true, mime: 'audio/wav', durationSec: 31.2 } as any);
+    expect(await support.info('n1', 'm_5555555555555555')).toMatchObject({ ok: true, info: { kind: 'sound', durationSec: 31.2, costApproximate: true, mime: 'audio/wav', onThisComputer: true } });
   });
   it('another chat cannot read it, and a made-up id finds nothing', async () => {
     await makeFile();
@@ -100,8 +106,8 @@ describe('the native tool', () => {
   const names = (m: Map<string, any>) => [...m.keys()];
   it('make_picture is attached and removed idempotently, and is in the conditional list', () => {
     const m = new Map<string, any>();
-    syncMediaTools(m, true); syncMediaTools(m, true); expect(names(m)).toEqual(['make_picture', 'make_video']);
-    expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture'); expect(CONDITIONAL_TOOL_NAMES).toContain('make_video');
+    syncMediaTools(m, true); syncMediaTools(m, true); expect(names(m)).toEqual(['make_picture', 'make_sound', 'make_video']);
+    expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture'); expect(CONDITIONAL_TOOL_NAMES).toContain('make_sound'); expect(CONDITIONAL_TOOL_NAMES).toContain('make_video');
     expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture');
   });
   it('declares no permission subject (the media card is the only ask)', () => {
@@ -113,6 +119,25 @@ describe('the native tool', () => {
     expect(s.safeParse({ prompt: 'x', count: 3 }).success).toBe(false);
     expect(s.safeParse({ prompt: 'x', maker: 'nope' }).success).toBe(false);
     expect(s.safeParse({ prompt: 'x', aspect: '16:9', maker: 'flux' }).success).toBe(true);
+  });
+  it('make_sound takes the text to speak, an optional maker and voice; no count, no unknown parameters', () => {
+    const t = mediaTools().find((x) => x.name === 'make_sound')!; const s: any = t.inputSchema;
+    expect(s.safeParse({ text: 'hello' }).success).toBe(true);
+    expect(s.safeParse({ text: 'hello', maker: 'gemini-voice', voice: 'Kore' }).success).toBe(true);
+    expect(s.safeParse({ text: 'hello', maker: 'nope' }).success).toBe(false);
+    expect(s.safeParse({ text: 'hello', count: 2 }).success).toBe(false);
+    expect(s.safeParse({}).success).toBe(false);
+    expect(t.permissionSubject?.({} as any)).toBeUndefined();
+    expect(t.description).toMatch(/costs real money/i);
+  });
+  it('make_sound hands the call to the runner as make_sound', async () => {
+    const run = vi.fn(async () => ({ text: 'Saved x.wav' }));
+    const ctx: any = { sessionId: 's', cwd: '/proj', binding: { providerId: 'row1' }, signal: new AbortController().signal, services: { media: { run } } };
+    await mediaTools().find((x) => x.name === 'make_sound')!.execute({ text: 'hi' } as any, ctx);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ tool: 'make_sound', args: { text: 'hi' }, chatRowId: 'row1' }));
+  });
+  it('the system prompt rules name all three tools', () => {
+    expect(MEDIA_DOCTRINE).toMatch(/make_picture, make_sound or make_video/);
   });
   it('execute hands the call to the runner with the chat\'s row and cwd; with no service it says so', async () => {
     const run = vi.fn(async () => ({ text: 'Saved x', mediaId: 'm_1' }));

@@ -19,6 +19,11 @@ describe('the media outcome line', () => {
     expect(parseMediaLine('x\n[media kind=busy charged=none charge=ch_<script>]')).toBeNull();
     expect(parseMediaLine('x\n[media kind=busy]')).toBeNull(); // charged is required: money is never guessed
   });
+  it('knows the sound kind and carries the sound\'s media id', () => {
+    const line = formatMediaLine({ kind: 'sound', charged: 'yes', id: 'm_a1b2c3d4e5f60718', service: 'google' });
+    expect(line).toBe('[media kind=sound charged=yes id=m_a1b2c3d4e5f60718 service=google]');
+    expect(parseMediaLine(`Saved x.wav.\n${line}`)).toEqual({ kind: 'sound', charged: 'yes', id: 'm_a1b2c3d4e5f60718', service: 'google' });
+  });
   it('stripMediaLine leaves the human sentence', () => {
     expect(stripMediaLine('Hello there.\n[media kind=other charged=none]')).toBe('Hello there.');
     expect(stripMediaLine('No line here.')).toBe('No line here.');
