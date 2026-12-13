@@ -1,0 +1,44 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { seedClaudeFirstRun } from '../src/main/claude-first-run-seed';
+
+// A brand-new person's machine has no ~/.claude.json (or only the app's own MCP entries); after the app's launch
+// chores, Claude Code's first session must not open on its terminal-colour question. The test home is isolated by vitest.config.
+const cfgPath = () => path.join(os.homedir(), '.claude.json');
+const read = () => JSON.parse(fs.readFileSync(cfgPath(), 'utf8'));
+beforeEach(() => { fs.rmSync(cfgPath(), { force: true }); });
+
+describe('first launch answers Claude Code\'s theme question for a new user', () => {
+  it('on a machine with no Claude Code config, writes the answered-onboarding marks', async () => {
+    expect(await seedClaudeFirstRun()).toBe('seeded');
+    expect(read()).toEqual({ theme: 'dark', hasCompletedOnboarding: true });
+  });
+
+  it('keeps everything the app already put there (its MCP entries) beside the marks', async () => {
+    fs.writeFileSync(cfgPath(), JSON.stringify({ mcpServers: { a: { command: 'x' } }, projects: { '/p': {} } }));
+    expect(await seedClaudeFirstRun()).toBe('seeded');
+    expect(read()).toEqual({ mcpServers: { a: { command: 'x' } }, projects: { '/p': {} }, theme: 'dark', hasCompletedOnboarding: true });
+  });
+
+  it('never overwrites a theme the person already chose', async () => {
+    const mine = JSON.stringify({ theme: 'light-ansi' });
+    fs.writeFileSync(cfgPath(), mine);
+    expect(await seedClaudeFirstRun()).toBe('already-set');
+    expect(fs.readFileSync(cfgPath(), 'utf8')).toBe(mine);
+  });
+
+  it('leaves a person who has been through Claude Code onboarding untouched, even with onboarding set to false on purpose', async () => {
+    const mine = JSON.stringify({ hasCompletedOnboarding: false, numStartups: 4 });
+    fs.writeFileSync(cfgPath(), mine);
+    expect(await seedClaudeFirstRun()).toBe('already-set');
+    expect(fs.readFileSync(cfgPath(), 'utf8')).toBe(mine);
+  });
+
+  it('leaves a config file that does not parse exactly as it is', async () => {
+    fs.writeFileSync(cfgPath(), '{ not json');
+    expect(await seedClaudeFirstRun()).toBe('unreadable');
+    expect(fs.readFileSync(cfgPath(), 'utf8')).toBe('{ not json');
+  });
+});
