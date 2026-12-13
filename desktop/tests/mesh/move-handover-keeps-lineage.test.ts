@@ -1,4 +1,4 @@
-// KNOWN FAILURE, kept as it.fails so the suite stays green until the handover is rebuilt: a chat's newest copy must carry every turn after each move.
+// Fixed by the interim: a file the chat is bound to is its own file (chat-feed), and a move names a copy only when it is not behind the chat's file (service.finalTranscriptOf).
 // Replays live run 13 (resumed in place, as every reported session id showed; a big first message so the taker's look at the placed file overlaps its re-pointing, which is what the real 500 KB transcripts did):
 // the taker's feed sees the placed file as a SECOND file of the chat (log: chat-in-two-places, kept) and writes it into a separate root copy, so the chat's own copy stops growing and the next taker resumes a stale one. Was: Replays live run 12 (two computers, a chat moved back and forth, four of the moves made mid-reply) through the REAL services, in one process, and asks the only question that matters:
 // after every move, is every turn the person has had still in the chat, on every device's screen state (the chat's main version) and in the file the app resumes on the device that runs it now?
@@ -30,7 +30,7 @@ const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId:
 const marks = (sid: string): Buffer[] => [cc.title(), ...['mode', 'permission-mode', 'session-owner'].map((t) => nl({ type: t, sessionId: sid }))];
 
 describe('a chat resumed in place and moved back and forth keeps every turn', () => {
-  it.fails('run 13 replayed (resumed in place): seven turns, seven moves (four mid-reply), and every turn is in the chat everywhere at the end', async () => {
+  it('run 13 replayed (resumed in place): seven turns, seven moves (four mid-reply), and every turn is in the chat everywhere at the end', async () => {
     W = serviceWorld(['A', 'B'], { feedWatch: true });
     const A = await W.boot('A'); const B = await W.boot('B');
     await A.svc.createSet(); await W.pair('A', 'B');
@@ -112,4 +112,32 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
       expect(missing(body), `${d.name}: the chat's main version (${(mainRow as { lines: number }).lines} lines; all copies: ${all}) lacks turns`).toEqual([]);
     }
   }, 600_000);
+
+  it('a move refused because this device\'s copy is behind its own file moves nothing and leaves every line on both devices; asked again once the copy is current it goes through', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+    let runs = true;
+    bindMeshHost({ sessionIdForChat: () => (runs ? 'app' : null), chatIdForSession: () => (runs ? CHAT : null), instanceOf: () => null, open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+    bindMoveHost({ hasSession: () => runs, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => { runs = false; return { windowId: 7 }; }, canStart: async () => null, startSession: async () => true });
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${SESSION}.jsonl`);
+    const body = Buffer.concat([prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration(), prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()]);
+    fs.writeFileSync(file, body);
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.lines === 6, 'B holds all six lines', 30_000);
+    // the old host's copy is behind its file: the copy it would name is shorter than the file
+    const real = A.svc.finalTranscriptOf.bind(A.svc);
+    (A.svc as { finalTranscriptOf: unknown }).finalTranscriptOf = async () => { throw new Error('behind'); };
+    const refused = await A.svc.moveChatTo(B.svc.status().deviceId, CHAT);
+    expect(refused).toMatchObject({ ok: false, reason: 'chat-checking' });
+    expect(runs).toBe(true);                                                     // nothing was moved: A still runs the chat
+    expect(fs.readFileSync(file)).toEqual(body);                                  // A's file is untouched
+    expect((await B.svc.chats()).find((r) => r.chatId === CHAT)).toMatchObject({ lines: 6, hostDeviceName: 'A' });   // B holds every line and is not the host
+    (A.svc as { finalTranscriptOf: unknown }).finalTranscriptOf = real;
+    const done = await (async () => { let d = false; const p = A.svc.moveChatTo(B.svc.status().deviceId, CHAT).finally(() => { d = true; }); await W.until(() => d, 'the move finishes', 60_000, 250); return p; })();
+    expect(done.ok).toBe(true);
+  });
 });

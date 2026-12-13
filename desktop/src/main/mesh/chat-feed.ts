@@ -274,8 +274,16 @@ export class ChatFeed {
     const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
     if (boundTo !== null && boundTo !== file) return;
     // WHY the key comes from the path first: a file already followed as a chat's SECOND file is found under its lane key, so it is read like any other chat file
-    const key = this.#byPath.get(file) ?? chatId;
+    let key = this.#byPath.get(file) ?? chatId;
     let c = this.#chats.get(key);
+    // WHY (run 13, interim): a file the chat is BOUND to (placed for a move, or adopted) is the chat's own file, never a second copy. Found while the chat is still followed at an older file, it takes that file's place
+    // here and now: the old entry and any second-file copies of the chat are forgotten (what they copied stays in the store, nothing is deleted) and the file is read once, as the chat's. Without this the look at the
+    // placed file raced the re-pointing, became a second copy in its own root version, and the chat's own copy stopped growing.
+    if (c && boundTo === file && c.path !== file) {
+      for (const [f, id] of [...this.#byPath]) if (id === chatId || id === key) this.#byPath.delete(f);
+      this.#chats.delete(chatId); this.#chats.delete(key); this.dropLanes(chatId);
+      key = chatId; c = undefined;
+    }
     if (c) c.size = st.size;
     if (!c) {
       // WHY the chat's first copy is the file its progress note names, when that file is still there (not whichever file is found first or is newest today): after a restart both files are new to the feed, and
