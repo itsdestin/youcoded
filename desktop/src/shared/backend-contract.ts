@@ -48,6 +48,7 @@ import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { AppChannelTypes } from './app-channel-types';
 import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
+import type { MediaBridge, MediaChannelTypes } from './media-types';
 import type { OfficeChannelTypes } from './office-channel-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
@@ -497,6 +498,10 @@ export const IPC = {
   BROWSER_STATE_CHANGED: 'browser:state-changed',
   BROWSER_FRAME: 'browser:frame',
   BROWSER_INFO_CHANGED: 'browser:info-changed',
+  // Media making (card 267): the money card's answer and the made files' info/bytes, by chat. main/ipc/media.ts.
+  MEDIA_ANSWER: 'media:answer',
+  MEDIA_INFO: 'media:info',
+  MEDIA_READ: 'media:read',
   // System namespace — hardware back button bridge (Android only)
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
@@ -965,7 +970,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MediaChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1404,6 +1409,8 @@ interface ClaudeApi {
   // Performance section in Settings hides itself (no hardware to toggle).
   /** The Browser (2026-10-13): shared/browser-types.ts. */
   browser: BrowserBridge;
+  /** Media making (card 267): shared/media-types.ts. */
+  media: MediaBridge;
   performance: {
     get: () => Promise<import('./types').PerformanceConfigSnapshot>;
     set: (preferPowerSaving: boolean) => Promise<{ ok: true }>;

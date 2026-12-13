@@ -1,0 +1,389 @@
+// The media runner (card 267 task 4): reserve, card, paid call, save, settle — with fake providers and no network.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { MediaLedger } from '../src/main/media/ledger';
+import { MediaAsks } from '../src/main/media/ask';
+import { MediaRunner, FULL_AUTO_BOUNCE, isMediaFullAuto, type MediaRunnerDeps, type FullAutoInput } from '../src/main/media/runner';
+import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
+import type { MediaAskFact } from '../src/shared/media-types';
+import type { ProviderConfig } from '../src/shared/provider-types';
+import { pngBytes } from './media-image-fixtures';
+
+let home: string; let cwd: string;
+let ledger: MediaLedger; let asks: MediaAsks;
+let facts: Array<MediaAskFact | null>;
+let providers: { google: any; openai: any; openrouter: any };
+let rows: Record<string, ProviderConfig[]>;
+let auto: FullAutoInput; let human: string | undefined;
+let labels: any[];
+let runner: MediaRunner;
+let chatKey: string | null;
+
+const S = 'sess1';
+const row = (id: string, type: ProviderConfig['type'], label = id): ProviderConfig => ({ id, type, label, enabled: true });
+const okPicture = (cost?: number) => async () => ({ bytes: pngBytes(1024, 1024), mime: 'image/png', width: 1024, height: 1024, costUsd: cost, costComputed: cost === undefined });
+
+beforeEach(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-runner-'));
+  cwd = path.join(home, 'project'); await fs.mkdir(cwd);
+  vi.useRealTimers();
+  ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null });
+  facts = [];
+  asks = new MediaAsks({ publish: (_s, a) => { facts.push(a); } });
+  providers = { google: { makePicture: vi.fn(okPicture(0.04)) }, openai: { makePicture: vi.fn(okPicture(0.07)) }, openrouter: { makePicture: vi.fn(okPicture(0.05)) } };
+  rows = { google: [row('g1', 'google', 'Google key')], openai: [], openrouter: [], chatgpt: [] };
+  auto = { isClaude: false, mode: 'normal', hookMode: null }; human = undefined; labels = []; chatKey = S;
+  runner = makeRunner();
+});
+afterEach(async () => { vi.useRealTimers(); await fs.rm(home, { recursive: true, force: true }); });
+
+function makeRunner(over: Partial<MediaRunnerDeps> = {}): MediaRunner {
+  return new MediaRunner({
+    ledger, asks, chatKeyOf: () => chatKey,
+    prefs: { get: async () => ({ v: 1, lastMaker: {}, voice: null }), update: async () => ({ v: 1, lastMaker: {}, voice: null }) } as any,
+    registry: { rowsOfType: (t) => rows[t] ?? [], keyForRow: async (id) => (id.startsWith('nokey') ? undefined : 'key-' + id) },
+    orModels: { get: async () => null },
+    session: { fullAutoInput: () => auto, humanUserUuid: () => human },
+    providers, writeLabel: async (f, k, info) => { labels.push({ f, k, info }); return { labelled: true }; },
+    homeDir: home, now: () => new Date('2026-12-13T10:00:00Z'), ...over,
+  });
+}
+const call = (args: Record<string, unknown> = { prompt: 'a red cat' }, over: Record<string, unknown> = {}) =>
+  runner.run({ sessionId: S, tool: 'make_picture', args, cwd, ...over } as any);
+const open = () => facts.at(-1) as MediaAskFact; // the card showing right now (null once cleared)
+const lastShown = () => facts.filter(Boolean).at(-1) as MediaAskFact;
+async function waitCard() { for (let i = 0; i < 200 && !asks.openAskId(S); i++) await new Promise((r) => setTimeout(r, 2)); expect(asks.openAskId(S)).toBeTruthy(); }
+async function answer(choice: 'approve' | 'allow-chat' | 'decline', extra: Record<string, unknown> = {}) {
+  await waitCard(); return asks.answer({ askId: asks.openAskId(S)!, choice, ...extra } as any);
+}
+const spent = () => ledger.view(S);
+
+describe('the paid call, approved', () => {
+  it('asks first, then makes, saves in Generated Media, labels, records, settles at the real cost', async () => {
+    const p = call({ prompt: 'A Red   Cat, sitting!' });
+    await waitCard();
+    expect(open()).toMatchObject({ kind: 'approve', media: 'picture', makerId: 'nano-banana', shape: 'square' });
+    expect(open().makers![0]).toMatchObject({ id: 'nano-banana', priceKnown: true });
+    expect(providers.google.makePicture).not.toHaveBeenCalled(); // nothing is paid before Approve
+    await answer('approve');
+    const r = await p;
+    expect(r.isError).toBeFalsy();
+    expect(r.text).toMatch(/^Saved 2026-12-13 a red cat sitting\.png; cost \$0\.04; media id m_[0-9a-f]{16}\./);
+    const file = path.join(cwd, 'Generated Media', '2026-12-13 a red cat sitting.png');
+    expect((await fs.stat(file)).size).toBeGreaterThan(0);
+    expect(labels[0]).toMatchObject({ f: file, k: 'png', info: { maker: 'Google Nano Banana 2.1', madeAt: '2026-12-13T10:00:00.000Z' } });
+    expect(spent().spentUsd).toBeCloseTo(0.04);
+    expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
+    const rec = ledger.fileInfo(r.mediaId!)!;
+    expect(rec).toMatchObject({ kind: 'picture', chatKey: S, name: '2026-12-13 a red cat sitting.png', width: 1024 });
+    expect(rec.path).toBe(await fs.realpath(file));
+    expect(providers.google.makePicture.mock.calls[0][0]).toMatchObject({ key: 'key-g1', model: 'gemini-nano-banana-2.1', aspect: '1:1' });
+    expect(open()).toBeNull(); // the card is gone
+  });
+  it('never overwrites an existing file', async () => {
+    const run = async () => { const p = call(); await answer('approve'); return p; };
+    const a = await run(); const b = await run();
+    expect(a.text).toContain('a red cat.png'); expect(b.text).toContain('a red cat (2).png');
+  });
+  it('a chat in the home folder saves to ~/Pictures/YouCoded', async () => {
+    const p = runner.run({ sessionId: S, tool: 'make_picture', args: { prompt: 'x' }, cwd: home }); await answer('approve');
+    await p; expect((await fs.readdir(path.join(home, 'Pictures', 'YouCoded'))).length).toBe(1);
+  });
+  it('a failed label keeps the file and says so', async () => {
+    runner = makeRunner({ writeLabel: async () => ({ labelled: false, reason: 'disk said no' }) });
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toMatch(/No AI label could be written .*disk said no/);
+    expect(r.isError).toBeFalsy();
+  });
+  it('an unknown real cost settles at the estimate and says what it knows', async () => {
+    providers.google.makePicture.mockImplementation(okPicture(undefined));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toContain('cost $0.03'); // the pinned 1K table price 0.0336 → shown to the cent
+    expect(spent().spentUsd).toBeCloseTo(0.0336, 3);
+  });
+  it('a different maker chosen on the card is released and re-reserved at its own price', async () => {
+    rows.openai = [row('o1', 'openai')];
+    runner = makeRunner();
+    const p = call(); await waitCard();
+    expect(open().makers!.map((m) => m.id)).toEqual(expect.arrayContaining(['nano-banana', 'gpt-image']));
+    expect(spent().charges).toHaveLength(1);
+    await answer('approve', { maker: 'gpt-image' });
+    await p;
+    expect(providers.openai.makePicture).toHaveBeenCalledOnce(); expect(providers.google.makePicture).not.toHaveBeenCalled();
+    expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
+    expect(spent().spentUsd).toBeCloseTo(0.07);
+  });
+  it('a maker the card never offered is refused by main and the card stays', async () => {
+    const p = call(); await waitCard();
+    expect(await answer('approve', { maker: 'flux' })).toMatchObject({ ok: false });
+    await answer('decline'); await p;
+  });
+  it('the card names the account only when more than one account of that service exists', async () => {
+    rows.google = [row('g1', 'google', 'Work key'), row('g2', 'google', 'Home key')];
+    runner = makeRunner();
+    const p = call(); await waitCard();
+    expect(open().makers![0].accountLabel).toBe('Work key');
+    await answer('decline'); await p;
+  });
+  it('the paying account is the row the chat itself runs on', async () => {
+    rows.google = [row('g1', 'google'), row('g2', 'google')];
+    runner = makeRunner();
+    const p = call({ prompt: 'x' }, { chatRowId: 'g2' }); await answer('approve'); await p;
+    expect(providers.google.makePicture.mock.calls[0][0].key).toBe('key-g2');
+  });
+});
+
+describe('Allow for this chat', () => {
+  it('stores it, and a later call makes the picture with no card but still reserves against the limit', async () => {
+    const p = call(); await answer('allow-chat'); await p;
+    expect(spent().allowChat).toBe(true);
+    const before = facts.length;
+    const r = await call({ prompt: 'second' });
+    expect(r.text).toMatch(/^Saved/); expect(facts.length).toBe(before); // no card
+    expect(spent().spentUsd).toBeCloseTo(0.08);
+  });
+  it('a call queued behind the first skips its card when Allow for this chat is pressed', async () => {
+    const p1 = call({ prompt: 'one' }); await waitCard();
+    const p2 = call({ prompt: 'two' });
+    await new Promise((r) => setTimeout(r, 20));
+    await answer('allow-chat');
+    const [a, b] = await Promise.all([p1, p2]);
+    expect(a.text).toMatch(/^Saved/); expect(b.text).toMatch(/^Saved/);
+    expect(facts.filter(Boolean)).toHaveLength(1); // exactly one card was ever shown
+  });
+  it('the limit still stops an allowed chat', async () => {
+    await ledger.init(); await ledger.setAllowChat(S, true);
+    const r1 = await ledger.reserve(S, 4.99, 'x'); if (!r1.ok) throw new Error(); await ledger.markSent(S, r1.chargeId); await ledger.settle(S, r1.chargeId, 4.99);
+    const p = call(); await waitCard();
+    expect(open()).toMatchObject({ kind: 'limit' });
+    await answer('decline');
+    expect((await p).text).toMatch(/spending limit/);
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+});
+
+describe('every way out of the card releases the reservation', () => {
+  const noOpenCharges = () => expect(spent().charges.filter((c) => c.state === 'reserved' || c.state === 'sent')).toEqual([]);
+  it('decline', async () => {
+    const p = call(); await answer('decline'); const r = await p;
+    expect(r.text).toMatch(/declined/); expect(r.isError).toBeFalsy(); expect(providers.google.makePicture).not.toHaveBeenCalled();
+    noOpenCharges(); expect(spent().spentUsd).toBe(0);
+  });
+  it('timeout returns "not done — ask the user in the chat"', async () => {
+    // WHY a short real timeout, not fake timers: the ledger's file lock uses real timers.
+    asks = new MediaAsks({ publish: (_s, a) => { facts.push(a); }, timeoutMs: 60 }); runner = makeRunner();
+    const r = await call();
+    expect(r.text).toMatch(/Not done: .*Ask the user in the chat/); noOpenCharges(); expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('Stop (the call is aborted) while the card is up', async () => {
+    const ac = new AbortController();
+    const p = call({ prompt: 'x' }, { signal: ac.signal }); await waitCard(); ac.abort();
+    const r = await p; expect(r.text).toMatch(/Canceled/); expect(open()).toBeNull(); noOpenCharges();
+  });
+  it('the chat starting a new transcript or ending', async () => {
+    const p = call(); await waitCard(); asks.clearChat(S, 'transcript');
+    expect((await p).text).toMatch(/withdrawn/); noOpenCharges();
+  });
+});
+
+describe('the spending limit', () => {
+  async function spendTo(usd: number) {
+    await ledger.init(); const r = await ledger.reserve(S, usd, 'x'); if (!r.ok) throw new Error();
+    await ledger.markSent(S, r.chargeId); await ledger.settle(S, r.chargeId, usd);
+  }
+  it('past the limit the limit card shows; Continue with an offered limit raises it and goes on to the money card', async () => {
+    await spendTo(4.99);
+    const p = call(); await waitCard();
+    expect(open()).toMatchObject({ kind: 'limit', limit: { limitUsd: 5, options: expect.arrayContaining([10, 15]) } });
+    expect(await answer('approve', { newLimit: 7 })).toMatchObject({ ok: false }); // not offered
+    expect(await answer('approve', { newLimit: 10 })).toEqual({ ok: true });
+    await waitCard(); expect(open().kind).toBe('approve'); // then the ordinary card
+    await answer('approve'); expect((await p).text).toMatch(/^Saved/);
+    expect(spent().limitUsd).toBe(10);
+  });
+  it('Stop on the limit card makes nothing and releases nothing it never held', async () => {
+    await spendTo(4.99); const p = call(); await answer('decline');
+    expect((await p).text).toMatch(/spending limit/); expect(providers.google.makePicture).not.toHaveBeenCalled();
+    expect(spent().charges.filter((c) => c.state === 'reserved')).toEqual([]);
+  });
+  it('two parallel calls near the limit cannot both pass', async () => {
+    await spendTo(4.95); await ledger.setAllowChat(S, true);
+    const a = call({ prompt: 'a' }); const b = call({ prompt: 'b' });
+    await waitCard(); expect(open().kind).toBe('limit'); await answer('decline');
+    const [ra, rb] = await Promise.all([a, b]);
+    const saved = [ra, rb].filter((r) => r.text.startsWith('Saved'));
+    expect(saved).toHaveLength(1);
+    expect(providers.google.makePicture).toHaveBeenCalledOnce();
+  });
+});
+
+describe('what happens to the charge when the paid call fails', () => {
+  const states = () => spent().charges.map((c) => c.state);
+  it('writes `sent` BEFORE the request leaves', async () => {
+    let seen: string[] = [];
+    providers.google.makePicture.mockImplementation(async () => { seen = states(); return okPicture(0.04)(); });
+    const p = call(); await answer('approve'); await p;
+    expect(seen).toEqual(['sent']);
+  });
+  it('a refusal releases: "refused, nothing charged"', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('refused', 'The request was refused.', 'HTTP 400: blocked'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(r.text).toMatch(/refused the request, nothing charged/); expect(states()).toEqual([]); expect(spent().spentUsd).toBe(0);
+  });
+  it('out of credit releases and carries the billing link', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('out-of-credit', 'Out of credit.', 'HTTP 402', 'https://x.test/billing'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toContain('https://x.test/billing'); expect(states()).toEqual([]);
+  });
+  it('busy and not-set-up release', async () => {
+    for (const kind of ['busy', 'not-set-up'] as const) {
+      providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError(kind, 'm', 'HTTP 429'));
+      const p = call(); await answer('approve'); await p;
+    }
+    expect(states()).toEqual([]);
+  });
+  it('a 5xx is "unconfirmed" at the estimate and is NOT retried', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('unknown', 'The service returned an error (HTTP 502).', 'HTTP 502: bad gateway'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(providers.google.makePicture).toHaveBeenCalledOnce();
+    expect(r.text).toMatch(/may have been charged — check your Google account/);
+    expect(states()).toEqual(['unconfirmed']); expect(spent().spentUsd).toBeCloseTo(0.0336, 3);
+  });
+  it('a 4xx the service states releases (it cannot have billed a rejected request)', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('unknown', 'The service returned an error (HTTP 400).', 'HTTP 400: bad prompt'));
+    const p = call(); await answer('approve'); await p; expect(states()).toEqual([]);
+  });
+  it('a dropped connection or unreadable 200 is unconfirmed', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('unknown', 'The reply could not be read.', 'HTTP 200; body unreadable'));
+    const p = call(); await answer('approve'); await p; expect(states()).toEqual(['unconfirmed']);
+  });
+  it('Stop after the request was sent → unconfirmed; Stop before it was sent → released', async () => {
+    providers.google.makePicture.mockRejectedValueOnce(new MediaAbortError(true));
+    let p = call(); await answer('approve'); let r = await p;
+    expect(r.text).toMatch(/may have been charged/); expect(states()).toEqual(['unconfirmed']);
+    providers.google.makePicture.mockRejectedValueOnce(new MediaAbortError(false));
+    p = call({ prompt: 'again' }); await answer('approve'); r = await p;
+    expect(states()).toEqual(['unconfirmed']); // the new one was released
+  });
+  it('a picture that cannot be saved still settles the charge and says so', async () => {
+    await fs.writeFile(path.join(cwd, 'Generated Media'), 'a file where the folder should be');
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.isError).toBe(true); expect(r.text).toMatch(/made and charged .* could not be saved/); expect(states()).toEqual(['settled']);
+  });
+});
+
+describe('refusals before anything is reserved', () => {
+  it('a chat with no key yet refuses', async () => {
+    chatKey = null; const r = await call();
+    expect(r.isError).toBe(true); expect(r.text).toMatch(/not ready/); expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('an unreadable ledger refuses and nothing is sent', async () => {
+    await fs.mkdir(path.join(home, '.youcoded'), { recursive: true });
+    await fs.writeFile(path.join(home, '.youcoded', 'media-spend.json'), '{ broken');
+    const r = await call();
+    expect(r.isError).toBe(true); expect(r.text).toMatch(/spending record/); expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('a maker not on the list says what is', async () => {
+    const r = await call({ prompt: 'x', maker: 'flux' });
+    expect(r.text).toMatch(/not available here\. Pick from: nano-banana/);
+  });
+  it('an unknown maker id never reaches the card', async () => {
+    expect((await call({ prompt: 'x', maker: 'nonsense' })).text).toMatch(/not available/);
+  });
+  it('no prompt, bad aspect', async () => {
+    expect((await call({})).text).toMatch(/prompt is required/);
+    expect((await call({ prompt: 'x', aspect: '5:7' })).text).toMatch(/aspect must be/);
+  });
+  it('sound and video are not here yet', async () => {
+    expect((await runner.run({ sessionId: S, tool: 'make_video', args: { prompt: 'x' }, cwd })).text).toMatch(/not available yet/);
+  });
+  it('no connected service: the no-provider notice shows, nothing is reserved', async () => {
+    rows.google = []; runner = makeRunner();
+    const r = await call();
+    expect(open()).toMatchObject({ kind: 'no-provider' }); expect(r.text).toMatch(/no paid image provider is connected/);
+    expect(spent().charges).toEqual([]);
+  });
+  it('a ChatGPT-plan chat with no service gets the ChatGPT notice instead', async () => {
+    rows.google = []; rows.chatgpt = [row('cg', 'chatgpt')]; runner = makeRunner();
+    await call({ prompt: 'x' }, { chatRowId: 'cg' });
+    expect(open()).toMatchObject({ kind: 'chatgpt-only' });
+  });
+  it('a row with no saved key is no account', async () => {
+    rows.google = [row('nokey1', 'google')]; runner = makeRunner();
+    await call(); expect(open()).toMatchObject({ kind: 'no-provider' });
+  });
+});
+
+describe('editing a picture', () => {
+  it('passes the attached picture to the provider and puts its path on the card', async () => {
+    const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
+    const p = call({ prompt: 'make it blue', edit_image: 'in.png' }); await waitCard();
+    expect(open().edit).toMatchObject({ path: src, name: 'in.png' });
+    await answer('approve'); await p;
+    expect(providers.google.makePicture.mock.calls[0][0].inputImage).toMatchObject({ mime: 'image/png' });
+  });
+  it('a file that is not a picture is refused before anything is reserved', async () => {
+    await fs.writeFile(path.join(cwd, 'x.txt'), 'hi');
+    const r = await call({ prompt: 'x', edit_image: 'x.txt' });
+    expect(r.text).toMatch(/not a PNG, JPEG or WebP/); expect(spent().charges).toEqual([]);
+  });
+});
+
+describe('Full Auto', () => {
+  it('the first call returns his sentence verbatim and stores the current human message id', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1';
+    const r = await call();
+    expect(r.text).toBe(FULL_AUTO_BOUNCE); expect(r.isError).toBeFalsy();
+    expect(FULL_AUTO_BOUNCE).toMatch(/^Has the user explicitly approved the use of image\/video\/audio generation tools/);
+    expect(spent().bounceUuid).toBe('h1');
+    expect(providers.google.makePicture).not.toHaveBeenCalled(); expect(facts).toEqual([]);
+  });
+  it('a re-attempt with no new message from the person bounces again', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1';
+    await call(); expect((await call()).text).toBe(FULL_AUTO_BOUNCE);
+  });
+  it('after a NEW message from him it goes ahead with no card, still reserving and settling', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call();
+    human = 'h2';
+    const r = await call(); expect(r.text).toMatch(/^Saved/); expect(facts).toEqual([]);
+    expect(spent().spentUsd).toBeCloseTo(0.04);
+  });
+  it('an injected notice does not open it: the record leaves humanUserUuid alone, so the call still bounces', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call();
+    // an injected notice never changes `human` (tests/media-human-user.test.ts); same value => closed
+    expect((await call()).text).toBe(FULL_AUTO_BOUNCE);
+  });
+  it('first call before any message is known stores a marker; a real message afterwards opens it', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = undefined; await call();
+    expect(spent().bounceUuid).toBeTruthy();
+    human = 'h1'; expect((await call()).text).toMatch(/^Saved/);
+  });
+  it('a restart keeps it closed: the stored bounce survives, the new record has no human message', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call();
+    human = undefined; // a fresh record after restart
+    ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null }); runner = makeRunner();
+    expect((await call()).text).toBe(FULL_AUTO_BOUNCE);
+  });
+  it('leaving Full Auto asks on the next call', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call(); human = 'h2';
+    auto = { isClaude: false, mode: 'normal', hookMode: null };
+    const p = call(); await waitCard(); expect(open().kind).toBe('approve'); await answer('decline'); await p;
+  });
+  it('the limit still applies in Full Auto', async () => {
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1'; await call(); human = 'h2';
+    await ledger.init(); const r = await ledger.reserve(S, 4.99, 'x'); if (!r.ok) throw new Error(); await ledger.markSent(S, r.chargeId); await ledger.settle(S, r.chargeId, 4.99);
+    const p = call(); await waitCard(); expect(open().kind).toBe('limit'); await answer('decline'); await p;
+  });
+});
+
+describe('isMediaFullAuto', () => {
+  const t = (i: Partial<FullAutoInput>) => isMediaFullAuto({ isClaude: false, mode: null, hookMode: null, ...i });
+  it('native: exactly full-auto', () => { expect(t({ mode: 'full-auto' })).toBe(true); for (const m of ['normal', 'bypass', 'auto', 'plan', null, '']) expect(t({ mode: m })).toBe(false); });
+  it('Claude Code: scraped bypass with no hook mode', () => expect(t({ isClaude: true, mode: 'bypass' })).toBe(true));
+  it('Claude Code: scraped bypass and a hook that agrees', () => expect(t({ isClaude: true, mode: 'bypass', hookMode: 'bypassPermissions' })).toBe(true));
+  it('Claude Code: a hook that disagrees (stale scrape) asks', () => { for (const h of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']) expect(t({ isClaude: true, mode: 'bypass', hookMode: h })).toBe(false); });
+  it('Claude Code: any other scraped mode asks even if the hook says bypass', () => { for (const m of ['normal', 'auto-accept', 'plan', 'auto', null]) expect(t({ isClaude: true, mode: m, hookMode: 'bypassPermissions' })).toBe(false); });
+  it('Claude Code: "full-auto" is not a Claude Code mode', () => expect(t({ isClaude: true, mode: 'full-auto' })).toBe(false));
+});

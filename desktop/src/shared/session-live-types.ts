@@ -9,6 +9,7 @@
 import type { InputBlock } from './cc-input-focus';
 import type { NativeStartupState } from './native-startup';
 import type { BrowserPrompt } from './browser-types';
+import type { MediaAskFact } from './media-types';
 
 // Types only: nothing here runs. In shared/ because the renderer reads them and renderer code does not import from main/.
 
@@ -56,7 +57,12 @@ export type SessionLiveBody =
    * answered or withdrawn. WHY a session fact (card #205): the Browser's own state push reaches only the computer's windows, so a phone never saw
    * the card and the assistant's click waited, timed out and was refused as "already declined". Every screen now gets it.
    */
-  | { kind: 'browser-ask'; prompt: BrowserPrompt | null };
+  | { kind: 'browser-ask'; prompt: BrowserPrompt | null }
+  /**
+   * The media money card (picture, sound or video) this conversation waits on, or `null` once answered, withdrawn or timed out (card 267 §4).
+   * WHY a session fact like browser-ask: the card is asked from inside the runner for BOTH chat kinds, and a late window or a phone must draw it too.
+   */
+  | { kind: 'media-ask'; ask: MediaAskFact | null };
 
 export type SessionLive = { sessionId: string } & SessionLiveBody;
 

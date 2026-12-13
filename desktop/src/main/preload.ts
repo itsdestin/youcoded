@@ -312,6 +312,9 @@ const IPC = {
   BROWSER_STATE_CHANGED: 'browser:state-changed',
   BROWSER_FRAME: 'browser:frame',
   BROWSER_INFO_CHANGED: 'browser:info-changed',
+  MEDIA_ANSWER: 'media:answer',
+  MEDIA_INFO: 'media:info',
+  MEDIA_READ: 'media:read',
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
   NATIVE_SUPPORTED: 'native:supported',
@@ -2102,6 +2105,12 @@ contextBridge.exposeInMainWorld('claude', {
     onState: browserListen(IPC.BROWSER_STATE_CHANGED),
     onFrame: browserListen(IPC.BROWSER_FRAME),
     onInfoChanged: browserListen(IPC.BROWSER_INFO_CHANGED),
+  },
+  // Media making (card 267): answer the money card; look up and read a made file by media id (main resolves the path).
+  media: {
+    answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => ipcRenderer.invoke(IPC.MEDIA_ANSWER, req),
+    info: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_INFO, { sessionId, mediaId }),
+    read: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_READ, { sessionId, mediaId }),
   },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.

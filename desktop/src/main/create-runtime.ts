@@ -64,6 +64,7 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
+import { mediaToolService } from './media/service';
 
 export interface CreateRuntimeDeps {
   /** The profile folder (Electron's userData in the app). Every private file lives under it. */
@@ -425,6 +426,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       search: searchService,
       // The Browser (2026-10-13): its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
+      // Media making (card 267): its presence attaches make_picture (syncMediaTools). The real runner is installed later by
+      // registerIpcHandlers (it owns the session-live publisher); until then a call answers "not ready".
+      media: mediaToolService(),
       // The Read tool shrinks an over-limit picture before it promises it to the model.
       images: imagePreparer,
       // Task 14 fix pass: same shape as the context/slots (~2295) and

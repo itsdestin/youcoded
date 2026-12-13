@@ -535,6 +535,8 @@ const NAMESPACES = [
   // The Browser (2026-10-13) — real on desktop (browser:* in main); fixture
   // scenes behind ?browser= (browser-mock.ts).
   'browser',
+  // Media making (card 267): the workbench has no maker; every call answers like "nothing there".
+  'media',
 ];
 
 import { createNamingPreview } from './naming-preview';
@@ -4185,6 +4187,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
+    media: {
+      answer: async () => ({ ok: false, error: 'no such ask' }),
+      info: async () => ({ ok: false, error: 'not available in the workbench' }),
+      read: async () => ({ ok: false, error: 'not available in the workbench' }),
+    },
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;
 }

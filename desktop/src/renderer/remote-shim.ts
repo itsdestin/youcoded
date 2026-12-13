@@ -3401,6 +3401,13 @@ export function installShim(): void {
       onFrame: (_cb: (frame: any) => void) => () => {},
       onInfoChanged: (_cb: () => void) => () => {},
     },
+    // Media making (card 267) — mirrors preload.ts. All three are desktopOnly on the host for now (the paired-phone question is open), so from a
+    // visiting phone they reject; the Android app (the door's owner) and the computer's own window get real answers.
+    media: {
+      answer: (req: Record<string, unknown>) => invoke('media:answer', req),
+      info: (sessionId: string, mediaId: string) => invoke('media:info', { sessionId, mediaId }),
+      read: (sessionId: string, mediaId: string) => invoke('media:read', { sessionId, mediaId }),
+    },
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {

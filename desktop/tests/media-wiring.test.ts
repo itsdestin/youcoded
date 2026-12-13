@@ -1,0 +1,151 @@
+// media:info / media:read by session id, the native tool's gating, the doctrine flag and the session-live plumbing (card 267 task 4).
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { createMediaSupport, MEDIA_READ_REMOTE_MAX_BYTES, type MediaSupport } from '../src/main/media/wiring';
+import { MediaLedger } from '../src/main/media/ledger';
+import { syncMediaTools, mediaTools } from '../src/main/harness/tools/media';
+import { mediaToolService, installMediaSupport } from '../src/main/media/service';
+import { sharedDoctrine } from '../src/main/harness/prompts/shared-doctrine';
+import { SessionLiveFacts } from '../src/main/session-live';
+import { SessionRecords } from '../src/main/session-record';
+import { CONDITIONAL_TOOL_NAMES } from '../src/shared/harness-manifest';
+import { pngBytes } from './media-image-fixtures';
+
+let home: string; let support: MediaSupport; let published: any[];
+beforeEach(async () => {
+  home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-wiring-'));
+  published = [];
+  const ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null });
+  support = createMediaSupport({
+    ledger, homeDir: home, registry: { rowsOfType: () => [], keyForRow: async () => undefined },
+    records: { facts: () => ({ permissionMode: null }), hookPermissionModeOf: () => null },
+    publishAsk: (id, ask) => published.push({ id, ask }), isNative: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
+  });
+  await ledger.init();
+});
+afterEach(async () => { installMediaSupport(null); await fs.rm(home, { recursive: true, force: true }); });
+
+async function makeFile(chat = 'n1', name = 'p.png') {
+  const f = path.join(home, name); await fs.writeFile(f, pngBytes(8, 8));
+  const real = await fs.realpath(f);
+  await support.ledger.recordFile('m_0123456789abcdef', { path: real, kind: 'picture', chatKey: chat, name, maker: 'Google Nano Banana 2.1', costUsd: 0.04, mime: 'image/png', width: 8, height: 8 });
+  return real;
+}
+
+describe('media:info and media:read resolve in main, by session id', () => {
+  it('returns the stored facts and the bytes for this chat', async () => {
+    await makeFile();
+    const i = await support.info('n1', 'm_0123456789abcdef');
+    expect(i).toMatchObject({ ok: true, info: { name: 'p.png', maker: 'Google Nano Banana 2.1', costUsd: 0.04, width: 8, onThisComputer: true } });
+    const r: any = await support.read('n1', 'm_0123456789abcdef');
+    expect(r.ok).toBe(true); expect(Buffer.from(r.base64, 'base64').length).toBe(r.sizeBytes); expect(r.mime).toBe('image/png');
+  });
+  it('another chat cannot read it, and a made-up id finds nothing', async () => {
+    await makeFile();
+    expect(await support.info('n2', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'no such file' });
+    expect(await support.read('n2', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'no such file' });
+    expect(await support.read('n1', 'm_ffffffffffffffff')).toEqual({ ok: false, error: 'no such file' });
+  });
+  it('an id that is not shaped like ours (a path, a traversal) is refused outright', async () => {
+    for (const bad of ['../../etc/passwd', '/etc/passwd', 'm_', '', 'M_0123456789abcdef', 5 as any]) expect(await support.read('n1', bad)).toEqual({ ok: false, error: 'no such file' });
+  });
+  it('a file deleted since (or made on another computer) says "not on this computer"', async () => {
+    const real = await makeFile(); await fs.rm(real);
+    expect(await support.info('n1', 'm_0123456789abcdef')).toMatchObject({ ok: true, info: { onThisComputer: false } });
+    expect(await support.read('n1', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'not on this computer' });
+  });
+  it('a path swapped for a symlink after it was recorded is not followed', async () => {
+    const real = await makeFile(); const secret = path.join(home, 'secret.txt'); await fs.writeFile(secret, 'nope');
+    await fs.rm(real); await fs.symlink(secret, real);
+    expect(await support.read('n1', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'not on this computer' });
+  });
+  it('a phone gets a smaller ceiling', async () => {
+    const real = await makeFile(); await fs.truncate(real, MEDIA_READ_REMOTE_MAX_BYTES + 1);
+    expect(await support.read('n1', 'm_0123456789abcdef', { remote: true })).toEqual({ ok: false, error: 'too large to send here' });
+    expect((await support.read('n1', 'm_0123456789abcdef') as any).ok).toBe(true);
+  });
+  it('a Claude Code chat with no key yet reads nothing', async () => {
+    await makeFile('claude-A'); expect(await support.info('d1', 'm_0123456789abcdef')).toEqual({ ok: false, error: 'no such file' });
+  });
+});
+
+describe('the phone policy for the three channels is "computer only" until Destin allows it', () => {
+  it('all three are desktopOnly in the table', async () => {
+    const { mediaChannels } = await import('../src/main/ipc/media');
+    expect(mediaChannels.map((c) => [c.name, c.desktopOnly])).toEqual([['media:answer', true], ['media:info', true], ['media:read', true]]);
+  });
+});
+
+describe('the native tool', () => {
+  const names = (m: Map<string, any>) => [...m.keys()];
+  it('make_picture is attached and removed idempotently, and is in the conditional list', () => {
+    const m = new Map<string, any>();
+    syncMediaTools(m, true); syncMediaTools(m, true); expect(names(m)).toEqual(['make_picture']);
+    syncMediaTools(m, false); expect(names(m)).toEqual([]);
+    expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture');
+  });
+  it('declares no permission subject (the media card is the only ask)', () => {
+    expect(mediaTools()[0].permissionSubject?.({} as any)).toBeUndefined();
+  });
+  it('the schema is strict: no count, no unknown parameters', () => {
+    const s: any = mediaTools()[0].inputSchema;
+    expect(s.safeParse({ prompt: 'x' }).success).toBe(true);
+    expect(s.safeParse({ prompt: 'x', count: 3 }).success).toBe(false);
+    expect(s.safeParse({ prompt: 'x', maker: 'nope' }).success).toBe(false);
+    expect(s.safeParse({ prompt: 'x', aspect: '16:9', maker: 'flux' }).success).toBe(true);
+  });
+  it('execute hands the call to the runner with the chat\'s row and cwd; with no service it says so', async () => {
+    const run = vi.fn(async () => ({ text: 'Saved x', mediaId: 'm_1' }));
+    const ctx: any = { sessionId: 's', cwd: '/proj', binding: { providerId: 'row1' }, signal: new AbortController().signal, services: { media: { run } } };
+    const r = await mediaTools()[0].execute({ prompt: 'a cat' } as any, ctx);
+    expect(r.text).toBe('Saved x');
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's', tool: 'make_picture', cwd: '/proj', chatRowId: 'row1' }));
+    expect((await mediaTools()[0].execute({ prompt: 'x' } as any, { ...ctx, services: {} })).isError).toBe(true);
+  });
+  it('the lazy service answers "not ready" until the runner is installed', async () => {
+    expect((await mediaToolService().run({ sessionId: 's', tool: 'make_picture', args: {}, cwd: '/' })).isError).toBe(true);
+    installMediaSupport(support);
+    const r = await mediaToolService().run({ sessionId: 's', tool: 'make_picture', args: { prompt: 'x' }, cwd: home });
+    expect(r.text).toMatch(/not ready|not available|Not done/i); // reached the real runner (no chat key for "s")
+    expect(r.text).not.toMatch(/not ready yet\. Try again in a moment\./);
+  });
+});
+
+describe('the instructions', () => {
+  const base = { audience: 'user' as const, tools: true, batching: true, compact: false };
+  it('appear only when the media tools are attached', () => {
+    expect(sharedDoctrine(base)).not.toMatch(/Making pictures, sound and video/);
+    expect(sharedDoctrine({ ...base, media: true })).toMatch(/clearly asked .*free ways/s);
+    expect(sharedDoctrine({ ...base, compact: true, media: true })).toMatch(/Making pictures, sound and video/);
+    expect(sharedDoctrine({ ...base, tools: false, media: true })).toBeTypeOf('string');
+  });
+});
+
+describe('session-live plumbing', () => {
+  it('publishes the media-ask fact only when the card changes and replays it to a late screen', () => {
+    const records = new SessionRecords(); records.begin('s1');
+    const events: any[] = [];
+    const live = new SessionLiveFacts({ publish: (id, type, payload: any) => { events.push(payload); records.note(id, type, payload); }, records, isClaude: () => false });
+    const ask = { id: 'ma_1', kind: 'approve', media: 'picture', prompt: 'x', at: 1 } as any;
+    live.mediaAsk('s1', ask); live.mediaAsk('s1', ask);
+    expect(events.filter((e) => e.kind === 'media-ask')).toHaveLength(1);
+    expect(records.liveFill('s1')).toContainEqual({ type: 'session:live', payload: { sessionId: 's1', kind: 'media-ask', ask } });
+    live.mediaAsk('s1', null);
+    expect(records.mediaAskOf('s1')).toBeNull();
+  });
+  it('Stop is still confirmed for a turn opened by an injected notice, and the card is withdrawn', () => {
+    const records = new SessionRecords(); records.begin('s1');
+    const stopped: string[] = [];
+    const live = new SessionLiveFacts({ publish: (id, type, payload) => { records.note(id, type, payload); }, records, isClaude: () => true, onStopConfirmed: (id) => stopped.push(id) });
+    // the turn was opened by an app notice, not by the person
+    records.note('s1', 'transcript:event', { type: 'user-message', sessionId: 's1', uuid: 'n1', timestamp: 1, data: { text: 'A helper finished', injected: 'specialist-report' } });
+    expect(records.facts('s1')).toMatchObject({ working: true, turnUserUuid: 'n1' });
+    expect(records.facts('s1')!.humanUserUuid).toBeUndefined();
+    live.directStopTargeted('s1', 'stop-1', 'n1');
+    live.directCommandFinished('s1', { kind: 'stop' } as any, { status: 'accepted', requestId: 'stop-1' } as any);
+    expect(records.facts('s1')!.working).toBe(false);
+    expect(stopped).toEqual(['s1']);
+  });
+});

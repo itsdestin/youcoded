@@ -111,6 +111,11 @@ export interface ToolServices {
   browser?: {
     callTool(sessionId: string, tool: string, args: unknown, opts: { signal?: AbortSignal; vision: boolean }): Promise<{ text: string; isError?: boolean; imagePath?: string }>;
   };
+  /** The media runner (main/media/runner.ts): makes a picture for this conversation, asking the user with the media card. Present only on
+   *  desktop; its presence is what attaches the media tools (harness-session.ts syncMediaTools). */
+  media?: {
+    run(req: { sessionId: string; tool: 'make_picture' | 'make_sound' | 'make_video'; args: Record<string, unknown>; cwd: string; chatRowId?: string | null; signal?: AbortSignal }): Promise<{ text: string; isError?: boolean; mediaId?: string }>;
+  };
   /** Task 6 — the Task tool's host-side collaborators. Per-parent slot and
    *  single-writer state live on NativeSessionHost (spec §5 Global
    *  Constraints scope decision: PER-PARENT, never host-global), so the tool

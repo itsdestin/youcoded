@@ -39,7 +39,11 @@ export interface ChatEntry {
   spentUsd: number; limitUsd: number; allowChat: boolean; bounceUuid: string | null;
   charges: Charge[]; jobs: Job[]; lastActiveAt: number;
 }
-export interface FileRecord { path: string; kind: string; chatKey: string }
+export interface FileRecord {
+  path: string; kind: string; chatKey: string;
+  // What media:info shows (task 4). Optional so records written before these existed still read.
+  name?: string; maker?: string; costUsd?: number; costComputed?: boolean; madeAt?: string; width?: number; height?: number; mime?: string;
+}
 interface LedgerFile {
   v: 1; aliases: Record<string, string>; chats: Record<string, ChatEntry>; files: Record<string, FileRecord>;
 }

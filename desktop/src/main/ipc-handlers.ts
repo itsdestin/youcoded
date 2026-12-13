@@ -125,6 +125,8 @@ import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
+import { createMediaSupport } from './media/wiring';
+import { installMediaSupport } from './media/service';
 import { SessionScreens } from './session-screens';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
@@ -434,7 +436,21 @@ export function registerIpcHandlers(
     onModeRead: (id, mode) => { const info = sessionManager.getSession(id); if (info) info.permissionMode = mode; }, // WHY: see session-live.ts onModeRead
     // A Claude Code session: not native (its host says these things itself) and not a plain shell.
     isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    // WHY (card 267): a confirmed Stop also withdraws the media card the chat was waiting on (a Claude Code turn has no signal to abort).
+    onStopConfirmed: (id) => mediaSupport.asks.clearChat(id, 'stop'),
   });
+
+  // Media making (card 267 task 4): the one runner for both chat kinds, its ask book, chat keys and the media:* channels' backing.
+  // Declared after liveFacts and installed for create-runtime's lazy `services.media` and ipc/media.ts.
+  const mediaSupport = createMediaSupport({
+    registry: runtime.providerRegistry,
+    records: runtime.records,
+    publishAsk: (id, ask) => liveFacts.mediaAsk(id, ask),
+    isNative: (id) => sessionManager.getSession(id)?.provider === 'native',
+    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    log: (level, msg, data) => log(level, 'Media', msg, data as Record<string, unknown> | undefined),
+  });
+  installMediaSupport(mediaSupport);
 
   // The Browser's open card becomes a session fact every screen gets, so a phone can draw it (card #205).
   setBrowserAskListener((id, prompt) => liveFacts.browserAsk(id, prompt));
@@ -644,7 +660,11 @@ export function registerIpcHandlers(
       writerGenerations.set(info.id, (writerGenerations.get(info.id) ?? 0) + 1);
       sessionIdMap.set(info.id, opts.resumeSessionId);
       if (leaseWiring && leasesEnabled()) admittedResumes.add(info.id);
-      if (info.provider === 'claude') awaitingFirstResumeHook.add(info.id);
+      if (info.provider === 'claude') {
+        awaitingFirstResumeHook.add(info.id);
+        // Media chat key for a resumed conversation: aliases[id] ?? id (card 267 §5). Runs synchronously inside; the promise only carries the type.
+        void mediaSupport.chatKeys.onSpawn(info.id, opts.resumeSessionId).catch((e) => log('WARN', 'Media', 'chat key at spawn failed', { error: String(e) }));
+      }
       // Welcome back (design §2): a resumed conversation already has messages
       // (S-sent), so it's remembered as "open" from the moment it's created —
       // unlike a brand-new session, which only earns that once its first user
@@ -1062,6 +1082,8 @@ export function registerIpcHandlers(
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    mediaSupport.asks.clearChat(sessionId, 'exit'); // the card dies with the chat; withdrawing it before the record goes publishes the clear (card 267 §4)
+    mediaSupport.chatKeys.forget(sessionId);
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
     liveFacts.forget(sessionId);
     screens.forget(sessionId);
@@ -1593,7 +1615,7 @@ export function registerIpcHandlers(
   nativeHost.on('transcript-event', (event: TranscriptEvent) => {
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
     // WHY (sync-fix6): the barrier resets the turn on every screen; the record's own `clear` line follows, numbered after it, so the divider has ONE source.
-    if (event.type === 'context-clear') liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp);
+    if (event.type === 'context-clear') { liveFacts.nativeCleared(event.sessionId, event.uuid, event.timestamp); mediaSupport.asks.clearChat(event.sessionId, 'transcript'); }
     // WHY: this is the single line that makes native conversations exist in the store (design §5); Task 3 made it correct rather than mislabeling.
     // Native ids are identity-mapped (sessionIdMap.set(info.id, info.id) in the SESSION_CREATE native branch above), so — unlike the CC listener
     // below, which resolves through sessionIdMap — event.sessionId IS already the store's record id; no lookup needed.
@@ -2061,6 +2083,7 @@ export function registerIpcHandlers(
       awaitingFirstResumeHook.delete(desktopId);
       if (current && current !== claudeId) {
         runtime.records.startNewTranscript(desktopId); // /clear or an in-session /resume: the pre-rotation messages are no longer what a screen shows
+        mediaSupport.asks.clearChat(desktopId, 'transcript'); // a media card for the old conversation must not outlive it (card 267 §4)
         admittedResumes.delete(desktopId);
         teardownSessionWatchers(desktopId);
         // 2b: /clear rotates the CC session id WITHOUT firing session-exit, so the
@@ -2078,6 +2101,16 @@ export function registerIpcHandlers(
       // mapping change, tracked or not.
       welcomeBackStore?.remap(desktopId, claudeId);
       startWatching(desktopId, claudeId);
+      // Media chat key (card 267 §5): the first conversation id becomes the chat's key; a /clear (source "clear") writes an awaited alias so
+      // spend follows the chat. The /clear invariant (a new transcript starts empty) backs a missing `source`.
+      {
+        const tp = typeof event.payload?.transcript_path === 'string' ? event.payload.transcript_path : undefined;
+        void (async () => {
+          let empty = true;
+          if (tp) { try { empty = (await fs.promises.stat(tp)).size === 0; } catch { empty = true; } }
+          await mediaSupport.chatKeys.onSessionStart(desktopId, claudeId, source, empty);
+        })().catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
+      }
 
       // Start watching the transcript file for this session
       const sessionInfo = sessionManager.getSession(desktopId);

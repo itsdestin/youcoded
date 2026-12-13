@@ -1,0 +1,104 @@
+// Builds the media machinery once (card 267 task 4) and answers the questions the session code asks of it:
+//   the runner (native tools + the Claude Code relay in task 5 call runner.run),
+//   the ask book, the chat keys, the ledger, and media:answer / media:info / media:read.
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
+import { MediaAsks } from './ask';
+import { ChatKeys } from './chat-keys';
+import { OpenRouterImageModels } from './catalog';
+import { MediaLedger, type FileRecord } from './ledger';
+import { writeLabel } from './label';
+import { MediaPrefsStore } from './prefs';
+import { MediaRunner, type FullAutoInput } from './runner';
+import * as google from './providers/google';
+import * as openai from './providers/openai';
+import * as openrouter from './providers/openrouter';
+
+/** Largest made file main will hand to a window, and to a phone (a phone's link is slower and smaller-screened). */
+export const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
+export const MEDIA_READ_REMOTE_MAX_BYTES = 10 * 1024 * 1024;
+
+export interface MediaSupportDeps {
+  registry: { rowsOfType(type: any): any[]; keyForRow(id: string): Promise<string | undefined> };
+  records: { facts(id: string): { permissionMode: string | null; humanUserUuid?: string } | null; hookPermissionModeOf(id: string): string | null };
+  /** Publishes the media-ask fact (SessionLiveFacts.mediaAsk). */
+  publishAsk: (sessionId: string, ask: MediaAskFact | null) => void;
+  isNative: (sessionId: string) => boolean;
+  isClaude: (sessionId: string) => boolean;
+  log: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
+  /** Test seams. */
+  ledger?: MediaLedger;
+  homeDir?: string;
+}
+
+export interface MediaSupport {
+  runner: MediaRunner;
+  asks: MediaAsks;
+  ledger: MediaLedger;
+  chatKeys: ChatKeys;
+  answer(req: MediaAnswerRequest): MediaAnswerResult;
+  info(sessionId: string, mediaId: string): Promise<MediaInfoResult>;
+  read(sessionId: string, mediaId: string, opts?: { remote?: boolean }): Promise<MediaReadResult>;
+}
+
+export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
+  const ledger = d.ledger ?? new MediaLedger();
+  // WHY started now and not at the first call: the spending record loads off the main thread once; a corrupt file is logged at startup,
+  // and every call still refuses (runner.ensureReady) until it has loaded.
+  void ledger.init().catch((e) => d.log('WARN', 'media: spending record not loaded', { error: String(e) }));
+  const asks = new MediaAsks({ publish: d.publishAsk });
+  const chatKeys = new ChatKeys({ ledger, isNative: d.isNative, warn: (m, data) => d.log('WARN', m, data) });
+  const runner = new MediaRunner({
+    ledger, asks, prefs: new MediaPrefsStore(), chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,
+    orModels: new OpenRouterImageModels(),
+    session: {
+      fullAutoInput: (id): FullAutoInput => ({ isClaude: d.isClaude(id), mode: d.records.facts(id)?.permissionMode ?? null, hookMode: d.records.hookPermissionModeOf(id) }),
+      humanUserUuid: (id) => d.records.facts(id)?.humanUserUuid,
+    },
+    providers: { google, openai, openrouter }, writeLabel, homeDir: d.homeDir ?? os.homedir(), log: d.log,
+  });
+
+  /** A made file this chat owns, or why not. The chat key is resolved HERE from the session id: a screen never names a path or a chat. */
+  function recordFor(sessionId: string, mediaId: string): { rec: FileRecord } | { error: string } {
+    if (typeof sessionId !== 'string' || typeof mediaId !== 'string' || !/^m_[0-9a-f]{8,}$/.test(mediaId)) return { error: 'no such file' };
+    const key = chatKeys.keyOf(sessionId);
+    const rec = ledger.fileInfo(mediaId);
+    if (!rec || !key || rec.chatKey !== key) return { error: 'no such file' };
+    return { rec };
+  }
+  /** The file at the recorded real path, only if it still IS that path (a swapped-in symlink fails the realpath comparison). */
+  async function resolve(rec: FileRecord): Promise<{ size: number } | null> {
+    try {
+      const real = await fs.realpath(rec.path);
+      if (real !== rec.path) return null;
+      const st = await fs.stat(real);
+      return st.isFile() ? { size: st.size } : null;
+    } catch { return null; }
+  }
+
+  return {
+    runner, asks, ledger, chatKeys,
+    answer: (req) => asks.answer(req),
+    async info(sessionId, mediaId) {
+      const r = recordFor(sessionId, mediaId);
+      if ('error' in r) return { ok: false, error: r.error };
+      const f = await resolve(r.rec);
+      const { rec } = r;
+      return { ok: true, info: {
+        mediaId, kind: rec.kind, name: rec.name ?? path.basename(rec.path), maker: rec.maker, costUsd: rec.costUsd, costComputed: rec.costComputed,
+        madeAt: rec.madeAt, width: rec.width, height: rec.height, mime: rec.mime, onThisComputer: !!f, ...(f ? { sizeBytes: f.size } : {}),
+      } };
+    },
+    async read(sessionId, mediaId, opts) {
+      const r = recordFor(sessionId, mediaId);
+      if ('error' in r) return { ok: false, error: r.error };
+      const f = await resolve(r.rec);
+      if (!f) return { ok: false, error: 'not on this computer' };
+      if (f.size > (opts?.remote ? MEDIA_READ_REMOTE_MAX_BYTES : MEDIA_READ_MAX_BYTES)) return { ok: false, error: 'too large to send here' };
+      const buf = await fs.readFile(r.rec.path);
+      return { ok: true, mime: r.rec.mime ?? 'application/octet-stream', base64: buf.toString('base64'), sizeBytes: buf.length };
+    },
+  };
+}

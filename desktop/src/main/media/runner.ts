@@ -1,0 +1,385 @@
+// The media runner (card 267, design §1): ONE runner for both chat kinds. Native sessions reach it through the
+// `make_picture` NativeTool (harness/tools/media.ts); Claude Code reaches it through the relay (task 5), which calls `run()`.
+//
+//   0. resolve the chat key, refuse if unknown        4. money card (unless Allow for this chat / Full Auto passed)
+//   1. Full Auto gate                                  5. ONE provider call with the paying account's key (never retried)
+//   2. estimate per maker                              6. save the file, write the AI label, record it
+//   3. RESERVE against the chat's limit                7. settle with the real cost
+//
+// WHY every "what do I do with the charge" decision is here and nowhere else: a charge row is money. It is released only
+// when nothing could have been billed (nothing was sent, or the service said so), settled when a picture came back, and
+// marked "unconfirmed" (counted at its estimate) whenever the request may have left and we cannot say.
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+import type { ProviderConfig } from '../../shared/provider-types';
+import type { MediaAskMaker } from '../../shared/media-types';
+import { MediaAbortError, MediaProviderError } from './errors';
+import { DEFAULT_MAKER_ID, estimate, getMaker, listMakers, makerIds, type Maker, type OrModel } from './catalog';
+import { choosePayingRow } from './account';
+import { formatUsd } from './format';
+import { readImageInfo } from './image-size';
+import type { PictureAspect, PictureRequest, PictureResult } from './types';
+import type { MediaAsks, AskOutcome } from './ask';
+import type { MediaLedger } from './ledger';
+import type { MediaPrefsStore } from './prefs';
+import type { LabelKind, LabelResult } from './label';
+
+export type MediaToolName = 'make_picture' | 'make_sound' | 'make_video';
+
+/** Destin's own sentence (deck row full-auto, 2026-11-18), returned verbatim by the first media call in Full Auto. */
+export const FULL_AUTO_BOUNCE =
+  'Has the user explicitly approved the use of image/video/audio generation tools, and have you discussed scope/model/cost preferences? ' +
+  'If so, you may re-attempt your generation request now. Otherwise, please take a moment to check in with the user before utilizing generation tools.';
+/** Stored as the bounce marker when the first call happens before any message from the person is known. */
+const BOUNCE_WITHOUT_MESSAGE = '(none)';
+
+const ASPECTS: readonly PictureAspect[] = ['1:1', '16:9', '9:16', '4:3', '3:4'];
+const SHAPE_WORDS: Record<PictureAspect, string> = { '1:1': 'square', '16:9': 'wide', '9:16': 'tall', '4:3': 'landscape', '3:4': 'portrait' };
+const SERVICE_WORDS = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' } as const;
+const SERVICE_TYPE = { google: 'google', openai: 'openai', openrouter: 'openrouter' } as const;
+const MAX_EDIT_BYTES = 20 * 1024 * 1024;
+
+export interface FullAutoInput { isClaude: boolean; /** native: the host's mode; Claude Code: the scraped one. */ mode: string | null; /** Claude Code's own hook `permission_mode`, if any hook has said one. */ hookMode: string | null }
+/**
+ * Is the person's "never ask" mode on? Native: exactly 'full-auto'. Claude Code: ONLY when the scraped mode is `bypass` AND the last hook
+ * event's permission_mode (when there is one) agrees. WHY fail closed: the scrape can lag a mode change; a stale 'bypass' must not skip the card.
+ */
+export function isMediaFullAuto(i: FullAutoInput): boolean {
+  if (!i.isClaude) return i.mode === 'full-auto';
+  if (i.mode !== 'bypass') return false;
+  return i.hookMode === null || i.hookMode === 'bypassPermissions';
+}
+
+export interface MediaRunRequest {
+  sessionId: string;
+  tool: MediaToolName;
+  args: Record<string, unknown>;
+  cwd: string;
+  /** The provider row the chat itself runs on (native), if any. */
+  chatRowId?: string | null;
+  signal?: AbortSignal;
+}
+export interface MediaRunResult { text: string; isError?: boolean; mediaId?: string }
+
+type PictureProvider = { makePicture(req: PictureRequest): Promise<PictureResult> };
+export interface MediaRunnerDeps {
+  ledger: Pick<MediaLedger, 'init' | 'view' | 'reserve' | 'markSent' | 'settle' | 'release' | 'markUnconfirmed' | 'setAllowChat' | 'setLimit' | 'limitOptions' | 'setBounce' | 'recordFile'>;
+  asks: Pick<MediaAsks, 'ask' | 'notice'>;
+  prefs: Pick<MediaPrefsStore, 'get' | 'update'>;
+  chatKeyOf(sessionId: string): string | null;
+  registry: { rowsOfType(type: ProviderConfig['type']): ProviderConfig[]; keyForRow(id: string): Promise<string | undefined> };
+  orModels: { get(): Promise<OrModel[] | null> };
+  session: { fullAutoInput(sessionId: string): FullAutoInput; humanUserUuid(sessionId: string): string | undefined };
+  providers: Record<'google' | 'openai' | 'openrouter', PictureProvider>;
+  writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
+  homeDir: string;
+  now?: () => Date;
+  fetch?: typeof fetch;
+  log?: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
+}
+
+interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string }
+const err = (text: string): MediaRunResult => ({ text, isError: true });
+// A refusal that is the assistant's cue to stop, not a failure of the app: not an error card.
+const notDone = (text: string): MediaRunResult => ({ text });
+
+export class MediaRunner {
+  private ready: Promise<void> | null = null;
+  /** Chats whose "Allow for this chat" was just pressed and not yet written to the ledger; read by queued asks so they skip their card. */
+  private readonly allowNow = new Set<string>();
+  constructor(private readonly d: MediaRunnerDeps) {}
+  private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* logging must not matter */ } }
+
+  /** Loads the spending record once. Calls refuse until it has loaded (design §5 "Reads"); a failure is retried by the next call. */
+  private ensureReady(): Promise<void> {
+    if (!this.ready) this.ready = this.d.ledger.init().catch((e) => { this.ready = null; throw e; });
+    return this.ready;
+  }
+
+  async run(req: MediaRunRequest): Promise<MediaRunResult> {
+    try { return await this.runInner(req); }
+    catch (e) { return err(`The ${req.tool} call failed before anything was sent: ${(e as Error)?.message ?? String(e)}`); }
+  }
+
+  private async runInner(req: MediaRunRequest): Promise<MediaRunResult> {
+    const { sessionId, signal } = req;
+    if (req.tool !== 'make_picture') return err(`${req.tool} is not available yet.`);
+    const args = parseArgs(req.args);
+    if ('error' in args) return err(args.error);
+
+    // 0. chat key
+    const chatKey = this.d.chatKeyOf(sessionId);
+    if (!chatKey) return err('Not done: this chat is not ready for paid making yet (its conversation id is not known). Try again in a moment.');
+    try { await this.ensureReady(); }
+    catch (e) { return err(`Not done: the spending record could not be read, so nothing was made or charged. ${(e as Error)?.message ?? ''}`.trim()); }
+
+    // 1. Full Auto gate
+    let skipCard = false;
+    if (isMediaFullAuto(this.d.session.fullAutoInput(sessionId))) {
+      const stored = this.d.ledger.view(chatKey).bounceUuid;
+      const human = this.d.session.humanUserUuid(sessionId);
+      if (stored === null) {
+        await this.d.ledger.setBounce(chatKey, human ?? BOUNCE_WITHOUT_MESSAGE);
+        return notDone(FULL_AUTO_BOUNCE);
+      }
+      // WHY "defined and different": proves a NEW message from the person exists since the bounce. A restart leaves it undefined (closed).
+      if (!human || human === stored) return notDone(FULL_AUTO_BOUNCE);
+      skipCard = true;
+    }
+
+    // 2. makers and prices
+    const orModels = await this.d.orModels.get();
+    const offers = await this.offers(args, orModels, req.chatRowId);
+    if (offers.length === 0) return this.noProvider(req, args);
+    const prefs = await this.d.prefs.get();
+    let offer: Offer | undefined;
+    if (args.maker) {
+      offer = offers.find((o) => o.maker.id === args.maker);
+      if (!offer) return err(`Maker "${args.maker}" is not available here. Pick from: ${offers.map((o) => o.maker.id).join(', ')}.`);
+    } else {
+      offer = offers.find((o) => o.maker.id === prefs.lastMaker.picture) ?? offers.find((o) => o.maker.id === DEFAULT_MAKER_ID) ?? offers[0];
+    }
+
+    let edit: { bytes: Uint8Array; mime: string; path: string } | null = null;
+    if (args.editImage) {
+      const r = await readEditImage(args.editImage, req.cwd);
+      if ('error' in r) return err(r.error);
+      edit = r;
+    }
+
+    // 3. RESERVE (limit check + pending charge in one mutation)
+    let charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
+    if ('result' in charge) return charge.result;
+    let chargeId = charge.chargeId;
+
+    // 4. money card
+    const ledger = this.d.ledger;
+    const allowed = () => this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat;
+    if (!skipCard && !allowed()) {
+      const outcome = await this.d.asks.ask(sessionId, {
+        fact: {
+          kind: 'approve', media: 'picture', prompt: args.prompt.slice(0, 300), makerId: offer.maker.id, shape: SHAPE_WORDS[args.aspect],
+          makers: offers.map(toAskMaker), ...(edit ? { edit: { path: edit.path, name: path.basename(edit.path) } } : {}),
+        },
+        makerIds: offers.map((o) => o.maker.id), skip: allowed, signal,
+        onAnswered: (o) => { if (o.choice === 'allow-chat') this.allowNow.add(chatKey); },
+      });
+      const stop = await this.afterCard(outcome, chatKey, chargeId);
+      if (stop) return stop;
+      if (outcome.kind === 'answered') {
+        if (outcome.choice === 'allow-chat') { await ledger.setAllowChat(chatKey, true); this.allowNow.delete(chatKey); }
+        const chosen = outcome.maker ? offers.find((o) => o.maker.id === outcome.maker) : undefined;
+        if (chosen && chosen.maker.id !== offer.maker.id) {
+          // WHY release then reserve: the new maker has its own price, and the limit must be checked for THAT price.
+          await ledger.release(chatKey, chargeId);
+          offer = chosen;
+          charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
+          if ('result' in charge) return charge.result;
+          chargeId = charge.chargeId;
+        }
+      }
+    }
+    await this.d.prefs.update({ lastMaker: { picture: offer.maker.id } }).catch(() => {});
+
+    // 5. the paid request
+    const key = await this.d.registry.keyForRow(offer.row.id);
+    if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
+    if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.'); }
+    // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
+    await ledger.markSent(chatKey, chargeId);
+    let picture: PictureResult;
+    try {
+      picture = await this.d.providers[offer.maker.service].makePicture({
+        key, model: offer.maker.model, prompt: args.prompt, aspect: args.aspect, signal, fetch: this.d.fetch,
+        ...(edit ? { inputImage: { bytes: edit.bytes, mime: edit.mime } } : {}),
+      });
+    } catch (e) {
+      return this.failed(chatKey, chargeId, offer, e);
+    }
+
+    // 6 + 7. save, label, record, settle (settle runs even if saving fails: the service has been paid)
+    const cost = picture.costUsd ?? offer.est.usd;
+    const costKnown = picture.costUsd !== undefined || offer.est.known;
+    let saved: Awaited<ReturnType<MediaRunner['save']>>;
+    try {
+      saved = await this.save(req, chatKey, offer, args.prompt, picture, cost, costKnown);
+    } catch (e) {
+      await this.safeSettle(chatKey, chargeId, cost);
+      return err(`The picture was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`);
+    }
+    await this.safeSettle(chatKey, chargeId, cost);
+    const tail = saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`;
+    return { text: `Saved ${saved.name}; cost ${costKnown ? formatUsd(cost) : 'price unknown'}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId };
+  }
+
+  // ---- account and maker lookup ----
+  private async offers(args: ParsedArgs, orModels: OrModel[] | null, chatRowId?: string | null): Promise<Offer[]> {
+    const out: Offer[] = [];
+    for (const maker of listMakers(orModels)) {
+      const rows = this.d.registry.rowsOfType(SERVICE_TYPE[maker.service]);
+      const row = choosePayingRow(chatRowId, rows);
+      if (!row) continue;
+      // WHY the key is checked here: a row with no usable key is "no account", never a try-without-key.
+      if (!(await this.d.registry.keyForRow(row.id))) continue;
+      const enabled = rows.filter((r) => r.enabled).length;
+      out.push({ maker, row, est: estimate(maker, args.aspect, orModels, !!args.editImage), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
+    }
+    return out;
+  }
+  private noProvider(req: MediaRunRequest, args: ParsedArgs): MediaRunResult {
+    const chatType = req.chatRowId ? this.chatRowType(req.chatRowId) : undefined;
+    const chatgpt = chatType === 'chatgpt';
+    this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media: 'picture', prompt: args.prompt.slice(0, 300) });
+    return notDone(chatgpt
+      ? 'Not done: this chat runs on a ChatGPT plan, which only includes image generation on chatgpt.com, and no paid image provider is connected. Tell the user, and offer free ways to get the picture.'
+      : 'Not done: no paid image provider is connected. Tell the user they need to connect one in Cloud providers, and offer free ways to get the picture.');
+  }
+  private chatRowType(rowId: string): ProviderConfig['type'] | undefined {
+    for (const t of ['chatgpt', 'openrouter', 'openai', 'google', 'anthropic', 'openai-compatible', 'local-engine'] as const) {
+      if (this.d.registry.rowsOfType(t).some((r) => r.id === rowId)) return t;
+    }
+    return undefined;
+  }
+
+  // ---- reserve + limit card ----
+  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string): Promise<{ chargeId: string } | { result: MediaRunResult }> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await this.d.ledger.reserve(chatKey, offer.est.usd, offer.row.id);
+      if (r.ok) return { chargeId: r.chargeId };
+      if (attempt === 1) break;
+      const options = this.d.ledger.limitOptions(chatKey);
+      const outcome = await this.d.asks.ask(req.sessionId, {
+        fact: { kind: 'limit', media: 'picture', prompt: prompt.slice(0, 300), limit: { spentUsd: r.spentUsd, limitUsd: r.limitUsd, options } },
+        limitOptions: options, signal: req.signal,
+      });
+      if (outcome.kind === 'answered' && outcome.choice === 'approve' && outcome.newLimit !== undefined) {
+        // WHY main re-checks against the list IT stored: setLimit only takes a value from `options`.
+        await this.d.ledger.setLimit(chatKey, outcome.newLimit, options);
+        continue;
+      }
+      return { result: this.limitStop(outcome) };
+    }
+    return { result: notDone('Not done: this chat has reached its spending limit for image, video and audio generation. Do not try again unless the user raises it.') };
+  }
+  private limitStop(o: AskOutcome): MediaRunResult {
+    if (o.kind === 'timeout') return notDone('Not done: the user did not answer the spending-limit card. Ask the user in the chat.');
+    if (o.kind === 'withdrawn') return o.reason === 'abort' ? err('Canceled: the user stopped this.') : notDone('Not done: the request was withdrawn. Ask the user in the chat before trying again.');
+    return notDone('Not done: this chat has reached its spending limit for image, video and audio generation, and the user did not raise it. Do not try again unless they say so.');
+  }
+
+  /** Decline, timeout or withdrawal after the card: release the reservation and say so. null = go ahead. */
+  private async afterCard(outcome: AskOutcome, chatKey: string, chargeId: string): Promise<MediaRunResult | null> {
+    if (outcome.kind === 'skipped' || (outcome.kind === 'answered' && outcome.choice !== 'decline')) return null;
+    await this.safeRelease(chatKey, chargeId);
+    if (outcome.kind === 'timeout') return notDone('Not done: the user did not answer the approval card in time. Ask the user in the chat.');
+    if (outcome.kind === 'withdrawn') return outcome.reason === 'abort' ? err('Canceled: the user stopped this. Nothing was charged.') : notDone('Not done: the approval card was withdrawn. Nothing was charged. Ask the user in the chat before trying again.');
+    return notDone('The user declined. Nothing was made or charged. Do not try again unless they ask; tell them in the chat and offer another way.');
+  }
+
+  // ---- failures: what happens to the charge (design §6) ----
+  private async failed(chatKey: string, chargeId: string, offer: Offer, e: unknown): Promise<MediaRunResult> {
+    const service = SERVICE_WORDS[offer.maker.service];
+    if (e instanceof MediaAbortError) {
+      if (!e.sent) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.'); }
+      await this.safeUnconfirmed(chatKey, chargeId);
+      return err(`Canceled after the request was sent. It may have been charged — check your ${service} account.`);
+    }
+    if (e instanceof MediaProviderError) {
+      const said = e.serviceDetail ? ` (${e.serviceDetail})` : '';
+      switch (e.kind) {
+        case 'refused': await this.safeRelease(chatKey, chargeId); return err(`The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.${said}`);
+        case 'out-of-credit': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Billing page: ${e.billingUrl ?? 'the service\'s billing page'}.${said}`);
+        case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`);
+        case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`);
+        default: {
+          // WHY a 4xx releases: the service itself rejected the request, so it cannot have been billed. Anything else (5xx, a dropped
+          // connection, an unreadable 200) may have been, so it stays counted as "may have been charged" — and is never retried.
+          const m = /^HTTP (\d{3})/.exec(e.serviceDetail);
+          const status = m ? Number(m[1]) : 0;
+          if (status >= 400 && status < 500 && status !== 408 && status !== 409) {
+            await this.safeRelease(chatKey, chargeId);
+            return err(`${e.message} Nothing was charged.${said}`);
+          }
+          await this.safeUnconfirmed(chatKey, chargeId);
+          return err(`${e.message} It may have been charged — check your ${service} account. Do not retry unless the user asks.${said}`);
+        }
+      }
+    }
+    await this.safeUnconfirmed(chatKey, chargeId);
+    return err(`The request failed: ${(e as Error)?.message ?? String(e)}. It may have been charged — check your ${service} account.`);
+  }
+
+  // ---- files ----
+  private async save(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, p: PictureResult, cost: number, costKnown: boolean) {
+    const now = (this.d.now ?? (() => new Date()))();
+    const home = path.resolve(this.d.homeDir);
+    // WHY: a chat with no project (its folder is the home folder) must not fill the home folder.
+    const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
+    await fs.mkdir(dir, { recursive: true });
+    const ext = p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/webp' ? 'webp' : 'png';
+    const stem = `${now.toISOString().slice(0, 10)} ${shortWords(prompt)}`;
+    let name = '', file = '';
+    for (let n = 1; n < 1000; n++) {
+      name = `${stem}${n === 1 ? '' : ` (${n})`}.${ext}`;
+      file = path.join(dir, name);
+      try { await fs.writeFile(file, p.bytes, { flag: 'wx' }); break; } // wx: never overwrite
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n === 999) throw e; }
+    }
+    const madeAt = now.toISOString();
+    const label = await this.d.writeLabel(file, ext === 'jpg' ? 'jpeg' : (ext as 'png' | 'webp'), { maker: offer.maker.label, madeAt });
+    const real = await fs.realpath(file);
+    const mediaId = 'm_' + randomUUID().replace(/-/g, '').slice(0, 16);
+    await this.d.ledger.recordFile(mediaId, {
+      path: real, kind: 'picture', chatKey, name, maker: offer.maker.label, ...(costKnown ? { costUsd: cost } : {}),
+      costComputed: p.costComputed, madeAt, width: p.width, height: p.height, mime: p.mime,
+    });
+    return { name, dir, mediaId, labelled: label.labelled, labelReason: label.labelled ? '' : label.reason };
+  }
+
+  // The ledger calls below can throw (lock busy, unreadable file). The user-facing result must still be said, so these log instead.
+  private async safeRelease(chatKey: string, id: string) { try { await this.d.ledger.release(chatKey, id); } catch (e) { this.log('WARN', 'media: could not release a charge', { chatKey, id, error: String(e) }); } }
+  private async safeUnconfirmed(chatKey: string, id: string) { try { await this.d.ledger.markUnconfirmed(chatKey, id); } catch (e) { this.log('WARN', 'media: could not mark a charge unconfirmed', { chatKey, id, error: String(e) }); } }
+  private async safeSettle(chatKey: string, id: string, cost: number) { try { await this.d.ledger.settle(chatKey, id, cost); } catch (e) { this.log('WARN', 'media: could not settle a charge', { chatKey, id, error: String(e) }); } }
+}
+
+function toAskMaker(o: Offer): MediaAskMaker {
+  return { id: o.maker.id, label: o.maker.label, priceUsd: o.est.usd, priceKnown: o.est.known, approximate: o.est.approximate, ...(o.accountLabel ? { accountLabel: o.accountLabel } : {}) };
+}
+
+/** `<yyyy-mm-dd> <short words>`: the first few plain words of the request. */
+function shortWords(prompt: string): string {
+  const words = prompt.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 5).join(' ').slice(0, 40).trim();
+  return words || 'picture';
+}
+
+interface ParsedArgs { prompt: string; maker?: string; aspect: PictureAspect; editImage?: string }
+function parseArgs(a: Record<string, unknown>): ParsedArgs | { error: string } {
+  const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
+  if (!prompt) return { error: 'prompt is required: say what the picture should show.' };
+  if (prompt.length > 8000) return { error: 'prompt is too long (8000 characters at most).' };
+  const aspect = (a.aspect ?? '1:1') as PictureAspect;
+  if (!ASPECTS.includes(aspect)) return { error: `aspect must be one of ${ASPECTS.join(', ')}.` };
+  if (a.maker !== undefined && typeof a.maker !== 'string') return { error: 'maker must be one of: ' + makerIds().join(', ') + '.' };
+  if (typeof a.maker === 'string' && !getMaker(a.maker)) return { error: `Maker "${a.maker}" is not available here. Pick from: ${makerIds().join(', ')}.` };
+  if (a.edit_image !== undefined && (typeof a.edit_image !== 'string' || !a.edit_image)) return { error: 'edit_image must be a file path.' };
+  return { prompt, aspect, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.edit_image === 'string' ? { editImage: a.edit_image } : {}) };
+}
+
+async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Array; mime: string; path: string } | { error: string }> {
+  // Local import: the guard module pulls in the file tools' path rules; only the editing path needs it.
+  const { checkPathGuard, resolveP } = await import('../harness/tools/guards');
+  const verdict = checkPathGuard(p, cwd);
+  if (verdict.kind === 'deny') return { error: `edit_image: ${verdict.reason}` };
+  const abs = resolveP(p, cwd);
+  let buf: Buffer;
+  try {
+    const st = await fs.stat(abs);
+    if (!st.isFile()) return { error: `edit_image: ${abs} is not a file.` };
+    if (st.size > MAX_EDIT_BYTES) return { error: `edit_image: ${abs} is larger than 20 MB.` };
+    buf = await fs.readFile(abs);
+  } catch (e) { return { error: `edit_image: ${abs} could not be read (${(e as NodeJS.ErrnoException).code ?? 'unknown'}).` }; }
+  const info = readImageInfo(buf);
+  if (!info) return { error: `edit_image: ${abs} is not a PNG, JPEG or WebP picture.` };
+  return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mime: info.mime, path: abs };
+}
