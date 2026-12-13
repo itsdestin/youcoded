@@ -5,6 +5,7 @@ import pictureData from './picture-landscape.png?inline';
 import attachedData from './attached-photo.png?inline';
 import clipData from './video-clip.mp4?inline';
 import soundData from './sound-clip.wav?inline';
+import { rememberRecording } from '../../../../recording/recent';
 
 /** Made on this computer. */
 const MEDIA_ID_HERE = 'm_a1b2c3d4e5f60718';
@@ -87,4 +88,9 @@ export function mockMediaRead(_sessionId: string, mediaId: string): MediaReadRes
   if (mediaId !== MEDIA_ID_HERE) return { ok: false, error: mediaId === MEDIA_ID_ELSEWHERE ? 'not on this computer' : 'no such file' };
   const base64 = pictureData.slice(pictureData.indexOf(',') + 1);
   return { ok: true, mime: 'image/png', base64, sizeBytes: Math.floor(base64.length * 0.75) };
+}
+
+/** Card #267 task 10 (workbench only): the sent-recording screens play the stand-in clip, as the bytes this window "just recorded" (recording/recent.ts). */
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('seed') === 'bubbles-recording-sent') {
+  rememberRecording('/home/you/project/Recordings/Recording 2026-12-13 14.05.09.wav', Uint8Array.from(atob(soundData.slice(soundData.indexOf(',') + 1)), (c) => c.charCodeAt(0)));
 }

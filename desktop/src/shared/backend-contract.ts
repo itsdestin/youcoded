@@ -508,6 +508,7 @@ export const IPC = {
   MEDIA_SAVE_AS: 'media:save-as',
   MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
   MEDIA_STOP_VIDEO: 'media:stop-video',
+  RECORDING_SAVE: 'recording:save',
   // Read aloud (card 267 task 9): the voice setting, and reading a message aloud (design §9/§11).
   MEDIA_PREFS_GET: 'media:prefs-get',
   MEDIA_PREFS_SET: 'media:prefs-set',

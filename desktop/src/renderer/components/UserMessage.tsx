@@ -6,6 +6,8 @@ import { splitFlowingKeywords } from './FlowingKeywords';
 import { formatBubbleTime } from '../utils/format-time';
 import { detectFilepaths } from '../hooks/useInlineFilepathDetector';
 import { FilepathToken } from './FilepathToken';
+import { RecordingBubbleBox } from './media/MediaRecording';
+import { isRecordingPath, splitRecordingRuns, stripWrittenCopies } from '../recording/copy';
 // Round 2 (Destin): a reference token typed via "Ask about this" / "Send to
 // assistant" rides in message.content as an invisible marker (compose-ref.ts)
 // — decode it back into the SAME pill the composer showed, inline in the
@@ -63,9 +65,13 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     const p = attachments[i];
     if (!text.startsWith(p)) break;
     text = text.slice(p.length).replace(/^ /, '');
-    attachmentPills.push(<FilepathToken key={`a${i}`} path={p} sessionId={sessionId} />);
+    // A recording you sent (card 267 task 10) is drawn as a sound, in the bubble, instead of a file pill.
+    attachmentPills.push(isRecordingPath(p) ? <RecordingBubbleBox key={`a${i}`} path={p} /> : <FilepathToken key={`a${i}`} path={p} sessionId={sessionId} />);
     if (i < attachments.length - 1 || text.length > 0) attachmentPills.push(' ');
   }
+
+  // WHY (card 267 task 10): a model that cannot hear sound is sent a written copy of your recording after your words; your own bubble shows the recording, not that copy.
+  text = stripWrittenCopies(text);
 
   // Detect filepaths in a plain-text segment and render each as a clickable
   // pill that opens in the artifact viewer, same as assistant messages.
@@ -80,7 +86,8 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     let cursor = 0;
     matches.forEach((m, mi) => {
       if (m.start > cursor) out.push(...renderTextRun(segment.slice(cursor, m.start), `${keyPrefix}t${mi}`));
-      out.push(<FilepathToken key={`${keyPrefix}p${mi}`} path={m.path} sessionId={sessionId} />);
+      // WHY (card 267 task 10): a conversation read back from Claude Code's record has lost its attachment list, so the recording is found in the words.
+      out.push(isRecordingPath(m.path) ? <RecordingBubbleBox key={`${keyPrefix}p${mi}`} path={m.path} /> : <FilepathToken key={`${keyPrefix}p${mi}`} path={m.path} sessionId={sessionId} />);
       cursor = m.end;
     });
     if (cursor < segment.length) out.push(...renderTextRun(segment.slice(cursor), `${keyPrefix}end`));
@@ -100,7 +107,13 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     if (seg.type === 'ref') body.push(pill(seg.ref, `ref-${seg.ref.id}-${i}`));
-    else body.push(...renderProseSegment(seg.value, `s${i}-`));
+    else {
+      // Recordings named in the words (a chat read back without its attachment list) are drawn as sounds too.
+      splitRecordingRuns(seg.value).forEach((run, ri) => {
+        if (run.type === 'recording') body.push(<RecordingBubbleBox key={`rec-${i}-${ri}`} path={run.path} />);
+        else body.push(...renderProseSegment(run.value, `s${i}-${ri}-`));
+      });
+    }
   }
 
   // Read aloud (card 267 task 9): the menu offers it on your own messages too (the approved design). The wrapper takes over the 80% cap so the chip can

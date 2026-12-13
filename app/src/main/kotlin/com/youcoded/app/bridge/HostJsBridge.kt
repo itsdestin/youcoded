@@ -162,6 +162,8 @@ class HostJsBridge(
                     }
                 }
             }
+            // Recordings (card 267 task 10): the page records with its own microphone, so it only needs the phone's permission first (the same question voice typing asks).
+            "recording:ensure-mic" -> main.post { ui.ensureMicPermission { granted -> reply(id, JSONObject().put("granted", granted == true)) } }
             "voice:stop" -> { main.post { voice?.stop() }; reply(id, JSONObject().put("ok", true)) }
             "voice:cancel" -> { main.post { voice?.cancel() }; reply(id, JSONObject().put("ok", true)) }
             // Read aloud with the phone's own voice (owner, 2026-12-13). The page sends the sentences; progress comes back as tts:event pushes.
@@ -255,7 +257,7 @@ class HostJsBridge(
             "android:get-tier", "android:set-tier", "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
             "android:tailscale-status", "android:open-tailscale",
-            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
+            "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
             "tts:status", "tts:speak", "tts:stop",
         )
     }

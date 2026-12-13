@@ -173,6 +173,11 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/chip-choice', 'view'),
   // Card #143 a: right-click on a picture in a chat.
   { ...chat('chat/menu/image', 'menu'), session: 'wb-2', params: { seed: 'bubbles-picture' } },
+  // Card #267 task 10: the mic's menu (Speech to text / Attach a recording), a recording in progress (the workbench's fake microphone), the recording as sent, and on a phone.
+  { ...chat('chat/voice/menu', 'dialog'), newIn: 'after' as const },
+  { ...chat('chat/voice/recording', 'view'), newIn: 'after' as const },
+  { ...chat('chat#recording-sent', 'view'), session: 'wb-2', params: { seed: 'bubbles-recording-sent' }, newIn: 'after' as const },
+  { ...chat('chat#recording-sent-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-recording-sent', platform: 'android' }, newIn: 'after' as const },
   chat('chat/voice/vocabulary', 'dialog'),
   { ...chat('chat/voice/vocabulary#empty', 'dialog'), params: { vocabulary: 'empty' } },
   { ...chat('chat/voice/vocabulary#stress', 'dialog', 'stress'), scenario: 'stress', params: { vocabulary: 'stress' } },

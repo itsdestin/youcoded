@@ -93,10 +93,20 @@ describe('the phone policy for the media channels (Destin: paired phones and rem
     expect(mediaChannels.map((c) => [c.name, !!c.desktopOnly])).toEqual([
       ['media:answer', false], ['media:info', false], ['media:read', false],
       ['media:open-file', true], ['media:reveal-file', true], ['media:save-as', true], ['media:stop-video', false], ['media:clear-unconfirmed', false],
-      ['media:prefs-get', false], ['media:prefs-set', false],
+      ['recording:save', false], ['media:prefs-get', false], ['media:prefs-set', false],
     ]);
     // the voice setting is the computer's own: a paired phone is refused (design section 11)
     expect(mediaChannels.filter((c) => c.name.startsWith('media:prefs')).map((c) => c.remoteAllowed)).toEqual([false, false]);
+  });
+  it('recording:save is refused to a paired phone or remote browser but works for the Android app\'s own page (the owner) and the computer', async () => {
+    const { mediaChannels } = await import('../src/main/ipc/media');
+    const { serveRemoteChannel } = await import('../src/main/ipc/channel-table');
+    const def = mediaChannels.find((c) => c.name === 'recording:save')!;
+    expect(def.remoteAllowed).toBe(false);
+    const refused: any = await serveRemoteChannel(def, { sessionId: 's', wavBase64: '' }, { door: 'remote' } as any);
+    expect(refused.payload).toMatchObject({ ok: false, unsupported: true });
+    const own: any = await serveRemoteChannel(def, { sessionId: 's', wavBase64: '' }, { door: 'remote', remote: { sessionCwd: () => undefined } } as any, { owner: true });
+    expect(own.payload).toEqual({ ok: false, error: 'This chat is not open on this computer.' });
   });
   it('the phone door tells media:read to apply the smaller 10 MB ceiling', async () => {
     const { mediaChannels } = await import('../src/main/ipc/media');

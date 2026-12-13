@@ -3,8 +3,10 @@
 // Phone policy (Destin, media-creation deck; design §11 "allow" column): answer, info, read and clear-unconfirmed are open to a paired phone and a
 // remote browser (a phone's read keeps the 10 MB ceiling: `remote: ctx.door === 'remote'`). open-file, reveal-file and save-as act on the COMPUTER's
 // files, so they stay desktopOnly; the chat hides those items on a phone, so there is no dead button. Pinned in tests/fixtures/phone-open-channels.json.
+import * as os from 'os';
 import { IPC } from '../../shared/backend-contract';
 import { getMediaSupport } from '../media/service';
+import { saveRecording } from '../media/recording-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('media is not ready'); return s; };
@@ -20,6 +22,16 @@ export const mediaChannels: MainChannelDef[] = [
   // Stop on a video being made: ids only; main resolves the chat from the session id, so a screen can only stop its own chat's video.
   defineChannel({ name: IPC.MEDIA_STOP_VIDEO, kind: 'handle', handler: (p) => support().stopVideo(p?.sessionId, p?.mediaId) }),
   defineChannel({ name: IPC.MEDIA_CLEAR_UNCONFIRMED, kind: 'handle', handler: (p) => support().clearUnconfirmed(p?.sessionId, p?.chargeId) }),
+  // Recordings (card 267 task 10, design §11): the computer's windows and the Android app's own page save one; a paired phone or a remote browser is refused
+  // (`remoteAllowed: false`: it has no microphone on this computer's behalf) and its mic menu has no Attach a recording. The folder is found from the session id,
+  // never sent by the page. Not in tests/fixtures/phone-open-channels.json on purpose.
+  defineChannel({
+    name: IPC.RECORDING_SAVE, kind: 'handle', remoteAllowed: false,
+    handler: (p, ctx) => saveRecording({
+      cwd: typeof p?.sessionId === 'string' ? (ctx.desktop?.sessionManager.getSession(p.sessionId)?.cwd ?? ctx.remote?.sessionCwd(p.sessionId)) : undefined,
+      homeDir: os.homedir(), wavBase64: p?.wavBase64,
+    }),
+  }),
   // Read aloud's voice setting (design §11): computer and the Android app only. A paired phone is refused: it cannot change the computer's settings.
   defineChannel({ name: IPC.MEDIA_PREFS_GET, kind: 'handle', remoteAllowed: false, handler: async () => ({ readAloud: (await support().prefs.get()).readAloud }) }),
   defineChannel({ name: IPC.MEDIA_PREFS_SET, kind: 'handle', remoteAllowed: false, handler: async (p) => ({ readAloud: (await support().prefs.update({ readAloud: p?.readAloud ?? {} })).readAloud }) }),

@@ -24,7 +24,7 @@ const NARROW_BARS = 24;
 let playing: { stop: () => void } | null = null;
 
 interface Player { isPlaying: boolean; time: number; duration: number | null; failed: boolean; toggle: () => void }
-function useSoundPlayer(src: string, knownDuration: number | undefined): Player {
+export function useSoundPlayer(src: string, knownDuration: number | undefined): Player {
   const audio = useRef<HTMLAudioElement | null>(null);
   const dispose = useRef<(() => void) | null>(null);
   const me = useRef<{ stop: () => void } | null>(null);

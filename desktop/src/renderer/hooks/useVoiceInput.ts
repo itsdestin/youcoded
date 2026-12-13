@@ -108,7 +108,7 @@ function describe(err: unknown): string {
 }
 
 /** Turn a failure to open the microphone into words for the "check again" card. */
-function captureFailureReadiness(err: unknown): VoiceReadiness {
+export function captureFailureReadiness(err: unknown): VoiceReadiness {
   const name = err instanceof Error ? err.name : '';
   if (name === 'NotAllowedError') return { state: 'unavailable', reason: REASON_REFUSED };
   if (name === 'NotFoundError') return { state: 'unavailable', reason: REASON_NO_DEVICE };

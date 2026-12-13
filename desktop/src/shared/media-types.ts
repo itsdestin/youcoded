@@ -88,6 +88,9 @@ export type MediaReadResult = { ok: true; mime: string; base64: string; sizeByte
 
 export type MediaFileActionResult = { ok: true; canceled?: boolean } | { ok: false; error: string };
 
+/** A recording the composer made (card 267 task 10): where main saved it, what it is called and how long it plays. */
+export type RecordingSaveResult = { ok: true; path: string; name: string; durationSec: number } | { ok: false; error: string };
+
 // ---- Video jobs (card 267 task 7, design §6, §8) ------------------------------------------------------------------------
 // A video takes minutes. The tool call returns at once with a media id; the job then lives in main's poller (main/media/jobs.ts) and is told to the
 // chat as the `media-jobs` session fact (one list per chat), so every window and a phone draw the same job card.
@@ -156,6 +159,9 @@ export interface MediaChannelTypes {
   'media:save-as': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
   /** Stop on a video being made: the chat stops watching it; the charge becomes "may have been charged" (nothing can be recalled from the service). */
   'media:stop-video': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
+  /** Saves a recording (a 16 kHz mono 16-bit WAV, as base64) in the chat's project folder. Computer and the Android app only: a paired phone has no
+   *  microphone on this computer's behalf, so it is refused there and the menu item is not drawn. */
+  'recording:save': { request: { sessionId: string; wavBase64: string }; response: RecordingSaveResult };
   /** Removes a "may have been charged" charge from this chat's total. */
   'media:clear-unconfirmed': { request: { sessionId: string; chargeId: string }; response: MediaFileActionResult };
 }
@@ -170,6 +176,9 @@ export interface MediaBridge {
   saveAs: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   clearUnconfirmed: (sessionId: string, chargeId: string) => Promise<MediaFileActionResult>;
   stopVideo: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
+  /** Recordings (task 10). `recordingAvailable` is false on a paired phone or a remote browser, where the mic menu has no Attach a recording. */
+  saveRecording: (sessionId: string, wavBase64: string) => Promise<RecordingSaveResult>;
+  recordingAvailable: boolean;
   prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>;
   prefsSet: (patch: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }>;
 }
