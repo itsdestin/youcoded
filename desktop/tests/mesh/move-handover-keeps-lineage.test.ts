@@ -196,6 +196,8 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     await W.stop('A'); await W.stop('B'); A = await W.boot('A'); B = await W.boot('B');
     await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
     await W.until(async () => (await A.svc.chats()).length >= 4 && (await B.svc.chats()).length >= 4, 'the leftovers and the fork are in both stores', 60_000);
+    expect(A.svc.leftoverSessionsOf(CHAT), 'the older placed file is a leftover, the bound one is not').toEqual([STRAY_A]);
+    expect(B.svc.leftoverSessionsOf(CHAT)).toEqual([STRAY_B]);
     for (const D of [A, B]) {
       const shown = (await D.svc.chatList()).map((r) => r.chatId).sort();
       expect(shown, 'the chat and the real fork, not the placed leftovers').toEqual([CHAT, `claude-code:${FORK}`].sort());

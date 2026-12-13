@@ -141,6 +141,14 @@ describe('the Resume list merge', () => {
     // a chat the service says HAS a file (left out of the list for another reason) is never turned into an unopenable row
     expect(mergeMeshRows([], facts.map(({ noFileHere: _n, ...f }) => f), new Set<string>())).toEqual([]);
   });
+  // run 16: the Resume list showed the moved chat's older placed files (each a file of this device's own) as chats of their own
+  it('older files this device placed for a chat are not rows of their own; the chat is one row (on its placed file), and a leftover is only hidden when the chat has a row', () => {
+    const facts = chatFacts([chat('tides', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'p3', leftovers: ['p1', 'p2'] }));
+    const files = [past('tides'), past('p1'), past('p2'), past('p3'), past('unrelated')];
+    expect(mergeMeshRows(files, facts, new Set<string>()).map((r) => r.sessionId).sort()).toEqual(['p3', 'unrelated']);
+    // the chat has no row of its own here: nothing is hidden (a duplicate-looking row beats a chat that vanishes)
+    expect(mergeMeshRows([past('p1')], facts, new Set<string>()).map((r) => r.sessionId)).toContain('p1');
+  });
   it('a chat that runs on another device shows that device\'s figures even when this device has an old file of it; one that runs here keeps its own file\'s', () => {
     const base = chatFacts([chat('x1', PHONE, { writer: PHONE, bytes: 450_350, lines: 73 }, { lastMessageMs: 5 })], on(PHONE));
     const stale = { ...past('x1'), size: 164_562, lastModified: 1 };

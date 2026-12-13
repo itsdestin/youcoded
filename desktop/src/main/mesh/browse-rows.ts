@@ -25,6 +25,8 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   // whenever the placed file was missing from `rows`; a duplicate-looking row is better than no row.
   const listed = new Set(rows.map((r) => r.sessionId));
   for (const f of facts) if (f.placedAs) { byId.set(f.placedAs, f); if (listed.has(f.placedAs)) older.add(f.sessionId); }
+  // WHY (run 16): every move places a fresh file; the older ones are files of this device's own and showed as chats of their own. They are hidden while the chat itself has a row (its own id's, or its placed file's)
+  for (const f of facts) if (f.leftovers && (listed.has(f.sessionId) || (!!f.placedAs && listed.has(f.placedAs)))) for (const id of f.leftovers) if (id !== f.sessionId && id !== f.placedAs) older.add(id);
   const have = new Set<string>();
   // WHY: a chat that runs on another device is pinned / completed THERE; this device's own record of it (if any) never saw those changes, so the shared record's word wins and the list sorts and hides it as that device's list does.
   const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...f.flags } : s.flags);
