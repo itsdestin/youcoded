@@ -10,6 +10,7 @@ const set = { id: 'v', label: 'the read-aloud voice', rootDir: '/x', innerDir: '
 
 function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
   let installed = over.installed ?? true;
+  let removed = 0;
   const pushed: Array<[number, TtsEvent]> = [];
   const workers: Array<{ sent: any[]; killed: boolean; emit: (m: any) => void; exit: (c: number | null) => void }> = [];
   let installProgress: ((p: VoiceAssetProgress) => void) | null = null;
@@ -19,6 +20,7 @@ function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
     fileSet: set,
     assets: {
       fileSetInstalled: () => installed,
+      removeFileSet: async () => { installed = false; removed++; },
       installFileSet: (_s, on) => new Promise<void>((res, rej) => { installProgress = on; finishInstall = () => { installed = true; on({ phase: 'ready' }); res(); }; (svc as any).__fail = rej; }),
     },
     spawnWorker: (): TtsWorkerHandle => {
@@ -31,7 +33,7 @@ function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
     isWindowAlive: (id) => alive.has(id),
     unsupportedReason: () => (over.platformOk === false ? 'Not available on this computer (win32 arm64).' : null),
   });
-  return { svc, pushed, workers, alive, progress: () => installProgress!, finish: () => finishInstall!() };
+  return { svc, pushed, workers, alive, removedCount: () => removed, progress: () => installProgress!, finish: () => finishInstall!() };
 }
 const speak = (over: Record<string, unknown> = {}) => ({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, ...over });
 
@@ -132,5 +134,51 @@ describe('TtsService', () => {
     await t.svc.speak(1, speak({ readId: 'r2' }));
     t.svc.shutdown();
     expect(t.workers[1].killed).toBe(true);
+  });
+
+  it('lets the speaking process go after idle when the window that was reading is gone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.alive.delete(1);
+    t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples: new Float32Array(2) });
+    await vi.advanceTimersByTimeAsync(TTS_IDLE_UNLOAD_MS + 1000);
+    expect(t.workers[0].killed).toBe(true);
+  });
+
+  it('a reading from another window replaces the first and tells the first window it is done', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    await t.svc.speak(2, speak({ readId: 'r2' }));
+    expect(t.pushed).toContainEqual([1, { type: 'done', readId: 'r1' }]);
+  });
+
+  it('download progress goes to every window that is waiting for it', async () => {
+    const t = build({ installed: false });
+    const a = t.svc.download(1);
+    const b = t.svc.download(2);
+    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
+    t.pushed.length = 0;
+    t.progress()({ phase: 'downloading', receivedBytes: 1, totalBytes: 2, percent: 30 });
+    expect(t.pushed.map(([id]) => id).sort()).toEqual([1, 2]);
+    t.finish(); await a; await b;
+  });
+
+  it('removing the voice stops a reading, deletes the files and then reads as not downloaded', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    expect(await t.svc.remove()).toEqual({ ok: true });
+    expect(t.removedCount()).toBe(1);
+    expect(t.workers[0].killed).toBe(true);
+    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download' });
+  });
+
+  it('refuses to remove the voice while it is downloading', async () => {
+    const t = build({ installed: false });
+    void t.svc.download(1);
+    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
+    expect(await t.svc.remove()).toMatchObject({ ok: false });
+    expect(t.removedCount()).toBe(0);
+    t.finish();
   });
 });

@@ -1,3 +1,4 @@
+import { ReadAloudChip, useIsReading } from './read-aloud/ReadAloudChip';
 import React from 'react';
 import { ChatMessage } from '../../shared/types';
 import LinkableText from './LinkableText';
@@ -102,15 +103,22 @@ export default React.memo(function UserMessage({ message, sessionId, showTimesta
     else body.push(...renderProseSegment(seg.value, `s${i}-`));
   }
 
+  // Read aloud (card 267 task 9): the menu offers it on your own messages too (the approved design). The wrapper takes over the 80% cap so the chip can
+  // sit across the bubble's top outline, exactly as on a reply.
+  const readKey = `user:${message.id}`;
+  const reading = useIsReading(readKey);
   const bubble = (
-    <div className="user-bubble max-w-[80%] break-words rounded-2xl rounded-br-sm bg-accent px-5 py-3 text-sm text-on-accent whitespace-pre-wrap">
+    <div className="relative flex min-w-0 max-w-[80%]">
+    <div className={`user-bubble max-w-full break-words rounded-2xl rounded-br-sm bg-accent px-5 py-3 text-sm text-on-accent whitespace-pre-wrap${reading ? ' ring-2 ring-on-accent' : ''}`} data-read-key={readKey} data-read-session={sessionId}>
       {/* WHY: Find indexes authored text, not the optional timestamp beside it. */}
       <span data-message-find-body="0" data-message-find-plain>{body}</span>
       {showTimestamps && (
-        <div className="bubble-timestamp text-4xs text-on-accent/50 text-right mt-1 -mb-0.5 select-none leading-none">
+        <div data-no-read className="bubble-timestamp text-4xs text-on-accent/50 text-right mt-1 -mb-0.5 select-none leading-none">
           {formatBubbleTime(message.timestamp)}
         </div>
       )}
+    </div>
+    <ReadAloudChip bubbleKey={readKey} />
     </div>
   );
   if (!sendNote) return <div className="flex justify-end px-4 py-2">{bubble}</div>;

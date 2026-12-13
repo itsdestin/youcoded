@@ -1442,7 +1442,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
         <div className="frame-edge" />
       </div>
 
-      <ReadAloudHost sessionId={sessionId} />
+      <ReadAloudHost sessionId={sessionId} visible={visible} />
       {/* Jump to bottom button — .jump-to-bottom class handles glassmorphism
          offset so the button appears above the frosted input bar.
          Positioned in the outer absolute div so it floats above the full

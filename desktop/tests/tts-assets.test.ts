@@ -21,6 +21,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
+import { READ_ALOUD_VOICE_LIMIT_MB } from '../src/shared/tts-types';
 import { TTS_FILES, TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileUrl, ttsFileSet } from '../src/main/voice/tts-pin';
 
 const TAR_BIN = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
@@ -123,10 +124,53 @@ describe('VoiceAssets file sets (the built-in read-aloud voice)', () => {
   });
 });
 
+describe('VoiceAssets file sets: shared lock, disk space and removal', () => {
+  it('voice typing\'s own install waits for a read-aloud install in progress, so the two never unpack the runtime at once', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow: VoiceFetch = async (url, init) => { if (url === set.files[0].url) await gate; return fetchStub(url, init); };
+    const assets = new VoiceAssets(userData, slow);
+    const setInstall = assets.installFileSet(set, () => {});
+    await vi.waitFor(() => expect(fetched.length).toBeGreaterThan(0));
+    const typing = assets.install(() => {}).catch(() => {}); // its own model is not served here; only WHEN it starts matters
+    // settle: give it every chance to start before the set install finishes
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetched.every((u) => u.includes('.test/'))).toBe(true);
+    release();
+    await setInstall; await typing;
+  });
+
+  it('says plainly when the disk is too full, before downloading anything', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    (assets as any).freeBytes = async () => 1;
+    await expect(assets.installFileSet(set, () => {})).rejects.toThrow(/not enough free space/i);
+    expect(fetched).toEqual([]);
+  });
+
+  it('turns a disk that fills up mid-download into a plain sentence, not a system code', async () => {
+    const full: VoiceFetch = async (url, init) => {
+      if (url === set.files[0].url) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      return fetchStub(url, init);
+    };
+    const assets = new VoiceAssets(userData, full);
+    await expect(assets.installFileSet(set, () => {})).rejects.toThrow(/not enough free space/i);
+  });
+
+  it('removing the voice deletes the voice and its part-downloads, and it reads as not downloaded', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    await assets.installFileSet(set, () => {});
+    fs.mkdirSync(`${set.rootDir}.download`, { recursive: true });
+    await assets.removeFileSet(set);
+    expect(fs.existsSync(set.rootDir)).toBe(false);
+    expect(fs.existsSync(`${set.rootDir}.download`)).toBe(false);
+    expect(assets.fileSetInstalled(set)).toBe(false);
+  });
+});
+
 describe('the pinned built-in voice', () => {
   it('is under the approved "under 100 MB" with the runtime on top, every file fingerprinted', () => {
-    expect(TTS_MODEL_BYTES).toBeLessThan(100 * 1e6 - 12 * 1e6);
-    expect(TTS_MODEL_MB).toBeLessThan(100);
+    expect(TTS_MODEL_BYTES).toBeLessThan(READ_ALOUD_VOICE_LIMIT_MB * 1e6 - 12 * 1e6);
+    expect(TTS_MODEL_MB).toBeLessThan(READ_ALOUD_VOICE_LIMIT_MB);
     expect(TTS_FILES.length).toBeGreaterThan(5);
     for (const f of TTS_FILES) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(TTS_FILES.map((f) => f.rel)).toEqual(expect.arrayContaining(['en_US-ljspeech-medium.onnx', 'tokens.txt', 'espeak-ng-data/phontab']));

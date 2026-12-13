@@ -28,14 +28,15 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>) {
   const bridge: TtsBridge = {
     status: vi.fn(async () => st),
     download: vi.fn(async () => ({ ok: true })),
+    remove: vi.fn(async () => ({ ok: true })),
     speak: vi.fn(speak ?? (async () => ({ ok: true as const, via: 'builtin' as const }))),
     stop: vi.fn(async () => ({ ok: true as const })),
     ack: vi.fn(),
     onEvent: (cb) => { handler = cb; return () => {}; },
   };
-  const played: Array<{ onEnd: () => void }> = [];
+  const played: Array<{ onEnd: () => void; onNearEnd?: () => void }> = [];
   const player: ReadAloudPlayer = {
-    schedule: vi.fn(async (_b, onEnd) => { played.push({ onEnd }); }),
+    schedule: vi.fn(async (_b, onEnd, onNearEnd) => { played.push({ onEnd, onNearEnd }); }),
     pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
   };
   const store = createReadAloudStore({ bridge, player });
@@ -130,7 +131,12 @@ describe('the read-aloud store', () => {
       { ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 1, to: 1, done: true, voiceLabel: 'Kore' },
     ];
     const t = setup(status({ route: 'cloud', settings: { mode: 'cloud', makerId: null, voice: null }, cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!);
-    await t.store.start('m1', 'One. Two.');
+    await t.store.start('m1', 'One. Two.', 's1');
+    await vi.waitFor(() => expect(t.played).toHaveLength(1));
+    // the next part is not asked for (not paid for) until the one playing is nearly finished
+    await Promise.resolve(); await Promise.resolve();
+    expect(t.bridge.speak).toHaveBeenCalledTimes(1);
+    t.played[0].onNearEnd!();
     await vi.waitFor(() => expect(t.played).toHaveLength(2));
     expect((t.bridge.speak as any).mock.calls.map((c: any) => c[0].from)).toEqual([0, 1]);
     t.played[0].onEnd(); t.played[1].onEnd();
@@ -158,8 +164,36 @@ describe('the read-aloud store', () => {
 
   it('stopping when the chat changes ends the reading', async () => {
     const t = setup(status());
-    await t.store.start('m1', 'One.');
-    t.store.onSessionChanged();
+    await t.store.start('m1', 'One.', 's1');
+    t.store.onChatHidden('other-chat');
+    expect(t.store.get().phase).toBe('reading');
+    t.store.onChatHidden('s1');
     await vi.waitFor(() => expect(t.store.get().phase).toBe('idle'));
+  });
+
+  it('hiding the chat a first-time card belongs to takes the card away', async () => {
+    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 65 } }));
+    await t.store.start('m1', 'One.', 's1');
+    expect(t.store.get().phase).toBe('offer');
+    t.store.onChatHidden('s1');
+    await vi.waitFor(() => expect(t.store.get().phase).toBe('idle'));
+  });
+
+  it('every request carries the chat the message belongs to', async () => {
+    const t = setup(status());
+    await t.store.start('m1', 'One.', 's1');
+    expect((t.bridge.speak as any).mock.calls[0][0].sessionId).toBe('s1');
+  });
+
+  it('the reading\'s sound is let go when it ends', async () => {
+    const t = setup(status());
+    await t.store.start('m1', 'One.', 's1');
+    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
+    t.emit({ type: 'chunk', readId: id, seq: 0, sentence: 0, sampleRate: 22050, samples: new Float32Array(4).buffer });
+    t.emit({ type: 'done', readId: id });
+    await vi.waitFor(() => expect(t.played).toHaveLength(1));
+    (t.player.stop as any).mockClear();
+    t.played[0].onEnd();
+    expect(t.player.stop).toHaveBeenCalled();
   });
 });

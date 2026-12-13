@@ -9,6 +9,7 @@ let store: ReadAloudStore | null = null;
 const bridge: TtsBridge = {
   status: () => window.claude.tts.status(),
   download: () => window.claude.tts.download(),
+  remove: () => window.claude.tts.remove(),
   speak: (r) => window.claude.tts.speak(r),
   stop: (id, via) => window.claude.tts.stop(id, via),
   ack: (id, seq) => window.claude.tts.ack(id, seq),

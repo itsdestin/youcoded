@@ -324,6 +324,7 @@ const IPC = {
   MEDIA_PREFS_SET: 'media:prefs-set',
   TTS_STATUS: 'tts:status',
   TTS_DOWNLOAD: 'tts:download',
+  TTS_REMOVE: 'tts:remove',
   TTS_SPEAK: 'tts:speak',
   TTS_STOP: 'tts:stop',
   TTS_ACK: 'tts:ack',
@@ -2136,6 +2137,7 @@ contextBridge.exposeInMainWorld('claude', {
   tts: {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
     download: () => ipcRenderer.invoke(IPC.TTS_DOWNLOAD),
+    remove: () => ipcRenderer.invoke(IPC.TTS_REMOVE),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),

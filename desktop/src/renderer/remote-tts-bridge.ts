@@ -26,6 +26,7 @@ export function createRemoteTtsBridge(d: RemoteTtsDeps): TtsBridge {
       return host?.available ? { ...s, route: 'phone' } : s;
     },
     download: () => d.invoke('tts:download'),
+    remove: () => d.invoke('tts:remove'),
     speak: (req): Promise<TtsSpeakResult> => {
       if (req.via === 'phone' && onPhone()) {
         return invokeAndroidHost('tts:speak', { readId: req.readId, sentences: req.sentences, from: req.from })

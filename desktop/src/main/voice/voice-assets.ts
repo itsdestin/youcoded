@@ -42,10 +42,12 @@
 //     an install you can ship. gzip is in Node itself, and the tar format is
 //     512-byte headers — see `untarGz` at the bottom of this file.
 import * as fs from 'fs';
+import { promises as fsp } from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
+import { formatBytes } from '../../shared/format-bytes';
 import type { DigestPin, VoiceArchive } from './voice-pin';
 import {
   SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_BYTES, VOICE_MODEL_ID,
@@ -158,6 +160,20 @@ export class VoiceAssets {
 
   private fileSetInFlight = new Map<string, Promise<void>>();
 
+  /** Free bytes on the disk holding `dir`. Overridable so a test can say "full". */
+  protected async freeBytes(dir: string): Promise<number> {
+    const st = await fsp.statfs(dir);
+    return Number(st.bavail) * Number(st.bsize);
+  }
+
+  /** Take the voice off this computer (the Remove voice control). Refused while it is downloading. */
+  async removeFileSet(set: VoiceFileSet): Promise<void> {
+    if (this.fileSetInFlight.has(set.id)) throw new Error('The voice is being downloaded right now.');
+    await fsp.rm(set.rootDir, { recursive: true, force: true });
+    await fsp.rm(`${set.rootDir}.download`, { recursive: true, force: true });
+    await fsp.rm(`${set.rootDir}.unpacking`, { recursive: true, force: true });
+  }
+
   /** Download whatever is missing (the runtime, if voice typing has not already put it here, and every file of the set), verify,
    *  and move it into place. A second call for the same set while one runs joins it. */
   async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
@@ -186,8 +202,15 @@ export class VoiceAssets {
     // Part-files live beside the final folder, so a retry resumes and a rename into place stays on one disk.
     const partDir = `${set.rootDir}.download`;
     const partial = `${set.rootDir}.unpacking`;
-    fs.mkdirSync(root, { recursive: true });
+    await fsp.mkdir(root, { recursive: true });
     const totalBytes = (needRuntime ? runtime.bytes + VOICE_WRAPPERS.bytes : 0) + set.files.reduce((n, f) => n + f.bytes, 0);
+    // WHY checked first (not found out at 90 percent): a full disk is the most common way this fails, and the person should hear it before waiting.
+    const free = await this.freeBytes(root).catch(() => Infinity);
+    if (free < totalBytes) {
+      const message = noSpaceMessage(totalBytes);
+      onProgress({ phase: 'error', message });
+      throw new Error(message);
+    }
     let carried = 0;
     const report = (inThis: number) => {
       const receivedBytes = carried + inThis;
@@ -202,7 +225,7 @@ export class VoiceAssets {
       }
       for (const f of set.files) {
         const dest = path.join(partDir, ...f.rel.split('/'));
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await fsp.mkdir(path.dirname(dest), { recursive: true });
         await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report);
         carried += f.bytes;
       }
@@ -210,34 +233,37 @@ export class VoiceAssets {
       onProgress({ phase: 'unpacking' });
       if (needRuntime) {
         const runtimePartial = `${runtimeFinal}.unpacking`;
-        fs.rmSync(runtimePartial, { recursive: true, force: true });
-        fs.mkdirSync(runtimePartial, { recursive: true });
+        await fsp.rm(runtimePartial, { recursive: true, force: true });
+        await fsp.mkdir(runtimePartial, { recursive: true });
         await unpackTarGz(runtimeArchive, runtimePartial);
         await unpackTarGz(wrapperArchive, runtimePartial);
         requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
         requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
         writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
-        fs.rmSync(runtimeArchive, { force: true });
-        fs.rmSync(wrapperArchive, { force: true });
+        await fsp.rm(runtimeArchive, { force: true });
+        await fsp.rm(wrapperArchive, { force: true });
       }
-      fs.rmSync(partial, { recursive: true, force: true });
+      await fsp.rm(partial, { recursive: true, force: true });
       for (const f of set.files) {
         const to = path.join(partial, set.innerDir, ...f.rel.split('/'));
-        fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.renameSync(path.join(partDir, ...f.rel.split('/')), to);
+        await fsp.mkdir(path.dirname(to), { recursive: true });
+        await fsp.rename(path.join(partDir, ...f.rel.split('/')), to);
       }
       const required = set.files.map((f) => `${set.innerDir}/${f.rel}`);
       requireLayout(partial, required, set.label);
       writeMarkerAndRename(partial, set.rootDir, required, set.id);
-      fs.rmSync(partDir, { recursive: true, force: true });
+      await fsp.rm(partDir, { recursive: true, force: true });
       onProgress({ phase: 'ready' });
     } catch (e: unknown) {
-      onProgress({ phase: 'error', message: e instanceof Error ? e.message : String(e) });
-      throw e;
+      // A disk that filled up mid-download comes back as a system code; say it the way the pre-check does.
+      const full = (e as { code?: string })?.code === 'ENOSPC' || /ENOSPC/.test(e instanceof Error ? e.message : String(e));
+      const err = full ? new Error(noSpaceMessage(totalBytes)) : e;
+      onProgress({ phase: 'error', message: err instanceof Error ? err.message : String(err) });
+      throw err;
     } finally {
       // Scratch never survives a failure; part-files do, on purpose, so a retry resumes.
-      fs.rmSync(partial, { recursive: true, force: true });
-      fs.rmSync(`${runtimeFinal}.unpacking`, { recursive: true, force: true });
+      await fsp.rm(partial, { recursive: true, force: true });
+      await fsp.rm(`${runtimeFinal}.unpacking`, { recursive: true, force: true });
     }
   }
 
@@ -271,7 +297,8 @@ export class VoiceAssets {
    *  starting a competing one — so pressing Download twice really is harmless. */
   async install(onProgress: (p: VoiceAssetProgress) => void): Promise<InstalledVoiceAssets> {
     if (this.inFlight) return this.inFlight;
-    this.inFlight = this.runInstall(onProgress).finally(() => { this.inFlight = null; });
+    // WHY wait for a read-aloud install (the other half of installFileSet's wait on this one): one shared lock for the one runtime folder.
+    this.inFlight = (async () => { await Promise.allSettled([...this.fileSetInFlight.values()]); return this.runInstall(onProgress); })().finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
@@ -508,6 +535,10 @@ function describeDigest(pin: DigestPin): string {
   return `${algo} fingerprint (${pin.encoding})`;
 }
 
+/** The sentence for a full disk, said once for both the up-front check and a disk that fills mid-download. */
+function noSpaceMessage(neededBytes: number): string {
+  return `There is not enough free space on this computer for the voice. About ${formatBytes(neededBytes)} is needed.`;
+}
 function capitalise(s: string): string {
   return s.length > 0 ? s[0].toUpperCase() + s.slice(1) : s;
 }

@@ -24,6 +24,10 @@ const LATER_GROUP_CHARS = 700;
 const SAMPLE_CHAT_KEY = 'settings:read-aloud-sample';
 /** A reading nobody has asked more of for this long is ended (settled at what was spoken). */
 const IDLE_MS = 90_000;
+const STOPPED: Extract<TtsSpeakResult, { ok: false }> = { ok: false, kind: 'stopped', error: 'Stopped.' };
+const BUSY: Extract<TtsSpeakResult, { ok: false }> = { ok: false, kind: 'failed', error: 'The last part is still being made.' };
+const OUT_OF_PLACE: Extract<TtsSpeakResult, { ok: false }> = { ok: false, kind: 'failed', error: 'That part of the message was already read.' };
+const OVER_BUDGET: Extract<TtsSpeakResult, { ok: false }> = { ok: false, kind: 'limit', error: 'Not read: this reading has reached what was set aside for it.' };
 
 /** The next group of whole sentences starting at `from`: at least one, up to the size for its place. */
 export function groupSentences(sentences: readonly string[], from: number): { from: number; to: number } {
@@ -34,8 +38,24 @@ export function groupSentences(sentences: readonly string[], from: number): { fr
 }
 
 interface Reading {
-  chatKey: string; chargeId: string; maker: SoundMaker; voice: string; key: string; spentUsd: number;
+  chatKey: string; chargeId: string; rowId: string; maker: SoundMaker; voice: string; key: string; spentUsd: number;
+  /** What was held for the reading (the estimate for all of it); spending may pass it by one group, never more. */
+  reservedUsd: number;
+  /** The only place the next request may start: 0 at first, then the end of the last part served plus one. */
+  nextFrom: number;
   inFlight: boolean; ended: boolean; timer: ReturnType<typeof setTimeout> | null; sentences: readonly string[];
+}
+
+/** WHY remembered for a while: Stop and a request can cross on the way, in either order; a stopped reading must never be started again by a late one. */
+const STOPPED_KEEP_MS = 10 * 60 * 1000;
+
+/** True when the service plainly rejected the request, so it cannot have been billed (same rule as the runner's own failure handling). */
+function definitelyNotBilled(e: unknown): boolean {
+  if (!(e instanceof MediaProviderError)) return false;
+  if (e.kind === 'refused' || e.kind === 'out-of-credit' || e.kind === 'not-set-up' || e.kind === 'busy') return true;
+  const m = /^HTTP (\d{3})/.exec(e.serviceDetail);
+  const status = m ? Number(m[1]) : 0;
+  return status >= 400 && status < 500 && status !== 408 && status !== 409;
 }
 
 export interface CloudReadDeps {
@@ -50,6 +70,9 @@ export interface CloudReadDeps {
 
 export class CloudReadAloud {
   private readings = new Map<string, Reading>();
+  private stopped = new Map<string, number>();
+  /** Readings whose set-up (account, limit, charge) is still running. */
+  private beginning = new Set<string>();
   constructor(private readonly d: CloudReadDeps) {}
 
   /** What a cloud read would use right now (maker, voice, paying account), or null when no service has an account. */
@@ -79,13 +102,28 @@ export class CloudReadAloud {
   }
 
   async speak(req: TtsSpeakRequest, settings: ReadAloudSettings): Promise<TtsSpeakResult> {
+    this.pruneStopped();
+    if (this.stopped.has(req.readId)) return STOPPED;
     let r = this.readings.get(req.readId);
     if (!r) {
-      const begun = await this.begin(req, settings);
+      // WHY refused, not queued: two set-ups of one reading would hold two charges.
+      if (this.beginning.has(req.readId)) return BUSY;
+      if (req.from !== 0) return OUT_OF_PLACE;
+      this.beginning.add(req.readId);
+      let begun: Reading | Extract<TtsSpeakResult, { ok: false }>;
+      try { begun = await this.begin(req, settings); } finally { this.beginning.delete(req.readId); }
       if ('ok' in begun) return begun;
       r = begun;
+      // Stop may have come in while the set-up awaited: let the held charge go and ask for nothing.
+      if (this.stopped.has(req.readId)) { await this.releaseUnused(req.readId, r); return STOPPED; }
     }
     return this.next(req, r);
+  }
+
+  private pruneStopped() { const cut = Date.now() - STOPPED_KEEP_MS; for (const [id, at] of this.stopped) if (at < cut) this.stopped.delete(id); }
+  private async releaseUnused(readId: string, r: Reading) {
+    this.clear(readId, r);
+    await this.d.ledger.release(r.chatKey, r.chargeId).catch(() => {});
   }
 
   /** Steps 0, 2, 3: find the account, estimate, reserve against the limit (the limit card shows if it would pass). */
@@ -119,14 +157,21 @@ export class CloudReadAloud {
     // WHY written before the request leaves: a crash after this point is "may have been charged", never a lost charge.
     try { await this.d.ledger.markSent(chatKey, chargeId); }
     catch (e) { await this.d.ledger.release(chatKey, chargeId).catch(() => {}); return { ok: false, error: `Not read: ${(e as Error)?.message ?? String(e)}. Nothing was charged.`, kind: 'failed' }; }
-    const r: Reading = { chatKey, chargeId, maker: pick.maker, voice: pick.voice, key: pick.key, spentUsd: 0, inFlight: false, ended: false, timer: null, sentences };
+    const r: Reading = { chatKey, chargeId, rowId: pick.row.id, maker: pick.maker, voice: pick.voice, key: pick.key, spentUsd: 0, reservedUsd: offer.est.usd, nextFrom: 0, inFlight: false, ended: false, timer: null, sentences };
     this.readings.set(req.readId, r);
     return r;
   }
 
   /** Step 5 for one group: ONE request, never retried. */
   private async next(req: TtsSpeakRequest, r: Reading): Promise<TtsSpeakResult> {
-    const { from, to } = groupSentences(r.sentences, Math.max(0, req.from));
+    // WHY these three checks come BEFORE anything is paid: a stopped reading, a request for a place already served, and one made while the last is
+    // still running must never reach the service.
+    if (this.stopped.has(req.readId) || r.ended) return STOPPED;
+    if (r.inFlight) return BUSY;
+    if (req.from !== r.nextFrom) return OUT_OF_PLACE;
+    // Spending may pass what was held by one group at most (a group can cost more than its estimate, never unboundedly more).
+    if (r.spentUsd >= r.reservedUsd + estimateSound(r.maker, 'x'.repeat(LATER_GROUP_CHARS)).usd) return OVER_BUDGET;
+    const { from, to } = groupSentences(r.sentences, r.nextFrom);
     const text = r.sentences.slice(from, to + 1).join(' ');
     this.touch(req.readId, r);
     r.inFlight = true;
@@ -135,9 +180,10 @@ export class CloudReadAloud {
       sound = await this.d.sound(r.maker.service as 'openai' | 'google', { key: r.key, model: r.maker.model, text, voice: r.voice, fetch: undefined });
     } catch (e) {
       r.inFlight = false;
-      return this.failedGroup(req.readId, r, e);
+      return this.failedGroup(req.readId, r, e, text);
     }
     r.inFlight = false;
+    r.nextFrom = to + 1;
     // WHY the estimate when the service gave no price: the group is still paid for; the reading's total stays honest to within the guess.
     r.spentUsd += sound.costUsd ?? estimateSound(r.maker, text).usd;
     const done = to >= r.sentences.length - 1;
@@ -146,12 +192,18 @@ export class CloudReadAloud {
     return { ok: true, via: 'cloud', audio: { mime: sound.mime, base64: Buffer.from(sound.bytes).toString('base64') }, from, to, done, voiceLabel: `${SERVICE_WORDS[r.maker.service as 'google' | 'openai']} · ${r.voice}` };
   }
 
-  private async failedGroup(readId: string, r: Reading, e: unknown): Promise<TtsSpeakResult> {
+  private async failedGroup(readId: string, r: Reading, e: unknown, text: string): Promise<TtsSpeakResult> {
     const user = e instanceof MediaProviderError ? e.message : `The voice service could not read this: ${(e as Error)?.message ?? String(e)}`;
     if (r.spentUsd > 0) {
-      // Some was already spoken and paid: settle that. The failed group's own billing is not known, which the sentence says.
+      // Some was already spoken and paid: settle that. The failed part may have been billed too unless the service plainly refused it, so it is
+      // recorded as "may have been charged" in a charge of its own (it is not part of what was spoken).
+      const spent = r.spentUsd;
+      const maybe = !definitelyNotBilled(e);
+      const chatKey = r.chatKey, rowId = r.rowId;
+      const est = estimateSound(r.maker, text).usd;
       await this.end(readId);
-      return { ok: false, kind: 'failed', error: `${user} The part already read was charged (${formatUsd(r.spentUsd)}).` };
+      if (maybe) await this.recordMaybe(chatKey, rowId, est);
+      return { ok: false, kind: 'failed', error: `${user} The part already read was charged (${formatUsd(spent)}).${maybe ? ' The part that failed may have been charged too.' : ''}` };
     }
     this.clear(readId, r);
     const res = await this.d.runner.failed(r.chatKey, r.chargeId, { maker: r.maker, row: null, est: null } as never, e);
@@ -159,7 +211,18 @@ export class CloudReadAloud {
     return { ok: false, kind: 'failed', error: `${user} ${maybe ? 'It may have been charged.' : 'Nothing was charged.'}` };
   }
 
+  /** The failed part's possible charge: reserved, marked sent, then unconfirmed, so Clear can remove exactly it. */
+  private async recordMaybe(chatKey: string, rowId: string, usd: number) {
+    try {
+      const c = await this.d.ledger.reserve(chatKey, usd, rowId);
+      if (!c.ok) return;
+      await this.d.ledger.markSent(chatKey, c.chargeId);
+      await this.d.ledger.markUnconfirmed(chatKey, c.chargeId);
+    } catch (e) { this.d.log?.('WARN', 'read aloud: could not record a possible charge', { error: String(e) }); }
+  }
+
   async stop(readId: string): Promise<void> {
+    this.stopped.set(readId, Date.now());
     const r = this.readings.get(readId);
     if (!r) return;
     r.ended = true;

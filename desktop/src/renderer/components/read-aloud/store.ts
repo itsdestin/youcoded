@@ -8,7 +8,7 @@ import { sentencesOf } from './speakable';
 export interface ReadAloudBuffer { samples?: Float32Array; sampleRate?: number; encoded?: { mime: string; base64: string } }
 export interface ReadAloudPlayer {
   /** Queue one piece of sound to play right after the last; resolves once queued, calls onEnd when it has been heard. */
-  schedule(b: ReadAloudBuffer, onEnd: () => void): Promise<void>;
+  schedule(b: ReadAloudBuffer, onEnd: () => void, onNearEnd?: () => void): Promise<void>;
   pause(): void; resume(): void; stop(): void;
 }
 
@@ -16,6 +16,8 @@ type ReadAloudPhase = 'idle' | 'offer' | 'downloading' | 'reading' | 'failed';
 export interface ReadAloudState {
   phase: ReadAloudPhase;
   key: string | null;
+  /** The chat the message belongs to: the reading stops when that chat is hidden, and a cloud voice charges it. */
+  sessionId: string | null;
   playing: boolean;
   /** 0-100 while the voice downloads. */
   percent: number;
@@ -25,10 +27,7 @@ export interface ReadAloudState {
   /** frozen: a photo's reading shows as playing but nothing runs (workbench pictures only). */
   frozen: boolean;
 }
-const IDLE: ReadAloudState = { phase: 'idle', key: null, playing: false, percent: 0, error: null, downloadFailed: false, frozen: false };
-
-/** WHY two groups ahead at most: a cloud voice is paid per group, so a reading must not spend the whole message before it is heard. */
-const CLOUD_AHEAD = 1;
+const IDLE: ReadAloudState = { phase: 'idle', key: null, sessionId: null, playing: false, percent: 0, error: null, downloadFailed: false, frozen: false };
 
 export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAloudPlayer }) {
   const { bridge, player } = deps;
@@ -37,15 +36,16 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   let readId = '';
   let route: TtsStatus['route'] = 'builtin';
   let sentences: string[] = [];
-  let pending: { key: string; sentences: string[] } | null = null;
+  let pending: { key: string; sessionId: string | null; sentences: string[] } | null = null;
   let scheduled = 0, ended = 0, genDone = false, sentence = 0;
   let waiters: Array<() => void> = [];
-  let lastAsk: { key: string; text: string } | null = null;
+  let lastAsk: { key: string; text: string; sessionId: string | null } | null = null;
   const set = (patch: Partial<ReadAloudState>) => { state = { ...state, ...patch }; for (const l of listeners) l(); };
   const reset = () => { readId = ''; scheduled = ended = sentence = 0; genDone = false; waiters.forEach((w) => w()); waiters = []; };
   const newId = () => `r_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
-  const fail = (message: string) => { player.stop(); reset(); set({ ...IDLE, phase: 'failed', key: state.key, error: message }); };
-  const finishIfDone = () => { if (genDone && ended >= scheduled) { reset(); set({ ...IDLE }); } };
+  const fail = (message: string) => { player.stop(); reset(); set({ ...IDLE, phase: 'failed', key: state.key, sessionId: state.sessionId, error: message }); };
+  // WHY player.stop() at the end: it closes the reading's audio context, so no audio device stays open once nothing is being read (nothing is playing, so nothing is cut off).
+  const finishIfDone = () => { if (genDone && ended >= scheduled) { player.stop(); reset(); set({ ...IDLE }); } };
 
   bridge.onEvent((e: TtsEvent | PhoneTtsEvent) => {
     if (e.type === 'readiness') {
@@ -69,36 +69,42 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   });
 
   async function begin(key: string, list: string[], from = 0) {
+    const sessionId = state.sessionId ?? undefined;
     if (route === 'phone') {
       if (!readId) readId = newId();
       sentence = from;
-      const r = await bridge.speak({ readId, sentences: list, from, via: 'phone' });
+      const r = await bridge.speak({ readId, sessionId, sentences: list, from, via: 'phone' });
       if (!r.ok) fail('error' in r ? r.error : 'The voice could not start.');
       return;
     }
     readId = newId();
     const id = readId;
-    if (route === 'cloud') { void runCloud(id, list); return; }
-    const r = await bridge.speak({ readId: id, sentences: list, from: 0 });
+    if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
+    const r = await bridge.speak({ readId: id, sessionId, sentences: list, from: 0 });
     if (readId !== id) return;
-    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key }); } else fail(r.error); }
+    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId }); } else fail(r.error); }
   }
 
-  async function runCloud(id: string, list: string[]) {
+  /** A cloud voice is paid per part, so the next part is asked for only when the one playing is nearly finished: what is paid for is
+   *  about what was heard, and Stop never leaves a long paid backlog behind. */
+  async function runCloud(id: string, list: string[], sessionId: string | undefined) {
     let from = 0;
+    let gate: Promise<void> = Promise.resolve();
     for (;;) {
-      // Hold while two groups are already queued and unheard.
-      while (readId === id && scheduled - ended > CLOUD_AHEAD) await new Promise<void>((res) => waiters.push(res));
+      await gate;
       if (readId !== id) return;
-      const r = await bridge.speak({ readId: id, sentences: list, from });
+      const r = await bridge.speak({ readId: id, sessionId, sentences: list, from });
       if (readId !== id) return;
       if (!r.ok) { if ('error' in r && r.kind === 'stopped') return; fail('error' in r ? r.error : 'The voice could not start.'); return; }
       if (r.via !== 'cloud') { fail('The voice could not start.'); return; }
       scheduled++;
+      let open!: () => void;
+      gate = new Promise<void>((res) => { open = res; });
+      waiters.push(open); // a Stop opens it too, so nothing waits forever
       void player.schedule({ encoded: r.audio }, () => {
         if (readId !== id) return;
-        ended++; waiters.splice(0).forEach((w) => w()); finishIfDone();
-      }).catch((e: Error) => { if (readId === id) fail(`The sound could not be played: ${e.message}`); });
+        ended++; open(); finishIfDone();
+      }, open).catch((e: Error) => { if (readId === id) fail(`The sound could not be played: ${e.message}`); });
       if (r.done) { genDone = true; return; }
       from = r.to + 1;
     }
@@ -109,22 +115,22 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
     readingKey: () => (state.phase === 'reading' ? state.key : null),
 
-    async start(key: string, text: string) {
-      lastAsk = { key, text };
+    async start(key: string, text: string, sessionId: string | null = null) {
+      lastAsk = { key, text, sessionId };
       await self.stop();
       const list = sentencesOf(text);
-      if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, error: 'There is nothing to read.' }); return; }
+      if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
       let st: TtsStatus;
-      try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
+      try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       route = st.route;
-      if (route === 'none') { set({ ...IDLE, phase: 'failed', key, error: st.cloud.ready ? 'No voice is available.' : st.cloud.reason }); return; }
-      if (route === 'cloud' && !st.cloud.ready) { set({ ...IDLE, phase: 'failed', key, error: st.cloud.reason }); return; }
+      if (route === 'none') { set({ ...IDLE, phase: 'failed', key, sessionId, error: st.cloud.ready ? 'No voice is available.' : st.cloud.reason }); return; }
+      if (route === 'cloud' && !st.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st.cloud.reason }); return; }
       if (route === 'builtin' && st.builtin) {
-        if (st.builtin.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, error: st.builtin.reason }); return; }
-        if (st.builtin.state !== 'ready') { pending = { key, sentences: list }; sentences = list; set({ ...IDLE, phase: 'offer', key }); return; }
+        if (st.builtin.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: st.builtin.reason }); return; }
+        if (st.builtin.state !== 'ready') { pending = { key, sessionId, sentences: list }; sentences = list; set({ ...IDLE, phase: 'offer', key, sessionId }); return; }
       }
       sentences = list;
-      set({ ...IDLE, phase: 'reading', key, playing: true });
+      set({ ...IDLE, phase: 'reading', key, sessionId, playing: true });
       await begin(key, list);
     },
 
@@ -137,12 +143,12 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       if (!r.ok) { set({ phase: 'offer', error: r.error ?? 'The voice download did not finish.', downloadFailed: true }); return; }
       pending = null;
       route = 'builtin';
-      set({ ...IDLE, phase: 'reading', key: p.key, playing: true });
+      set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, p.sentences);
     },
     dismissOffer() { pending = null; set({ ...IDLE }); },
     /** The failure notice's Try again: ask for the same message again. */
-    retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text) : Promise.resolve(); },
+    retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text, lastAsk.sessionId) : Promise.resolve(); },
     dismissFailure() { if (state.phase === 'failed') set({ ...IDLE }); },
 
     toggle() {
@@ -166,11 +172,11 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       if (id) await bridge.stop(id, route === 'phone' ? 'phone' : undefined).catch(() => {});
     },
 
-    /** Another chat was opened: its messages are not the ones being read. */
-    onSessionChanged() { if (state.phase === 'reading') void self.stop(); },
+    /** A chat was hidden or closed: whatever belongs to it (a reading, its first-time card, its download card, a failure notice) goes. One reading, one card, in one chat. */
+    onChatHidden(sessionId: string) { if (state.phase !== 'idle' && state.sessionId === sessionId) void self.stop(); },
 
     /** Workbench pictures only: show a reading part-way through, frozen. */
-    showFrozen(key: string) { set({ ...IDLE, phase: 'reading', key, playing: true, frozen: true }); },
+    showFrozen(key: string, sessionId: string | null = null) { set({ ...IDLE, phase: 'reading', key, sessionId, playing: true, frozen: true }); },
   };
   return self;
 }

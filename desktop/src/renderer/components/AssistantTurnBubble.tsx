@@ -611,7 +611,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         return (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <ReadAloudShell bubbleKey={bubble.key} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} sessionId={sessionId} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {/* Fixed order, one of each (Destin, 2026-09-02): the reasoning
                   section, the message, the tool group. */}
               {bubble.reasoning && (
@@ -825,17 +825,17 @@ function ToolGroupInline({
 
 /** The bubble's own box. A bubble with no text is exactly the plain div it replaced. A bubble with text carries data-read-key (the menu's Read aloud
  *  finds it by that), and while it reads it is ringed in the accent colour and carries the Reading chip. */
-function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKey: string; readable: boolean; className: string; children: React.ReactNode }) {
+function ReadAloudShell({ bubbleKey, sessionId, readable, className, children }: { bubbleKey: string; sessionId: string; readable: boolean; className: string; children: React.ReactNode }) {
   if (!readable) return <div className={className}>{children}</div>;
-  return <ReadAloudShellOn bubbleKey={bubbleKey} className={className}>{children}</ReadAloudShellOn>;
+  return <ReadAloudShellOn bubbleKey={bubbleKey} sessionId={sessionId} className={className}>{children}</ReadAloudShellOn>;
 }
-function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
+function ReadAloudShellOn({ bubbleKey, sessionId, className, children }: { bubbleKey: string; sessionId: string; className: string; children: React.ReactNode }) {
   const reading = useIsReading(bubbleKey);
   // WHY a wrapper: the Reading chip is drawn beside the bubble, not inside it, so it takes the bubble's own glass on
   // wallpaper themes (see ReadAloudChip). The wrapper takes over the 85% width cap so the bubble sizes as before.
   return (
     <div className="relative flex min-w-0 max-w-[85%]">
-      <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey}>
+      <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey} data-read-session={sessionId}>
         {children}
       </div>
       <ReadAloudChip bubbleKey={bubbleKey} />

@@ -63,10 +63,10 @@ export function useIsReading(bubbleKey: string): boolean {
 /** The photo: `?readAloud=1&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Costs nothing
  *  without that address. */
-export function ReadAloudDemo() {
+export function ReadAloudDemo({ sessionId }: { sessionId: string }) {
   React.useEffect(() => {
     const demo = new URLSearchParams(location.search).get('readAloudDemo');
-    if (!demo || demo === 'cloud') return; // 'cloud' only sets the settings card's mode (tts-mock.ts)
+    if (!demo || demo === 'cloud' || demo === 'removed') return; // these only set the settings card's state (tts-mock.ts)
     let tries = 0;
     const t = window.setInterval(() => {
       const els = [...document.querySelectorAll<HTMLElement>('[data-read-key]')].filter((e) => (e.innerText || '').length > 120);
@@ -75,10 +75,10 @@ export function ReadAloudDemo() {
       const el = els[els.length - 1];
       if (!el) return;
       // 1 = a reading part-way through, frozen; every other story runs the real store against the workbench's fake voice (tts-mock.ts).
-      if (demo === '1') readAloud().showFrozen(el.dataset.readKey!);
-      else void readAloud().start(el.dataset.readKey!, el.innerText).then(() => { if (demo === 'downloading') void readAloud().download(); });
+      if (demo === '1') readAloud().showFrozen(el.dataset.readKey!, sessionId);
+      else void readAloud().start(el.dataset.readKey!, el.innerText, sessionId).then(() => { if (demo === 'downloading') void readAloud().download(); });
     }, 250);
     return () => window.clearInterval(t);
-  }, []);
+  }, [sessionId]);
   return null;
 }

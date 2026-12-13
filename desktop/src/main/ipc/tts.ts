@@ -18,13 +18,22 @@ const SERVICE_WORDS: Record<string, string> = { google: 'Google', openai: 'OpenA
 const MAX_SENTENCES = 4000;
 const MAX_CHARS = 120_000;
 
+/** The shape every reading needs, whichever voice reads it. */
 function validate(p: TtsSpeakRequest): string | null {
   if (!p || typeof p.readId !== 'string' || !/^[\w-]{1,64}$/.test(p.readId)) return 'That reading has no id.';
-  if (!Array.isArray(p.sentences) || p.sentences.length === 0 || p.sentences.length > MAX_SENTENCES) return 'There is nothing to read, or it is too long.';
-  let total = 0;
-  for (const s of p.sentences) { if (typeof s !== 'string') return 'There is nothing to read.'; total += s.length; }
-  if (total > MAX_CHARS) return 'This is too long to read aloud in one go.';
+  if (!Array.isArray(p.sentences) || p.sentences.length === 0) return 'There is nothing to read.';
+  if (p.sessionId !== undefined && typeof p.sessionId !== 'string') return 'That chat is not known.';
+  for (const s of p.sentences) if (typeof s !== 'string') return 'There is nothing to read.';
   if (!Number.isInteger(p.from) || p.from < 0 || p.from >= p.sentences.length) return 'That place in the message does not exist.';
+  return null;
+}
+/** WHY caps only here (cloud): every sentence sent to a cloud voice is paid text, and a phone can send this. The built-in voice costs nothing but time, and
+ *  its own queue is bounded by ack, so a long reply must not be refused there. */
+function validateCloud(p: TtsSpeakRequest): string | null {
+  if (p.sentences.length > MAX_SENTENCES) return 'This is too long to read aloud with a cloud voice.';
+  let total = 0;
+  for (const s of p.sentences) total += s.length;
+  if (total > MAX_CHARS) return 'This is too long to read aloud with a cloud voice.';
   return null;
 }
 
@@ -49,6 +58,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
 export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
   defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => getTtsService().download(windowOf(ctx)) }),
+  defineChannel({ name: IPC.TTS_REMOVE, kind: 'handle', desktopOnly: true, handler: () => getTtsService().remove() }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
     handler: async (p, ctx): Promise<TtsSpeakResult> => {
@@ -58,6 +68,8 @@ export const ttsChannels: MainChannelDef[] = [
       const settings = (await s.prefs.get()).readAloud;
       // The built-in voice only for the computer's own window, and only when that is what the person chose.
       if (ctx.door === 'desktop' && settings.mode === 'builtin' && !p.sample) return getTtsService().speak(windowOf(ctx), p);
+      const tooLong = validateCloud(p);
+      if (tooLong) return { ok: false, error: tooLong, kind: 'failed' };
       return s.readAloud.speak(p, settings);
     },
   }),

@@ -21,6 +21,10 @@ export default function ReadAloudVoice() {
   const [error, setError] = useState<string | null>(null);
   const [sampling, setSampling] = useState(false);
   const [sampleError, setSampleError] = useState<string | null>(null);
+  // Remove voice: asked in place first, as the app's other small confirms are (nothing is deleted until Remove).
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; audio.current?.pause(); }, []);
@@ -51,6 +55,17 @@ export default function ReadAloudVoice() {
   const voice = maker ? (maker.voices.includes(settings.voice ?? '') ? settings.voice! : maker.defaultVoice) : null;
   const modeText = settings.mode === 'cloud' ? MODE_TEXT.cloud : getPlatform() === 'android' ? MODE_TEXT.phone : MODE_TEXT.builtin;
 
+  const remove = async () => {
+    setRemoving(true); setRemoveError(null);
+    try {
+      const r = await window.claude.tts.remove();
+      if (!r.ok) throw new Error(r.error ?? 'It could not be deleted.');
+      setConfirmRemove(false);
+      load();
+    } catch (e) { if (mounted.current) setRemoveError(`The voice could not be removed: ${(e as Error).message}`); }
+    finally { if (mounted.current) setRemoving(false); }
+  };
+
   const play = async () => {
     if (!maker || !voice || sampling) return;
     setSampling(true); setSampleError(null);
@@ -75,6 +90,27 @@ export default function ReadAloudVoice() {
           onChange={(m) => save({ mode: m as 'builtin' | 'cloud' })} />
         <p className="text-xs text-fg-2 leading-relaxed">{modeText}</p>
         {error && <ErrorState message={error} onRetry={load} />}
+        {/* The voice lives on this computer until it is removed here (design: "kept until you remove it in Settings"). Not on a phone: its voice is the phone's own. */}
+        {settings.mode === 'builtin' && getPlatform() !== 'android' && status.builtin?.state === 'ready' && (
+          confirmRemove ? (
+            <div className="space-y-2">
+              <p className="text-2xs text-fg-2">Remove the voice from this computer? You can download it again later.</p>
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(false)} disabled={removing}>Cancel</Button>
+                <Button variant="primary" size="sm" onClick={() => { void remove(); }} disabled={removing}>Remove</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-2xs text-fg-muted min-w-0">The voice is on this computer.</p>
+              <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setConfirmRemove(true)}>Remove voice</Button>
+            </div>
+          )
+        )}
+        {settings.mode === 'builtin' && getPlatform() !== 'android' && status.builtin?.state === 'needs-download' && (
+          <p className="text-2xs text-fg-muted">The voice is not on this computer. It downloads the first time you use Read aloud.</p>
+        )}
+        {removeError && <p className="text-2xs text-fg-muted">{removeError}</p>}
         {settings.mode === 'cloud' && (maker && voice ? (
           <div className="space-y-2">
             <div className="space-y-1">

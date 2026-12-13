@@ -642,7 +642,7 @@ function textMenu(target: HTMLElement): MenuEntry[] {
     const key = readEl.dataset.readKey!;
     entries.push(readAloud().readingKey() === key
       ? { type: 'item', id: 'read-aloud', label: 'Stop reading', icon: 'speak', run: () => { void readAloud().stop(); } }
-      : { type: 'item', id: 'read-aloud', label: 'Read aloud', icon: 'speak', run: () => { void readAloud().start(key, speakableFromElement(readEl)); } });
+      : { type: 'item', id: 'read-aloud', label: 'Read aloud', icon: 'speak', run: () => { void readAloud().start(key, speakableFromElement(readEl), readEl.dataset.readSession ?? null); } });
   }
   entries.push(...textBasics(bubble));
   return entries;

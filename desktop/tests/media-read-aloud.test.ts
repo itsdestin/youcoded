@@ -157,3 +157,106 @@ describe('a cloud reading', () => {
     await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
   });
 });
+
+describe('a cloud reading that is stopped, replayed or raced', () => {
+  const deferred = () => { let res!: (v: any) => void; const p = new Promise<any>((r) => { res = r; }); return { p, res }; };
+
+  it('Stop pressed while the reading is still being set up never makes a paid request, and the held charge is let go', async () => {
+    const pending = reader.speak(req(), settings());
+    await reader.stop('r1'); // before the first await of the set-up has finished
+    const r: any = await pending;
+    expect(r).toMatchObject({ ok: false, kind: 'stopped' });
+    expect(sound).not.toHaveBeenCalled();
+    expect(ledger.view(S).charges).toEqual([]);
+  });
+
+  it('a request that arrives for a reading already stopped is refused without paying', async () => {
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    await reader.stop('r1');
+    const r: any = await reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    expect(r).toMatchObject({ ok: false, kind: 'stopped' });
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second request while the first is still being made is refused, so one reading never pays twice at once', async () => {
+    const sentences = long(40);
+    const gate = deferred();
+    sound.mockImplementationOnce(async () => gate.p);
+    const first = reader.speak(req({ sentences }), settings());
+    await vi.waitFor(() => expect(sound).toHaveBeenCalledTimes(1));
+    const second: any = await reader.speak(req({ sentences, from: 0 }), settings());
+    expect(second.ok).toBe(false);
+    expect(sound).toHaveBeenCalledTimes(1);
+    gate.res({ bytes: new Uint8Array([1]), mime: 'audio/wav', durationSec: 1, costUsd: 0.01, costComputed: true, approximate: false });
+    expect(await first).toMatchObject({ ok: true });
+  });
+
+  it('asking again for a part already served (a replayed from) is refused and pays nothing', async () => {
+    const sentences = long(40);
+    await reader.speak(req({ sentences }), settings());
+    const again: any = await reader.speak(req({ sentences, from: 0 }), settings());
+    expect(again.ok).toBe(false);
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
+  it('a reading cannot start part-way through: the first request must be from the start', async () => {
+    const r: any = await reader.speak(req({ sentences: long(10), from: 5 }), settings());
+    expect(r.ok).toBe(false);
+    expect(sound).not.toHaveBeenCalled();
+    expect(ledger.view(S).charges).toEqual([]);
+  });
+
+  it('spending stops at the reserved estimate plus one part', async () => {
+    const sentences = long(40);
+    sound.mockImplementation(async () => ({ bytes: new Uint8Array([1]), mime: 'audio/wav', durationSec: 1, costUsd: 5, costComputed: true, approximate: false }));
+    const first: any = await reader.speak(req({ sentences }), settings());
+    const r: any = await reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    expect(r.ok).toBe(false);
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
+  it('a part that fails in a way that may have been billed is counted as "may have been charged" beside what was already paid', async () => {
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    sound.mockRejectedValue(new MediaProviderError('unknown', 'Google had a problem.', 'HTTP 503'));
+    const r: any = await reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    expect(r.ok).toBe(false);
+    expect(ledger.view(S).charges.map((c) => c.state).sort()).toEqual(['settled', 'unconfirmed']);
+  });
+
+  it('a part the service plainly refused adds nothing beside what was already paid', async () => {
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    sound.mockRejectedValue(new MediaProviderError('unknown', 'Google rejected it.', 'HTTP 400'));
+    await reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']);
+  });
+});
+
+describe('the page asks for a cloud reading the way the channel and the reader expect (store, tts:speak, CloudReadAloud together)', () => {
+  it('a message read from the page with a cloud voice reaches the service with the chat it was read in, and is charged to that chat', async () => {
+    const { createReadAloudStore } = await import('../src/renderer/components/read-aloud/store');
+    const { ttsChannels } = await import('../src/main/ipc/tts');
+    const { installMediaSupport } = await import('../src/main/media/service');
+    installMediaSupport({ prefs: { get: async () => ({ readAloud: settings() }) }, readAloud: reader } as any);
+    const speak = ttsChannels.find((c) => c.name === 'tts:speak')!;
+    const status = { settings: settings(), route: 'cloud', builtin: null, cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' }, makers: [] };
+    let handler: (e: any) => void = () => {};
+    const scheduled: Array<() => void> = [];
+    const bridge: any = {
+      status: async () => status, download: async () => ({ ok: true }), stop: async () => ({ ok: true }), ack: () => {},
+      onEvent: (cb: any) => { handler = cb; return () => {}; },
+      // the real channel handler, called the way the phone's door would
+      speak: (r: any) => speak.handler(r, { door: 'remote' } as any),
+    };
+    const store = createReadAloudStore({ bridge, player: { schedule: async (_b: any, onEnd: () => void, onNearEnd?: () => void) => { scheduled.push(onEnd); void onNearEnd; }, pause() {}, resume() {}, stop() {} } as any });
+    await store.start('m1', long(40).join(' '), S);
+    await vi.waitFor(() => expect(sound).toHaveBeenCalledTimes(1));
+    expect(store.get().phase).toBe('reading');
+    expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['sent']);
+    handler({ type: 'readiness', state: { state: 'ready' } });
+    await store.stop();
+    installMediaSupport(null);
+  });
+});

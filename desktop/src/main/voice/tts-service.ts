@@ -18,7 +18,7 @@ export interface TtsWorkerHandle {
 
 export interface TtsServiceDeps {
   fileSet: VoiceFileSet;
-  assets: { fileSetInstalled(set: VoiceFileSet): boolean; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void): Promise<void> };
+  assets: { fileSetInstalled(set: VoiceFileSet): boolean; removeFileSet(set: VoiceFileSet): Promise<void>; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void): Promise<void> };
   spawnWorker(): TtsWorkerHandle;
   deliver(windowId: number, e: TtsEvent): void;
   isWindowAlive(windowId: number): boolean;
@@ -32,6 +32,7 @@ export class TtsService {
   private reading: { readId: string; windowId: number } | null = null;
   private dl: { state: 'downloading'; percent: number } | { state: 'unpacking' } | null = null;
   private downloading: Promise<{ ok: boolean; error?: string }> | null = null;
+  private waiting = new Set<number>();
   constructor(private readonly d: TtsServiceDeps) {}
 
   builtinState(): TtsBuiltinState {
@@ -43,8 +44,10 @@ export class TtsService {
 
   /** The one-time download; progress goes to the window that pressed Download. A second press joins the first. */
   download(windowId: number): Promise<{ ok: boolean; error?: string }> {
-    if (this.downloading) return this.downloading;
-    const push = () => this.d.deliver(windowId, { type: 'readiness', state: this.builtinState() });
+    // WHY every window that asked: a second window pressing Download joins the first, and must see the same progress, not a card stuck at 0.
+    this.waiting.add(windowId);
+    if (this.downloading) { this.d.deliver(windowId, { type: 'readiness', state: this.builtinState() }); return this.downloading; }
+    const push = () => { for (const w of this.waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', state: this.builtinState() }); };
     this.dl = { state: 'downloading', percent: 0 };
     push();
     this.downloading = this.d.assets.installFileSet(this.d.fileSet, (p) => {
@@ -53,7 +56,7 @@ export class TtsService {
       else this.dl = null;
       push();
     }).then(() => ({ ok: true }), (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
-      .then((r) => { this.dl = null; this.downloading = null; push(); return r; });
+      .then((r) => { this.dl = null; this.downloading = null; push(); this.waiting.clear(); return r; });
     return this.downloading;
   }
 
@@ -62,6 +65,9 @@ export class TtsService {
     if (why) return { ok: false, error: why, kind: 'failed' };
     if (!this.d.assets.fileSetInstalled(this.d.fileSet)) return { ok: false, needs: 'download' };
     const w = this.ensureWorker();
+    // WHY the old window is told: one reading at a time on this computer, and the window that was reading must stop showing "Reading".
+    const old = this.reading;
+    if (old && old.readId !== req.readId && old.windowId !== windowId) this.d.deliver(old.windowId, { type: 'done', readId: old.readId });
     this.reading = { readId: req.readId, windowId };
     this.armIdle();
     w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from });
@@ -78,6 +84,15 @@ export class TtsService {
     this.reading = null;
     this.worker?.send({ type: 'stop', readId });
     this.armIdle();
+  }
+
+  /** The Remove voice control: let go of the speaking process, then delete the files. Not while it is downloading. */
+  async remove(): Promise<{ ok: boolean; error?: string }> {
+    if (this.downloading) return { ok: false, error: 'The voice is being downloaded right now.' };
+    if (this.reading) this.d.deliver(this.reading.windowId, { type: 'done', readId: this.reading.readId });
+    this.letGo(); // the process holds the files open on Windows
+    try { await this.d.assets.removeFileSet(this.d.fileSet); return { ok: true }; }
+    catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
   }
 
   shutdown(): void { this.letGo(); }
@@ -100,7 +115,7 @@ export class TtsService {
   private fromWorker(w: TtsWorkerHandle, m: TtsWorkerOut): void {
     const r = this.reading;
     if (!r || r.readId !== m.readId) return;
-    if (!this.d.isWindowAlive(r.windowId)) { this.reading = null; w.send({ type: 'stop', readId: r.readId }); return; }
+    if (!this.d.isWindowAlive(r.windowId)) { this.reading = null; w.send({ type: 'stop', readId: r.readId }); this.armIdle(); return; }
     if (m.type === 'chunk') {
       // WHY a copy into its own buffer: the view may sit inside a larger one, and only the sound itself should cross to the window.
       const samples = m.samples.buffer.slice(m.samples.byteOffset, m.samples.byteOffset + m.samples.byteLength) as ArrayBuffer;

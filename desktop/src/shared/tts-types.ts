@@ -76,6 +76,7 @@ export type TtsSpeakResult =
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
   'tts:download': { request: void; response: { ok: boolean; error?: string } };
+  'tts:remove': { request: void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -85,6 +86,8 @@ export interface TtsChannelTypes {
 export interface TtsBridge {
   status: () => Promise<TtsStatus>;
   download: () => Promise<{ ok: boolean; error?: string }>;
+  /** Take the built-in voice off this computer (the setting card's Remove voice). */
+  remove: () => Promise<{ ok: boolean; error?: string }>;
   speak: (req: TtsSpeakRequest & { via?: 'phone' }) => Promise<TtsSpeakResult>;
   stop: (readId: string, via?: 'phone') => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;

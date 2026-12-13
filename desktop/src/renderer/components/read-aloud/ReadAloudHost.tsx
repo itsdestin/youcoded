@@ -9,7 +9,6 @@ import { ProgressBar } from '../ui/ProgressBar';
 import { ErrorState } from '../ui/states';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
-import { READ_ALOUD_VOICE_LIMIT_MB } from '../../../shared/tts-types';
 import { ReadAloudDemo } from './ReadAloudChip';
 import { useEscClose } from '../../hooks/use-esc-close';
 
@@ -27,13 +26,18 @@ function useCardPosition(key: string | null) {
   return pos;
 }
 
-export function ReadAloudHost({ sessionId }: { sessionId: string }) {
+export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visible: boolean }) {
   const store = readAloud();
   const s = useReadAloud(store);
-  // WHY: a reading belongs to the chat it was started in; switching chats would leave a voice talking about something not on screen.
-  const first = React.useRef(true);
-  React.useEffect(() => { if (first.current) { first.current = false; return; } store.onSessionChanged(); }, [sessionId, store]);
-  const showing = s.phase === 'offer' || s.phase === 'downloading' || s.phase === 'failed';
+  // WHY: every chat stays mounted with its own host, but there is one reading, one voice and one card for the whole window. A reading belongs to the chat it
+  // was started in: when that chat is hidden or closed, the reading (and its first-time or failure card) goes with it, so a voice never talks about
+  // something that is not on screen, and a hidden chat never draws a card over the one you are looking at.
+  React.useEffect(() => {
+    if (!visible) store.onChatHidden(sessionId);
+    return () => store.onChatHidden(sessionId);
+  }, [visible, sessionId, store]);
+  const mine = visible && s.sessionId === sessionId;
+  const showing = mine && (s.phase === 'offer' || s.phase === 'downloading' || s.phase === 'failed');
   const pos = useCardPosition(showing ? s.key : null);
   // Escape closes the card like Not now / Close do (every dialog answers Escape).
   useEscClose(showing, () => { if (s.phase === 'failed') store.dismissFailure(); else store.dismissOffer(); });
@@ -43,8 +47,8 @@ export function ReadAloudHost({ sessionId }: { sessionId: string }) {
         <>
           <p className="text-xs font-semibold text-fg mb-1.5">Read messages aloud</p>
           <p className="text-2xs text-fg-2 leading-snug">Right-click a message and it is read out loud. The voice runs on this computer, so your messages never leave it.</p>
-          {/* My wording: the size line. The approved picture said only "One-time download."; the design promises "under 100 MB", so the card states it. */}
-          <p className="text-2xs text-fg-muted mt-2">One-time download, under {READ_ALOUD_VOICE_LIMIT_MB} MB.</p>
+          {/* The approved picture's words. The size stays under 100 MB (tts-pin.ts, guarded by tests/tts-assets.test.ts); the card does not state it (Destin's picture). */}
+          <p className="text-2xs text-fg-muted mt-2">One-time download.</p>
           <div className="flex justify-end gap-2 mt-3">
             <Button variant="secondary" size="sm" onClick={() => store.dismissOffer()}>Not now</Button>
             <Button variant="primary" size="sm" onClick={() => { void store.download(); }}>Download</Button>
@@ -67,5 +71,5 @@ export function ReadAloudHost({ sessionId }: { sessionId: string }) {
     </OverlayPanel>,
     document.body,
   );
-  return <>{card}<ReadAloudDemo /></>;
+  return <>{card}{visible && <ReadAloudDemo sessionId={sessionId} />}</>;
 }

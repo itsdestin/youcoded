@@ -30,6 +30,9 @@ export function getTtsService(): TtsService {
     spawnWorker: (): TtsWorkerHandle => {
       // WHY utilityProcess (as voice typing): Electron's own Node, which the speech add-on was built for, with its lifetime tied to the app's.
       const child = utilityProcess.fork(path.join(__dirname, 'tts-worker.js'), [userData], { serviceName: 'youcoded-read-aloud', stdio: 'pipe' });
+      // WHY drained: stdio is piped, and a pipe nobody reads fills up and blocks the process that writes to it (the engine prints while it loads).
+      child.stdout?.on('data', () => {});
+      child.stderr?.on('data', () => {});
       return {
         send: (m) => child.postMessage(m),
         kill: () => { child.kill(); },
