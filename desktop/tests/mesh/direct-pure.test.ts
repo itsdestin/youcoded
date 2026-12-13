@@ -178,13 +178,18 @@ describe('direct addresses (threat model W-5)', () => {
     const real = '3c:22:fb:11:22:33';
     expect(privateInterfaceAddresses({
       'Wi-Fi': nic('192.168.1.5', real),
-      'Ethernet 3': nic('10.9.0.2', '00:00:00:00:00:00'),                  // a tunnel: no hardware address
+      'Corp VPN': nic('10.9.0.2', '00:00:00:00:00:00'),                    // a tunnel: no hardware address and a tunnel-like name
       'Corp Link': nic('10.20.0.7', real, '255.255.255.255'),               // a point-to-point link: one-host mask
       'vEthernet (Default Switch)': nic('172.20.5.1', '00:15:5d:aa:bb:cc'), // Hyper-V's hardware address range
       'Local Area Connection': nic('192.168.56.1', real),                   // VirtualBox host-only range
       'Network Bridge': nic('172.17.0.1', real),                            // Docker's bridge range
       'Home Mesh': nic('10.0.0.8', real),
     } as never).sort()).toEqual(['10.0.0.8', '192.168.1.5']);
+  });
+  it('N5: an Android phone reports every hardware address as zeros; its real wifi (wlan0) is still used, and its tunnel is not', () => {
+    const z = '00:00:00:00:00:00';
+    const nic = (address: string, netmask = '255.255.255.0') => [{ address, family: 'IPv4' as const, internal: false, netmask, mac: z, cidr: null }];
+    expect(privateInterfaceAddresses({ wlan0: nic('192.168.1.20'), rmnet_data0: nic('100.70.1.2'), tun0: nic('10.8.0.2', '255.255.255.255') } as never)).toEqual(['192.168.1.20']);
   });
   it('a peer list file keeps only well-formed host:port entries', () => {
     expect(parsePeerList('192.168.1.2:4000, 10.0.0.5:99999,junk,[fd00::1]:5000\n10.0.0.6:7')).toEqual([{ host: '192.168.1.2', port: 4000 }, { host: 'fd00::1', port: 5000 }, { host: '10.0.0.6', port: 7 }]);
