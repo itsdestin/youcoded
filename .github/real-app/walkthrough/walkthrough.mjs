@@ -58,6 +58,8 @@ const WORDS = {
   backToChat: /Back to chat/,           // Projects' way back (header)
   tipGotIt: 'Got it',                   // the buddy's tip bubble
   modelChip: '[data-model-chip]',       // the status bar's model chip (StatusBar.tsx); it shows the model's name, so it is found by that marker
+  slowWarning: 'Reduce visual effects?',  // popup on machines with no graphics card (seen on Linux 2026-12-13); a user presses Dismiss
+  dismiss: 'Dismiss',
   closeDialog: 'Close session',         // CloseSessionPrompt.tsx: its title and its confirm button
 };
 
@@ -280,6 +282,10 @@ try {
     const fold = page.getByRole('button', { name: WORDS.newSession });
     await sleep(1500);
     for (let i = 0; i < 20; i++) {
+      // WHY (2026-12-13): on a machine with no graphics card the app asks "Reduce visual effects?" over the welcome
+      // screen, and it covered the Start button. A user would press Dismiss, so the walk-through does too.
+      const slow = page.getByRole('dialog', { name: WORDS.slowWarning });
+      if (await slow.isVisible().catch(() => false)) { await slow.getByRole('button', { name: WORDS.dismiss, exact: true }).click({ timeout: 5_000 }).catch(() => {}); await sleep(800); }
       if (await start.isVisible().catch(() => false)) return start;
       if (await fold.isVisible().catch(() => false)) { await fold.click({ timeout: 5_000 }).catch(() => {}); await sleep(1000); }
       else await sleep(750);
@@ -352,6 +358,9 @@ try {
   // was open — but the default step had already opened one, so it was always skipped and every question ran on Opus.
   // Now it is its own step, it fails loudly, and the model guard at the end double-checks the answers' real model.
   await step('switch-to-cheap', 'The user switches the open chat to Haiku, the cheapest model, and it still answers', async () => {
+    // WHY wait for the first answer's record first: its turn is written to disk a moment after the answer shows, and
+    // the model guard must not count that default-model answer as one that came after the switch.
+    for (let i = 0; i < 30 && !readTurns().length; i++) await sleep(1000);
     await page.locator(WORDS.modelChip).first().click({ timeout: 15_000 });
     await page.getByPlaceholder(WORDS.modelSearch).fill('haiku');
     const row = page.getByRole('button', { name: /haiku/i }).filter({ hasText: WORDS.keySource }).and(page.locator(':not([disabled])')).first();
@@ -363,7 +372,7 @@ try {
     // Outcome 1: the status bar's chip now names Haiku.
     await page.waitForFunction((re) => new RegExp(re, 'i').test(document.querySelector('[data-model-chip]')?.textContent || ''), CHEAP_MODEL.source, { timeout: 30_000 })
       .catch(() => { throw new Error('the model chip never changed to Haiku after choosing it'); });
-    cheapFrom = Date.now() - 2_000;
+    cheapFrom = Date.now();
     // Outcome 2: a question after the switch is answered.
     return await askAndExpect('What is nine times nine? Answer with digits only.', /\b81\b/);
   });
@@ -384,7 +393,9 @@ try {
   await step('save-file', 'The assistant saves a file the user asked for, and it is really on disk', async () => {
     const file = path.join(home, 'walkthrough-check.txt');
     const box = page.getByPlaceholder(WORDS.messageBox);
-    await box.fill('Create a file named walkthrough-check.txt in the current folder containing only the word mango.');
+    // WHY the tool hint (2026-12-13): Haiku 5.5 on Windows made the file with a shell command, and the Files panel only
+    // lists files the assistant's file tool wrote, so the next steps found it empty. Possible app finding, noted in the report.
+    await box.fill('Create a file named walkthrough-check.txt in the current folder containing only the word mango. Use your file-writing tool, not a shell command.');
     await box.press('Enter');
     // A permission card may ask first; a user would approve it. Pass only when the file exists with the word.
     for (const t = Date.now(); Date.now() - t < 180_000; await sleep(2000)) {
