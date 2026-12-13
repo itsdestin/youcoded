@@ -42,7 +42,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
@@ -2192,6 +2192,8 @@ export function registerIpcHandlers(
         // follows a /clear rotation because this runs again on the remap.
         const watched = transcriptWatcher.pageSourceFor(desktopId);
         if (watched) pageSources.remember(desktopId, watched);
+        // WHY (Mesh, run 12): a resumed session writes into a NEW file; the mesh binds the chat to it so a move names the chat's real newest copy. Desktop and Android both run this handler.
+        if (hookEventName === 'SessionStart' && watched && startedOn) notifyMeshTranscriptStart({ desktopId, claudeId, file: watched.jsonlPath, startedOn });
         // Conversation Store (Phase 2a): tell the store this claude session's cwd
         // so its activity upserts carry projectName/originalPath (local truth).
         noteSessionStarted(claudeId, ccCwd, 'claude');

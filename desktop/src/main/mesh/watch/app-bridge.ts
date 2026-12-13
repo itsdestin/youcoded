@@ -86,6 +86,13 @@ let watcherApp: MeshWatcherApp | null = null;
 export function bindMeshWatcher(next: MeshWatcherApp | null): void { watcherApp = next; }
 export function meshWatcher(): MeshWatcherApp | null { return watcherApp; }
 
+// WHY (run 12): Claude Code resumes a chat by copying the file it was started on into a NEW file under a fresh session id and writing every later turn there. The app says so here (from the SessionStart hook) and
+// the mesh service makes that new file the chat's file, so the chat's newest copy holds the new turns. `startedOn` = the file the session was started on (null when not a resume), `file` = where it writes now.
+export interface TranscriptStart { desktopId: string; claudeId: string; file: string; startedOn: string | null }
+const transcriptListeners = new Set<(t: TranscriptStart) => void>();
+export function onTranscriptStart(cb: (t: TranscriptStart) => void): () => void { transcriptListeners.add(cb); return () => { transcriptListeners.delete(cb); }; }
+export function notifyTranscriptStart(t: TranscriptStart): void { for (const cb of [...transcriptListeners]) cb(t); }
+
 export type SessionPublishListener = (sessionId: string, seq: number | null, push: { type: string; payload: unknown }) => void;
 const listeners = new Set<SessionPublishListener>();
 /** The mesh service listens; returns the way to stop. */

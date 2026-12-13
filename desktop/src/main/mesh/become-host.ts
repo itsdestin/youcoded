@@ -77,6 +77,21 @@ export async function loadAliases(fs: Fs, dir: string): Promise<AliasJournal[]> 
   return out;
 }
 
+/** WHY (run 12): the file Claude Code actually writes after a resume is a NEW file; the chat is bound to it (service.adoptSessionFile). Remembered here, beside the placement journals, so a restart still follows that file. */
+export interface AdoptedFile { v: 1; chat: string; file: string; at: number }
+const adoptPath = (dir: string, chat: string): string => nodePath.join(dir, `adopted-${hash16(chat)}.json`);
+export async function saveAdoption(fs: Fs, dir: string, a: AdoptedFile): Promise<void> { await mkdirDurable(fs, dir); await writeFileAtomic(fs, adoptPath(dir, a.chat), Buffer.from(JSON.stringify(a))); }
+export async function loadAdoptions(fs: Fs, dir: string): Promise<AdoptedFile[]> {
+  const out: AdoptedFile[] = [];
+  let names: string[] = []; try { names = await fs.readdir(dir); } catch { return out; /* benign: no placed folder yet, so nothing was adopted */ }
+  for (const n of names) {
+    if (!/^adopted-[0-9a-f]{40}\.json$/.test(n)) continue;
+    try { const j = JSON.parse((await fs.readFile(nodePath.join(dir, n)))?.toString('utf8') ?? 'null') as AdoptedFile | null; if (j && j.v === 1 && typeof j.chat === 'string' && typeof j.file === 'string' && typeof j.at === 'number') out.push(j); }
+    catch { /* benign: a damaged note is treated as absent; the next session start adopts the file again */ }
+  }
+  return out;
+}
+
 export type BecomeHostResult =
   | { outcome: 'placed'; file: string; lines: number; version: string; child: boolean; beside?: BesideInfo }
   | { outcome: 'already-placed'; file: string; version: string | null; beside?: BesideInfo }

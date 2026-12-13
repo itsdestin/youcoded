@@ -1,0 +1,127 @@
+// Replays live run 12 (two computers, a chat moved back and forth, four of the moves made mid-reply) through the REAL services, in one process, and asks the only question that matters:
+// after every move, is every turn the person has had still in the chat, on every device's screen state (the chat's main version) and in the file the app resumes on the device that runs it now?
+//
+// WHAT THE STAND-IN FOR CLAUDE CODE DOES (what run 12 showed): "resume" opens the file the engine placed (named by the session id the engine gave), copies it under a FRESH session id with a few bookkeeping
+// lines of its own, and writes every turn into the copy; the app then says which file the session writes (the SessionStart hook's report).
+// Run: nice -n 15 npx vitest run tests/mesh/move-chain-keeps-every-turn.test.ts   (from desktop/)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { bindMeshHost, bindMeshWatcher, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { setActiveMeshUi } from '../../src/main/mesh/active';
+import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
+import { serviceWorld } from './service-world';
+import { loadAdoptions, saveAdoption } from '../../src/main/mesh/become-host';
+import { realFs } from '../../src/main/mesh/store/fsio';
+import { tmp } from './helpers';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); });
+
+const SESSION = '3d9a1c55-0e42-4b7a-9a10-5f2c8d7e6b01';
+const CHAT = `claude-code:${SESSION}`;
+type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
+
+const files = (dir: string): string[] => fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f)) : [];
+const reply = (sid: string, text: string): Buffer => nl({ type: 'assistant', uuid: `r-${text}`, sessionId: sid, message: { id: `m-${text}`, model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
+const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir() });
+const marks = (sid: string): Buffer[] => [cc.title(), ...['mode', 'permission-mode', 'session-owner'].map((t) => nl({ type: t, sessionId: sid }))];
+
+describe('a chat moved back and forth keeps every turn', () => {
+  it('run 12 replayed: seven turns, seven moves (four mid-reply), and every turn is in the chat everywhere at the end', async () => {
+    W = serviceWorld(['A', 'B'], { feedWatch: true });
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const hexA = A.svc.status().deviceId; const hexB = B.svc.status().deviceId;
+    const devs: Record<string, Dev> = { [hexA]: A, [hexB]: B };
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexB];
+    (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexA];
+
+    // --- the stand-in for the app and Claude Code (one for both devices: only one runs the chat at a time)
+    let runsOn: Dev | null = null; let target: Dev | null = null; let replying = false;
+    let file: string | null = null;    // the file Claude Code writes on the device that runs the chat now
+    const turns: string[] = [];
+    bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT && runsOn && (/chatInUse/.test(new Error().stack ?? '') ? runsOn === target : true) ? 'app' : null),   // ("is it open HERE" is asked by the target while it places the file: the old device's session does not count)
+      chatIdForSession: (s: string) => (s === 'app' && runsOn ? CHAT : null), instanceOf: () => null,
+      open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+    bindMoveHost({
+      // WHY the stack: one stand-in serves both devices and the call carries no device. "Does THIS device run it" is asked by the starting side (ensureRunning, the target) and by the leaving side (everything else, the source).
+      hasSession: (c) => c === CHAT && !!runsOn && (/ensureRunning/.test(new Error().stack ?? '') ? runsOn === target : true), replyRunning: () => replying, messageWaiting: () => false, providerOf: () => null,
+      endSession: async () => { if (runsOn !== target) { runsOn = null; file = null; } return { windowId: 7 }; },   // (a late end of the OLD session must not end the new one)
+      canStart: async () => null,
+      // "Resume": the file named by the id the engine placed it under. Claude Code appends its own bookkeeping lines to it and keeps writing there.
+      startSession: async (a) => {
+        runsOn = target; const f = files((target as Dev).claudeDir).find((x) => path.basename(x) === `${a.sessionId}.jsonl`);
+        if (!f) throw new Error(`the engine named session ${a.sessionId} but no such file is on ${(target as Dev).name}`);
+        // WHY a NEW file (Claude Code's real behaviour on resume, seen in run 12: the session it reports after "resume" is never the one the engine named): it copies the resumed file under a fresh session id,
+        // and every turn from then on goes into the copy. The placed file is left exactly as it was.
+        const fresh = path.join(path.dirname(f), `${randomUUID()}.jsonl`); const sid = path.basename(fresh, '.jsonl');
+        fs.writeFileSync(fresh, Buffer.concat([fs.readFileSync(f), ...marks(sid)]));
+        file = fresh; notifyTranscriptStart({ desktopId: 'app', claudeId: sid, file: fresh, startedOn: f });   // (what the app's SessionStart hook says)
+        await (target as Dev).svc.chatFeedPoke(); return true;
+      },
+    });
+
+    // --- the person starts the chat on A (turn 1)
+    const sid0 = SESSION;
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    file = path.join(dir, `${sid0}.jsonl`); runsOn = A; turns.push('tides');
+    fs.writeFileSync(file, Buffer.concat([prompt(sid0, 'Write a note about tides.'), reply(sid0, 'tides'), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.hostDeviceName === 'A', 'B lists the chat', 30_000);
+
+    // Claude Code writes a turn into the file it resumed. `midMove`: the person presses "Continue here" while the reply is still being written; the move is refused until it ends.
+    const say = async (text: string, midMove?: Dev): Promise<void> => {
+      const sid = path.basename(file as string, '.jsonl'); const on = runsOn as Dev;
+      fs.appendFileSync(file as string, prompt(sid, `Write about ${text}.`)); replying = true; await on.svc.chatFeedPoke();
+      if (midMove) { const r = await midMove.svc.holdForContinue(CHAT, true); expect(r.refused).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
+      fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
+      await on.svc.chatFeedPoke();
+    };
+    const move = async (to: Dev): Promise<void> => {
+      const from = runsOn as Dev; target = to;
+      await W.inSync(60_000);   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
+      // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
+      let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT).finally(() => { done = true; });
+      await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); const r = await mp;
+      expect(r, `move to ${to.name}`).toMatchObject({ ok: true });
+      await W.until(() => runsOn === to, `the chat runs on ${to.name}`, 60_000);
+    };
+
+    // run 12's script: A -> B (trust prompt: nothing written there) -> A (two replies) -> B, then four moves made while an essay was being written
+    await move(B);
+    await move(A); await say('LAPTOP-A'); await say('LAPTOP-B');
+    await move(B);
+    await say('clocks', A);  await move(A);
+    await say('bridges', B); await move(B);
+    await say('rivers', A);  await move(A);
+    await say('lamps', B);   await move(B);
+    await W.elapse(30_000, 1_000);
+    await A.svc.chatFeedPoke(); await B.svc.chatFeedPoke();
+
+    // --- the questions: every turn in the file the app resumes on the device that runs the chat, and on every device's screen state (the chat's main version)
+    const missing = (text: string): string[] => turns.filter((t) => !text.includes(`"text":"${t}"`) && !text.includes(`Write a note about ${t}`) && !text.includes(`Write about ${t}.`));
+    const hostFile = fs.readFileSync(file as string, 'utf8');
+    expect(missing(hostFile), `the file the app resumes on ${(runsOn as Dev).name} (${path.basename(file as string)}, ${hostFile.split('\n').length - 1} lines) lacks turns`).toEqual([]);
+    for (const d of [A, B]) {
+      const row = (await d.svc.chats()).find((r) => r.chatId === CHAT)!;
+      const mainRow = row.versions.find((v) => v.version === row.mainVersion);
+      const all = row.versions.map((v) => `${v.version.slice(0, 6)}:${v.lines}${v.version === row.mainVersion ? '*' : ''}`).join(' ');
+      expect(mainRow, `${d.name}: the chat has no main copy here (copies: ${all})`).toBeTruthy();
+      const body = Buffer.concat(await d.svc.chatLines((mainRow as { version: string }).version, 0, (mainRow as { lines: number }).lines)).toString('utf8');
+      expect(missing(body), `${d.name}: the chat's main version (${(mainRow as { lines: number }).lines} lines; all copies: ${all}) lacks turns`).toEqual([]);
+    }
+  }, 600_000);
+
+  it('the file a resumed session writes into is remembered across a restart, the newest per chat', async () => {
+    const dir = tmp('adopted-');
+    await saveAdoption(realFs, dir, { v: 1, chat: CHAT, file: '/x/one.jsonl', at: 1 });
+    await saveAdoption(realFs, dir, { v: 1, chat: CHAT, file: '/x/two.jsonl', at: 2 });
+    expect(await loadAdoptions(realFs, dir)).toEqual([{ v: 1, chat: CHAT, file: '/x/two.jsonl', at: 2 }]);
+  });
+});

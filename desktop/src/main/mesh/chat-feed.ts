@@ -190,6 +190,9 @@ export class ChatFeed {
     const c = this.#chats.get(chatId);
     // a chat now bound to a different file is forgotten and found again at that file (its progress note names the version, so nothing is skipped or repeated)
     const bound = this.#o.binding?.fileFor(chatId) ?? null;
+    // WHY (run 12): the file the chat is now bound to may already be followed as a chat of its own (Claude Code's fork of the resumed file, noticed before the app said so). It is folded into this chat: the stray entry is
+    // forgotten here, and what it already copied stays in the store untouched (nothing is deleted); the file is then read once, as this chat's.
+    if (bound !== null) for (const [f, id] of [...this.#byPath]) if (f === bound && id !== chatId) { this.#chats.delete(id); this.#byPath.delete(f); this.dropLanes(id); }
     if (c && bound !== null && c.path !== bound) { this.#chats.delete(chatId); for (const [f, id] of [...this.#byPath]) if (id === chatId) this.#byPath.delete(f); this.dropLanes(chatId); await this.scan(); }
     else if (c) { c.attached = false; c.seen = null; c.announced = false; this.#dirty.add(chatId); }
     else await this.scan();
