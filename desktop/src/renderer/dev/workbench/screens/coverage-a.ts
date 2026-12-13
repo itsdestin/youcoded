@@ -122,7 +122,7 @@ const SCROLLED: readonly ScreenEntry[] = [
     // WHY sameAs on Help: master photographs that page's end itself (`settings/help#updates`); the two pictures are identical
     .map((n) => ({ ...settings(`${n}#bottom`, 'dialog'), mark: n, open: n === 'settings/assistant/permissions' ? [PERMISSIONS_LISTED, END] : [END], ...(n === 'settings/help' ? { sameAs: { name: 'settings/help#updates', why: 'both scroll Help to its end' } } : {}) })),
   { ...settings('settings/assistant/local#middle', 'dialog'), mark: 'settings/assistant/local', open: [scroll(2)] }, // WHY 2: the page got shorter (Install on Start), so 4 turns already reached its end and this picture equalled #bottom
-  { ...settings('settings/assistant/permissions#middle', 'dialog'), mark: 'settings/assistant/permissions', open: [PERMISSIONS_LISTED, scroll(5)] },
+  { ...settings('settings/assistant/permissions#middle', 'dialog'), mark: 'settings/assistant/permissions', open: [PERMISSIONS_LISTED, scroll(1)] }, // WHY 1: the page is short enough that 2+ turns already reach its end, so this picture equalled #bottom
 ];
 
 // WHY: the Backup & sync popup's Projects and Conversations tabs (only Devices was photographed), and Resume's empty search
