@@ -13,8 +13,8 @@
 // reopen: [...] — built for exactly this) for the empty-strip cases, and
 // overrides the store's `sessions` directly for the non-empty case.
 import React from 'react';
-import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
-import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { beforeAll, afterAll, describe, it, expect, vi, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, cleanup, waitFor, configure, getConfig } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 // jsdom has no xterm renderer. A live session's terminal can mount once it is
@@ -148,13 +148,20 @@ afterEach(() => {
 // ≈10 s alone on 2026-10-04, and a full run on a busy machine timed the first test out.
 const APP_IMPORT_MS = 60_000;
 beforeAll(async () => { await import('../src/renderer/App'); }, APP_IMPORT_MS);
-// WHY 20 s (2026-10-09): a full run at load average ~38, just after a restart, needed more
-// than 4 s for the mounted App to show the screen; the three positive waits failed while the
-// file passed alone. A found screen returns at once, so only a broken one pays the wait (under
-// the 30 s test timeout); the negative checks do not use this number.
-const APPEAR_MS = 20_000;
+// WHY these budgets (2026-12-13, test-suite-hygiene "Budgets are measured"): every test here mounts the WHOLE App and drives it through
+// several awaited steps. Measured alone at load ~90: 0.5-5.3 s per test (heaviest: "starts independent restores", 5.3 s). A full run at
+// load ~119 slowed the same work 6-10x, so seven of them hit the 30 s test limit and one step's 15 s waitFor gave up ("expected 4 calls,
+// got 3" — the 4th create was only slow to start, not missing). Nothing here is a fixed sleep or a real poll: every step already waits on
+// its signal, so the only fix is a wider ceiling that a found signal never pays. Past 2026-10-09 this was 20 s per appearance; now one
+// number per step, and a whole-test ceiling of five steps' worth. A broken screen still fails (with its own message), just later.
+const APP_STEP_MS = 60_000;
+const APP_TEST_MS = 150_000;
+const APPEAR_MS = APP_STEP_MS;
+let savedAsyncUtilTimeout = getConfig().asyncUtilTimeout;
+beforeAll(() => { savedAsyncUtilTimeout = getConfig().asyncUtilTimeout; configure({ asyncUtilTimeout: APP_STEP_MS }); });
+afterAll(() => { configure({ asyncUtilTimeout: savedAsyncUtilTimeout }); });
 
-describe('App — the Welcome back screen only ever opens once, in the leader window, never remote or Android', () => {
+describe('App — the Welcome back screen only ever opens once, in the leader window, never remote or Android', { timeout: APP_TEST_MS }, () => {
   it('asks once when the strip is empty and this window is the leader', async () => {
     await mountApp();
     expect(await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS })).toBeInTheDocument();
@@ -236,7 +243,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       // Drain the original serial implementation too, so a red test leaves no work behind.
       window.claude.session = api;
       await act(async () => { for (const done of release) done(); });
-      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     }
   });
 
@@ -280,7 +287,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     } finally {
       window.claude.session = api;
       await act(async () => { await Promise.all(release.map(done => done())); });
-      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     }
   });
 
@@ -295,7 +302,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS });
     act(() => { setConnectionMode(mode); });
     fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
-    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     await waitFor(() => expect(pushes).toHaveLength(3));
     const active = () => document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')?.getAttribute('data-chat-session-id');
     await waitFor(() => expect(active()).toBeTruthy());
@@ -483,7 +490,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     } finally {
       await act(async () => { fail?.(); });
       window.claude.session = api;
-      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     }
   });
 
@@ -511,7 +518,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       while (screen.queryByRole('button', { name: 'Never mind' })) {
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Never mind' })); });
       }
-      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
       window.claude.syncSpaces = api;
     }
   });
@@ -558,7 +565,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
         await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Never mind' })); });
       }
       await act(async () => { await release?.(); finish(); });
-      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     }
   });
 
@@ -572,14 +579,14 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
 
     fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
 
-    await waitFor(() => expect(store.getState().sessions.length).toBeGreaterThan(before), { timeout: 8000 });
+    await waitFor(() => expect(store.getState().sessions.length).toBeGreaterThan(before), { timeout: APP_STEP_MS });
     const opened = store.getState().sessions.slice(before);
     expect(opened.every((s: any) => s.skipPermissions === false)).toBe(true);
     // WHY wait for the button to leave "Reopening…" (2026-10-02): the sessions appear
     // before Resume all's own finally-block runs, so the test used to end mid-resume and
     // its last state updates landed after the file's jsdom was torn down — two
     // "window is not defined" unhandled errors that failed verify.sh at random.
-    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
   });
 
   it('Resume all reopens a session that ran with Skip permissions on with it still on, and only that one', async () => {
@@ -603,11 +610,11 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
 
     fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
 
-    await waitFor(() => expect(store.getState().sessions.some((s: any) => s.resumeSessionId === 'wb-past-0')).toBe(true), { timeout: 8000 });
+    await waitFor(() => expect(store.getState().sessions.some((s: any) => s.resumeSessionId === 'wb-past-0')).toBe(true), { timeout: APP_STEP_MS });
     const opened = store.getState().sessions.slice(before);
     expect(opened.find((s: any) => s.resumeSessionId === 'wb-past-0')?.skipPermissions).toBe(true);
     // settle: wait for the whole batch, then check no other row picked the setting up.
-    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument(), { timeout: APP_STEP_MS });
     const others = store.getState().sessions.slice(before).filter((s: any) => s.resumeSessionId !== 'wb-past-0');
     expect(others.length).toBeGreaterThan(0);
     expect(others.every((s: any) => s.skipPermissions === false)).toBe(true);

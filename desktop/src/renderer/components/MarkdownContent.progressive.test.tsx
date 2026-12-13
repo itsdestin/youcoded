@@ -8,6 +8,7 @@ import MarkdownContent from './MarkdownContent';
 import { MarkdownView } from './artifact-views/MarkdownView';
 import { PROGRESSIVE_BATCH_CHARS, PROGRESSIVE_FIRST_CHARS, PROGRESSIVE_MIN_CHARS, canDrawInSlices, nextSliceEnd, sliceCuts } from './markdown-blocks';
 import { MARKDOWN_STREAM_CORPUS } from '../../../tests/helpers/markdown-stream-corpus';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
 
 // Every source handed to react-markdown, to bound the work of each slice.
 const renders = vi.hoisted(() => [] as string[]);
@@ -45,7 +46,11 @@ describe('slice cuts', () => {
   });
 });
 
-describe('progressive markdown draw', () => {
+describe('progressive markdown draw', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  // WHY (2026-12-13): every test here is synchronous CPU (frames are hand-driven, so there is no timer to wait on): drawing 60-150 KB of
+  // markdown through react-markdown. Alone the heaviest uses ~4 s of CPU (measured); a full run at load ~119 starved three of them past the suite's 30 s of
+  // WALL time with nothing regressed. So they are charged in CPU (cpu-budget.ts) and the wall clock only catches a hang.
+  budgetCpuPerTest();
   it('ends as the exact page a whole draw makes (every corpus text alone, and all together past the first slice)', () => {
     const check = (name: string, doc: string) => {
       const expected = whole(doc);
@@ -58,7 +63,7 @@ describe('progressive markdown draw', () => {
     // Footnotes number across the whole text, so they are drawn whole (tested below); the rest are cut into slices.
     const joined = MARKDOWN_STREAM_CORPUS.filter((c) => !c.md.includes('[^')).map((c) => c.md).join('\n\n');
     check('all together', big(joined, PROGRESSIVE_FIRST_CHARS * 2 + 2000));
-  }, 120_000);
+  });
 
   it('keeps link definitions that come after their use, and footnotes', () => {
     const refs = big('See [the docs][d] and [again][e].\n\n[d]: https://example.com/docs\n\nMore prose here.\n\n[e]: https://example.com/e\n', 36_000);
@@ -103,7 +108,8 @@ describe('progressive markdown draw', () => {
   });
 });
 
-describe('the file viewer', () => {
+describe('the file viewer', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest(); // same reason as the group above: pure CPU, charged in CPU time
   const view = (path: string, content: string) => (
     <MarkdownView path={path} content={content} projectRoot="/p" {...({} as any)} />
   );

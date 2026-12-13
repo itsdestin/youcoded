@@ -74,7 +74,10 @@ const REGISTERING = new Set(['handle', 'handleOnce', 'on', 'once', 'addListener'
 /** Every way of registering an Electron IPC listener, as `channel expression`: the five direct methods on ipcMain or any alias of it,
  *  `ipcMain['handle'](...)`, a registering method pulled off by destructuring or assignment (`const { handle } = ipcMain`, `const h = ipcMain.handle`). */
 export function scanIpcRegistrations(file: string, text: string): string[] {
-  if (!/ipc|IpcMain/i.test(text)) return [];
+  // WHY case-sensitive and tight (2026-12-13): a file can only register on ipcMain through the name `ipcMain` or a type `IpcMain*` (every alias
+  // the walker follows starts from one of them), so a file with neither cannot hold a registration. The old /ipc|IpcMain/i also matched every
+  // `ipc` in a path or comment and sent those files through a full parse, which timed out the scan at load ~119 (90 s hook).
+  if (!/ipcMain|IpcMain/.test(text)) return [];
   const sf = parse(file, text);
   const aliases = ipcAliases(sf);
   const isIpc = (e: ts.Expression): boolean => (ts.isIdentifier(e) && aliases.names.has(e.text))
@@ -150,6 +153,7 @@ const rel = (file: string) => path.relative(root, file).split(path.sep).join('/'
 
 // WHY the scan runs ONCE and is warmed in beforeAll under its own budget (test-suite-hygiene: a file's one-time cost never lands inside
 // the first test): it parses every file of desktop/src/main (measured about 1 s on a quiet machine, over 30 s under full-suite load), and five tests read the result.
+// Measured 2026-12-13: ~3.5 s of CPU after the cheaper prefilter above (was ~6.5 s); the 90 s wall budget is ~25x that, for a machine at load >100.
 const SCAN_BUDGET_MS = 90_000;
 let scanned: { registrations: string[]; cases: string[] } | null = null;
 function scan() {
