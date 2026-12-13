@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { announce } from '../../utils/announce';
 import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
-import { W } from './mesh-words';
+import { W, clockWords } from './mesh-words';
 
 export default function DeviceNotices() {
   useEffect(() => {
@@ -49,9 +49,20 @@ export default function DeviceNotices() {
         console.warn("[mesh] couldn't check for device notices:", cause instanceof Error ? cause.message : cause);
       } finally { busy = false; }
     };
-    void check();
-    const off = mesh.onNoticesChanged?.(() => { void check(); });
-    return () => { alive = false; off?.(); };
+    // design-2 S-6: the clock notice, the floating one that stays until closed. Shown ONCE per episode (a closed notice does not come back every poke) and closed by itself when the engine stops reporting the gap.
+    let clockNotice = 0; let clockShown = false;
+    const checkClock = async (): Promise<void> => {
+      let skew: { peerName: string | null; seconds: number } | undefined;
+      try { skew = (await mesh.state?.())?.clockSkew; } catch (cause) { console.warn("[mesh] couldn't read the clock check:", cause instanceof Error ? cause.message : cause); return; }
+      if (!alive) return;
+      if (skew && !clockShown) { clockShown = true; clockNotice = showNeedsYou({ message: `${clockWords.line(skew)} ${clockWords.fix}` }); }
+      else if (!skew && clockShown) { clockShown = false; if (clockNotice) { closeNeedsYou(clockNotice); clockNotice = 0; } }
+    };
+    void check(); void checkClock();
+    const off = mesh.onNoticesChanged?.(() => { void check(); void checkClock(); });
+    // WHY a slow look as well: the engine sets and clears the gap by itself, and no notice-poke comes with it. Nothing is asked while the window is hidden.
+    const t = setInterval(() => { if (!document.hidden) void checkClock(); }, 30_000);
+    return () => { alive = false; off?.(); clearInterval(t); };
   }, []);
   return null;
 }

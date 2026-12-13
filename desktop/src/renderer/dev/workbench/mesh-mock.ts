@@ -58,6 +58,9 @@ function meshVariant(v: string | null): MeshState {
     case 'backup-amber': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 3 * D, failures: [] } });
     case 'backup-failed': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'error' }] } });
     case 'backup-auth': return base([DESKTOP, PHONE], { backup: { lastOkMs: NOW - 5 * 3_600_000, failures: [{ spaceId: 'personal', code: 'github-auth' }] } });
+    // design-2 S-6: the Laptop's clock is 5 minutes behind this one's (negative seconds), and 2 hours ahead
+    case 'clock': case 'notice-clock': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
+    case 'clock-ahead': return base([DESKTOP, PHONE, LAPTOP, HOME], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: 7200 } });
     case 'watch': return base([DESKTOP, PHONE, LAPTOP]);
     case 'watch-phone': return base([PHONE_HERE, DESKTOP_THERE, LAPTOP]);
     default: return { on: false };

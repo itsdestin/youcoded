@@ -12,7 +12,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
 import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
-import { nothingToCombine, W } from './mesh-words';
+import { clockWords, nothingToCombine, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
@@ -275,6 +275,8 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       : <Button className="w-full" onClick={openJoin}>{W.listJoin}</Button>;
     body = (
       <div className="space-y-3">
+        {/* design-2 S-6: the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
+        {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
         {note && <Callout compact tone="info">{note}</Callout>}
         {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
         <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} />

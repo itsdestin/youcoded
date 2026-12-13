@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
+import { clockWords } from '../src/renderer/components/mesh/mesh-words';
 import { MeshNoticeGate, MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
@@ -86,6 +87,26 @@ describe('the Settings row', () => {
     current = state([], { inSet: false });
     render(<MeshDevicesRow />);
     expect(await screen.findByText('Not paired with other devices yet')).toBeInTheDocument();
+  });
+});
+
+describe('a wrong clock (design-2 S-6)', () => {
+  it('the box at the top of Devices says which device and roughly how far, honestly by sign, and is gone when the gap is cleared', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
+    await openDevices();
+    expect(screen.getByText("Clocks don't match")).toBeInTheDocument();
+    expect(screen.getByText(/Laptop's clock is about 5 minutes behind this device's, so direct connections at home are paused\. Turn on automatic date and time on both devices\./)).toBeInTheDocument();
+    cleanup();
+    current = state([DESKTOP, PHONE, LAPTOP], { clockSkew: { peer: 'laptop', peerName: null, seconds: 7200 } });
+    await openDevices();
+    expect(screen.getByText(/A paired device's clock is about 2 hours ahead of this device's/)).toBeInTheDocument();
+    cleanup();
+    current = state([DESKTOP, PHONE, LAPTOP]);
+    await openDevices();
+    expect(screen.queryByText("Clocks don't match")).toBeNull();
+  });
+  it('the words: minutes under an hour, hours after, one is singular', () => {
+    expect([clockWords.gap(-130), clockWords.gap(60 * 61), clockWords.gap(3600 * 3)]).toEqual(['about 2 minutes', 'about 1 hour', 'about 3 hours']);
   });
 });
 
@@ -611,6 +632,18 @@ describe('the "added by" / "removed by" notice', () => {
     pushNotice!(); pushNotice!();
     await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.']));
     await waitFor(() => expect(calls.filter((c) => c[0] === 'ackNotices')).toHaveLength(1));
+  });
+  it('a wrong clock is a notice that stays (shown once, not again every poke), and closes itself when the gap is gone', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    const line = "Laptop's clock is about 5 minutes behind this device's, so direct connections at home are paused. Turn on automatic date and time on both devices.";
+    await waitFor(() => expect(shown()).toEqual([line]));
+    pushNotice!(); pushNotice!();
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing new is expected, so there is nothing to wait for
+    expect(shown()).toEqual([line]);
+    current = state([DESKTOP, PHONE, LAPTOP]);
+    pushNotice!();
+    await waitFor(() => expect(shown()).toEqual([]));
   });
   it('draws nothing, asks for nothing and loads nothing while the Mesh is off', async () => {
     current = { on: false };

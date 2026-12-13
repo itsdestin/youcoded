@@ -462,3 +462,21 @@ export const backupWords = {
   pickTitle: 'Restore from which backup?',
   providerName: { github: 'GitHub', drive: 'Google Drive', icloud: 'iCloud' } as const,
 } as const;
+
+/**
+ * A paired device whose clock is far enough from this one's that direct connections at home are refused (design-2 S-6, Destin: BOTH a notice that stays AND a box at the top of Devices). All wording is DRAFT.
+ * `seconds` is its clock minus this one's: negative = it is behind. WHY it says only "differs" about which clock is wrong: the engine cannot tell, so no cause is claimed beyond the measured gap.
+ */
+export const clockWords = {
+  title: "Clocks don't match",
+  fix: 'Turn on automatic date and time on both devices.',
+  // "about 5 minutes", "about 1 hour": the gap is always over two minutes when this is shown
+  gap(seconds: number): string {
+    const m = Math.round(Math.abs(seconds) / 60);
+    return m < 60 ? `about ${m} minute${m === 1 ? '' : 's'}` : `about ${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'}`;
+  },
+  line(c: { peerName: string | null; seconds: number }): string {
+    const who = c.peerName ?? 'A paired device';
+    return `${who}'s clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead of'} this device's, so direct connections at home are paused.`;
+  },
+} as const;

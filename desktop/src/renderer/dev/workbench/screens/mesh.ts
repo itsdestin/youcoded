@@ -97,6 +97,9 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('start-failed', params('start-failed')),
   // C-1: the list
   ...dlg('list', params('list')),
+  // design-2 S-6: the box at the top of Devices while a paired device's clock is off
+  ...dlg('clock', params('clock')),
+  ...dlg('clock-ahead', params('clock-ahead')),
   ...dlg('list-several', params('several')),
   ...dlg('list-one', params('one')),
   ...dlg('list-unpaired', params('unpaired')),
