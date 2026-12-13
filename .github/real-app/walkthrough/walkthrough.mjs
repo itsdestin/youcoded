@@ -675,7 +675,17 @@ try {
     await restart();
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 5_000 }).catch(() => {});
     await dismissSlowWarning();
-    const start = await openSessionForm();
+    // WHY its own button finder (second run): after a restart the form shows "Create session", not "Start session". Same job; a user
+    // presses whichever Start-like button the form has.
+    const startBtn = page.getByRole('button', { name: /^(Start|Create) session$/ });
+    const foldBtn = page.getByRole('button', { name: WORDS.newSession });
+    for (let i = 0; i < 20 && !(await startBtn.first().isVisible().catch(() => false)); i++) {
+      if (await foldBtn.isVisible().catch(() => false)) await foldBtn.click({ timeout: 5_000 }).catch(() => {});
+      await page.getByRole('button', { name: WORDS.tipGotIt }).click({ timeout: 500 }).catch(() => {});
+      await sleep(750);
+    }
+    const start = startBtn.first();
+    if (!(await start.isVisible().catch(() => false))) throw new Error('the session form never appeared after reopening the app');
 
     // 3. Pick a Claude Code model like a user: open the model menu and choose a row that names Claude Code.
     await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).click();
