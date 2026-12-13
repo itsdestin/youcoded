@@ -473,8 +473,8 @@ function AppInner() {
   const mayAutoSelect = () => !isRemoteMode() || placeDecidedRef.current;
   // WHY: replies and pushes must share recovery/transfer selection policy, including reused writers.
   const selectCreatedSession = useCallback((id: string, recovering = recoveryBatchRef.current) => {
-    handOverRef.current.created(id, sessionIdRef.current); // so a chat taken to another device can put the person back where they were
-    if ((!isRemoteMode() || placeDecidedRef.current) && !pendingRef.current?.active)
+    const mayShow = handOverRef.current.created(id, sessionIdRef.current); // so a chat taken to another device can put the person back where they were; false = a hand-over said not to pull them to it
+    if (mayShow && (!isRemoteMode() || placeDecidedRef.current) && !pendingRef.current?.active)
       setSessionId((current) => recovering ? current ?? id : id);
   }, []);
   // Batch 2 (§3): before the computer's list arrives, the no-conversation screen says it is
@@ -1393,6 +1393,9 @@ function AppInner() {
       // `movedSessions`: this handler's mount-effect closure captured the state at
       // mount (empty), so a state read here would never see the moved entry.
       if (movedSessionsRef.current.has(id)) {
+        // WHY (review): this early return used to skip the hand-over bookkeeping that records whether the old tab was on screen, so a later hand-over could not tell.
+        const moved = handOverRef.current.destroyed({ id, focusId: replacedBy, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id), box: inputBarRef.current });
+        if (moved.select) setSessionId(moved.select); else if (moved.wait) showWhenItAppearsRef.current = moved.wait;
         // Drop from the aux maps (inert once the gate owns the view). Dropping
         // initializedSessions also keeps the input bar disabled as defence-in-depth.
         setViewModes((prev) => { const n = new Map(prev); n.delete(id); return n; });

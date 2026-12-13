@@ -65,4 +65,13 @@ describe('a chat taken to another device, seen by the window that lost it (whole
     // (not visibleId(): the probe keeps the closed old tab's last 'visible' mark) the box on screen holds the text, and it is the new tab's: the chat's own box
     expect(composer().value).toBe('DRAFT-L2');
   });
+
+  // The same, when the moved chat's own tab is kept as a "moved" pill (the gate): its end must still be noted as on screen, or the later hand-over cannot tell.
+  it.each(['a', 'b'] as const)('on the OLD tab that is kept as a moved pill (event order %s): the new tab still comes to the front with the typed text', async (order) => {
+    const [x] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-L3');
+    await act(async () => { fireBridge('sessionMoved', { sessionId: x, device: 'Laptop' }); });
+    await events(order);
+    expect(composer().value).toBe('DRAFT-L3');
+  });
 });
