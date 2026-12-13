@@ -3458,6 +3458,10 @@ export function installShim(): void {
       get: () => invoke('performance:get-config'),
       set: (preferPowerSaving: boolean) =>
         invoke('performance:set-config', { preferPowerSaving }),
+      // WHY a fixed answer, not invoke: a phone or remote browser draws with its own graphics chip, and the host's
+      // answer is about the host's screen. The Reduce visual effects offer never shows here (deck D-4).
+      drawing: async (_opts?: { claim?: boolean }) => ({ withoutGpu: false, claimed: false }),
+      onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
     },
     // WHY: named 'app:restart' (not 'performance:restart') so any future
     // restart-required setting can reuse this single generic channel.

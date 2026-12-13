@@ -1,12 +1,12 @@
 /* The frame outline (2026-09-29, Destin: "i think we should consider an outline
    all the way around the edge of the frame in framed themes"). In framed themes
-   the chat pane is a hole cut out of the frame layer (.chrome-glass, four clipped
-   pieces), and on dark or low-contrast themes that hole's edge barely reads. This
+   the chat pane is a hole cut out of one frame layer (.chrome-glass, a clip-path
+   donut), and on dark or low-contrast themes that hole's edge barely reads. This
    draws the cards' outline colour (--edge-card) as a 1px ring just outside the
    hole, on the frame side, so the pane has a crisp edge all the way round.
 
-   WHY a separate element, not a border on .chrome-glass: the glass pieces are clipped to
-   the cutout, so anything it draws AT the hole's edge is half cut away. This sits
+   WHY a separate element, not a border on .chrome-glass: the glass is clipped to
+   the donut, so anything it draws AT the hole's edge is half cut away. This sits
    beside it, unclipped, reading the SAME measurements the polygon uses, so the
    ring and the hole always agree (drawer open, terminal view, welcome screen).
    pointer-events: none — it is paint only. */

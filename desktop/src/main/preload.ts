@@ -289,6 +289,8 @@ const IPC = {
   DEV_OPEN_SESSION_IN: 'dev:open-session-in',
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
+  PERFORMANCE_DRAWING: 'performance:drawing',
+  PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
   BROWSER_STATE: 'browser:state',
   BROWSER_INFO: 'browser:info',
@@ -2124,6 +2126,14 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.PERFORMANCE_GET_CONFIG),
     set: (preferPowerSaving: boolean): Promise<{ ok: true }> =>
       ipcRenderer.invoke(IPC.PERFORMANCE_SET_CONFIG, { preferPowerSaving }),
+    // Drawing without the graphics chip? (main/drawing-status.ts; the Reduce visual effects offer.)
+    drawing: (opts?: { claim?: boolean }): Promise<{ withoutGpu: boolean; claimed?: boolean }> =>
+      ipcRenderer.invoke(IPC.PERFORMANCE_DRAWING, opts ?? {}),
+    onDrawingChanged: (cb: (state: { withoutGpu: boolean }) => void) => {
+      const listener = (_: unknown, state: { withoutGpu: boolean }) => cb(state);
+      ipcRenderer.on(IPC.PERFORMANCE_DRAWING_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.PERFORMANCE_DRAWING_CHANGED, listener);
+    },
   },
   // WHY: named 'app:restart' (not 'performance:restart') so any future
   // restart-required setting can reuse this single generic channel.

@@ -203,13 +203,6 @@ export function workbenchNetworkOffline(): boolean {
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
 
-/** Practice state: `?lighterOffer=1` opens the "Reduce visual effects" window (Destin picked the small-window design,
- *  lighter-effects deck D-3). false outside the workbench and the photo-only build. */
-export function workbenchLighterOffer(): boolean {
-  if (!isWorkbenchMode()) return false;
-  return new URLSearchParams(location.search).get('lighterOffer') === '1';
-}
-
 /** Practice state, not a choice: `?reduced=1` starts the app with Reduced effects on, so a screen can be photographed in it
  *  (lighter-effects deck: the fully solid look). false outside the workbench and the photo-only build. */
 export function workbenchReducedEffects(): boolean {

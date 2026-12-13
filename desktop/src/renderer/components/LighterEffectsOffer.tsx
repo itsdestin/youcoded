@@ -1,30 +1,65 @@
-// LighterEffectsOffer — the small window that offers Reduced effects when the app is drawing without its graphics chip
-// (card #351, deck docs/active/design/2026-12-12-lighter-effects). Destin picked the small-window design (D-3) and its
-// words: title "Reduce visual effects", button "Enable reduced effects". Built like Close session: ✕ to close, "Don't ask
-// again" at the bottom left balanced by the one filled button (design guide principle 6, P-15).
-// WHY still behind the workbench switch: the detection (no graphics chip) is built after the before-build walkthrough.
-import { useState } from 'react';
+// LighterEffectsOffer — the small window that offers Reduce visual effects when the app is drawing without its
+// graphics chip (card #351, deck docs/active/design/2026-12-12-lighter-effects). Destin picked the small-window design
+// (D-3) and its words: title "Reduce visual effects", button "Enable reduced effects". Built like Close session: ✕ to
+// close, "Don't ask again" at the bottom left balanced by the one filled button (design guide principle 6, P-15).
+//
+// When it shows (deck W-3, all ticked): drawing without the graphics chip (Chromium's own answer, main/
+// drawing-status.ts), Reduce visual effects off, Don't ask again never chosen, and not yet shown this launch in any
+// window (main hands the claim to the first window that asks). Checked once the app has drawn, and again whenever
+// drawing moves off the chip mid-run (a graphics reset). Phones and remote browsers always answer "graphics chip".
+import { useEffect, useState } from 'react';
 import { Button, Dialog, Toggle } from './ui';
 import { useScreenOpen } from '../shoot-mode';
 import { useTheme } from '../state/theme-context';
-import { workbenchLighterOffer } from '../workbench-mode';
 
 const MESSAGE = 'YouCoded is drawing without your graphics chip, so it may feel slow. Reduced effects keep it responsive.';
+/** "Don't ask again", remembered on this computer. WHY localStorage: the same choice the plugin turned-off notice
+ *  makes for "once" (PluginTurnedOffNotice.tsx); it survives relaunches and is shared by every window. */
+export const LIGHTER_OFFER_OFF_KEY = 'youcoded-reduce-effects-offer-off';
+
+function offerTurnedOff(): boolean {
+  try { return localStorage.getItem(LIGHTER_OFFER_OFF_KEY) === '1'; } catch { return false; }
+}
 
 export function LighterEffectsOffer() {
-  const [open, setOpen] = useState(() => workbenchLighterOffer());
+  const [open, setOpen] = useState(false);
   const [dontAsk, setDontAsk] = useState(false);
-  const { setReducedEffects } = useTheme();
-  // The photo-only build opens the screen by name; the window already opens from its ?lighterOffer=1 switch.
+  const { reducedEffects, setReducedEffects } = useTheme();
+  // The photo-only build opens the screen by name.
   useScreenOpen('chat/lighter-offer', () => setOpen(true));
+
+  useEffect(() => {
+    // Nothing to offer, and no reason to ask main, when it is already on or turned off for good.
+    if (reducedEffects || offerTurnedOff()) return;
+    const perf = window.claude?.performance;
+    if (!perf?.drawing) return;
+    let cancelled = false;
+    const ask = () => {
+      perf.drawing({ claim: true }).then((r) => {
+        if (!cancelled && r.claimed) setOpen(true);
+      }).catch(() => { /* benign: no answer means "do not show" — the offer must never appear by mistake */ });
+    };
+    ask();
+    // A graphics reset that ends in processor drawing: ask again (main still hands out only one claim per launch).
+    const off = perf.onDrawingChanged?.((s) => { if (s.withoutGpu) ask(); });
+    return () => { cancelled = true; off?.(); };
+  }, [reducedEffects]);
+
   if (!open) return null;
-  const enable = () => { setReducedEffects(true); setOpen(false); };
+  const close = () => {
+    if (dontAsk) { try { localStorage.setItem(LIGHTER_OFFER_OFF_KEY, '1'); } catch { /* benign: storage refused, so it asks again next launch — the worst case is one more offer */ } }
+    setOpen(false);
+  };
+  const enable = () => { setReducedEffects(true); close(); };
   return (
     <Dialog
       screen="chat/lighter-offer"
       open
-      onClose={() => setOpen(false)}
+      onClose={close}
       size="panel"
+      // WHY dim only (deck W-4, ticked): this appears exactly when blurring is slow; a blurred background behind it
+      // is redone every frame the theme's particles move, so the window itself would lag.
+      dimOnly
       title="Reduce visual effects"
       footer={
         <div className="flex items-center justify-between gap-3">

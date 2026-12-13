@@ -1369,6 +1369,13 @@ html[data-term-layout="phone"] {
   background-color: var(--scrim-heavy);
 }
 
+/* Dialog dimOnly: dim, never blur (the theme engine's glass sheet adds the blur; this takes it away for the one
+   dialog shown when blurring is what is slow — the Reduce visual effects offer, LighterEffectsOffer.tsx). */
+.layer-scrim.layer-scrim--dim-only {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* Layer surfaces — popup/modal panel backgrounds.
    Solid themes: opaque var(--panel). Wallpaper themes: color-mix with
    --panels-opacity + backdrop-filter injected by theme-engine.
@@ -2290,18 +2297,18 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   --right-pane-width: 480px;
 }
 
-/* ─── The chrome-glass frame ──────────────────────────────────────────
-   One container provides the chrome surface (panel color, plus backdrop
-   blur in wallpaper themes) for the entire framed-shell, drawn by four
-   pieces around a rounded-rectangle cutout at the chat-pane position (see
-   .chrome-glass__piece below for why it is four pieces). This replaces the
+/* ─── Single chrome-glass surface ─────────────────────────────────────
+   ONE element provides the chrome surface (panel color, plus backdrop
+   blur in wallpaper themes) for the entire framed-shell. Mix-blend-mode
+   cutouts inside punch out a rounded-rectangle hole at the chat-pane
+   position (and another at drawer-pane when open). This replaces the
    prior tiled-elements design (header-bar / frame-edge / frame-divider
    / drawer-pane / corner-pseudos each carrying their own translucent
    panel + backdrop-filter), which produced visible seams at non-integer
    zoom levels — subpixel-overlap regions composited darker (double
    translucent + double blur), subpixel-gap regions showed sharp
-   wallpaper bleed-through. The pieces share one geometry, with joins
-   snapped to whole screen pixels, so the chrome reads as one tone.
+   wallpaper bleed-through. One element = one backdrop-filter = one
+   uniform tone across the entire chrome.
 
    z-index: 10 keeps chrome-glass ABOVE chat content (so its backdrop-
    filter blurs the chat content scrolling under the chrome — the
@@ -2317,68 +2324,43 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
   inset: 0;
   z-index: 10;
   pointer-events: none;
+  background-color: var(--panel);
 
   /* --chat-right-offset is the distance from the window's right edge to
      the right edge of the chat-pane cutout. It's --frame-edge by default
      (chat extends to the right outer chrome strip) and grows when the
      drawer is open to leave room for the drawer + frame-divider. The
-     piece shapes below reference it instead of hard-coding which edge to
+     polygon below references it instead of hard-coding which edge to
      use, so the drawer-open variant only has to redeclare this var. */
   --chat-right-offset: var(--frame-edge);
 
-  /* Where the top piece ends and where the bottom piece begins (their
-     heights). Rounded to whole screen pixels with --device-px (published by
-     useChromeMeasurements as 1 screen pixel in CSS px) so the side pieces butt
-     against them exactly: a join that fell mid-pixel would be drawn half by
-     each piece, which reads as a faint darker line. */
-  --glass-top-band: calc(var(--top-chrome-height, 3rem) + var(--frame-corner));
-  --glass-bottom-band: calc(var(--bottom-chrome-total) + var(--frame-corner));
+  /* clip-path: polygon() defines the chrome donut shape directly.
+     Outer rectangle (clockwise) + inner rounded rectangle (counter-
+     clockwise) uses CSS's default nonzero fill rule to "subtract" the
+     inner from the outer — chrome-glass renders only in the donut
+     region around the chat-pane. backdrop-filter (applied via theme-
+     engine) only takes effect where chrome-glass actually renders, so
+     the chat-pane area shows the wallpaper sharp.
 
-  /* How far a blurred pixel reaches (theme-engine sets 3 x the blur radius
-     whenever the frame is blurred). Each piece's box runs this far past its
-     visible part into its neighbours, then is clipped back, so every frame
-     pixel is blurred from the same surroundings the one window-sized sheet
-     used. Without it a 10px side piece blurs only itself and steps visibly
-     brighter or darker where it meets the top and bottom pieces.
-     The clip shapes below also run zero-width lines out to the box's far
-     corners, keeping the clip's outer bounds the whole box: measured against
-     the one sheet, plain inset() clips left joins up to 10 colour levels off,
-     these at most 4 (out of 255; not visible). */
-  --glass-reach: 0px;
-}
-@supports (height: round(nearest, 1px, 1px)) {
-  .chrome-glass {
-    --glass-top-band: round(nearest, calc(var(--top-chrome-height, 3rem) + var(--frame-corner)), var(--device-px, 1px));
-    --glass-bottom-band: round(nearest, calc(var(--bottom-chrome-total) + var(--frame-corner)), var(--device-px, 1px));
-  }
-}
+     Each inner corner is approximated with 3 intermediate points on the
+     quarter-circle arc using CSS cos()/sin() (Chromium 111+). 5 points
+     per corner total (2 endpoints shared with adjacent sides + 3
+     intermediates at 22.5° steps) is visually smooth at --frame-corner
+     = 12px without bloating the polygon list.
 
-/* The frame is FOUR pieces around the chat cutout, not one window-sized sheet
-   with a hole (card #351, measured 2026-12-12). WHY: the browser treats a
-   blurred element as its whole box, so a window-sized sheet re-blurred the
-   ENTIRE window whenever anything under the hole moved — the drifting theme
-   particles, 30 times a second. Drawing on the processor (no graphics chip)
-   that was ~150-230 ms per redraw and the app crawled; four edge pieces only
-   re-blur when something under the frame itself changes, about half the cost.
-   The earlier tiled design seamed at non-100% zoom because its tiles were
-   separate elements with their own sizes; these pieces share one geometry and
-   their joins are snapped to whole screen pixels (--glass-*-band above). */
-.chrome-glass__piece {
-  position: absolute;
-}
-/* The frame's colour is NOT on the pieces: it is one layer on top, cut to the
-   whole frame shape. WHY: a blur sees everything drawn before it, sibling
-   pieces included, so a piece reaching into its neighbour's area would blur
-   that neighbour's tinted glass and come out darker near the join (measured
-   2026-12-12: 11 colour levels darker at each side join). Blur pieces with no
-   colour of their own see only the wallpaper and chat underneath, as the one
-   sheet did; this single layer then tints the frame once, so there is no join
-   in the colour either. It paints a flat colour and never blurs, so it is
-   cheap to redraw. Its shape is the original one-sheet cutout. */
-.chrome-glass__tint {
-  position: absolute;
-  inset: 0;
-  background-color: var(--panel);
+     For drawer-pane's rounded corners: we DON'T add a second cutout
+     here. Drawer-pane has its own border-radius and sits on top of
+     chrome-glass (in the chrome region, not inside the chat cutout).
+     Where drawer-pane's rounded corners "cut into" the rectangle,
+     drawer-pane doesn't paint — chrome-glass shows through with the
+     same panel + blur as the rest of the chrome, naturally wrapping
+     the drawer.
+
+     This replaced an earlier mix-blend-mode: destination-out approach
+     that was a bad diagnosis — destination-out is a Porter-Duff
+     compositing operator, NOT a CSS mix-blend-mode value, so the
+     browser silently ignored it and the "cutout" black background
+     rendered straight through. */
   clip-path: polygon(
     /* OUTER rectangle, clockwise */
     0 0, 100% 0, 100% 100%, 0 100%, 0 0,
@@ -2438,80 +2420,7 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
     calc(100% - var(--chat-right-offset) - var(--frame-corner)) var(--top-chrome-height, 3rem)
   );
 }
-.chrome-glass__top {
-  left: 0;
-  right: 0;
-  top: 0;
-  height: calc(var(--glass-top-band) + var(--glass-reach));
-  /* The top of the rounded cutout: across the top band, down the two upper
-     corner arcs (3 intermediate points on each quarter circle, at 22.5° steps —
-     the same points the one-sheet polygon used), to the band's bottom edge. */
-  clip-path: polygon(
-    0 0, 100% 0, 100% var(--glass-top-band),
-    calc(100% - var(--chat-right-offset)) var(--glass-top-band),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-22.5deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-22.5deg))),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-45deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-45deg))),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(-67.5deg) - 1)) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(-67.5deg))),
-    calc(100% - var(--chat-right-offset) - var(--frame-corner)) var(--top-chrome-height, 3rem),
-    calc(var(--frame-edge) + var(--frame-corner)) var(--top-chrome-height, 3rem),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(247.5deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(247.5deg))),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(225deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(225deg))),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(202.5deg))) calc(var(--top-chrome-height, 3rem) + var(--frame-corner) * (1 + sin(202.5deg))),
-    var(--frame-edge) var(--glass-top-band),
-    0 var(--glass-top-band),
-    0 100%
-  );
-}
-.chrome-glass__bottom {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: calc(var(--glass-bottom-band) + var(--glass-reach));
-  /* The bottom of the cutout, measured up from the window's bottom edge
-     (100% of this piece IS the window bottom): the two lower corner arcs and
-     the bottom side between them. */
-  clip-path: polygon(
-    0 0,
-    0 var(--glass-reach),
-    var(--frame-edge) var(--glass-reach),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(157.5deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(157.5deg) - 1)),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(135deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(135deg) - 1)),
-    calc(var(--frame-edge) + var(--frame-corner) * (1 + cos(112.5deg))) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(112.5deg) - 1)),
-    calc(var(--frame-edge) + var(--frame-corner)) calc(100% - var(--bottom-chrome-total)),
-    calc(100% - var(--chat-right-offset) - var(--frame-corner)) calc(100% - var(--bottom-chrome-total)),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(67.5deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(67.5deg) - 1)),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(45deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(45deg) - 1)),
-    calc(100% - var(--chat-right-offset) + var(--frame-corner) * (cos(22.5deg) - 1)) calc(100% - var(--bottom-chrome-total) + var(--frame-corner) * (sin(22.5deg) - 1)),
-    calc(100% - var(--chat-right-offset)) var(--glass-reach),
-    100% var(--glass-reach), 100% 100%, 0 100%
-  );
-}
-.chrome-glass__left,
-.chrome-glass__right {
-  top: calc(var(--glass-top-band) - var(--glass-reach));
-  bottom: calc(var(--glass-bottom-band) - var(--glass-reach));
-}
-.chrome-glass__left {
-  left: 0;
-  width: calc(var(--frame-edge) + var(--glass-reach));
-  clip-path: polygon(
-    0 0, 0 var(--glass-reach), 100% var(--glass-reach),
-    calc(100% - var(--glass-reach)) var(--glass-reach),
-    calc(100% - var(--glass-reach)) calc(100% - var(--glass-reach)),
-    0 calc(100% - var(--glass-reach)), 0 100%
-  );
-}
-.chrome-glass__right {
-  right: 0;
-  width: calc(var(--chat-right-offset) + var(--glass-reach));
-  clip-path: polygon(
-    100% 0, 100% var(--glass-reach), 0 var(--glass-reach),
-    var(--glass-reach) var(--glass-reach),
-    var(--glass-reach) calc(100% - var(--glass-reach)),
-    100% calc(100% - var(--glass-reach)), 100% 100%
-  );
-}
-[data-wallpaper] .chrome-glass__tint {
+[data-wallpaper] .chrome-glass {
   background-color: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent);
 }
 [data-chrome-style='floating'] .chrome-glass,
@@ -2526,15 +2435,16 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
    (measured 2026-09-20). It also has to stay in the tree, because chrome-glass
    owns the `--top-chrome-bottom` / `--bottom-chrome-height` custom properties
    that the header veil and every chat float read.
-   Instead its four pieces stop painting (the container itself paints nothing
-   and carries no clip-path, so nothing is promoted), and no variable the rest
-   of the layout depends on moves.
+   Instead the donut simply stops painting: the same clip-path with all four
+   strips collapsed onto the top edge. Nothing is drawn, nothing is promoted,
+   and no variable the rest of the layout depends on moves.
    The rest of this mode is in styles/float-chrome.css. */
-[data-chrome-style='float'] .chrome-glass__piece,
-[data-chrome-style='float'] .chrome-glass__tint,
-[data-chrome-style='float'] .app-mockup .chrome-glass__piece,
-[data-chrome-style='float'] .app-mockup .chrome-glass__tint {
-  display: none;
+[data-chrome-style='float'] .chrome-glass,
+[data-chrome-style='float'] .app-mockup .chrome-glass {
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
 }
 
 /* When a right pane (artifact drawer OR game pane) is open, the chat
@@ -3058,19 +2968,8 @@ html[data-term-layout="computer"][data-view-mode="terminal"] .chrome-glass {
      which is the asymmetry Destin spotted. (The offset it replaced was worse
      still — 2*frame-edge + 480px exceeded 100% below 480px and drove the
      polygon's x coordinates negative.) */
-  .chrome-glass--drawer-open > .chrome-glass__tint {
+  .chrome-glass--drawer-open {
     clip-path: none;
-  }
-  .chrome-glass--drawer-open > .chrome-glass__top {
-    clip-path: polygon(0 0, 100% 0, 100% var(--glass-top-band), 0 var(--glass-top-band), 0 100%);
-  }
-  .chrome-glass--drawer-open > .chrome-glass__bottom {
-    clip-path: polygon(0 0, 0 var(--glass-reach), 100% var(--glass-reach), 100% 100%, 0 100%);
-  }
-  /* The drawer-open offset is wider than a phone screen here; the right
-     piece is just the outer edge, as on the left. */
-  .chrome-glass--drawer-open > .chrome-glass__right {
-    width: calc(var(--frame-edge) + var(--glass-reach));
   }
 }
 

@@ -3873,18 +3873,11 @@ function AppInner() {
                 elements at non-100% zoom levels caused either tiny gaps
                 (sharp wallpaper bleed through) or tiny overlaps (darker
                 tone from double translucent-panel + double backdrop-filter).
-                The chrome-glass frame is four pieces sharing one geometry,
-                joined on whole screen pixels, so the whole chrome reads as one
-                continuous tone — and only the frame itself is re-blurred when
-                something under the chat cutout moves (globals.css
-                .chrome-glass__piece). */}
-            <div className={`chrome-glass${(activeDrawerOpen || sidePaneOpen) ? ' chrome-glass--drawer-open' : ''}`}>
-              <div className="chrome-glass__piece chrome-glass__top" />
-              <div className="chrome-glass__piece chrome-glass__bottom" />
-              <div className="chrome-glass__piece chrome-glass__left" />
-              <div className="chrome-glass__piece chrome-glass__right" />
-              <div className="chrome-glass__tint" />
-            </div>
+                A single chrome-glass element clipped to the donut shape via
+                clip-path: polygon() has only ONE backdrop-filter sampling the
+                wallpaper directly, so the whole chrome reads as one
+                continuous tone. */}
+            <div className={`chrome-glass${(activeDrawerOpen || sidePaneOpen) ? ' chrome-glass--drawer-open' : ''}`} />
             <div aria-hidden className={`chrome-outline${(activeDrawerOpen || sidePaneOpen) ? ' chrome-outline--drawer-open' : ''}`} />
             <div ref={headerRef} className="chrome-wrapper bg-canvas">
               <HeaderBar
@@ -4150,13 +4143,7 @@ function AppInner() {
                 --frame-edge bottom strip, like terminal view, instead of the
                 5rem fallback reserved for an input bar that isn't here — as
                 wide as the header, so the frame closes evenly top and bottom. */}
-            <div className="chrome-glass chrome-glass--bare">
-              <div className="chrome-glass__piece chrome-glass__top" />
-              <div className="chrome-glass__piece chrome-glass__bottom" />
-              <div className="chrome-glass__piece chrome-glass__left" />
-              <div className="chrome-glass__piece chrome-glass__right" />
-              <div className="chrome-glass__tint" />
-            </div>
+            <div className="chrome-glass chrome-glass--bare" />
             <div aria-hidden className="chrome-outline chrome-outline--bare" />
             <div ref={headerRef} className="chrome-wrapper bg-canvas">
               <BareHeaderBar

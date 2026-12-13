@@ -43,8 +43,11 @@ interface TerminalSurface {
  *  that asks for less (0.4) would defeat the point and is raised to 0.8. Pack
  *  authors keep full control on flat themes, where readability was never the
  *  problem. */
-export function computeTerminalSurface(bg: ThemeBackground | undefined): TerminalSurface {
+export function computeTerminalSurface(bg: ThemeBackground | undefined, reducedEffects = false): TerminalSurface {
   const declared = bg?.['terminal-opacity'] ?? TERMINAL_DEFAULT_OPACITY;
+  // WHY (Destin, 2026-12-12, lighter-effects deck: "enabling reduce effects should just make everything fully
+  // opaque"): Reduced effects makes every surface solid, the terminal included; the backing token is unchanged.
+  if (reducedEffects) return { backing: hasBackgroundLayer(bg) ? 'panel' : 'canvas', opacity: 1 };
   if (!hasBackgroundLayer(bg)) return { backing: 'canvas', opacity: declared };
   return { backing: 'panel', opacity: Math.max(declared, TERMINAL_WALLPAPER_OPACITY_FLOOR) };
 }
@@ -730,9 +733,8 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   // (computeTerminalSurface) so TerminalView can never disagree with the vars.
   // `--terminal-backing` is consumed by the `.xterm-viewport` rule in
   // globals.css (the strip below the last cell row must match the grid).
-  // Reduced-effects does not lift the floor: the wallpaper is still there,
-  // only sharper, so the text needs the backing at least as much.
-  const terminalSurface = computeTerminalSurface(theme.background);
+  // Reduced effects makes the terminal fully solid (computeTerminalSurface).
+  const terminalSurface = computeTerminalSurface(theme.background, reducedEffects);
   const terminalBrightness = theme.background?.['terminal-brightness'] ?? 0.86;
   root.style.setProperty('--terminal-xterm-opacity', String(terminalSurface.opacity));
   root.style.setProperty('--terminal-backing', `var(--${terminalSurface.backing})`);
@@ -920,14 +922,15 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     // visibly stutters the slide on integrated GPUs.
     const drawerReducedBlur = Math.max(1, Math.round(panelsBlur * 0.3));
     glassEl.textContent = `
-    /* The chrome-glass frame's four pieces carry the backdrop-filter for
+    /* SINGLE chrome-glass surface for the entire framed chrome region.
+       In framed mode this one element carries the backdrop-filter for
        the whole frame (header strip, side edges, divider, bottom strip,
-       rounded inner corners) — see globals.css .chrome-glass__piece for
-       why it is four pieces and how their joins avoid seams. The
-       per-element backdrop-filters on header-bar/status-bar/
-       input-bar-container/frame-edge/etc. stay removed: those were
-       separately sized and seamed at non-100% zoom. */
-    [data-wallpaper] .chrome-glass > .chrome-glass__piece,
+       rounded inner corners) — see globals.css .chrome-glass for the
+       full rationale. The per-element backdrop-filters on
+       header-bar/status-bar/input-bar-container/frame-edge/etc. were
+       removed because compositing them produced subpixel-boundary
+       seams at non-100% zoom. */
+    [data-wallpaper] .chrome-glass,
 
     /* Floating chrome themes — header/input/status are independent
        pills (chrome-glass is display:none in those themes) and need
@@ -950,12 +953,6 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     [data-wallpaper] .panel-glass {
       backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
       -webkit-backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
-    }
-    /* How far the frame blur reaches (about 3 blur radii): the frame pieces
-       blur this far into their neighbours so their joins match (globals.css
-       --glass-reach). */
-    [data-wallpaper] .chrome-glass {
-      --glass-reach: ${panelsBlur * 3}px;
     }
     [data-wallpaper] .settings-drawer {
       transition: backdrop-filter 220ms ease-out, -webkit-backdrop-filter 220ms ease-out;

@@ -19,7 +19,7 @@
 
    WHY A SEPARATE FILE: globals.css is at its line-budget ceiling, and this mode
    is self-contained. The one rule that stays in globals.css is the
-   `.chrome-glass__piece` override, because the frame pieces live there.
+   `.chrome-glass` override, because that element's clip-path lives there.
 
    WHY SO MUCH !important: the theme engine injects its own glass rules at run
    time (unlayered, after this file), and the controls carry Tailwind fills

@@ -277,7 +277,7 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
         <SettingRow
           variant="item"
           title="Reduce visual effects"
-          description="Disables particles, blur, and animations"
+          description="Makes panels solid and turns off particles, blur and animations"
           control={
             <Toggle
               checked={reducedEffects}
