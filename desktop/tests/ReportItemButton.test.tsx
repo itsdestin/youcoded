@@ -6,7 +6,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 let signedIn = true;
-vi.mock('../src/renderer/state/account-context', () => ({ useAccount: () => ({ signedIn }) }));
+const startSignIn = vi.fn();
+vi.mock('../src/renderer/state/account-context', () => ({ useAccount: () => ({ signedIn, startSignIn, signInPending: false, signInError: null }) }));
 
 import ReportItemButton from '../src/renderer/components/marketplace/ReportItemButton';
 import { isHiddenMaker, resetHiddenMakersForTests, showMaker, hideMaker } from '../src/renderer/state/hidden-makers';
@@ -38,32 +39,43 @@ const open = (props: Partial<React.ComponentProps<typeof ReportItemButton>> = {}
   fireEvent.click(screen.getByRole('button', { name: 'Report Thing' }));
 };
 
+const toReport = () => fireEvent.click(screen.getByRole('button', { name: /^Report this skill/ }));
+
 describe('ReportItemButton', () => {
-  it('sends the report under the item\'s kind and id, with the reason', async () => {
+  it('offers two choices first; Report opens its own page and sends under the item\'s kind and id, with the reason', async () => {
     reportItem.mockResolvedValue({ ok: true });
     open();
+    expect(screen.getByRole('button', { name: /^Hide everything from Alice/ })).toBeInTheDocument();
+    toReport();
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: '  steals passwords ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Report sent'));
     expect(reportItem).toHaveBeenCalledWith({ item_kind: 'plugin', item_id: 'bundle/thing', reason: 'steals passwords' });
   });
 
   it('says the hourly limit only when the server says so, and a plain retry line otherwise', async () => {
     reportItem.mockResolvedValueOnce({ ok: false, status: 429 }).mockResolvedValueOnce({ ok: false, status: 500 });
-    open();
-    fireEvent.click(screen.getByRole('button', { name: 'Report' }));
+    open(); toReport();
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
     expect(await screen.findByText(/a lot of reports this hour/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
     expect(await screen.findByText("Couldn't send the report. Try again.")).toBeInTheDocument();
   });
 
-  it('signed out, reporting waits for sign-in but hiding the maker still works', async () => {
+  it('signed out, the report page is one Sign in to report button, no greyed-out form', () => {
+    signedIn = false;
+    open(); toReport();
+    expect(screen.queryByLabelText(/Reason/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send report' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to report' }));
+    expect(startSignIn).toHaveBeenCalled();
+  });
+
+  it('hiding the maker works signed out, and takes effect when the confirmation closes', () => {
     signedIn = false;
     const onHidden = vi.fn();
     open({ onHidden });
-    expect(screen.getByRole('button', { name: 'Report' })).toBeDisabled();
-    expect(screen.getByText('Sign in to send a report.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide everything from Alice' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Hide everything from Alice/ }));
     expect(screen.getByRole('status')).toHaveTextContent("Alice's items no longer show");
     // The hide waits for the dialog to close, so the item's own page is not swapped to "not found" under it.
     expect(store.get('youcoded-hidden-makers')).toBeUndefined();
@@ -74,9 +86,10 @@ describe('ReportItemButton', () => {
     expect(reportItem).not.toHaveBeenCalled();
   });
 
-  it('offers no hiding for YouCoded\'s own items or an item with no maker', () => {
+  it('for YouCoded\'s own items there is nothing to hide, so it opens straight on the report page', () => {
     open({ author: 'YouCoded' });
     expect(screen.queryByRole('button', { name: /Hide everything/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send report' })).toBeInTheDocument();
   });
 });
 

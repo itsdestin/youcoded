@@ -169,12 +169,13 @@ describe('MarketplaceScreen', () => {
 
   // Report → "Hide everything from <maker>" (ReportItemButton.tsx): the maker's items leave the lists, and a line under
   // the search bar offers them back.
-  it('leaves out a hidden maker\'s items and offers them back under the search bar', async () => {
+  it('leaves out a hidden maker\'s items and offers them back from the Hidden makers button at the bottom', async () => {
     resetHiddenMakersForTests();
     hideMaker('T');
     try {
       const { container, getByRole } = await renderScreen();
       expect(cards(container)).toBe(0);
+      await act(async () => { fireEvent.click(getByRole('button', { name: 'Hidden makers (1)' })); });
       await act(async () => { fireEvent.click(getByRole('button', { name: 'Show items from T again' })); });
       expect(cards(container)).toBeGreaterThan(0);
     } finally { resetHiddenMakersForTests(); }

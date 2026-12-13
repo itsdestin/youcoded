@@ -21,7 +21,7 @@ import WallpaperBackdrop from "../WallpaperBackdrop";
 import InstallingFooterStrip from "./InstallingFooterStrip";
 import { showMaker, useHiddenMakers } from "../../state/hidden-makers";
 import MarketplaceAuthChip from "./MarketplaceAuthChip";
-import { Button, EmptyState, ErrorState, LoadingState, ScreenError } from "../ui";
+import { Button, Dialog, EmptyState, ErrorState, LoadingState, ScreenError, SettingRow } from "../ui";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { plainMessage } from "../../utils/ipc-error";
 import { ScreenBand } from "../ScreenBand";
@@ -568,8 +568,6 @@ export default function MarketplaceScreen({
         </div>
       )}
 
-      <HiddenMakersNote />
-
       {/* Tightened section spacing: gap-2 between rails (was gap-6) lets the
           rail's pt-3/pb-6 shadow buffers carry the visual rhythm instead of
           stacking gap + buffer + buffer between every section. mt-2 above
@@ -755,6 +753,10 @@ export default function MarketplaceScreen({
             ))}
           </section>
         )}
+        {/* WHY only once the list has nothing left to reveal (Destin, iPhone walkthrough: "a separate button all the way
+            at the very bottom of the marketplace page"): the lists grow 50 at a time as you scroll, so a button drawn
+            earlier would sit mid-page and jump down with every chunk. */}
+        {(mode === "discovery" ? !explore.hasMore : !searchReveal.hasMore) && <HiddenMakersButton />}
       </div>
 
       {detail && (
@@ -815,22 +817,31 @@ export default function MarketplaceScreen({
 }
 
 
-/** The undo for "Hide everything from <maker>" (ReportItemButton.tsx): which makers are hidden, each with a way back.
- *  WHY at the foot of the marketplace: that is where their items are missing from, and it draws nothing until someone
- *  hides a maker. */
-// WHY a thin line under the search bar, not a section at the foot (seen on the iPhone, build 16): the list reveals 50
-// items at a time from about 2,900, so a note after the last item could only be reached by scrolling past all of them.
-function HiddenMakersNote() {
+/** The undo for "Hide everything from <maker>" (ReportItemButton.tsx): a button at the very bottom of the marketplace,
+ *  "Hidden makers (N)", opening the list with Show again beside each name. Draws nothing until someone hides a maker.
+ *  WHY a button at the bottom (Destin picked it on the report-designs deck, 2026-12-13), not the line under the search
+ *  bar build 17 tried ("no. bottom of page"). */
+function HiddenMakersButton() {
   const hidden = useHiddenMakers();
-  if (hidden.length === 0) return null;
+  const [open, setOpen] = useState(false);
+  if (hidden.length === 0 && !open) return null;
   return (
-    <section className="px-3 sm:px-4 mt-2 flex flex-wrap items-center gap-2" aria-label="Hidden makers">
-      <p className="text-xs text-fg-dim">Hidden on this device:</p>
-      {hidden.map((maker) => (
-        <Button key={maker} variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>
-          {maker} · Show again
-        </Button>
-      ))}
-    </section>
+    <div className="flex justify-center pt-4">
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)} disabled={hidden.length === 0}>
+        Hidden makers ({hidden.length})
+      </Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Hidden makers" size="prompt"
+        noScreen="Appears only after a maker is hidden; MarketplaceScreen.test.tsx covers it">
+        <p className="text-xs text-fg-dim mb-3">Their items don't show in the marketplace on this device.</p>
+        <div className="flex flex-col gap-2">
+          {hidden.map((maker) => (
+            <SettingRow key={maker} variant="item" title={maker}
+              control={<Button variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>Show again</Button>} />
+          ))}
+          {/* The last name shown again leaves the list open on this line rather than vanishing under the finger. */}
+          {hidden.length === 0 && <p className="text-sm text-fg-muted text-center py-2">Nothing hidden.</p>}
+        </div>
+      </Dialog>
+    </div>
   );
 }
