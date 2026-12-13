@@ -11,6 +11,7 @@ interface FileActionsBridge {
   revealFile?: (sessionId: string, mediaId: string) => Promise<{ ok: boolean }>;
   saveAs?: (sessionId: string, mediaId: string) => Promise<{ ok: boolean; canceled?: boolean }>;
   clearUnconfirmed?: (sessionId: string, chargeId: string) => Promise<{ ok: boolean }>;
+  stopVideo?: (sessionId: string, mediaId: string) => Promise<{ ok: boolean }>;
 }
 const bridge = (): FileActionsBridge => ((window as any).claude?.media ?? {}) as FileActionsBridge;
 /** True on the computer's own windows (the only place the OS can open a file or show a folder). */
@@ -47,4 +48,8 @@ export async function saveMadePicture(sessionId: string, mediaId: string, src: s
 }
 export async function clearUnconfirmedCharge(sessionId: string, chargeId: string): Promise<boolean> {
   return !!(await bridge().clearUnconfirmed?.(sessionId, chargeId).catch(() => null))?.ok;
+}
+/** Stop on a video being made: the app stops watching it and the charge becomes "may have been charged". Allowed on a phone too (it only changes what the app does). */
+export async function stopVideo(sessionId: string, mediaId: string): Promise<boolean> {
+  return !!(await bridge().stopVideo?.(sessionId, mediaId).catch(() => null))?.ok;
 }

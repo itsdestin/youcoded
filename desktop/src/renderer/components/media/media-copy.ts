@@ -30,9 +30,9 @@ export function limitText(usd: number): string {
 
 /** The note under the request, as approved: "It costs about $0.03, charged to your Google account. “Allow for this chat” covers more pictures up to this
  *  chat’s $5.00 limit." With several accounts of one service the account's own name is said instead of the service. */
-export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined): string {
+export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined, media: MediaAskFact['media'] = 'picture'): string {
   const cost = !maker ? '' : !maker.priceKnown ? 'The price is not known yet.' : `It costs ${priceText(maker)}, charged to your ${maker.accountLabel ?? maker.service} account.`;
-  const cover = `“Allow for this chat” covers more pictures${limitUsd !== undefined ? ` up to this chat’s ${formatUsd(limitUsd)} limit` : ''}.`;
+  const cover = `“Allow for this chat” covers more ${media === 'video' ? 'videos' : media === 'sound' ? 'sounds' : 'pictures'}${limitUsd !== undefined ? ` up to this chat’s ${formatUsd(limitUsd)} limit` : ''}.`;
   return [cost, cover].filter(Boolean).join(' ');
 }
 
@@ -47,6 +47,10 @@ export const NOTICE_TEXT = {
   'chatgpt-only': 'Your ChatGPT plan only includes image generation on chatgpt.com. To generate images here, please connect a paid image provider.',
   'no-provider': 'Making images here needs a paid image provider. Connect one to continue.',
 } as const;
+/** The notice sentence for a kind of making. The picture sentences are FIXED-BY-DECK; the video one is the same sentence with the word changed (MOCKUP wording). */
+export function noticeText(kind: 'chatgpt-only' | 'no-provider', media: MediaAskFact['media']): string {
+  return media === 'video' ? 'Making videos here needs a paid video provider. Connect one to continue.' : NOTICE_TEXT[kind];
+}
 export const LIMIT_LABEL = 'Spending limit reached';
 export function limitSentence(limitUsd: number): string {
   return `This chat has reached its ${limitText(limitUsd)} spending limit for image, video and audio generation.`;

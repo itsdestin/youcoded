@@ -14,7 +14,7 @@ import { PendingAskBubble } from '../PendingAskBubble';
 import { Select } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { useMediaFile } from './media-file';
-import { approveLabel, approveNote, limitSentence, limitText, LIMIT_LABEL, NO_HIGHER_LIMIT, makerOptionLabel, NOTICE_TEXT } from './media-copy';
+import { approveLabel, approveNote, limitSentence, limitText, LIMIT_LABEL, NO_HIGHER_LIMIT, makerOptionLabel, noticeText } from './media-copy';
 
 type Decision = { decision?: { behavior?: string }; allowForChat?: boolean };
 
@@ -62,7 +62,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
     if (ask.kind === 'chatgpt-only' || ask.kind === 'no-provider') {
       const chatgpt = ask.kind === 'chatgpt-only';
       return {
-        label: approveLabel(ask), question: NOTICE_TEXT[ask.kind],
+        label: approveLabel(ask), question: noticeText(ask.kind, ask.media),
         // MOCKUP wording kept: "Connect a provider", "Open chatgpt.com", "Not now". The primary button goes to Cloud providers; either answer clears the notice (main).
         money: { approve: 'Connect a provider', approveVariant: 'primary' as const, decline: chatgpt ? 'Open chatgpt.com' : 'Not now' },
         answer: async (d: Decision) => {
@@ -102,7 +102,7 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
           {narrow && makers.length > 0 && picker(false)}
         </div>
       ) : undefined,
-      note: approveNote(maker, ask.limit?.limitUsd),
+      note: approveNote(maker, ask.limit?.limitUsd, ask.media),
       money: { approve: 'Approve', decline: 'Decline', chat: 'Allow for this chat' },
       answer: answerFor,
     };

@@ -6,7 +6,7 @@
 // bordered file box (icon | name · maker · cost | Open, View in folder). A file that is not on this computer is a box that says so, never a broken picture.
 // Failure: the design's notice in place of a result; an unknown cause is the general <ErrorState> with Report bug (error-message-standards).
 // A request that may have been charged: one line under it, with Clear.
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { ChatImage } from '../MarkdownContent';
 import { PanelIconButton } from '../panel-icon-button';
@@ -18,7 +18,9 @@ import { useMediaFile } from './media-file';
 import { mediaOutcome, type MediaFailure, type MaybeCharged } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
-import { canClearUnconfirmed, canOpenMedia, canRevealMedia, clearUnconfirmedCharge, openMedia, revealMedia } from './media-actions';
+import { canOpenMedia, canRevealMedia, openMedia, revealMedia } from './media-actions';
+import { MaybeChargedLine } from './MaybeChargedLine';
+import { VideoResult } from './MediaVideo';
 
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
@@ -88,7 +90,7 @@ function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: str
 
 const openPage = (url: string) => { void (window as any).claude.shell.openExternal(url); };
 
-function FailureNotice({ failure, onReport }: { failure: MediaFailure; onReport: () => void }) {
+function FailureNotice({ failure, what, onReport }: { failure: MediaFailure; what: 'picture' | 'video'; onReport: () => void }) {
   // WHY "Nothing was charged." is added here and only when the outcome line said no money moved (R2/R13): the runner's own sentence is no longer shown
   // with it, so the notice can never say "nothing charged" and "may have been charged" together.
   const none = failure.nothingCharged ? ' Nothing was charged.' : '';
@@ -118,28 +120,8 @@ function FailureNotice({ failure, onReport }: { failure: MediaFailure; onReport:
       );
     default:
       // Unknown cause: general, non-committal, with Report bug (docs/error-message-standards.md). The service's own words go under Details.
-      return <ErrorState title="Making the picture didn’t work" explainer={`Something went wrong while making it, and the cause isn’t known.${none}`} details={failure.detail} onReportBug={onReport} />;
+      return <ErrorState title={`Making the ${what} didn’t work`} explainer={`Something went wrong while making it, and the cause isn’t known.${none}`} details={failure.detail} onReportBug={onReport} />;
   }
-}
-
-/** The "may have been charged" line. FIXED-BY-DECK (maybe-charged): says so, with Clear. Clear exists only when main can clear that charge. */
-function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: MaybeCharged }) {
-  const [cleared, setCleared] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const clear = useCallback(async () => {
-    if (!mc.chargeId) return;
-    setBusy(true);
-    const ok = await clearUnconfirmedCharge(sessionId, mc.chargeId);
-    setBusy(false);
-    if (ok) setCleared(true);
-  }, [sessionId, mc.chargeId]);
-  if (cleared) return null;
-  return (
-    <div className="mt-2 flex items-center gap-2 text-2xs text-fg-muted" role="status">
-      <span className="min-w-0 flex-1">May have been charged — check your {mc.service ?? 'service'} account.</span>
-      {mc.chargeId && canClearUnconfirmed() && <Button variant="secondary" size="sm" disabled={busy} onClick={() => void clear()}>Clear</Button>}
-    </div>
-  );
 }
 
 const OneResult = memo(function OneResult({ tool, sessionId }: { tool: ToolCallState; sessionId: string }) {
@@ -147,11 +129,12 @@ const OneResult = memo(function OneResult({ tool, sessionId }: { tool: ToolCallS
   const [report, setReport] = useState(false);
   if (!outcome) return null;
   if (outcome.kind === 'picture') return <PictureResult sessionId={sessionId} mediaId={outcome.mediaId} />;
+  if (outcome.kind === 'video') return <VideoResult sessionId={sessionId} mediaId={outcome.mediaId} />;
   return (
     <div className="mt-2 space-y-1">
-      {outcome.failure && <FailureNotice failure={outcome.failure} onReport={() => setReport(true)} />}
+      {outcome.failure && <FailureNotice failure={outcome.failure} what={outcome.what ?? 'picture'} onReport={() => setReport(true)} />}
       {outcome.maybeCharged && <MaybeChargedLine sessionId={sessionId} mc={outcome.maybeCharged} />}
-      {report && outcome.failure && <BugReportPopup open onClose={() => setReport(false)} context={{ surface: 'Making a picture', error: outcome.failure.detail }} />}
+      {report && outcome.failure && <BugReportPopup open onClose={() => setReport(false)} context={{ surface: outcome.what === 'video' ? 'Making a video' : 'Making a picture', error: outcome.failure.detail }} />}
     </div>
   );
 });

@@ -10,6 +10,7 @@ import { eventToAction } from './transcript-event-actions';
 import { getCapabilities } from '../platform';
 import type { TranscriptEvent } from '../../shared/types';
 import type { SessionLive } from '../../shared/session-live-types';
+import { setMediaJobs } from './media-jobs-store';
 
 // The whole frame's actions in one call, in arrival order. WHY an array
 // (2026-09-16 A4): the store applies them one by one but notifies its
@@ -126,6 +127,10 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
     case 'media-ask':
       // Card #267: the money card, or null once it is answered / stopped / timed out.
       deps.batcher.push({ type: 'MEDIA_ASK_CHANGED', sessionId, ask: live.ask });
+      return;
+    case 'media-jobs':
+      // Card 267 task 7: the videos being made. Read by the job cards through their own store (media-jobs-store.ts), not chat state.
+      setMediaJobs(sessionId, live.jobs);
       return;
     case 'native-startup':
     case 'input-block':
