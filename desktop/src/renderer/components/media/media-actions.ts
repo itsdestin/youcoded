@@ -1,9 +1,9 @@
 // What a person can do with a made file (card #267, design §8 "Picture menu"): Copy image, Save image as, Open file, View in folder.
 // WHY by media id and never by path: main resolves the path from its own file index (media:*), so a screen, a transcript or a phone can never
 // make main open an arbitrary file.
-// WHY the three optional bridge calls: window.claude.media today carries answer / info / read. Opening a file and showing it in its folder need the
-// path, which only main knows, so they wait for main to add `openFile` / `revealFile` (and `saveAs` for the computer's save dialog); until then the
-// menu and the box simply do not offer them, rather than offering a button that does nothing. Copy works now (the bytes are already here).
+// WHY Open, View in folder and the save dialog are computer-only (Destin: paired phones are allowed, but these act on the COMPUTER's files): on a
+// phone or remote browser they are not offered at all, so there is no dead button; Save image as there downloads the bytes the page already has.
+import { getCapabilities } from '../../platform';
 import { canCopyImageHere, copyImageFromPage } from '../context-menu/clipboard';
 
 interface FileActionsBridge {
@@ -13,9 +13,11 @@ interface FileActionsBridge {
   clearUnconfirmed?: (sessionId: string, chargeId: string) => Promise<{ ok: boolean }>;
 }
 const bridge = (): FileActionsBridge => ((window as any).claude?.media ?? {}) as FileActionsBridge;
+/** True on the computer's own windows (the only place the OS can open a file or show a folder). */
+const onComputer = (): boolean => !!getCapabilities().openInOs;
 
-export const canOpenMedia = (): boolean => typeof bridge().openFile === 'function';
-export const canRevealMedia = (): boolean => typeof bridge().revealFile === 'function';
+export const canOpenMedia = (): boolean => onComputer() && typeof bridge().openFile === 'function';
+export const canRevealMedia = (): boolean => onComputer() && typeof bridge().revealFile === 'function';
 export const canClearUnconfirmed = (): boolean => typeof bridge().clearUnconfirmed === 'function';
 export const canCopyMadePicture = (): boolean => canCopyImageHere();
 
@@ -27,12 +29,14 @@ export async function revealMedia(sessionId: string, mediaId: string): Promise<b
 }
 export function copyMadePicture(src: string): Promise<boolean> { return copyImageFromPage(src); }
 
-/** Save a copy where the person chooses. The computer's own save dialog when main offers it; otherwise the browser's download of the bytes already here. */
+/** Save a copy where the person chooses. On the computer ONLY through main's save dialog (R9: never a silent download into the Downloads folder);
+ *  on a phone, the browser's download of the bytes already here. Cancelling the dialog is not a failure. */
 export async function saveMadePicture(sessionId: string, mediaId: string, src: string, name: string): Promise<boolean> {
-  const b = bridge();
-  if (typeof b.saveAs === 'function') {
-    const r = await b.saveAs(sessionId, mediaId).catch(() => null);
-    return !!r && (r.ok || !!r.canceled);
+  if (onComputer()) {
+    const save = bridge().saveAs;
+    if (typeof save !== 'function') return false;
+    const r = await save(sessionId, mediaId).catch(() => null);
+    return !!r && (r.ok || !!(r as { canceled?: boolean }).canceled);
   }
   try {
     const a = document.createElement('a');

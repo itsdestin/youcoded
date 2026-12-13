@@ -17,6 +17,7 @@ import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { useMediaFile } from './media-file';
 import { mediaOutcome, type MediaFailure, type MaybeCharged } from './media-result';
 import { formatUsd } from './media-copy';
+import { shortMakerName } from '../../../shared/media-names';
 import { canClearUnconfirmed, canOpenMedia, canRevealMedia, clearUnconfirmedCharge, openMedia, revealMedia } from './media-actions';
 
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
@@ -54,12 +55,16 @@ function FileBox({ name, detail, right }: { name: string; detail?: string; right
 function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: string }) {
   const load = useMediaFile(sessionId, mediaId);
   if (load.state === 'loading') {
-    // WHY a fixed-height stand-in: the chat must not jump when the picture arrives (rule 12). The real height comes from info as soon as it is known.
-    return <div role="status" aria-label="Loading the picture" className="my-2 h-40 w-full rounded-lg bg-well animate-pulse" />;
+    // WHY the stand-in takes the picture's own shape as soon as media:info has said it (R4, rule 12): the chat must not jump when the bytes arrive.
+    // Until then (the first few milliseconds) it is a fixed-height block.
+    return load.size
+      ? <div role="status" aria-label="Loading the picture" style={{ aspectRatio: `${load.size.width} / ${load.size.height}` }} className="my-2 w-full rounded-lg bg-well animate-pulse" />
+      : <div role="status" aria-label="Loading the picture" className="my-2 h-40 w-full rounded-lg bg-well animate-pulse" />;
   }
   if (load.state === 'gone') return <FileBox name="This picture isn’t on this computer" />;
   const { info, src, missing } = load.media;
-  const meta = [info.maker, info.costUsd === undefined ? 'price unknown' : formatUsd(info.costUsd)].filter(Boolean).join(' · ');
+  // WHY no company word (as approved: "Nano Banana 2.1 · $0.03"): the service is named on the money card; here it is the maker and the price.
+  const meta = [info.maker ? shortMakerName(info.maker) : undefined, info.costUsd === undefined ? 'price unknown' : formatUsd(info.costUsd)].filter(Boolean).join(' · ');
   const ratio = info.width && info.height ? { aspectRatio: `${info.width} / ${info.height}` } : undefined;
   if (!src) {
     return (
@@ -81,31 +86,39 @@ function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: str
   );
 }
 
+const openPage = (url: string) => { void (window as any).claude.shell.openExternal(url); };
+
 function FailureNotice({ failure, onReport }: { failure: MediaFailure; onReport: () => void }) {
+  // WHY "Nothing was charged." is added here and only when the outcome line said no money moved (R2/R13): the runner's own sentence is no longer shown
+  // with it, so the notice can never say "nothing charged" and "may have been charged" together.
+  const none = failure.nothingCharged ? ' Nothing was charged.' : '';
   switch (failure.kind) {
     case 'refused':
       // FIXED-BY-DECK (F-refused): says it refused, nothing is charged. Wording is the mockup's.
-      return <Callout tone="warning" role="status">The service refused this request. Nothing was charged.</Callout>;
+      return <Callout tone="warning" role="status">The service refused this request.{none}</Callout>;
     case 'busy':
       // FIXED-BY-DECK (busy): says so and to try again shortly. A busy service is not an empty account.
-      return <Callout tone="warning" role="status">{failure.said ?? 'The service is busy right now.'} Nothing was charged. Try again shortly.</Callout>;
+      return <Callout tone="warning" role="status">{failure.said || 'The service is busy right now.'}{none} Try again shortly.</Callout>;
     case 'out-of-credit':
       return (
         <Callout tone="danger" role="alert" actions={failure.billingUrl
-          ? <Button variant="primary" size="sm" onClick={() => { void (window as any).claude.shell.openExternal(failure.billingUrl); }}>Open billing page</Button>
+          ? <Button variant="primary" size="sm" onClick={() => openPage(failure.billingUrl!)}>Open billing page</Button>
           : undefined}>
-          {failure.said ?? 'The account is out of credit.'} Nothing was charged.
+          {failure.said || 'The account is out of credit.'}{none}
         </Callout>
       );
     case 'not-set-up':
+      // R6: the service's whole sentence, and the button goes to that service's verification page when we have one (else Cloud providers).
       return (
-        <Callout tone="danger" role="alert" actions={<Button variant="primary" size="sm" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}>Open Cloud providers</Button>}>
-          {failure.said ?? 'This account isn’t set up for that maker yet.'} Nothing was charged.
+        <Callout tone="danger" role="alert" actions={failure.verifyUrl
+          ? <Button variant="primary" size="sm" onClick={() => openPage(failure.verifyUrl!)}>Open verification page</Button>
+          : <Button variant="primary" size="sm" onClick={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}>Open Cloud providers</Button>}>
+          {failure.said || 'This account isn’t set up for that maker yet.'}{none}
         </Callout>
       );
     default:
       // Unknown cause: general, non-committal, with Report bug (docs/error-message-standards.md). The service's own words go under Details.
-      return <ErrorState title="Making the picture didn’t work" explainer="Something went wrong while making it, and the cause isn’t known." details={failure.detail} onReportBug={onReport} />;
+      return <ErrorState title="Making the picture didn’t work" explainer={`Something went wrong while making it, and the cause isn’t known.${none}`} details={failure.detail} onReportBug={onReport} />;
   }
 }
 
@@ -130,7 +143,7 @@ function MaybeChargedLine({ sessionId, mc }: { sessionId: string; mc: MaybeCharg
 }
 
 const OneResult = memo(function OneResult({ tool, sessionId }: { tool: ToolCallState; sessionId: string }) {
-  const outcome = useMemo(() => mediaOutcome(tool), [tool.toolName, tool.status, tool.response, tool.error]); // eslint-disable-line react-hooks/exhaustive-deps -- only these fields are read
+  const outcome = useMemo(() => mediaOutcome(tool), [tool.toolUseId, tool.toolName, tool.status, tool.response, tool.error]); // eslint-disable-line react-hooks/exhaustive-deps -- only these fields are read
   const [report, setReport] = useState(false);
   if (!outcome) return null;
   if (outcome.kind === 'picture') return <PictureResult sessionId={sessionId} mediaId={outcome.mediaId} />;

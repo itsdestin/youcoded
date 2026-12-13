@@ -4,7 +4,7 @@
 import { promises as fs, constants as fsConstants } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
+import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaFileActionResult, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
 import { MediaAsks } from './ask';
 import { ChatKeys } from './chat-keys';
 import { OpenRouterImageModels } from './catalog';
@@ -28,6 +28,14 @@ export interface MediaSupportDeps {
   isNative: (sessionId: string) => boolean;
   isClaude: (sessionId: string) => boolean;
   log: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
+  /** The computer's own actions on a file, injected so main/media never imports electron (the real ones are main/media/os-actions.ts). */
+  os: {
+    /** Opens the file with the system's default app; resolves '' on success (shell.openPath's convention) or an error string. */
+    open(file: string): Promise<string>;
+    reveal(file: string): void;
+    /** The save dialog: the chosen path, or undefined when the person cancelled. `parent` is the calling window's web contents. */
+    pickSavePath(defaultName: string, parent?: unknown): Promise<string | undefined>;
+  };
   /** Test seams. */
   ledger?: MediaLedger;
   homeDir?: string;
@@ -41,6 +49,10 @@ export interface MediaSupport {
   answer(req: MediaAnswerRequest): MediaAnswerResult;
   info(sessionId: string, mediaId: string): Promise<MediaInfoResult>;
   read(sessionId: string, mediaId: string, opts?: { remote?: boolean }): Promise<MediaReadResult>;
+  openFile(sessionId: string, mediaId: string): Promise<MediaFileActionResult>;
+  revealFile(sessionId: string, mediaId: string): Promise<MediaFileActionResult>;
+  saveAs(sessionId: string, mediaId: string, parent?: unknown): Promise<MediaFileActionResult>;
+  clearUnconfirmed(sessionId: string, chargeId: string): Promise<MediaFileActionResult>;
 }
 
 export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
@@ -78,6 +90,14 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     } catch { return null; }
   }
 
+  /** The recorded path of this chat's file, only if it still IS that path. The path never leaves main. */
+  async function livePath(sessionId: string, mediaId: string): Promise<{ file: string; name: string } | { error: string }> {
+    const r = recordFor(sessionId, mediaId);
+    if ('error' in r) return { error: r.error };
+    if (!(await resolve(r.rec))) return { error: 'not on this computer' };
+    return { file: r.rec.path, name: r.rec.name ?? path.basename(r.rec.path) };
+  }
+
   return {
     runner, asks, ledger, chatKeys,
     answer: (req) => asks.answer(req),
@@ -90,6 +110,34 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
         mediaId, kind: rec.kind, name: rec.name ?? path.basename(rec.path), maker: rec.maker, costUsd: rec.costUsd, costComputed: rec.costComputed,
         madeAt: rec.madeAt, width: rec.width, height: rec.height, mime: rec.mime, onThisComputer: !!f, ...(f ? { sizeBytes: f.size } : {}),
       } };
+    },
+    async openFile(sessionId, mediaId) {
+      const f = await livePath(sessionId, mediaId);
+      if ('error' in f) return { ok: false, error: f.error };
+      const failed = await d.os.open(f.file).catch((e) => String(e));
+      return failed ? { ok: false, error: 'could not open it' } : { ok: true };
+    },
+    async revealFile(sessionId, mediaId) {
+      const f = await livePath(sessionId, mediaId);
+      if ('error' in f) return { ok: false, error: f.error };
+      try { d.os.reveal(f.file); return { ok: true }; } catch { return { ok: false, error: 'could not show it' }; }
+    },
+    async saveAs(sessionId, mediaId, parent) {
+      const f = await livePath(sessionId, mediaId);
+      if ('error' in f) return { ok: false, error: f.error };
+      try {
+        const dest = await d.os.pickSavePath(f.name, parent);
+        if (!dest) return { ok: true, canceled: true };
+        // WHY copyFile (a stream in the OS, never the whole file in memory): rule 1, main never blocks; the bytes stay exactly the file's own, label included.
+        await fs.copyFile(f.file, dest);
+        return { ok: true };
+      } catch { return { ok: false, error: 'could not save it' }; }
+    },
+    async clearUnconfirmed(sessionId, chargeId) {
+      const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
+      if (!key || typeof chargeId !== 'string' || !/^ch_[0-9a-f-]{8,}$/.test(chargeId)) return { ok: false, error: 'no such charge' };
+      // WHY the chat key comes from the session id: a screen can only clear a charge of the chat it is showing.
+      try { await ledger.clearUnconfirmed(key, chargeId); return { ok: true }; } catch { return { ok: false, error: 'no such charge' }; }
     },
     async read(sessionId, mediaId, opts) {
       const r = recordFor(sessionId, mediaId);

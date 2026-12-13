@@ -18,9 +18,9 @@ function priceText(m: Pick<MediaAskMaker, 'priceUsd' | 'priceKnown' | 'approxima
   return m.approximate && !t.startsWith('under') ? `about ${t}` : t;
 }
 
-/** The label a maker row shows in the picker: "Google Nano Banana 2.1 · about $0.03" (+ the paying account when there are several). */
+/** The label a maker row shows in the picker, as approved: "Nano Banana 2.1 · Google · about $0.03" (the paying account's own name after the service when there are several). */
 export function makerOptionLabel(m: MediaAskMaker): string {
-  return [m.label, m.accountLabel, priceText(m)].filter(Boolean).join(' · ');
+  return [m.label, m.service, m.accountLabel, priceText(m)].filter(Boolean).join(' · ');
 }
 
 /** A limit as a person says it: $5, $10 (cents only when there are some). */
@@ -28,11 +28,10 @@ export function limitText(usd: number): string {
   return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
 }
 
-/** The note under the request. FIXED-BY-DECK (L-states S-edit/S-light pictures): "It costs about $0.03, charged to your <service> account.
- *  “Allow for this chat” covers more pictures up to this chat’s $5.00 limit." The fact does not name the SERVICE (only an account label when
- *  there are several), so "charged to your Google account" is said only when the fact gives the account; see the report. */
+/** The note under the request, as approved: "It costs about $0.03, charged to your Google account. “Allow for this chat” covers more pictures up to this
+ *  chat’s $5.00 limit." With several accounts of one service the account's own name is said instead of the service. */
 export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined): string {
-  const cost = !maker ? '' : !maker.priceKnown ? 'The price is not known yet.' : `It costs ${priceText(maker)}${maker.accountLabel ? `, charged to your ${maker.accountLabel} account` : ''}.`;
+  const cost = !maker ? '' : !maker.priceKnown ? 'The price is not known yet.' : `It costs ${priceText(maker)}, charged to your ${maker.accountLabel ?? maker.service} account.`;
   const cover = `“Allow for this chat” covers more pictures${limitUsd !== undefined ? ` up to this chat’s ${formatUsd(limitUsd)} limit` : ''}.`;
   return [cost, cover].filter(Boolean).join(' ');
 }
@@ -52,3 +51,5 @@ export const LIMIT_LABEL = 'Spending limit reached';
 export function limitSentence(limitUsd: number): string {
   return `This chat has reached its ${limitText(limitUsd)} spending limit for image, video and audio generation.`;
 }
+/** Shown on the limit card when no higher limit is on offer (Continue is then switched off). */
+export const NO_HIGHER_LIMIT = 'No higher limit is on offer for this chat right now.';

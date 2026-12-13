@@ -1,59 +1,116 @@
 // Loading a made file by media id (card #267, design §8): media:info (name, maker, cost, size) then media:read (the bytes).
-// WHY a small cache keyed by chat + media id: the chat list unmounts rows that scroll away; without it every scroll back would re-read a multi-megabyte
-// picture through the bridge. Capped (data addresses are big), oldest dropped first.
+//
+// WHY a cache keyed by chat + media id: the chat list unmounts rows that scroll away; without it every scroll back would re-read a multi-megabyte
+// picture through the bridge.
+// WHY object addresses (blob:) and not data: addresses (R5): a data address is the picture as base64 TEXT (a third bigger than the file) and lives
+// as long as anything holds it; a blob is the bytes once, and is let go (revoked) when its entry is evicted. An entry still on screen is never evicted.
+// WHY a synchronous "resolved" map beside the promise cache (R4 / performance rule 12): a promise can only be read a frame late. A row that scrolls
+// back in starts from the resolved value, so it paints the picture itself on its first frame and the chat does not jump. And the size is reported as
+// soon as media:info answers, so even a first load reserves the right height before the bytes arrive.
 import { useEffect, useState } from 'react';
 import type { MediaInfoResult, MediaReadResult } from '../../../shared/media-types';
 
+type Info = Extract<MediaInfoResult, { ok: true }>['info'];
 interface LoadedMedia {
-  info: Extract<MediaInfoResult, { ok: true }>['info'];
-  /** A data: address ready for <img>. Absent when the file is not here or too large to bring here. */
+  info: Info;
+  /** An object address ready for <img>. Absent when the file is not here or too large to bring here. */
   src?: string;
   /** Why there is no picture: 'not-here' (made elsewhere or deleted) or 'too-large'. */
   missing?: 'not-here' | 'too-large';
 }
-export type MediaLoad = { state: 'loading' } | { state: 'gone' } | { state: 'ready'; media: LoadedMedia };
+/** `size` is the picture's own width/height once media:info has answered, so the placeholder can already have the right shape. */
+export type MediaLoad = { state: 'loading'; size?: { width: number; height: number } } | { state: 'gone' } | { state: 'ready'; media: LoadedMedia };
 
 const CACHE_MAX = 12;
-const cache = new Map<string, Promise<MediaLoad>>();
+/** Beyond this the oldest unused pictures are let go even if there are fewer than CACHE_MAX of them. */
+const CACHE_MAX_BYTES = 96 * 1024 * 1024;
+
+interface Entry { promise: Promise<MediaLoad>; resolved?: MediaLoad; url?: string; bytes: number; refs: number; info?: Info; onInfo: Set<(i: Info) => void> }
+const cache = new Map<string, Entry>();
 
 const bridge = () => (window as any).claude?.media as { info: (s: string, m: string) => Promise<MediaInfoResult>; read: (s: string, m: string) => Promise<MediaReadResult> } | undefined;
+const keyOf = (sessionId: string, mediaId: string) => `${sessionId}:${mediaId}`;
 
-async function load(sessionId: string, mediaId: string): Promise<MediaLoad> {
+function blobUrl(mime: string, base64: string): { url: string; bytes: number } {
+  const bin = atob(base64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return { url: URL.createObjectURL(new Blob([arr], { type: mime })), bytes: arr.length };
+}
+
+async function load(sessionId: string, mediaId: string, entry: () => Entry | undefined): Promise<MediaLoad> {
   const b = bridge();
   if (!b) return { state: 'gone' };
   const info = await b.info(sessionId, mediaId).catch(() => null);
   // "no such file" = made on another computer, another chat's id or never recorded: the box says it is not here (never a broken picture).
   if (!info || !info.ok) return { state: 'gone' };
+  const e = entry(); if (e) { e.info = info.info; e.onInfo.forEach((cb) => cb(info.info)); } // lets a mounted row reserve the height before the bytes arrive
   if (!info.info.onThisComputer) return { state: 'ready', media: { info: info.info, missing: 'not-here' } };
   const read = await b.read(sessionId, mediaId).catch(() => null);
   if (!read || !read.ok) {
     return { state: 'ready', media: { info: info.info, missing: read && /too large/i.test(read.error) ? 'too-large' : 'not-here' } };
   }
-  return { state: 'ready', media: { info: info.info, src: `data:${read.mime};base64,${read.base64}` } };
+  const made = blobUrl(read.mime, read.base64);
+  const e2 = entry(); if (e2) { e2.url = made.url; e2.bytes = made.bytes; } else URL.revokeObjectURL(made.url); // evicted while loading: nobody will ever show it
+  return { state: 'ready', media: { info: info.info, src: made.url } };
 }
 
-/** Starts (or reuses) the load; exported for the actions that need the same bytes. */
-function loadMedia(sessionId: string, mediaId: string): Promise<MediaLoad> {
-  const key = `${sessionId}:${mediaId}`;
-  let p = cache.get(key);
-  if (!p) {
-    p = load(sessionId, mediaId);
-    cache.set(key, p);
-    while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
-    // A failed load must not be remembered: the next mount asks again.
-    void p.then((r) => { if (r.state === 'gone') cache.delete(key); });
-  }
-  return p;
+function release(key: string, e: Entry) {
+  if (e.url) URL.revokeObjectURL(e.url);
+  cache.delete(key);
 }
-export function clearMediaCache(): void { cache.clear(); }
+/** Lets go of the oldest entries nobody is showing until the cache is back under its limits. */
+function evict() {
+  let total = 0; for (const e of cache.values()) total += e.bytes;
+  for (const [key, e] of cache) {
+    if (cache.size <= CACHE_MAX && total <= CACHE_MAX_BYTES) break;
+    if (e.refs > 0) continue; // on screen right now: never pull its picture out from under it
+    total -= e.bytes; release(key, e);
+  }
+}
+
+/** Starts (or reuses) the load. */
+function entryFor(sessionId: string, mediaId: string): Entry {
+  const key = keyOf(sessionId, mediaId);
+  let e = cache.get(key);
+  if (!e) {
+    const fresh: Entry = { bytes: 0, refs: 0, onInfo: new Set(), promise: undefined as unknown as Promise<MediaLoad> };
+    fresh.promise = load(sessionId, mediaId, () => (cache.get(key) === fresh ? fresh : undefined)).then((r) => {
+      fresh.resolved = r;
+      // A failed load must not be remembered: the next mount asks again.
+      if (r.state === 'gone' && cache.get(key) === fresh) cache.delete(key);
+      evict(); // its bytes now count toward the limit
+      return r;
+    });
+    cache.set(key, fresh);
+    e = fresh;
+  }
+  return e;
+}
+
+export function clearMediaCache(): void { for (const [k, e] of [...cache]) release(k, e); }
+
+/** The value already known for this file, if any (used as the first frame's state). */
+function peek(sessionId: string, mediaId: string): MediaLoad | undefined { return cache.get(keyOf(sessionId, mediaId))?.resolved; }
 
 export function useMediaFile(sessionId: string, mediaId: string): MediaLoad {
-  const [value, setValue] = useState<MediaLoad>({ state: 'loading' });
+  const initial = (): MediaLoad => peek(sessionId, mediaId) ?? { state: 'loading' };
+  const [value, setValue] = useState<MediaLoad>(initial);
+  // The state belongs to the file it was made for; when the file changes the first frame must already be the new file's (no one-frame flash of the old).
+  const [forKey, setForKey] = useState(keyOf(sessionId, mediaId));
+  if (forKey !== keyOf(sessionId, mediaId)) { setForKey(keyOf(sessionId, mediaId)); setValue(initial()); }
   useEffect(() => {
     let live = true;
-    setValue({ state: 'loading' });
-    void loadMedia(sessionId, mediaId).then((r) => { if (live) setValue(r); });
-    return () => { live = false; };
+    const e = entryFor(sessionId, mediaId);
+    e.refs++; // WHY before evict(): the file about to be shown must never be the one let go
+    evict();
+    const sized = (i: Info) => { if (live && i.width && i.height) setValue((v) => (v.state === 'loading' ? { state: 'loading', size: { width: i.width!, height: i.height! } } : v)); };
+    if (e.resolved) setValue(e.resolved);
+    else {
+      if (e.info) sized(e.info); else e.onInfo.add(sized);
+      void e.promise.then((r) => { if (live) setValue(r); });
+    }
+    return () => { live = false; e.onInfo.delete(sized); e.refs--; evict(); };
   }, [sessionId, mediaId]);
   return value;
 }

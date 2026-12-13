@@ -577,7 +577,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   requestId: string;
   /** A non-tool ask (the browser's) that must look and behave exactly like a tool ask (Destin, 2026-11-02): same
    *  colours, keys and click-only rule, with its own question, note and place to send the answer. */
-  custom?: { question: string; note?: React.ReactNode; body?: React.ReactNode; money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; lead?: React.ReactNode }; answer: (decision: object) => Promise<unknown> };
+  custom?: { question: string; note?: React.ReactNode; body?: React.ReactNode; money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; approveDisabled?: boolean; lead?: React.ReactNode }; answer: (decision: object) => Promise<unknown> };
   /** Specialists 1c: render the generic row WITHOUT its own band (border/bg/
    *  padding) so a host can lay it out inline — the specialists popup puts the
    *  buttons on the same line as the request. Confirm and safety-stop paths
@@ -966,13 +966,13 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
             // the approved picture (design3-media-approval-b-header-chatgpt-only / -no-provider) and the guide's rule that the primary sits at the right end.
             <>
               <Button variant="secondary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'deny' } })}>{m.decline}</Button>
-              <Button variant="primary" size="sm" disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
+              <Button variant="primary" size="sm" disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}>{m.approve}</Button>
             </>
           ) : (
             // Destin (2026-11-18): "just use normal approval card styling" - the very pills the generic ask uses
             // (green yes, blue chat-wide choice, red no), in its order, with this ask's words.
             <>
-              <button disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
+              <button disabled={responding || m.approveDisabled} onClick={() => handleRespond({ decision: { behavior: 'allow' } })}
                 className={`px-3 ${pad} text-xs font-medium rounded-lg bg-green-400/60 hover:bg-green-400/80 text-green-100 transition-colors disabled:opacity-50`}>{m.approve}</button>
               {m.chat && <button disabled={responding} onClick={() => handleRespond({ decision: { behavior: 'allow' }, allowForChat: true })}
                 className={`px-3 ${pad} text-xs font-medium rounded-lg whitespace-nowrap ${BROAD_ALLOW_COLORS} transition-colors disabled:opacity-50`}>{m.chat}</button>}

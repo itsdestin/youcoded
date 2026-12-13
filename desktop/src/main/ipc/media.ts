@@ -1,9 +1,8 @@
 // media.ts — the media channels (card 267, design §11): answer the money card, and look up / read a made file by media id.
 //
-// Every entry is desktopOnly for now. WHY: whether a paired phone may approve spending and see made files is Destin's open question
-// (deck row Q-b-paired-phone); the pinned phone-open list only grows on his word. The computer's own windows and the Android app (the
-// door's owner) are unaffected. If he allows it: drop `desktopOnly`, add the three names to tests/fixtures/phone-open-channels.json, and
-// pass `remote: ctx.door === 'remote'` (already done below) so a phone's 10 MB ceiling applies.
+// Phone policy (Destin, media-creation deck; design §11 "allow" column): answer, info, read and clear-unconfirmed are open to a paired phone and a
+// remote browser (a phone's read keeps the 10 MB ceiling: `remote: ctx.door === 'remote'`). open-file, reveal-file and save-as act on the COMPUTER's
+// files, so they stay desktopOnly; the chat hides those items on a phone, so there is no dead button. Pinned in tests/fixtures/phone-open-channels.json.
 import { IPC } from '../../shared/backend-contract';
 import { getMediaSupport } from '../media/service';
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -11,7 +10,12 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('media is not ready'); return s; };
 
 export const mediaChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.MEDIA_ANSWER, kind: 'handle', desktopOnly: true, handler: (p) => support().answer(p) }),
-  defineChannel({ name: IPC.MEDIA_INFO, kind: 'handle', desktopOnly: true, handler: (p) => support().info(p?.sessionId, p?.mediaId) }),
-  defineChannel({ name: IPC.MEDIA_READ, kind: 'handle', desktopOnly: true, handler: (p, ctx) => support().read(p?.sessionId, p?.mediaId, { remote: ctx.door === 'remote' }) }),
+  defineChannel({ name: IPC.MEDIA_ANSWER, kind: 'handle', handler: (p) => support().answer(p) }),
+  defineChannel({ name: IPC.MEDIA_INFO, kind: 'handle', handler: (p) => support().info(p?.sessionId, p?.mediaId) }),
+  defineChannel({ name: IPC.MEDIA_READ, kind: 'handle', handler: (p, ctx) => support().read(p?.sessionId, p?.mediaId, { remote: ctx.door === 'remote' }) }),
+  // WHY (card 267 G3) ids only, never a path: main resolves the path from its own ledger. save-as gets the calling window so the dialog sits on it.
+  defineChannel({ name: IPC.MEDIA_OPEN_FILE, kind: 'handle', desktopOnly: true, handler: (p) => support().openFile(p?.sessionId, p?.mediaId) }),
+  defineChannel({ name: IPC.MEDIA_REVEAL_FILE, kind: 'handle', desktopOnly: true, handler: (p) => support().revealFile(p?.sessionId, p?.mediaId) }),
+  defineChannel({ name: IPC.MEDIA_SAVE_AS, kind: 'handle', desktopOnly: true, handler: (p, ctx) => support().saveAs(p?.sessionId, p?.mediaId, ctx.sender) }),
+  defineChannel({ name: IPC.MEDIA_CLEAR_UNCONFIRMED, kind: 'handle', handler: (p) => support().clearUnconfirmed(p?.sessionId, p?.chargeId) }),
 ];

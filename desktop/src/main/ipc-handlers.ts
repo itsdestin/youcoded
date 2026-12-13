@@ -126,6 +126,7 @@ import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
 import { createMediaSupport } from './media/wiring';
+import { mediaOsActions } from './media/os-actions';
 import { installMediaSupport } from './media/service';
 import { startMediaRelay, stopMediaRelay } from './media/media-relay-main';
 import { SessionScreens } from './session-screens';
@@ -444,6 +445,7 @@ export function registerIpcHandlers(
   // Media making (card 267 task 4): the one runner for both chat kinds, its ask book, chat keys and the media:* channels' backing.
   // Declared after liveFacts and installed for create-runtime's lazy `services.media` and ipc/media.ts.
   const mediaSupport = createMediaSupport({
+    os: mediaOsActions,
     registry: runtime.providerRegistry,
     records: runtime.records,
     publishAsk: (id, ask) => liveFacts.mediaAsk(id, ask),

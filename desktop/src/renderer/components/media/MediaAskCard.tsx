@@ -13,7 +13,8 @@ import ToolCard from '../ToolCard';
 import { PendingAskBubble } from '../PendingAskBubble';
 import { Select } from '../ui';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
-import { approveLabel, approveNote, limitSentence, limitText, LIMIT_LABEL, makerOptionLabel, NOTICE_TEXT } from './media-copy';
+import { useMediaFile } from './media-file';
+import { approveLabel, approveNote, limitSentence, limitText, LIMIT_LABEL, NO_HIGHER_LIMIT, makerOptionLabel, NOTICE_TEXT } from './media-copy';
 
 type Decision = { decision?: { behavior?: string }; allowForChat?: boolean };
 
@@ -25,7 +26,10 @@ function openCloudProviders() { window.dispatchEvent(new CustomEvent('youcoded:o
 async function send(req: MediaAnswerRequest): Promise<boolean> {
   const r = await (window as any).claude.media.answer(req);
   // "no such ask" = someone else (another window, the phone) answered first: the card is about to clear, so this is not a failure to report.
-  return !!r?.ok || r?.error === 'no such ask';
+  if (r?.ok || r?.error === 'no such ask') return true;
+  // WHY throw (R1): a refused answer used to return false, which ToolCard drops silently, so the buttons came back as if nothing happened and the card
+  // looked dead. A throw is what ToolCard already turns into its "couldn't confirm your answer reached the session" note, keeping the card answerable.
+  throw new Error(typeof r?.error === 'string' ? r.error : 'the answer was not accepted');
 }
 
 export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { sessionId: string; ask: MediaAskFact }) {
@@ -46,7 +50,9 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   const answerFor = useCallback((d: Decision): Promise<boolean> => {
     const deny = d?.decision?.behavior === 'deny';
     if (ask.kind === 'limit') {
-      return send(deny || newLimit === undefined ? { askId: ask.id, choice: 'decline' } : { askId: ask.id, choice: 'approve', newLimit });
+      // WHY a Continue with nothing picked sends nothing (R8): it used to decline silently. The button is switched off in that case, so this is a backstop.
+      if (!deny && newLimit === undefined) return Promise.resolve(false);
+      return send(deny ? { askId: ask.id, choice: 'decline' } : { askId: ask.id, choice: 'approve', newLimit });
     }
     if (deny) return send({ askId: ask.id, choice: 'decline' });
     return send({ askId: ask.id, choice: d.allowForChat ? 'allow-chat' : 'approve', ...(maker ? { maker: maker.id } : {}) });
@@ -70,10 +76,12 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
     if (ask.kind === 'limit' && ask.limit) {
       return {
         label: LIMIT_LABEL, question: limitSentence(ask.limit.limitUsd),
+        // R8: nothing to raise it to = Continue off, a plain sentence saying so, and no empty dropdown. Stop still works.
+        note: options.length === 0 ? NO_HIGHER_LIMIT : undefined,
         money: {
-          approve: 'Continue', decline: 'Stop',
+          approve: 'Continue', decline: 'Stop', approveDisabled: options.length === 0,
           // MOCKUP wording kept: "Raise to $10". Only the limits the card was sent are offered.
-          lead: <Select size="sm" options={options.map((o) => ({ value: String(o), label: `Raise to ${limitText(o)}` }))} value={String(newLimit ?? '')}
+          lead: options.length === 0 ? undefined : <Select size="sm" options={options.map((o) => ({ value: String(o), label: `Raise to ${limitText(o)}` }))} value={String(newLimit ?? '')}
             onChange={(v) => setNewLimit(Number(v))} className="w-36" aria-label="New limit" />,
         },
         answer: answerFor,
@@ -108,8 +116,15 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
   );
 });
 
-/** The small copy of the picture being changed (approved S-edit). WHY a plain name, not the picture, for now: the path in the fact is only ever opened by main,
- *  and no channel reads it for a window yet, so the thumbnail is drawn from the file name until main offers one (see the report). */
-function EditThumb({ edit }: { sessionId: string; edit: { path: string; name: string } }) {
-  return <p className="text-3xs text-fg-muted">Changing {edit.name}</p>;
+/** The small copy of the picture being changed (approved S-edit: a thumbnail under the request). WHY it is read by media id through media:read: the fact carries
+ *  no path, and a window never opens one. A picture that cannot be shown is named in words, never a broken box. */
+function EditThumb({ sessionId, edit }: { sessionId: string; edit: { name: string; mediaId?: string } }) {
+  return edit.mediaId ? <EditThumbPicture sessionId={sessionId} name={edit.name} mediaId={edit.mediaId} /> : <p className="text-3xs text-fg-muted">Changing {edit.name}</p>;
+}
+function EditThumbPicture({ sessionId, name, mediaId }: { sessionId: string; name: string; mediaId: string }) {
+  const load = useMediaFile(sessionId, mediaId);
+  if (load.state === 'ready' && load.media.src) return <img src={load.media.src} alt={name} className="h-14 w-18 rounded-md object-cover" />;
+  // Fixed size while loading, so nothing moves when it arrives (rule 12).
+  if (load.state === 'loading') return <div role="status" aria-label="Loading the picture" className="h-14 w-18 rounded-md bg-well animate-pulse" />;
+  return <p className="text-3xs text-fg-muted">Changing {name}</p>;
 }

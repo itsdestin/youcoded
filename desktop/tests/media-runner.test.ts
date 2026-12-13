@@ -10,6 +10,7 @@ import { MediaAbortError, MediaProviderError } from '../src/main/media/errors';
 import type { MediaAskFact } from '../src/shared/media-types';
 import type { ProviderConfig } from '../src/shared/provider-types';
 import { pngBytes } from './media-image-fixtures';
+import { parseMediaLine } from '../src/shared/media-outcome';
 
 let home: string; let cwd: string;
 let ledger: MediaLedger; let asks: MediaAsks;
@@ -323,7 +324,10 @@ describe('editing a picture', () => {
   it('passes the attached picture to the provider and puts its path on the card', async () => {
     const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
     const p = call({ prompt: 'make it blue', edit_image: 'in.png' }); await waitCard();
-    expect(open().edit).toMatchObject({ path: src, name: 'in.png' });
+    // WHY a media id and no path: a window may never be handed a file path; main resolves the id (media:read) for the thumbnail.
+    expect(open().edit).toMatchObject({ name: 'in.png', mediaId: expect.stringMatching(/^m_[0-9a-f]{16}$/) });
+    expect(JSON.stringify(open().edit)).not.toContain(src);
+    expect(ledger.fileInfo(open().edit!.mediaId!)).toMatchObject({ path: await fs.realpath(src), kind: 'reference', chatKey: S, mime: 'image/png' });
     await answer('approve'); await p;
     expect(providers.google.makePicture.mock.calls[0][0].inputImage).toMatchObject({ mime: 'image/png' });
   });
@@ -443,4 +447,70 @@ describe('isMediaFullAuto', () => {
   it('Claude Code: a hook that disagrees (stale scrape) asks', () => { for (const h of ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk']) expect(t({ isClaude: true, mode: 'bypass', hookMode: h })).toBe(false); });
   it('Claude Code: any other scraped mode asks even if the hook says bypass', () => { for (const m of ['normal', 'auto-accept', 'plan', 'auto', null]) expect(t({ isClaude: true, mode: m, hookMode: 'bypassPermissions' })).toBe(false); });
   it('Claude Code: "full-auto" is not a Claude Code mode', () => expect(t({ isClaude: true, mode: 'full-auto' })).toBe(false));
+});
+
+describe('G1: the card names the service that is paid', () => {
+  it('splits the service off the maker name, as the approved card shows it', async () => {
+    rows.openai = [row('o1', 'openai')]; rows.openrouter = [row('r1', 'openrouter')]; runner = makeRunner();
+    const p = call(); await waitCard();
+    const by = Object.fromEntries(open().makers!.map((m) => [m.id, m]));
+    expect(by['nano-banana']).toMatchObject({ label: 'Nano Banana 2.1', service: 'Google' });
+    expect(by['gpt-image']).toMatchObject({ label: 'GPT Image', service: 'OpenAI' });
+    await answer('decline'); await p;
+  });
+});
+
+describe('G4: every result ends with one machine line', () => {
+  const lineOf = (t: string) => parseMediaLine(t);
+  it('a made picture: kind, media id, charged', async () => {
+    const p = call(); await answer('approve'); const r = await p;
+    expect(lineOf(r.text)).toMatchObject({ kind: 'picture', id: r.mediaId, charged: 'yes' });
+    expect(r.text).toMatch(/^Saved .*media id m_[0-9a-f]{16}\./); // the human sentence is still first, for the model
+  });
+  it('declined and stopped before sending: nothing charged', async () => {
+    let p = call(); await answer('decline');
+    expect(lineOf((await p).text)).toMatchObject({ kind: 'declined', charged: 'none' });
+    providers.google.makePicture.mockRejectedValueOnce(new MediaAbortError(false));
+    p = call(); await answer('approve');
+    expect(lineOf((await p).text)).toMatchObject({ kind: 'stopped', charged: 'none' });
+  });
+  it('stopped after sending: may have been charged, with the charge id and the service', async () => {
+    providers.google.makePicture.mockRejectedValueOnce(new MediaAbortError(true));
+    const p = call(); await answer('approve'); const r = await p;
+    const l = lineOf(r.text)!;
+    expect(l).toMatchObject({ kind: 'stopped', charged: 'maybe', service: 'google' });
+    expect(l.charge).toBe(spent().charges[0].id);
+  });
+  it('refused, busy: nothing charged', async () => {
+    for (const kind of ['refused', 'busy'] as const) {
+      providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError(kind, 'm', 'HTTP 429'));
+      const p = call(); await answer('approve');
+      expect(lineOf((await p).text)).toMatchObject({ kind, charged: 'none' });
+    }
+  });
+  it('out of credit names the service whose billing page to offer; never a url', async () => {
+    providers.google.makePicture.mockRejectedValue(new MediaProviderError('out-of-credit', 'Out of credit.', 'HTTP 402', 'https://x.test/billing'));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(lineOf(r.text)).toMatchObject({ kind: 'out-of-credit', charged: 'none', billing: 'google' });
+    expect(r.text.split('\n').at(-1)).not.toContain('http');
+  });
+  it('not set up on OpenAI carries the verification key', async () => {
+    rows.google = []; rows.openai = [row('o1', 'openai')]; runner = makeRunner();
+    providers.openai.makePicture.mockRejectedValue(new MediaProviderError('not-set-up', 'OpenAI needs this account verified before it will make pictures.', 'HTTP 403'));
+    const p = call(); await answer('approve');
+    expect(lineOf((await p).text)).toMatchObject({ kind: 'not-set-up', charged: 'none', verify: 'openai' });
+  });
+  it('an unknown 5xx: kind unknown, may have been charged, with the charge id; a 4xx: unknown but nothing charged', async () => {
+    providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('unknown', 'The service returned an error (HTTP 502).', 'HTTP 502: bad'));
+    let p = call(); await answer('approve'); let r = await p;
+    expect(lineOf(r.text)).toMatchObject({ kind: 'unknown', charged: 'maybe', service: 'google', charge: spent().charges[0].id });
+    providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('unknown', 'The service returned an error (HTTP 400).', 'HTTP 400: bad'));
+    p = call({ prompt: 'again' }); await answer('approve'); r = await p;
+    expect(lineOf(r.text)).toMatchObject({ kind: 'unknown', charged: 'none' });
+  });
+  it('anything else the runner says (a bad argument) is kind other; the Full Auto sentence stays verbatim with no line', async () => {
+    expect(lineOf((await call({ prompt: '' })).text)).toMatchObject({ kind: 'other', charged: 'none' });
+    auto = { isClaude: false, mode: 'full-auto', hookMode: null };
+    expect((await call()).text).toBe(FULL_AUTO_BOUNCE);
+  });
 });

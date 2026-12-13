@@ -1,5 +1,5 @@
 {"type": "user_message", "text": "make me a picture of a quiet mountain valley at sunset"}
 {"type": "assistant_text", "partId": "txt-0", "text": "That one was turned down."}
 {"type": "tool_use", "id": "mk1", "name": "make_picture", "input": {"prompt": "A quiet mountain valley at sunset, purple hills and a low orange sun", "aspect": "16:9"}}
-{"type": "tool_result", "tool_use_id": "mk1", "content": "The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.", "is_error": true}
+{"type": "tool_result", "tool_use_id": "mk1", "content": "The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.\n[media kind=refused charged=none]", "is_error": true}
 {"type": "turn_complete"}

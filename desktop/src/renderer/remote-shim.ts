@@ -3407,6 +3407,10 @@ export function installShim(): void {
       answer: (req: Record<string, unknown>) => invoke('media:answer', req),
       info: (sessionId: string, mediaId: string) => invoke('media:info', { sessionId, mediaId }),
       read: (sessionId: string, mediaId: string) => invoke('media:read', { sessionId, mediaId }),
+      openFile: (sessionId: string, mediaId: string) => invoke('media:open-file', { sessionId, mediaId }),
+      revealFile: (sessionId: string, mediaId: string) => invoke('media:reveal-file', { sessionId, mediaId }),
+      saveAs: (sessionId: string, mediaId: string) => invoke('media:save-as', { sessionId, mediaId }),
+      clearUnconfirmed: (sessionId: string, chargeId: string) => invoke('media:clear-unconfirmed', { sessionId, chargeId }),
     },
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.

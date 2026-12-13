@@ -13,7 +13,10 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import type { ProviderConfig } from '../../shared/provider-types';
-import type { MediaAskMaker } from '../../shared/media-types';
+import { createHash } from 'crypto';
+import type { MediaAskMaker, MediaOutcomeLine } from '../../shared/media-types';
+import { formatMediaLine } from '../../shared/media-outcome';
+import { shortMakerName } from '../../shared/media-names';
 import { MediaAbortError, MediaProviderError } from './errors';
 import { DEFAULT_MAKER_ID, estimate, getMaker, listMakers, makerIds, type Maker, type OrModel } from './catalog';
 import { choosePayingRow } from './account';
@@ -60,7 +63,8 @@ export interface MediaRunRequest {
   chatRowId?: string | null;
   signal?: AbortSignal;
 }
-export interface MediaRunResult { text: string; isError?: boolean; mediaId?: string }
+/** `outcome` becomes the machine line run() appends to `text` (shared/media-types.ts "The outcome line"). Absent = no line (the Full Auto sentence is verbatim). */
+export interface MediaRunResult { text: string; isError?: boolean; mediaId?: string; outcome?: MediaOutcomeLine }
 
 type PictureProvider = { makePicture(req: PictureRequest): Promise<PictureResult> };
 export interface MediaRunnerDeps {
@@ -81,9 +85,12 @@ export interface MediaRunnerDeps {
 
 interface HeldCharge { chatKey: string | null; chargeId: string | null }
 interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string }
-const err = (text: string): MediaRunResult => ({ text, isError: true });
+// WHY a default outcome of kind `other`: a result with nothing for the chat to draw (a bad argument, a timeout, the limit not raised) still ends
+// with its line, so the chat never has to guess from the sentence; `other` means "leave the ordinary tool card".
+const OTHER: MediaOutcomeLine = { kind: 'other', charged: 'none' };
+const err = (text: string, outcome: MediaOutcomeLine = OTHER): MediaRunResult => ({ text, isError: true, outcome });
 // A refusal that is the assistant's cue to stop, not a failure of the app: not an error card.
-const notDone = (text: string): MediaRunResult => ({ text });
+const notDone = (text: string, outcome: MediaOutcomeLine = OTHER): MediaRunResult => ({ text, outcome });
 
 export class MediaRunner {
   private ready: Promise<void> | null = null;
@@ -104,10 +111,10 @@ export class MediaRunner {
     // WHY a tracker: any throw between "reserved" and "sent" (a busy ledger lock, a key lookup) would otherwise leave a `reserved`
     // charge owned by this live process, counting against the limit with nothing coming. It is released here unless markSent succeeded.
     const held: HeldCharge = { chatKey: null, chargeId: null };
-    try { return await this.runInner(req, held); }
+    try { return withLine(await this.runInner(req, held)); }
     catch (e) {
       if (held.chatKey && held.chargeId) await this.safeRelease(held.chatKey, held.chargeId);
-      return err(`The ${req.tool} call failed before anything was sent: ${(e as Error)?.message ?? String(e)}`);
+      return withLine(err(`The ${req.tool} call failed before anything was sent: ${(e as Error)?.message ?? String(e)}`));
     }
   }
 
@@ -133,10 +140,10 @@ export class MediaRunner {
       if (stored === null || !this.bouncedHere.has(chatKey)) {
         await this.d.ledger.setBounce(chatKey, human ?? BOUNCE_WITHOUT_MESSAGE);
         this.bouncedHere.add(chatKey);
-        return notDone(FULL_AUTO_BOUNCE);
+        return { text: FULL_AUTO_BOUNCE };
       }
       // WHY "defined and different": proves a NEW message from the person exists since the bounce. A restart leaves it undefined (closed).
-      if (!human || human === stored) return notDone(FULL_AUTO_BOUNCE);
+      if (!human || human === stored) return { text: FULL_AUTO_BOUNCE };
       skipCard = true;
     }
 
@@ -153,11 +160,20 @@ export class MediaRunner {
       offer = offers.find((o) => o.maker.id === prefs.lastMaker.picture) ?? offers.find((o) => o.maker.id === DEFAULT_MAKER_ID) ?? offers[0];
     }
 
-    let edit: { bytes: Uint8Array; mime: string; path: string } | null = null;
+    let edit: { bytes: Uint8Array; mime: string; path: string; mediaId?: string } | null = null;
     if (args.editImage) {
       const r = await readEditImage(args.editImage, req.cwd);
       if ('error' in r) return err(r.error);
       edit = r;
+      // WHY the source goes into the file index (kind 'reference'): the card then shows its thumbnail through media:read by id, and no window is
+      // ever handed the path. The id is derived from chat + real path, so asking twice about the same picture adds no second row. A failure only
+      // means no thumbnail.
+      try {
+        const real = await fs.realpath(r.path);
+        const id = 'm_' + createHash('sha256').update(`${chatKey}\0${real}`).digest('hex').slice(0, 16);
+        await this.d.ledger.recordFile(id, { path: real, kind: 'reference', chatKey, name: path.basename(real), mime: r.mime });
+        edit.mediaId = id;
+      } catch (e) { this.log('WARN', 'media: could not index the picture being edited', { error: String(e) }); }
     }
 
     // 3. RESERVE (limit check + pending charge in one mutation)
@@ -173,7 +189,7 @@ export class MediaRunner {
       const outcome = await this.d.asks.ask(sessionId, {
         fact: {
           kind: 'approve', media: 'picture', prompt: args.prompt.slice(0, 300), makerId: offer.maker.id, shape: SHAPE_WORDS[args.aspect],
-          makers: offers.map(toAskMaker), ...(edit ? { edit: { path: edit.path, name: path.basename(edit.path) } } : {}),
+          makers: offers.map(toAskMaker), ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}) } } : {}),
         },
         makerIds: offers.map((o) => o.maker.id), skip: allowed, signal,
         onAnswered: (o) => { if (o.choice === 'allow-chat') this.allowNow.add(chatKey); },
@@ -202,7 +218,7 @@ export class MediaRunner {
     // 5. the paid request
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
-    if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.'); }
+    if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
     // WHY written before the request leaves: a crash after this point is "unconfirmed", never a lost charge.
     await ledger.markSent(chatKey, chargeId); // if this throws, `held` still tracks the charge and run() releases it
     held.chargeId = null; // sent: from here the failure paths below own it (settle / release / unconfirmed)
@@ -224,11 +240,11 @@ export class MediaRunner {
       saved = await this.save(req, chatKey, offer, args.prompt, picture, cost, costKnown);
     } catch (e) {
       await this.safeSettle(chatKey, chargeId, cost);
-      return err(`The picture was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`);
+      return err(`The picture was made and charged (${costKnown ? formatUsd(cost) : 'price unknown'}) but could not be saved: ${(e as Error)?.message ?? String(e)}`, { kind: 'other', charged: 'yes', service: offer.maker.service });
     }
     await this.safeSettle(chatKey, chargeId, cost);
     const tail = saved.labelled ? '' : ` No AI label could be written into the file (${saved.labelReason}).`;
-    return { text: `Saved ${saved.name}; cost ${costKnown ? formatUsd(cost) : 'price unknown'}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId };
+    return { text: `Saved ${saved.name}; cost ${costKnown ? formatUsd(cost) : 'price unknown'}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'picture', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
   }
 
   // ---- account and maker lookup ----
@@ -282,7 +298,7 @@ export class MediaRunner {
   }
   private limitStop(o: AskOutcome): MediaRunResult {
     if (o.kind === 'timeout') return notDone('Not done: the user did not answer the spending-limit card. Ask the user in the chat.');
-    if (o.kind === 'withdrawn') return o.reason === 'abort' ? err('Canceled: the user stopped this.') : notDone('Not done: the request was withdrawn. Ask the user in the chat before trying again.');
+    if (o.kind === 'withdrawn') return o.reason === 'abort' ? err('Canceled: the user stopped this.', { kind: 'stopped', charged: 'none' }) : notDone('Not done: the request was withdrawn. Ask the user in the chat before trying again.');
     return notDone('Not done: this chat has reached its spending limit for image, video and audio generation, and the user did not raise it. Do not try again unless they say so.');
   }
 
@@ -291,25 +307,28 @@ export class MediaRunner {
     if (outcome.kind === 'skipped' || (outcome.kind === 'answered' && outcome.choice !== 'decline')) return null;
     await this.safeRelease(chatKey, chargeId);
     if (outcome.kind === 'timeout') return notDone('Not done: the user did not answer the approval card in time. Ask the user in the chat.');
-    if (outcome.kind === 'withdrawn') return outcome.reason === 'abort' ? err('Canceled: the user stopped this. Nothing was charged.') : notDone('Not done: the approval card was withdrawn. Nothing was charged. Ask the user in the chat before trying again.');
-    return notDone('The user declined. Nothing was made or charged. Do not try again unless they ask; tell them in the chat and offer another way.');
+    if (outcome.kind === 'withdrawn') return outcome.reason === 'abort' ? err('Canceled: the user stopped this. Nothing was charged.', { kind: 'stopped', charged: 'none' }) : notDone('Not done: the approval card was withdrawn. Nothing was charged. Ask the user in the chat before trying again.');
+    return notDone('The user declined. Nothing was made or charged. Do not try again unless they ask; tell them in the chat and offer another way.', { kind: 'declined', charged: 'none' });
   }
 
   // ---- failures: what happens to the charge (design §6) ----
   private async failed(chatKey: string, chargeId: string, offer: Offer, e: unknown): Promise<MediaRunResult> {
     const service = SERVICE_WORDS[offer.maker.service];
+    const svc = offer.maker.service;
+    // WHY the charge id rides in the line when money MAY have moved: it is what lets Clear remove exactly that charge from the total.
+    const maybe = (kind: MediaOutcomeLine['kind']): MediaOutcomeLine => ({ kind, charged: 'maybe', service: svc, charge: chargeId });
     if (e instanceof MediaAbortError) {
-      if (!e.sent) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.'); }
+      if (!e.sent) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
       await this.safeUnconfirmed(chatKey, chargeId);
-      return err(`Canceled after the request was sent. It may have been charged — check your ${service} account.`);
+      return err(`Canceled after the request was sent. It may have been charged — check your ${service} account.`, maybe('stopped'));
     }
     if (e instanceof MediaProviderError) {
       const said = e.serviceDetail ? ` (${e.serviceDetail})` : '';
       switch (e.kind) {
-        case 'refused': await this.safeRelease(chatKey, chargeId); return err(`The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.${said}`);
-        case 'out-of-credit': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Billing page: ${e.billingUrl ?? 'the service\'s billing page'}.${said}`);
-        case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`);
-        case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`);
+        case 'refused': await this.safeRelease(chatKey, chargeId); return err(`The service refused the request, nothing charged. You may suggest different wording; never retry by yourself.${said}`, { kind: 'refused', charged: 'none' });
+        case 'out-of-credit': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Billing page: ${e.billingUrl ?? 'the service\'s billing page'}.${said}`, { kind: 'out-of-credit', charged: 'none', billing: svc });
+        case 'not-set-up': await this.safeRelease(chatKey, chargeId); return err(`This account isn't set up for ${offer.maker.label} yet. ${e.message} Nothing was charged.${said}`, { kind: 'not-set-up', charged: 'none', ...(svc === 'openai' ? { verify: 'openai' as const } : {}) });
+        case 'busy': await this.safeRelease(chatKey, chargeId); return err(`${e.message} Nothing was charged. Try again shortly, only if the user asks.${said}`, { kind: 'busy', charged: 'none' });
         default: {
           // WHY a 4xx releases: the service itself rejected the request, so it cannot have been billed. Anything else (5xx, a dropped
           // connection, an unreadable 200) may have been, so it stays counted as "may have been charged" — and is never retried.
@@ -317,15 +336,15 @@ export class MediaRunner {
           const status = m ? Number(m[1]) : 0;
           if (status >= 400 && status < 500 && status !== 408 && status !== 409) {
             await this.safeRelease(chatKey, chargeId);
-            return err(`${e.message} Nothing was charged.${said}`);
+            return err(`${e.message} Nothing was charged.${said}`, { kind: 'unknown', charged: 'none' });
           }
           await this.safeUnconfirmed(chatKey, chargeId);
-          return err(`${e.message} It may have been charged — check your ${service} account. Do not retry unless the user asks.${said}`);
+          return err(`${e.message} It may have been charged — check your ${service} account. Do not retry unless the user asks.${said}`, maybe('unknown'));
         }
       }
     }
     await this.safeUnconfirmed(chatKey, chargeId);
-    return err(`The request failed: ${(e as Error)?.message ?? String(e)}. It may have been charged — check your ${service} account.`);
+    return err(`The request failed: ${(e as Error)?.message ?? String(e)}. It may have been charged — check your ${service} account.`, maybe('unknown'));
   }
 
   // ---- files ----
@@ -362,7 +381,14 @@ export class MediaRunner {
 }
 
 function toAskMaker(o: Offer): MediaAskMaker {
-  return { id: o.maker.id, label: o.maker.label, priceUsd: o.est.usd, priceKnown: o.est.known, approximate: o.est.approximate, ...(o.accountLabel ? { accountLabel: o.accountLabel } : {}) };
+  // WHY the service word is split off the label: the approved card reads "Nano Banana 2.1 · Google · about $0.03", the service being the account that is paid.
+  const service = SERVICE_WORDS[o.maker.service];
+  return { id: o.maker.id, label: shortMakerName(o.maker.label), service, priceUsd: o.est.usd, priceKnown: o.est.known, approximate: o.est.approximate, ...(o.accountLabel ? { accountLabel: o.accountLabel } : {}) };
+}
+
+/** Appends the machine line (shared/media-outcome.ts). A result with no `outcome` is returned as it is. */
+function withLine(r: MediaRunResult): MediaRunResult {
+  return r.outcome ? { ...r, text: `${r.text}\n${formatMediaLine(r.outcome)}` } : r;
 }
 
 /** `<yyyy-mm-dd> <short words>`: the first few plain words of the request. */

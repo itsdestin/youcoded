@@ -1,5 +1,5 @@
 {"type": "user_message", "text": "make me a picture of a quiet mountain valley at sunset"}
 {"type": "assistant_text", "partId": "txt-0", "text": "Here’s your picture."}
 {"type": "tool_use", "id": "mk1", "name": "make_picture", "input": {"prompt": "A quiet mountain valley at sunset, purple hills and a low orange sun", "aspect": "16:9"}}
-{"type": "tool_result", "tool_use_id": "mk1", "content": "Saved 2026-12-13 quiet mountain valley.png; cost $0.03; media id m_a1b2c3d4e5f60718.\nFolder: /home/you/project/Generated Media"}
+{"type": "tool_result", "tool_use_id": "mk1", "content": "Saved 2026-12-13 quiet mountain valley.png; cost $0.03; media id m_a1b2c3d4e5f60718.\nFolder: /home/you/project/Generated Media\n[media kind=picture charged=yes id=m_a1b2c3d4e5f60718 service=google]"}
 {"type": "turn_complete"}

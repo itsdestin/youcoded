@@ -15,8 +15,8 @@ afterEach(() => vi.useRealTimers());
 
 const spec = (over: Partial<AskSpec> = {}): AskSpec => ({
   fact: { kind: 'approve', media: 'picture', prompt: 'a cat', makers: [
-    { id: 'a', label: 'A', priceUsd: 0.04, priceKnown: true, approximate: false },
-    { id: 'b', label: 'B', priceUsd: 0.1, priceKnown: true, approximate: false }] , makerId: 'a' },
+    { id: 'a', label: 'A', service: 'Google', priceUsd: 0.04, priceKnown: true, approximate: false },
+    { id: 'b', label: 'B', service: 'Google', priceUsd: 0.1, priceKnown: true, approximate: false }] , makerId: 'a' },
   makerIds: ['a', 'b'], ...over,
 });
 const lastFact = () => published[published.length - 1]?.ask ?? null;

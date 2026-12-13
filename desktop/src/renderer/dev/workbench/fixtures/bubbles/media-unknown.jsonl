@@ -1,5 +1,5 @@
 {"type": "user_message", "text": "make me a picture of a quiet mountain valley at sunset"}
 {"type": "assistant_text", "partId": "txt-0", "text": "It didn’t go through."}
 {"type": "tool_use", "id": "mk1", "name": "make_picture", "input": {"prompt": "A quiet mountain valley at sunset, purple hills and a low orange sun", "aspect": "16:9"}}
-{"type": "tool_result", "tool_use_id": "mk1", "content": "The service returned an error (HTTP 500). It may have been charged — check your Google account. Do not retry unless the user asks. (HTTP 500: internal error)", "is_error": true}
+{"type": "tool_result", "tool_use_id": "mk1", "content": "The service returned an error (HTTP 500). It may have been charged — check your Google account. Do not retry unless the user asks. (HTTP 500: internal error)\n[media kind=unknown charged=maybe service=google charge=ch_0a1b2c3d4e5f60718]", "is_error": true}
 {"type": "turn_complete"}

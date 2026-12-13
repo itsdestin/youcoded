@@ -4188,8 +4188,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
-    // Card #267 task 6: answer/info/read are REAL channels (main/media/wiring.ts), so these mirror their shapes; the rest of the object is the
-    // pretend side of calls main has not built yet (listed in mock-only.ts: they make the Open / View in folder buttons and Clear reviewable).
+    // Card #267: every media channel is real now (main/media/wiring.ts), so these mirror their shapes; nothing here is mock-only any more.
+    // (Open / View in folder / Save as answer {ok:true} as main does; the real ones act on the computer's files.)
     media: {
       answer: async () => ({ ok: true }),
       info: async (sessionId: string, mediaId: string) => mockMediaInfo(sessionId, mediaId),

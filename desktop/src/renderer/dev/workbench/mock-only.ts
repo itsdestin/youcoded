@@ -105,12 +105,6 @@ export const MOCK_ONLY: ReadonlyArray<{ channel: string; feature: string }> = [
   // The workbench builds its conversations by replaying fixtures through the real reducer and handing the result to App whole. A real
   // screen never gets a seed: it is filled from the computer's record (session.open, one-core R5-2). Stays as long as the workbench does.
   { channel: 'on.seedChat', feature: 'Dev workbench: conversations seeded from fixtures' },
-  // Card #267 task 6 (made pictures): the approved picture box and right-click menu offer Open, View in folder and Save as, and a maybe-charged line offers
-  // Clear. main/media/wiring.ts has only answer / info / read so far, so these four are drawn against fakes. Delete each row when main ships it.
-  { channel: 'media.openFile', feature: 'Made pictures: Open (needs main to find the path by media id)' },
-  { channel: 'media.revealFile', feature: 'Made pictures: View in folder (needs main to find the path by media id)' },
-  { channel: 'media.saveAs', feature: 'Made pictures: Save image as (the computer\'s save dialog)' },
-  { channel: 'media.clearUnconfirmed', feature: 'Made pictures: Clear on a "may have been charged" line (needs the charge id in the result)' },
   // Browser encryption is an approved design with no backend: the Advanced section and its
   // screen render only under the workbench preview. Delete this row when it ships.
   { channel: 'remote.preview', feature: 'Remote access secure setup — UI mockup only' },

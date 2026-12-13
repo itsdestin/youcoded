@@ -11,12 +11,13 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { createSessionChatState, serializeChatState, deserializeChatState } from '../src/renderer/state/chat-types';
 import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 import type { MediaAskFact } from '../src/shared/media-types';
+import { clearMediaCache } from '../src/renderer/components/media/media-file';
 
 vi.mock('../src/renderer/hooks/use-narrow-viewport', () => ({ useNarrowViewport: () => (globalThis as any).__narrow === true, NARROW_VIEWPORT_QUERY: '' }));
 
 const makers = [
-  { id: 'nano-banana', label: 'Google Nano Banana 2.1', priceUsd: 0.03, priceKnown: true, approximate: true },
-  { id: 'flux', label: 'FLUX', priceUsd: 0.025, priceKnown: true, approximate: false },
+  { id: 'nano-banana', label: 'Nano Banana 2.1', service: 'Google', priceUsd: 0.03, priceKnown: true, approximate: true },
+  { id: 'flux', label: 'FLUX', service: 'OpenRouter', priceUsd: 0.025, priceKnown: true, approximate: false },
 ];
 const approve: MediaAskFact = { id: 'ma_1', kind: 'approve', media: 'picture', prompt: 'A quiet valley', makers, makerId: 'nano-banana', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15] }, at: 1 };
 const limit: MediaAskFact = { id: 'ma_2', kind: 'limit', media: 'picture', prompt: 'A quiet valley', limit: { spentUsd: 5, limitUsd: 5, options: [10, 15, 20] }, at: 1 };
@@ -26,6 +27,7 @@ const none: MediaAskFact = { id: 'ma_4', kind: 'no-provider', media: 'picture', 
 let answer: ReturnType<typeof vi.fn>;
 let openExternal: ReturnType<typeof vi.fn>;
 beforeEach(() => {
+  clearMediaCache(); (URL as any).createObjectURL = vi.fn(() => 'blob:edit-thumb'); (URL as any).revokeObjectURL = vi.fn();
   answer = vi.fn().mockResolvedValue({ ok: true });
   openExternal = vi.fn();
   (window as any).claude = { media: { answer }, shell: { openExternal }, session: { respondToPermission: vi.fn() } };
@@ -38,7 +40,9 @@ describe('the money card, drawn from the fact', () => {
     draw(approve);
     expect(screen.getByText('“A quiet valley”')).toBeInTheDocument();
     expect(screen.getByText('Making a picture')).toBeInTheDocument();
-    expect(screen.getAllByText(/Google Nano Banana 2\.1 · about \$0\.03/).length).toBeGreaterThan(0);
+    // G1, as approved: "<maker> · <service> · <price>" and the account that is charged
+    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.03').length).toBeGreaterThan(0);
+    expect(screen.getByText(/It costs about \$0\.03, charged to your Google account\./)).toBeInTheDocument();
     for (const b of ['Approve', 'Allow for this chat', 'Decline']) expect(screen.getByRole('button', { name: b })).toBeInTheDocument();
     expect(screen.getByText(/covers more pictures up to this chat’s \$5\.00 limit/)).toBeInTheDocument();
   });
@@ -64,14 +68,75 @@ describe('the money card, drawn from the fact', () => {
     await waitFor(() => expect(answer).toHaveBeenCalled());
     expect(screen.queryByText(/couldn.t confirm/i)).toBeNull();
   });
+  it('with several accounts of one service the note names the account', () => {
+    draw({ ...approve, makers: [{ ...makers[0], accountLabel: 'Work key' }, makers[1]] });
+    expect(screen.getByText(/charged to your Work key account/)).toBeInTheDocument();
+  });
   it('an edit shows what is being changed', () => {
-    draw({ ...approve, edit: { path: '/p/cabin.png', name: 'cabin.png' } });
+    draw({ ...approve, edit: { name: 'cabin.png' } });
     expect(screen.getByText('Changing a picture')).toBeInTheDocument();
+  });
+  it('G2: an edit shows a small copy of the picture, read from main by media id (never a path)', async () => {
+    const read = vi.fn().mockResolvedValue({ ok: true, mime: 'image/png', base64: 'AAAA', sizeBytes: 3 });
+    const info = vi.fn().mockResolvedValue({ ok: true, info: { mediaId: 'm_0123456789abcdef', kind: 'reference', name: 'cabin.png', onThisComputer: true } });
+    (window as any).claude.media = { answer, read, info };
+    const { container } = draw({ ...approve, edit: { name: 'cabin.png', mediaId: 'm_0123456789abcdef' } });
+    const img = await waitFor(() => { const i = container.querySelector('img[alt="cabin.png"]'); expect(i).not.toBeNull(); return i!; });
+    expect(read).toHaveBeenCalledWith('s1', 'm_0123456789abcdef');
+    expect(img.getAttribute('src')).toMatch(/^blob:/);
+  });
+  it('G2: an edit whose picture cannot be shown still says what is being changed, with no broken picture', async () => {
+    (window as any).claude.media = { answer, read: vi.fn().mockResolvedValue({ ok: false, error: 'no such file' }), info: vi.fn().mockResolvedValue({ ok: false, error: 'no such file' }) };
+    const { container } = draw({ ...approve, edit: { name: 'cabin.png', mediaId: 'm_0123456789abcdef' } });
+    expect(await screen.findByText(/cabin\.png/)).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
   });
   it('at phone width the maker picker moves under the request', () => {
     (globalThis as any).__narrow = true;
     draw(approve);
     expect(screen.getByLabelText('Who makes it')).toBeInTheDocument();
+  });
+});
+
+describe('R1: an answer that did not take must not look dead', () => {
+  it('a refusal from main is shown (the card says it could not confirm) and the buttons work again', async () => {
+    answer.mockResolvedValueOnce({ ok: false, error: 'that maker was not offered' });
+    draw(approve);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+  });
+  it('a call that fails outright is shown the same way', async () => {
+    answer.mockRejectedValueOnce(new Error('socket closed'));
+    draw(approve);
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+});
+
+describe('R10: one answer, one effect; every window follows', () => {
+  it('pressing twice while the first is on its way sends one answer', async () => {
+    let done: (v: unknown) => void = () => {};
+    answer.mockImplementation(() => new Promise((r) => { done = r; }));
+    draw(approve);
+    const b = screen.getByRole('button', { name: 'Approve' });
+    fireEvent.click(b); fireEvent.click(b);
+    expect(answer).toHaveBeenCalledTimes(1);
+    done({ ok: true });
+  });
+});
+
+describe('R8: a limit card with nothing to raise it to', () => {
+  it('has Continue switched off (never a silent decline) and still offers Stop', async () => {
+    draw({ ...limit, limit: { spentUsd: 5, limitUsd: 5, options: [] } });
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(answer).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('New limit')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_2', choice: 'decline' }));
   });
 });
 
@@ -91,6 +156,24 @@ describe('the limit card', () => {
     draw(limit);
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(answer).toHaveBeenCalledWith({ askId: 'ma_2', choice: 'decline' }));
+  });
+});
+
+describe('R13: the same ask with a new price', () => {
+  it('the maker list follows a price update that arrives on the same ask', () => {
+    const r = draw(approve);
+    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.03').length).toBeGreaterThan(0);
+    const updated = { ...approve, makers: [{ ...makers[0], priceUsd: 0.05 }, makers[1]] };
+    r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={updated} /></ChatProvider>);
+    expect(screen.getAllByText('Nano Banana 2.1 · Google · about $0.05').length).toBeGreaterThan(0);
+    expect(screen.getByText(/It costs about \$0\.05/)).toBeInTheDocument();
+  });
+  it('a maker picked by the person stays picked when the prices change', () => {
+    const r = draw(approve);
+    fireEvent.click(screen.getByLabelText('Who makes it'));
+    fireEvent.click(screen.getByRole('option', { name: /FLUX/ }));
+    r.rerender(<ChatProvider><MediaAskCard sessionId="s1" ask={{ ...approve, makers: [makers[0], { ...makers[1], priceUsd: 0.04 }] }} /></ChatProvider>);
+    expect(screen.getByText(/It costs \$0\.04/)).toBeInTheDocument();
   });
 });
 

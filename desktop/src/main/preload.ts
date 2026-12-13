@@ -315,6 +315,10 @@ const IPC = {
   MEDIA_ANSWER: 'media:answer',
   MEDIA_INFO: 'media:info',
   MEDIA_READ: 'media:read',
+  MEDIA_OPEN_FILE: 'media:open-file',
+  MEDIA_REVEAL_FILE: 'media:reveal-file',
+  MEDIA_SAVE_AS: 'media:save-as',
+  MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
   NATIVE_SUPPORTED: 'native:supported',
@@ -2111,6 +2115,10 @@ contextBridge.exposeInMainWorld('claude', {
     answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => ipcRenderer.invoke(IPC.MEDIA_ANSWER, req),
     info: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_INFO, { sessionId, mediaId }),
     read: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_READ, { sessionId, mediaId }),
+    openFile: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_OPEN_FILE, { sessionId, mediaId }),
+    revealFile: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_REVEAL_FILE, { sessionId, mediaId }),
+    saveAs: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_SAVE_AS, { sessionId, mediaId }),
+    clearUnconfirmed: (sessionId: string, chargeId: string) => ipcRenderer.invoke(IPC.MEDIA_CLEAR_UNCONFIRMED, { sessionId, chargeId }),
   },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.

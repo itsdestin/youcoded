@@ -52,13 +52,13 @@ function draw(r: { text: string; error?: boolean } | null) {
 
 describe('a made picture inside the reply', () => {
   it('replaces the tool card with the picture box', async () => {
-    const { container } = draw({ text: 'Saved a.png; cost $0.03; media id m_a1b2c3d4e5f60718.' });
+    const { container } = draw({ text: 'Saved a.png; cost $0.03; media id m_a1b2c3d4e5f60718.\n[media kind=picture charged=yes id=m_a1b2c3d4e5f60718]' });
     await waitFor(() => expect(container.querySelector('img[data-media-id="m_a1b2c3d4e5f60718"]')).not.toBeNull());
     expect(container.querySelector('[data-tool="make_picture"]')).toBeNull();
     expect(container.querySelectorAll('.assistant-bubble')).toHaveLength(1);
   });
   it('a failure notice replaces the tool card too', () => {
-    const { container } = draw({ text: 'The service refused the request, nothing charged. You may suggest.', error: true });
+    const { container } = draw({ text: 'The service refused the request, nothing charged. You may suggest.\n[media kind=refused charged=none]', error: true });
     expect(container.textContent).toContain('The service refused this request. Nothing was charged.');
     expect(container.querySelector('[data-tool="make_picture"]')).toBeNull();
   });
@@ -68,7 +68,7 @@ describe('a made picture inside the reply', () => {
     expect(container.querySelector('img')).toBeNull();
   });
   it('a result the app cannot place keeps its ordinary card (never guessed at)', () => {
-    const { container } = draw({ text: 'prompt is required: say what the picture should show.', error: true });
+    const { container } = draw({ text: 'prompt is required: say what the picture should show.\n[media kind=other charged=none]', error: true });
     expect(container.querySelector('[data-tool="make_picture"]')).not.toBeNull();
   });
 });

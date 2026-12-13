@@ -14,13 +14,15 @@ import { CONDITIONAL_TOOL_NAMES } from '../src/shared/harness-manifest';
 import { pngBytes } from './media-image-fixtures';
 
 let home: string; let support: MediaSupport; let published: any[];
+let osCalls: any[]; let savePick: string | undefined;
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-wiring-'));
-  published = [];
+  published = []; osCalls = []; savePick = undefined;
   const ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null });
   support = createMediaSupport({
     ledger, homeDir: home, registry: { rowsOfType: () => [], keyForRow: async () => undefined },
     records: { facts: () => ({ permissionMode: null }), hookPermissionModeOf: () => null },
+    os: { open: async (p) => { osCalls.push(['open', p]); return ''; }, reveal: (p) => { osCalls.push(['reveal', p]); }, pickSavePath: async (name) => { osCalls.push(['pick', name]); return savePick; } },
     publishAsk: (id, ask) => published.push({ id, ask }), isNative: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
   });
   await ledger.init();
@@ -77,10 +79,20 @@ describe('media:info and media:read resolve in main, by session id', () => {
   });
 });
 
-describe('the phone policy for the three channels is "computer only" until Destin allows it', () => {
-  it('all three are desktopOnly in the table', async () => {
+describe('the phone policy for the media channels (Destin: paired phones and remote browsers are allowed)', () => {
+  it('answer, info, read and clear are open to a phone; open, reveal and save-as act on the computer\'s files and stay computer-only', async () => {
     const { mediaChannels } = await import('../src/main/ipc/media');
-    expect(mediaChannels.map((c) => [c.name, c.desktopOnly])).toEqual([['media:answer', true], ['media:info', true], ['media:read', true]]);
+    expect(mediaChannels.map((c) => [c.name, !!c.desktopOnly])).toEqual([
+      ['media:answer', false], ['media:info', false], ['media:read', false],
+      ['media:open-file', true], ['media:reveal-file', true], ['media:save-as', true], ['media:clear-unconfirmed', false],
+    ]);
+  });
+  it('the phone door tells media:read to apply the smaller 10 MB ceiling', async () => {
+    const { mediaChannels } = await import('../src/main/ipc/media');
+    const read = vi.spyOn(support, 'read').mockResolvedValue({ ok: false, error: 'x' });
+    installMediaSupport(support);
+    await mediaChannels.find((c) => c.name === 'media:read')!.handler({ sessionId: 's', mediaId: 'm_0123456789abcdef' }, { door: 'remote' } as any);
+    expect(read).toHaveBeenCalledWith('s', 'm_0123456789abcdef', { remote: true });
   });
 });
 
@@ -153,5 +165,42 @@ describe('session-live plumbing', () => {
     live.directCommandFinished('s1', { kind: 'stop' } as any, { status: 'accepted', requestId: 'stop-1' } as any);
     expect(records.facts('s1')!.working).toBe(false);
     expect(stopped).toEqual(['s1']);
+  });
+});
+
+
+describe('G3: open, reveal, save as and clear — by id, resolved in main', () => {
+  it('open and reveal use the path main recorded, only for this chat\'s file', async () => {
+    const real = await makeFile();
+    expect(await support.openFile('n1', 'm_0123456789abcdef')).toEqual({ ok: true });
+    expect(await support.revealFile('n1', 'm_0123456789abcdef')).toEqual({ ok: true });
+    expect(osCalls).toEqual([['open', real], ['reveal', real]]);
+    osCalls.length = 0;
+    expect(await support.openFile('n2', 'm_0123456789abcdef')).toMatchObject({ ok: false });
+    expect(await support.revealFile('n1', '/etc/passwd')).toMatchObject({ ok: false });
+    expect(osCalls).toEqual([]);
+  });
+  it('a file that is gone is not opened', async () => {
+    const real = await makeFile(); await fs.rm(real);
+    expect(await support.openFile('n1', 'm_0123456789abcdef')).toMatchObject({ ok: false });
+    expect(osCalls).toEqual([]);
+  });
+  it('save as asks where, copies the bytes, and a cancelled dialog writes nothing', async () => {
+    const real = await makeFile();
+    expect(await support.saveAs('n1', 'm_0123456789abcdef')).toEqual({ ok: true, canceled: true });
+    expect(osCalls).toEqual([['pick', 'p.png']]);
+    savePick = path.join(home, 'copy.png');
+    expect(await support.saveAs('n1', 'm_0123456789abcdef')).toEqual({ ok: true });
+    expect((await fs.readFile(savePick)).equals(await fs.readFile(real))).toBe(true);
+    expect(await support.saveAs('n2', 'm_0123456789abcdef')).toMatchObject({ ok: false });
+  });
+  it('clear removes a may-have-been-charged charge from the total, for this chat only', async () => {
+    const r = await support.ledger.reserve('n1', 0.04, 'a1'); if (!r.ok) throw new Error('reserve');
+    await support.ledger.markSent('n1', r.chargeId); await support.ledger.markUnconfirmed('n1', r.chargeId);
+    expect(support.ledger.view('n1').spentUsd).toBeCloseTo(0.04);
+    expect(await support.clearUnconfirmed('n2', r.chargeId)).toMatchObject({ ok: false });
+    expect(await support.clearUnconfirmed('n1', 'not-a-charge')).toMatchObject({ ok: false });
+    expect(await support.clearUnconfirmed('n1', r.chargeId)).toEqual({ ok: true });
+    expect(support.ledger.view('n1').spentUsd).toBe(0);
   });
 });

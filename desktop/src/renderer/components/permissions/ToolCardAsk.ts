@@ -23,5 +23,5 @@ export interface ToolCardAsk {
    *  as every other ask. Its buttons are the generic ask's own pills with this ask's words (Destin 2026-11-18: no orange),
    *  flush right. Click-only (never a stray Enter).
    *  The chat-wide choice answers with `{ decision: { behavior: 'allow' }, allowForChat: true }`. */
-  money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; lead?: ReactNode };
+  money?: { approve: string; decline: string; chat?: string; approveVariant?: 'primary'; approveDisabled?: boolean; lead?: ReactNode };
 }
