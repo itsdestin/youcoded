@@ -121,6 +121,8 @@ export interface MeshState {
   switchBlocked?: 'phase-unreadable' | 'last-sync-failed';
   /** The one-way GitHub backup after the switch (absent while the device has no GitHub backup running). `lastOkMs` = the last upload that reached GitHub (null = none yet); `failures` = spaces whose last upload failed, each by a code (`github-auth`, `repository-public`, `backup-push-rejected`, `error`), never a sentence. A code for the screens. */
   backup?: { lastOkMs: number | null; failures: Array<{ spaceId: string; code: string }> };
+  /** This phone lost its Mesh key (Android removed it) and must be paired again. Chats and projects on the phone are untouched. Clears when a pairing succeeds. */
+  needsRepair?: boolean;
   /** This device is in a set (a set of one counts once the Mesh has made it). */
   inSet?: boolean;
   /** 'ready' when the relay is connected; anything else is the engine's own word ('none', 'connecting', ...). */

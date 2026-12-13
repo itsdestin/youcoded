@@ -67,12 +67,32 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
   if (!(i.curveCheck ?? (await import('./crypto/self-check')).curvesWork)()) { log('INFO', 'Mesh', 'refused', { reason: 'crypto-unavailable' }); setMeshStartFailed(true, 'crypto-unavailable'); return null; }
   // WHY before the switch-over runs: the backup push starts inside it, and the restore reads the same answer
   (await import('../sync-spaces/backup-lane')).setCloudSyncAllowed(i.cloudSync !== false);
+  // WHY the marker is read first: a phone that lost its key and was restarted before it was paired again must still say so
+  { const kl = await import('./key-loss'); if (await kl.readNeedsRepair(i.userData)) (await import('./active')).setNeedsRepair(true, i.userData); }
   // WHY asked before anything is written: a device with no real secret store REFUSES and creates NOTHING (not even the switch-over phase file); the same check runs again inside the start.
   try {
     const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
     try { if (!(sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os')) safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage); else insecureTestSealer({ testMode: true }); }
-    catch (e) { if (e instanceof MeshKeyStoreRefused) { log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true); return null; } throw e; }
+    catch (e) {
+      if (e instanceof MeshKeyStoreRefused) {
+        // WHY (phone, DECISIONS §2): the Keystore key that sealed this phone's Mesh key is gone. Never a silent new identity: the old key file is removed, the app is told, and the Mesh starts UNPAIRED with `needsRepair` set in mesh:state until a pairing succeeds (key-loss.ts).
+        if (e.code === 'key-lost') {
+          const host = await import('../headless/host-bridge');
+          if (host.hasHost() && await (await import('./key-loss')).repairAfterKeyLoss({ userData: i.userData, acknowledge: async () => { await host.hostCall('acknowledgeKeyLoss'); } })) {
+            (await import('./active')).setNeedsRepair(true, i.userData); log('INFO', 'Mesh', 'key-lost-repaired');
+            // WHY the word is changed for this process only: the key this process holds is the fresh one the app made after the loss; the next start gets the real word from the app
+            i = { ...i, secretStoreBackend: () => 'android_keystore' };
+            return runSwitchover2(i);
+          }
+        }
+        log('INFO', 'Mesh', 'refused', { reason: e.code }); setMeshStartFailed(true, e.code === 'key-lost' ? 'key-lost' : undefined); return null;
+      }
+      throw e;
+    }
   } catch { /* benign: any other failure is met again, and reported, by the start itself */ }
+  return runSwitchover2(i);
+}
+async function runSwitchover2(i: MeshBootInput): Promise<MeshHandle | null> {
   const { runSwitchover } = await import('./switchover/boot');
   return runSwitchover({ userData: i.userData, packaged: i.packaged }, (dry) => startMeshNow(i, dry === true));
 }
