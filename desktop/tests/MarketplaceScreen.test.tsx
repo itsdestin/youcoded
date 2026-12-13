@@ -167,9 +167,9 @@ describe('MarketplaceScreen', () => {
     vi.restoreAllMocks();
   });
 
-  // Report → "Hide everything from <maker>" (ReportItemButton.tsx): the maker's items leave the lists, and the foot of
-  // the marketplace offers them back.
-  it('leaves out a hidden maker\'s items and offers them back at the foot of the marketplace', async () => {
+  // Report → "Hide everything from <maker>" (ReportItemButton.tsx): the maker's items leave the lists, and a line under
+  // the search bar offers them back.
+  it('leaves out a hidden maker\'s items and offers them back under the search bar', async () => {
     resetHiddenMakersForTests();
     hideMaker('T');
     try {

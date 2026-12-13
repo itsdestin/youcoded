@@ -567,6 +567,8 @@ export default function MarketplaceScreen({
         </div>
       )}
 
+      <HiddenMakersNote />
+
       {/* Tightened section spacing: gap-2 between rails (was gap-6) lets the
           rail's pt-3/pb-6 shadow buffers carry the visual rhythm instead of
           stacking gap + buffer + buffer between every section. mt-2 above
@@ -752,7 +754,6 @@ export default function MarketplaceScreen({
             ))}
           </section>
         )}
-        <HiddenMakersNote />
       </div>
 
       {detail && (
@@ -816,19 +817,19 @@ export default function MarketplaceScreen({
 /** The undo for "Hide everything from <maker>" (ReportItemButton.tsx): which makers are hidden, each with a way back.
  *  WHY at the foot of the marketplace: that is where their items are missing from, and it draws nothing until someone
  *  hides a maker. */
+// WHY a thin line under the search bar, not a section at the foot (seen on the iPhone, build 16): the list reveals 50
+// items at a time from about 2,900, so a note after the last item could only be reached by scrolling past all of them.
 function HiddenMakersNote() {
   const hidden = useHiddenMakers();
   if (hidden.length === 0) return null;
   return (
-    <section className="mt-8 px-1 pb-4 flex flex-col gap-2" aria-label="Hidden makers">
-      <p className="text-xs text-fg-dim">Items from these makers are hidden on this device:</p>
-      <div className="flex flex-wrap gap-2">
-        {hidden.map((maker) => (
-          <Button key={maker} variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>
-            {maker} · Show again
-          </Button>
-        ))}
-      </div>
+    <section className="px-3 sm:px-4 mt-2 flex flex-wrap items-center gap-2" aria-label="Hidden makers">
+      <p className="text-xs text-fg-dim">Hidden on this device:</p>
+      {hidden.map((maker) => (
+        <Button key={maker} variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>
+          {maker} · Show again
+        </Button>
+      ))}
     </section>
   );
 }
