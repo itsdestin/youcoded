@@ -20,7 +20,7 @@ A running Claude Code workflow shows its steps and helpers live in the chat and 
 
 #### Local models, anywhere
 - Keep models on an external drive or any folder and choose where downloads go; a drive's models are greyed out while it's unplugged.
-- A newer engine (llama.cpp b13146), picked up automatically at launch; long chats are faster, and models with their own guess-ahead heads reply faster.
+- A newer engine (llama.cpp b13146), picked up automatically at launch; long chats are faster because chat memory is no longer compressed by default (it uses more memory; switch compression back on in Settings if a model no longer fits), and models with their own guess-ahead heads reply faster.
 - Hover or tap a model's fit badge to see the memory it needs, what your computer has, and why; laptops whose graphics borrow system memory get a correct reading.
 - A model that can't load says why once, instead of retrying in a loop.
 
