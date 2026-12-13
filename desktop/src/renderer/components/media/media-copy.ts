@@ -43,7 +43,7 @@ export function approveLabel(fact: Pick<MediaAskFact, 'edit' | 'media'>): string
 }
 
 /** The card-by-kind words. FIXED-BY-DECK: both notice sentences (L-states S-chatgpt / S-no-provider) and the limit sentence (WB-asked "limit-words"). */
-export const NOTICE_TEXT = {
+const NOTICE_TEXT = {
   'chatgpt-only': 'Your ChatGPT plan only includes image generation on chatgpt.com. To generate images here, please connect a paid image provider.',
   'no-provider': 'Making images here needs a paid image provider. Connect one to continue.',
 } as const;

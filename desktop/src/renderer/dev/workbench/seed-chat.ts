@@ -14,6 +14,8 @@
 import { chatReducer } from '../../state/chat-reducer';
 import { serializeChatState, type ChatState, type SerializedChatState } from '../../state/chat-types';
 import { loadFixture } from './fixture-loader';
+import { setMediaJobs } from '../../state/media-jobs-store';
+import { VIDEO_IDS } from './fixtures/media/media-mock';
 import type { SessionTotals } from '../../state/session-totals';
 import type { ScenarioId } from './scenarios';
 import { RUNS } from './specialist-runs';
@@ -214,6 +216,10 @@ export function buildHydratePayload(): SerializedChatState {
       console.warn(`[workbench] no bubble-grouping fixture named "${bubbleName}"`);
     }
   }
+
+  // Card #267 task 7: a video being made is told by the host's `media-jobs` fact, which the job card reads from its own store. The picture shows it 40% along.
+  if (bubbleName === 'media-video-making') setMediaJobs('wb-2', [{ mediaId: VIDEO_IDS.making, state: 'making', progress: 0.4, etaSec: 120 }]);
+  if (bubbleName === 'media-video-making-quiet') setMediaJobs('wb-2', [{ mediaId: VIDEO_IDS.making, state: 'making' }]);
 
   for (const [name, raw, sessionId] of sources) {
     // `?seed=none` (site scenario): leave the embed's conversation EMPTY so a

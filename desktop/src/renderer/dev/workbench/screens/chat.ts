@@ -50,6 +50,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#media-ask-approve-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { mediaAsk: 'approve', platform: 'android' }, newIn: 'after' as const },
   ...(['picture', 'not-here', 'refused', 'credit', 'not-set-up', 'busy', 'unknown', 'maybe-charged', 'stopped'] as const).map((k) => ({ ...chat(`chat#media-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-${k}` }, newIn: 'after' as const })),
   { ...chat('chat#media-picture-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-media-picture', platform: 'android' }, newIn: 'after' as const },
+  // Card #267 task 7: a video being made (with and without progress), the finished small card, and the two ways it can end without a video. Approved picture:
+  // design4-media-video-card-making-then-small.
+  ...(['making', 'making-quiet', 'done', 'failed', 'unconfirmed'] as const).map((k) => ({ ...chat(`chat#media-video-${k}`, 'view'), session: 'wb-2', params: { seed: `bubbles-media-video-${k}` }, newIn: 'after' as const })),
+  ...(['making', 'done'] as const).map((k) => ({ ...chat(`chat#media-video-${k}-phone`, 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { seed: `bubbles-media-video-${k}`, platform: 'android' }, newIn: 'after' as const })),
   { ...chat('chat/menu/made-picture', 'menu'), session: 'wb-2', params: { seed: 'bubbles-media-picture' }, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
   chat('chat/switcher', 'menu'),

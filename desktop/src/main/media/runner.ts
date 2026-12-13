@@ -349,7 +349,8 @@ export class MediaRunner {
   }
   private noProvider(req: MediaRunRequest, args: { prompt: string }, media: 'picture' | 'video' = 'picture'): MediaRunResult {
     const chatType = req.chatRowId ? this.chatRowType(req.chatRowId) : undefined;
-    const chatgpt = chatType === 'chatgpt';
+    // WHY pictures only: the ChatGPT plan's image-generation note says nothing true about video.
+    const chatgpt = chatType === 'chatgpt' && media === 'picture';
     this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media, prompt: args.prompt.slice(0, 300) });
     if (media === 'video') return notDone('Not done: no paid video provider is connected (an OpenRouter or Google key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the video.');
     return notDone(chatgpt

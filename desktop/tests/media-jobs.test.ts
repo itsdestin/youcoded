@@ -34,7 +34,6 @@ function makeDeps(over: Partial<MediaJobsDeps> = {}): MediaJobsDeps {
       removeJob: async (_k: string, id: string) => { jobsInLedger.delete(id); },
       adoptOrphanJobs: async () => orphans.splice(0),
       settle: async (_k: string, id: string, cost: number) => { const c = charges.get(id)!; if (c.state !== 'sent') throw new Error('not sent'); charges.set(id, { state: 'settled', cost }); },
-      release: async (_k: string, id: string) => { charges.delete(id); },
       markUnconfirmed: async (_k: string, id: string) => { const c = charges.get(id)!; if (c.state !== 'sent') throw new Error('not sent'); charges.set(id, { state: 'unconfirmed' }); },
       recordFile: async (id: string, rec: any) => { files[id] = rec; },
       view: () => ({ charges: [...charges].map(([id, c]) => ({ id, ...c })), jobs: [...jobsInLedger.values()] }) as any,
@@ -308,7 +307,7 @@ describe('with the real ledger (real timers)', () => {
       ledger: b as any, video: { pollVideo: polled as any, downloadVideo: downloadFn as any }, baseDelayMs: 5,
     }));
     expect(await mj.adopt()).toBe(1);
-    await vi.waitFor(() => expect(b.view('c').charges[0].state).toBe('settled'), { timeout: 5000, interval: 10 });
+    await vi.waitFor(() => { expect(b.view('c').charges[0].state).toBe('settled'); expect(b.view('c').jobs).toEqual([]); }, { timeout: 5000, interval: 10 }); // the job is removed after the charge settles
     expect(b.view('c').spentUsd).toBeCloseTo(0.4);
     expect(b.view('c').jobs).toEqual([]);
     expect(b.fileInfo('m_0123456789abcdef')).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });

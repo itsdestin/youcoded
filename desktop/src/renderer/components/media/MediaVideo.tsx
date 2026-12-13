@@ -29,7 +29,7 @@ const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }
 // Drawn in the app's own icon style because Icons.tsx has no video mark (same glyph as the approved mockup).
 const VideoGlyph = ({ size }: { size?: number }) => <G size={size}><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /><rect x="2" y="6" width="14" height="12" rx="2" /></G>;
 
-const BOX = 'mt-2 rounded-lg border border-edge bg-well overflow-hidden';
+const BOX = 'mt-2 w-145 max-w-full rounded-lg border border-edge bg-well overflow-hidden';
 
 /** m:ss, as the approved card shows it ("0:08"). */
 export function clock(sec: number): string {
@@ -58,7 +58,8 @@ function Making({ sessionId, mediaId, job }: { sessionId: string; mediaId: strin
         {narrow ? (
           <span className="flex-1 min-w-0 flex flex-col">
             <span className="text-xs font-medium text-fg-2 truncate">Making your video</span>
-            <span className="text-2xs text-fg-muted truncate">{detail}</span>
+            {/* WHY wraps, not truncated: on a phone the time left is the useful part of this line */}
+            <span className="text-2xs text-fg-muted">{detail}</span>
           </span>
         ) : (
           <>
