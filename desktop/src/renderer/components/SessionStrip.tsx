@@ -268,7 +268,11 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
-      {label ?? (age ? `${STATUS_LABEL[color]} · ${age}` : STATUS_LABEL[color])}
+      {label ?? STATUS_LABEL[color]}
+      {/* WHY a drawn dot and a dimmer time (idle-pill deck C-1, Destin 2026-12-13): picked "time dimmer" but asked
+          for "a clearer divider dot thing between the idle text and time"; the typed "·" read too faint at this size. */}
+      {age && <span aria-hidden className="w-[3px] h-[3px] rounded-full bg-fg-muted shrink-0" />}
+      {age && <span className="text-fg-muted">{age}</span>}
     </span>
   );
 }
