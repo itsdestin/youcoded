@@ -5,7 +5,7 @@
 // limits next to the ask (main/media/ask.ts) and ignores any price or list a renderer sends back, so a
 // compromised or stale screen can never approve a price it was not shown.
 
-export type MediaKindName = 'picture' | 'sound' | 'video';
+type MediaKindName = 'picture' | 'sound' | 'video';
 
 /** One maker on the card's list. `priceUsd` is main's estimate for THIS maker (the ceiling when unknown). */
 export interface MediaAskMaker {
@@ -53,7 +53,7 @@ export interface MediaAnswerRequest {
 }
 export type MediaAnswerResult = { ok: true } | { ok: false; error: string };
 
-export interface MediaInfo {
+interface MediaInfo {
   mediaId: string;
   kind: string;
   name: string;

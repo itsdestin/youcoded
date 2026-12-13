@@ -17,7 +17,7 @@ import * as openai from './providers/openai';
 import * as openrouter from './providers/openrouter';
 
 /** Largest made file main will hand to a window, and to a phone (a phone's link is slower and smaller-screened). */
-export const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
+const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
 export const MEDIA_READ_REMOTE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface MediaSupportDeps {

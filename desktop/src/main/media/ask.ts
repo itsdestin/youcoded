@@ -8,7 +8,7 @@
 import { randomUUID } from 'crypto';
 import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact } from '../../shared/media-types';
 
-export const MEDIA_ASK_TIMEOUT_MS = 10 * 60_000;
+const MEDIA_ASK_TIMEOUT_MS = 10 * 60_000;
 
 export type WithdrawReason = 'abort' | 'stop' | 'transcript' | 'exit';
 export type AskOutcome =

@@ -25,7 +25,7 @@ import type { MediaLedger } from './ledger';
 import type { MediaPrefsStore } from './prefs';
 import type { LabelKind, LabelResult } from './label';
 
-export type MediaToolName = 'make_picture' | 'make_sound' | 'make_video';
+type MediaToolName = 'make_picture' | 'make_sound' | 'make_video';
 
 /** Destin's own sentence (deck row full-auto, 2026-11-18), returned verbatim by the first media call in Full Auto. */
 export const FULL_AUTO_BOUNCE =
