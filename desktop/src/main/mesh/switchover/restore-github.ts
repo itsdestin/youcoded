@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { credentialedGitInvocation, SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
-import { isBackupBranch } from '../../sync-spaces/backup-lane';
+import { cloudSyncAllowed, isBackupBranch } from '../../sync-spaces/backup-lane';
 import { runRestore } from './lane';
 import type { ImportOptions } from './import';
 
@@ -57,10 +57,12 @@ export async function restoreFromGithub(o: { remoteUrl: string; token?: string |
 
 type RestoreFromGithubResult =
   | { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean }
-  | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
+  | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'not-available' | 'failed' } };
 
 /** THE ENTRY POINT the app's screens call (IPC `mesh:restore-from-github`): the running Mesh and the app's GitHub connection are looked up here. A failure is logged with its real cause and answered by name, never as "nothing to restore". */
-export async function restoreFromGithubNow(): Promise<RestoreFromGithubResult> {
+export async function restoreFromGithubNow(o: { cloudSync?: boolean } = {}): Promise<RestoreFromGithubResult> {
+  // WHY first, before anything is looked up: with cloud sync off there is no GitHub to read, and the answer must not depend on whether Mesh is running
+  if (!(o.cloudSync ?? cloudSyncAllowed())) return { ok: false, failure: { reason: 'not-available' } };
   const { runningMeshForImport } = await import('../boot-hook');
   const m = await runningMeshForImport();
   if (!m) return { ok: false, failure: { reason: 'off' } };

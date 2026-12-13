@@ -22,7 +22,7 @@ import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
 import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
 import { setOldChatSyncOff } from '../conversations/old-sync-flag';
-import { backupBranch, backupId, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
+import { backupBranch, backupId, cloudSyncAllowed, recordBackupFailure, recordBackupOk, setBackupRunning } from './backup-lane';
 import { reportFailure } from '../report-failure';
 
 let roots: ManagedRoots | null = null;
@@ -298,7 +298,8 @@ let oldEngineStopping = false;
 export async function setOldSyncPullOff(off: boolean, backupPush = false): Promise<void> {
   const wasBackup = backupMode;
   oldPullOff = off;
-  backupMode = off && backupPush;
+  // WHY cloudSyncAllowed(): with cloud sync off the push-only backup engine never starts, so nothing is uploaded and mesh:state carries no backup (backupRunning() stays false)
+  backupMode = off && backupPush && cloudSyncAllowed();
   setOldChatSyncOff(off);
   setBackupRunning(false); stopBackupSweep();
   if (off) {

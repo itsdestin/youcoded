@@ -19,6 +19,12 @@ export function backupBranch(id: string): string {
 /** True for a branch name this module could have made (`mesh-backup/<32 hex>`): the transport refuses to push anywhere else in backup mode, so a bug can never aim it at `main`. */
 export const isBackupBranch = (b: string): boolean => /^mesh-backup\/[0-9a-f]{32}$/.test(b);
 
+// WHY a switch in this leaf module: the GitHub backup and the restore are git-based and talk to GitHub, which a device without programs (the iPhone) or without cloud sync cannot do.
+// boot-hook.ts sets it once from its `cloudSync` option (default true = today's behaviour); the push (service.ts setOldSyncPullOff) and the restore (restore-github.ts) both read it.
+let cloudSync = true;
+export const setCloudSyncAllowed = (allowed: boolean): void => { cloudSync = allowed; };
+export const cloudSyncAllowed = (): boolean => cloudSync;
+
 /** The error code of a backup push GitHub refused (a branch that moved on: another copy of this device's repo pushed it). Loud, never merged, never forced. */
 export const BACKUP_PUSH_REJECTED_CODE = 'backup-push-rejected';
 
