@@ -23,14 +23,15 @@ describe('the status ladder', () => {
     expect(backupLook({ lastOkMs: null, failures: [] }, NOW).tone).toBe('neutral');
   });
   it('the row shows the pill, and a failure shows the red notice with Try again; only a sign-in cause offers Reconnect GitHub', () => {
-    const again = vi.fn(); const signIn = vi.fn();
-    const { rerender } = render(<BackupStatusRow backup={{ lastOkMs: NOW - 2 * H, failures: [] }} now={NOW} onTryAgain={again} />);
-    expect(screen.getByText('2 hours ago')).toBeInTheDocument(); expect(screen.queryByText('Try again')).toBeNull();
-    rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'error' }] }} now={NOW} onTryAgain={again} />);
+    const signIn = vi.fn();
+    const { rerender } = render(<BackupStatusRow backup={{ lastOkMs: NOW - 2 * H, failures: [] }} now={NOW} />);
+    expect(screen.getByText('2 hours ago')).toBeInTheDocument(); expect(screen.queryByRole('button')).toBeNull();
+    rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'error' }] }} now={NOW} />);
     expect(screen.getByText('Failed')).toBeInTheDocument(); expect(screen.getByText("Couldn't upload your backup to GitHub.")).toBeInTheDocument();
     expect(screen.queryByText('Reconnect GitHub')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' })); expect(again).toHaveBeenCalled();
-    rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'github-auth' }] }} now={NOW} onTryAgain={again} onSignIn={signIn} />);
+    // a failed upload has NO button: the only thing one could do is re-read the status (the engine retries by itself)
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<BackupStatusRow backup={{ lastOkMs: NOW, failures: [{ spaceId: 'p', code: 'github-auth' }] }} now={NOW} onSignIn={signIn} />);
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect GitHub' })); expect(signIn).toHaveBeenCalled();
   });
 });
@@ -48,20 +49,26 @@ describe('Restore from backup', () => {
   it('never a dead button: a provider whose restore is not wired is not offered, and with none wired there is no row', async () => {
     expect(wiredProviders(['github', 'drive', 'icloud'], { restoreFromGithub: vi.fn() } as never)).toEqual(['github']);
     expect(wiredProviders(['drive'], { restoreFromGithub: vi.fn() } as never)).toEqual([]);
-    expect(wiredProviders(['drive', 'icloud'], { restoreFromBackup: vi.fn() } as never)).toEqual(['drive', 'icloud']);
     on({});   // a bridge with no restore at all
     render(<BackupStatusAndRestore configured={['github']} />);
     await screen.findByText('Backup to GitHub');
     expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
   });
-  it('with several backups set up, Restore asks which one, then runs the neutral restore with that provider', async () => {
-    const restoreFromBackup = vi.fn(async () => ({ ok: true as const, notOnDevice: 0, keptAsVersion: 0, complete: true }));
+  it('Drive and iCloud are never offered while their restore is not built, even though the engine channel exists (it answers not-available)', async () => {
+    const restoreFromBackup = vi.fn(async () => ({ ok: true as const, notOnDevice: 1, keptAsVersion: 0, complete: true }));
+    expect(wiredProviders(['github', 'drive', 'icloud'], { restoreFromBackup } as never)).toEqual(['github']);
+    expect(wiredProviders(['drive', 'icloud'], { restoreFromBackup } as never)).toEqual([]);
     on({ restoreFromBackup });
     render(<BackupStatusAndRestore configured={['github', 'drive']} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Google Drive' }));
-    await waitFor(() => expect(restoreFromBackup).toHaveBeenCalledWith({ provider: 'drive' }));
-    expect(await screen.findByText('Everything in your backup is already on this device.')).toBeInTheDocument();
+    // one press, straight to the one restorable backup: no choice to make
+    await waitFor(() => expect(restoreFromBackup).toHaveBeenCalledWith({ provider: 'github' }));
+  });
+  it('a not-available answer is shown as the general failure, never an invented cause', async () => {
+    on({ restoreFromGithub: vi.fn(async () => ({ ok: false as const, failure: { reason: 'not-available' as const } })) });
+    render(<BackupStatusAndRestore configured={['github']} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText("Couldn't restore from your backup.")).toBeInTheDocument();
   });
   it('a restore the engine refuses says so plainly; a general failure offers Try again', async () => {
     const restoreFromGithub = vi.fn().mockResolvedValueOnce({ ok: false, failure: { reason: 'not-paired' } }).mockResolvedValueOnce({ ok: false, failure: { reason: 'failed' } });

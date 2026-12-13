@@ -141,13 +141,13 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/sync#backup-amber', 'dialog'), params: { sync: 'ok', mesh: 'backup-amber' } },
   { ...settings('settings/sync#backup-failed', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-failed' } },
   { ...settings('settings/sync#backup-sign-in', 'dialog', 'error-state'), params: { sync: 'ok', mesh: 'backup-auth' } },
-  { ...settings('settings/sync#restore-done', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' }, open: ['Restore', 'GitHub'] },
-  // more than one backup is set up: Restore asks which one first
+  { ...settings('settings/sync#restore-done', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' }, open: ['Restore'] },
+  // the choice of backup: not reachable by a press until a second provider's restore is built (RESTORABLE_PROVIDERS), so it is opened by name
   { ...settings('settings/sync/restore-pick', 'dialog'), params: { sync: 'ok', mesh: 'backup-ok' } },
   { ...settings('settings/sync#backup-ok-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' } },
   { ...settings('settings/sync#backup-amber-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-amber', phone: '1' } },
   { ...settings('settings/sync#backup-failed-phone', 'dialog', 'error-state'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-failed', phone: '1' } },
-  { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore', 'GitHub'] },
+  { ...settings('settings/sync#restore-done-phone', 'dialog'), viewport: { width: 390, height: 844 }, params: { sync: 'ok', mesh: 'backup-ok', phone: '1' }, open: ['Restore'] },
   { ...settings('settings/sync#ok', 'dialog'), params: { sync: 'ok' } },
   // Card #134: "Back up all now" fails (sync.force rejects), so the action says so with Try again.
   // Destin N2: the same failure while the dialog is scrolled to the bottom - the notice is scrolled into view.

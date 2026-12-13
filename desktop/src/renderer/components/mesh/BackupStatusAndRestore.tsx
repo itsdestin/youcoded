@@ -4,18 +4,18 @@
 // WHY its own file: SyncPanel.tsx is at its line budget, and none of this belongs to the old two-way sync it draws.
 // Reused, nothing new: Pill (the friends panel's Online pill), ErrorState (the red notice with Try again), CARD_LEVEL_1 rows, SectionLabel, ConnectGithubModal (the app's existing GitHub sign-in again).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_1, Dialog, ErrorState, Pill, SectionLabel } from '../ui';
+import { Button, Callout, CARD_LEVEL_1, Dialog, ErrorState, Pill, SectionLabel } from '../ui';
 import type { PillTone } from '../ui/Pill';
 import ConnectGithubModal from '../ConnectGithubModal';
 import { relativeMs } from '../device-activity-label';
 import { getCapabilities } from '../../platform';
 import { useScreenOpen } from '../../shoot-mode';
-import type { MeshState, MeshRestoreFromGithubResult } from '../../../shared/mesh-devices-types';
+import type { MeshBackupProvider, MeshState, MeshRestoreFromBackupResult } from '../../../shared/mesh-devices-types';
 import { backupWords as B } from './mesh-words';
 
 /** The backup turns amber after this long without an upload (the engine's own number, switchover/lane.ts AMBER_AFTER_MS). */
 export const AMBER_AFTER_MS = 48 * 3_600_000;
-type Provider = 'github' | 'drive' | 'icloud';
+type Provider = MeshBackupProvider;
 type Backup = NonNullable<MeshState['backup']>;
 
 /** What the status shows. Pure, so the screens and the tests use the same ladder. */
@@ -27,7 +27,7 @@ export function backupLook(b: Backup, now: number): { label: string; tone: PillT
 }
 
 /** The status row and, below it, its red notice when the upload failed. `onSignIn` is given only when the cause is the GitHub sign-in (the app's usual "sign in again"). */
-export function BackupStatusRow({ backup, now, onTryAgain, onSignIn }: { backup: Backup; now: number; onTryAgain: () => void; onSignIn?: () => void }) {
+export function BackupStatusRow({ backup, now, onSignIn }: { backup: Backup; now: number; onSignIn?: () => void }) {
   const look = backupLook(backup, now);
   return (
     <div data-backup-status={look.failed ? 'failed' : look.tone}>
@@ -38,9 +38,11 @@ export function BackupStatusRow({ backup, now, onTryAgain, onSignIn }: { backup:
           <Pill tone={look.tone} dot={!look.failed}>{look.pill}</Pill>
         </div>
         {look.failed && (
-          // WHY the sign-in case reuses the existing notice (Q-3): only a cause the person can fix is shown; everything else the engine retries by itself and says nothing until it is a failure
-          <ErrorState message={backup.failures.some((f) => f.code === 'github-auth') ? 'GitHub sign-in needed. Reconnect GitHub to resume backups.' : B.failedBody} onRetry={onTryAgain}
-            {...(onSignIn ? { moreActions: [{ label: 'Reconnect GitHub', onClick: onSignIn }] } : {})} />
+          // WHY no "Try again" (Destin's engine review): the only thing it could do is re-read this status, and a button must do what it says. The engine retries by itself; the engine's real "back up now" will add a button later.
+          // WHY the sign-in case still has its button: Reconnect GitHub really does fix the cause (the app's usual sign-in again), and only a cause the person can fix is worth a button (Q-3).
+          <Callout tone="danger" actions={onSignIn ? <Button variant="secondary" size="sm" onClick={onSignIn}>Reconnect GitHub</Button> : undefined}>
+            {backup.failures.some((f) => f.code === 'github-auth') ? 'GitHub sign-in needed. Reconnect GitHub to resume backups.' : B.failedBody}
+          </Callout>
         )}
       </div>
     </div>
@@ -49,7 +51,7 @@ export function BackupStatusRow({ backup, now, onTryAgain, onSignIn }: { backup:
 
 /** The one Restore row. Pressing it restores from the one wired backup, or asks which when several are. */
 function RestoreRow({ providers, busy, result, onRestore }: {
-  providers: Provider[]; busy: boolean; result: MeshRestoreFromGithubResult | null; onRestore: (p: Provider) => void;
+  providers: Provider[]; busy: boolean; result: MeshRestoreFromBackupResult | null; onRestore: (p: Provider) => void;
 }) {
   const [pick, setPick] = useState(false);
   // photo-only: the choice, opened by its name
@@ -77,7 +79,7 @@ function RestoreRow({ providers, busy, result, onRestore }: {
   );
 }
 
-function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromGithubResult; onTryAgain: () => void }) {
+function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromBackupResult; onTryAgain: () => void }) {
   if (result.ok) {
     const n = result.notOnDevice + result.keptAsVersion;
     return <p className="text-2xs leading-relaxed text-fg-muted" data-restore-result="ok">{!result.complete ? B.restoredPartial : n === 0 ? B.restoredNone : B.restored(n)}</p>;
@@ -87,15 +89,19 @@ function RestoreResult({ result, onTryAgain }: { result: MeshRestoreFromGithubRe
   if (r === 'not-paired') return <p className="text-2xs text-fg-muted" data-restore-result="not-paired">{B.notPaired}</p>;
   if (r === 'off') return <p className="text-2xs text-fg-muted" data-restore-result="off">{B.notSwitchedOn}</p>;
   if (r === 'no-github') return <p className="text-2xs text-fg-muted" data-restore-result="no-github">{B.noGithub}</p>;
+  // `failed`, and `not-available` (the engine has no restore for that provider): the general sentence, never an invented cause
   return <ErrorState message={B.failed} onRetry={onTryAgain} />;
 }
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
-/** Which configured backups can be restored FROM, right now: only those whose restore is wired (never a dead button). */
+/** The backups whose restore the engine can really do today. WHY an explicit list (not the presence of `restoreFromBackup`): the channel exists for Drive and iCloud too but answers `not-available` for them, which would be a dead button.
+ *  Add a provider here when its restore is built. */
+const RESTORABLE_PROVIDERS: readonly Provider[] = ['github'];
+/** Which configured backups can be restored FROM, right now: only those wired in RESTORABLE_PROVIDERS whose call exists (never a dead button). */
 export function wiredProviders(configured: Provider[], mesh: ReturnType<typeof bridge>): Provider[] {
-  return configured.filter((p) => (p === 'github' ? !!(mesh?.restoreFromBackup || mesh?.restoreFromGithub) : !!mesh?.restoreFromBackup));
+  return configured.filter((p) => RESTORABLE_PROVIDERS.includes(p) && !!(mesh?.restoreFromBackup || (p === 'github' && mesh?.restoreFromGithub)));
 }
-async function runRestore(p: Provider, mesh: NonNullable<ReturnType<typeof bridge>>): Promise<MeshRestoreFromGithubResult> {
+async function runRestore(p: Provider, mesh: NonNullable<ReturnType<typeof bridge>>): Promise<MeshRestoreFromBackupResult> {
   // GitHub keeps its own channel until the engine's neutral one is there; Drive and iCloud only ever use the neutral one
   try {
     if (p === 'github' && mesh.restoreFromGithub) return await mesh.restoreFromGithub();
@@ -109,7 +115,7 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const [state, setState] = useState<MeshState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<MeshRestoreFromGithubResult | null>(null);
+  const [result, setResult] = useState<MeshRestoreFromBackupResult | null>(null);
   const [signIn, setSignIn] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -136,7 +142,7 @@ export function BackupStatusAndRestore({ configured }: { configured: Provider[] 
   const authFailed = !!backup?.failures.some((f) => f.code === 'github-auth');
   return (
     <div className="space-y-4">
-      {backup && <BackupStatusRow backup={backup} now={now} onTryAgain={() => { void read(); }} onSignIn={authFailed ? () => setSignIn(true) : undefined} />}
+      {backup && <BackupStatusRow backup={backup} now={now} onSignIn={authFailed ? () => setSignIn(true) : undefined} />}
       {providers.length > 0 && <RestoreRow providers={providers} busy={busy} result={result} onRestore={restore} />}
       {signIn && <ConnectGithubModal onClose={() => setSignIn(false)} onConnected={() => { setSignIn(false); void read(); }} />}
     </div>

@@ -235,7 +235,7 @@ export interface MeshSyncProblemProject { project: string; name: string; folder:
 /** `canResetup`: the engine can re-create sync for a project from its files as they are (the "Set up sync again" button shows only then). */
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
 /** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
-export type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
+type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
 export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
 export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
