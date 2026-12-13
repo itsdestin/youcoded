@@ -93,6 +93,10 @@ export interface Carrier {
   /** OPTIONAL: does what the link sends right now count against the RELAY's per-connection limits? A carrier that sends only over the same-wifi direct path says false, so the
    *  link's relay pacing (about 50 holds per 10 s) does not slow a path the relay never sees. Omitted: yes (the relay). */
   metered?(): boolean;
+  /** OPTIONAL: is this one device reachable over the same-wifi direct path right now? Omitted: no. */
+  directPeer?(deviceHex: string): boolean;
+  /** OPTIONAL: hand a frame to ONE device over the direct path only (never the relay). False when there is no live direct link to it or it was not taken: the caller then uses the normal, relay-counted way. */
+  passDirect?(group: string, to: string, frame: Uint8Array): boolean;
   setAcceptor?(accept: (group: string, wire: Buffer, writerHex: string) => Promise<boolean>): void;
   /** OPTIONAL (super-host path): hex ids of the OTHER devices connected to the relay right now, and a signal that the answer changed. Omitted: unknown (no keeper path). */
   peersOn?(): string[];
@@ -295,7 +299,10 @@ export class Link {
   /** 0 when a bulk message would be taken now; else the milliseconds until room (the sender of pieces comes back then). */
   /** 0 when a progress answer would be taken now; else the milliseconds until room (the shared limit for them is on the budget). */
   ackInMs(): number { return this.budget.ackRetryInMs() <= 20 ? 0 : this.budget.ackRetryInMs(); }
-  roomInMs(): number { return this.budget.hasBulkRoom() ? 0 : this.budget.bulkRetryInMs(); }
+  // WHY a device argument: bulk pieces to a device on a direct link never touch the relay, so there is always room for them
+  roomInMs(to?: string): number { if (to && this.#o.carrier.directPeer?.(to)) return 0; return this.budget.hasBulkRoom() ? 0 : this.budget.bulkRetryInMs(); }
+  /** Is this device on a live same-wifi link right now? (the copy lane asks it to widen its window) */
+  directTo(deviceHex: string): boolean { return this.#o.carrier.directPeer?.(deviceHex) === true; }
   /** Seal and hand ONE frame to the live lane. Resolves true when the carrier took it, false when it could not (offline, no usable secret,
    *  sealing refused): nothing is queued and nothing is retried, so a caller that needs the message to arrive asks again later. */
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer; wide?: boolean; /** a progress answer: under the connection's shared limit for them (refused when used up) */ ack?: boolean; /** bulk data (a piece of a project's files): refused, not forced, when this device's share of the relay's message allowance is used up; see roomInMs */ bulk?: boolean }): boolean {
@@ -307,6 +314,8 @@ export class Link {
       // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
       if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       // WHY bulk pieces ask first (live run 7: the relay closed the connection with 4008, "too many messages", during a full send): answers and acks are never refused, but a stream of 240 KiB pieces would use up the relay's whole allowance (300 messages in 10 s) and get the connection cut
+      // WHY direct bulk skips the relay's allowance (live run 9: a 200 MB copy over a 6 ms link crawled at the relay's pace): the relay never sees these frames. Decided for THIS frame at the moment it is handed over: if the direct link is gone, passDirect is false and the frame goes the counted way below, so a switch to the relay is immediate.
+      if (a.bulk && a.to && this.#o.carrier.passDirect?.(a.group, a.to.toString('hex'), wire) === true) return true;
       if (a.ack) { if (!this.budget.tryAck()) return false; } else if (a.bulk) { if (!this.budget.tryBulk()) return false; } else this.budget.spend();   // (an answer is never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {

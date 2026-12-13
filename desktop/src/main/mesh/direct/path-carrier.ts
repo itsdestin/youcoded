@@ -42,6 +42,9 @@ export class PathCarrier implements Carrier {
   get connected(): boolean { return this.o.direct?.connected === true || this.o.relay?.connected === true; }
   private hasDirect(hex: string): boolean { return this.o.direct?.hasPeer(hex) === true; }
 
+  directPeer(hex: string): boolean { return this.hasDirect(hex); }
+  passDirect(group: string, to: string, frame: Uint8Array): boolean { const d = this.o.direct; return !!d && d.hasPeer(to) && d.pass(group, to, frame); }
+
   /** Does the next send count against the relay's limits? Only when the relay is up and some member is not reachable directly (then it is the relay that carries it: a hold, or a keeper offer, which is one message plus its acknowledgement). */
   metered(): boolean {
     if (this.o.relay?.connected !== true) return false;
