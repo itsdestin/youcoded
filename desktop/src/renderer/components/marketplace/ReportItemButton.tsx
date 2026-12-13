@@ -5,17 +5,18 @@
 // (ReportReviewButton.tsx, whose dialog this one follows); the items themselves had none. Reporting needs an account
 // (the Worker's POST /reports/item, like review reports); hiding a maker does not (hidden-makers.ts, this device only).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Scrim, OverlayPanel } from '../overlays/Overlay';
-import { Button, CloseButton, FieldError, Textarea } from '../ui';
-import { useEscClose } from '../../hooks/use-esc-close';
+import { Button, Dialog, FieldError, Textarea } from '../ui';
 import { useAccount } from '../../state/account-context';
 import { REPORT_REASON_MAX } from '../../state/marketplace-constants';
 import { hideMaker } from '../../state/hidden-makers';
 
-function FlagIcon() {
+// WHY drawn as pole + waving flag (stroke, like the share and star beside it): the path first copied from
+// ReportReviewButton fills to a bare triangle, which read as a "play" button on the iPhone (build 15 capture).
+export function FlagIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg aria-hidden="true" width={16} height={16} viewBox="0 0 16 16" fill="currentColor">
-      <path d="M3 2a.5.5 0 0 1 .5-.5h.5v12.5a.5.5 0 0 1-1 0V2zm1.5-.5a.5.5 0 0 1 .354.146L13 9l-8.146 7.354A.5.5 0 0 1 4 16V1.5a.5.5 0 0 1 .5-.5zm0 1.207V14.5L12 9 5 2.707z" />
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 21V4" />
+      <path d="M5 4h11l-2 4 2 4H5" />
     </svg>
   );
 }
@@ -65,7 +66,6 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
     if (hidePending.current && author) { hidePending.current = false; onHidden?.(); hideMaker(author); }
   }, [onClose, onHidden, author]);
   const close = useCallback(() => { if (!sending) finish(); }, [sending, finish]);
-  useEscClose(true, close);
   // The confirmation stays a moment so it is read, then the dialog closes by itself.
   const closeSoon = useCallback(() => { closeTimer.current = setTimeout(() => { if (!gone.current) finish(); }, 2000); }, [finish]);
 
@@ -93,20 +93,17 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
   const what = kind === 'theme' ? 'theme' : 'item';
 
   return (
-    <>
-      <Scrim layer={2} onClick={close} />
-      <OverlayPanel
-        layer={2}
-        role="dialog"
-        aria-modal
-        aria-labelledby="report-item-title"
-        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-sm rounded-xl p-5"
-      >
-        <div className="flex items-center justify-between mb-4">
-          <h2 id="report-item-title" className="text-sm font-semibold text-fg">Report {name}?</h2>
-          <CloseButton onClick={close} disabled={sending} />
-        </div>
-
+    // WHY the shared Dialog, not a Scrim + OverlayPanel drawn in place: this flag sits inside the item page's own
+    // frosted panel, and on the iPhone a panel drawn inside it got that panel's frost laid OVER its text (build 15
+    // capture: the whole dialog blurred). Dialog draws at the top of the page, like every other popup.
+    <Dialog
+      open
+      onClose={close}
+      busy={sending}
+      title={`Report ${name}?`}
+      size="prompt"
+      noScreen="Opened from an item's flag mid-flow; ReportItemButton.test.tsx covers its states"
+    >
         {phase.kind === 'sent' || phase.kind === 'hidden' ? (
           <p role="status" aria-live="polite" className="py-4 text-sm text-fg-muted text-center">
             {phase.kind === 'sent'
@@ -150,7 +147,6 @@ function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: Rep
             )}
           </div>
         )}
-      </OverlayPanel>
-    </>
+    </Dialog>
   );
 }
