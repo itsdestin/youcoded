@@ -34,7 +34,7 @@ describe('Reduce visual effects offer', () => {
   it('shows when main hands this window the claim (drawing without the graphics chip)', async () => {
     setBridge({ withoutGpu: true, claimed: true });
     render(<LighterEffectsOffer />);
-    expect(await screen.findByText('Reduce visual effects')).toBeInTheDocument();
+    expect(await screen.findByText('Reduce visual effects?')).toBeInTheDocument();
     expect(drawing).toHaveBeenCalledWith({ claim: true });
   });
 
@@ -42,7 +42,7 @@ describe('Reduce visual effects offer', () => {
     setBridge({ withoutGpu: false, claimed: false });
     render(<LighterEffectsOffer />);
     await waitFor(() => expect(drawing).toHaveBeenCalled());
-    expect(screen.queryByText('Reduce visual effects')).toBeNull();
+    expect(screen.queryByText('Reduce visual effects?')).toBeNull();
   });
 
   it('does not even ask when Reduce visual effects is already on', async () => {
@@ -51,27 +51,30 @@ describe('Reduce visual effects offer', () => {
     render(<LighterEffectsOffer />);
     await act(async () => {});
     expect(drawing).not.toHaveBeenCalled();
-    expect(screen.queryByText('Reduce visual effects')).toBeNull();
+    expect(screen.queryByText('Reduce visual effects?')).toBeNull();
   });
 
-  it('Enable reduced effects turns the setting on and closes', async () => {
+  it('the Settings switch at the top turns the setting on at once and leaves the window open; Dismiss closes it', async () => {
     setBridge({ withoutGpu: true, claimed: true });
     render(<LighterEffectsOffer />);
-    fireEvent.click(await screen.findByText('Enable reduced effects'));
+    await screen.findByText('Reduce visual effects?');
+    fireEvent.click(screen.getByRole('switch', { name: 'Reduce visual effects' }));
     expect(theme.setReducedEffects).toHaveBeenCalledWith(true);
-    expect(screen.queryByText('Reduce visual effects')).toBeNull();
+    expect(screen.getByText('Reduce visual effects?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Reduce visual effects?')).toBeNull();
   });
 
   it("closing with Don't ask again on stops it for good on this computer; closing without it does not", async () => {
     setBridge({ withoutGpu: true, claimed: true });
     const first = render(<LighterEffectsOffer />);
-    await screen.findByText('Reduce visual effects');
+    await screen.findByText('Reduce visual effects?');
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(localStorage.getItem(LIGHTER_OFFER_OFF_KEY)).toBeNull();
     first.unmount();
 
     render(<LighterEffectsOffer />);
-    await screen.findByText('Reduce visual effects');
+    await screen.findByText('Reduce visual effects?');
     fireEvent.click(screen.getByRole('switch', { name: "Don't ask again" }));
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(localStorage.getItem(LIGHTER_OFFER_OFF_KEY)).toBe('1');
@@ -89,13 +92,13 @@ describe('Reduce visual effects offer', () => {
     await waitFor(() => expect(drawing).toHaveBeenCalledTimes(1));
     drawing.mockImplementation(async () => ({ withoutGpu: true, claimed: true }));
     await act(async () => { changed?.({ withoutGpu: true }); });
-    expect(await screen.findByText('Reduce visual effects')).toBeInTheDocument();
+    expect(await screen.findByText('Reduce visual effects?')).toBeInTheDocument();
   });
 
   it('dims the screen behind it but never blurs it', async () => {
     setBridge({ withoutGpu: true, claimed: true });
     render(<LighterEffectsOffer />);
-    await screen.findByText('Reduce visual effects');
+    await screen.findByText('Reduce visual effects?');
     expect(document.querySelector('.layer-scrim')).toHaveClass('layer-scrim--dim-only');
   });
 

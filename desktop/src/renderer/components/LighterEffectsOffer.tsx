@@ -1,7 +1,8 @@
 // LighterEffectsOffer — the small window that offers Reduce visual effects when the app is drawing without its
 // graphics chip (card #351, deck docs/active/design/2026-12-12-lighter-effects). Destin picked the small-window design
-// (D-3) and its words: title "Reduce visual effects", button "Enable reduced effects". Built like Close session: ✕ to
-// close, "Don't ask again" at the bottom left balanced by the one filled button (design guide principle 6, P-15).
+// (D-3); after the build he put the Settings switch row at its top, made the button Dismiss and retyped the words
+// (deck W-11 / P-15). Built like Close session: ✕ to close, "Don't ask again" at the bottom left balanced by the one
+// filled button (design guide principle 6, P-15).
 //
 // When it shows (deck W-3, all ticked): drawing without the graphics chip (Chromium's own answer, main/
 // drawing-status.ts), Reduce visual effects off, Don't ask again never chosen, and not yet shown this launch in any
@@ -9,10 +10,12 @@
 // drawing moves off the chip mid-run (a graphics reset). Phones and remote browsers always answer "graphics chip".
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Toggle } from './ui';
+import { ReduceEffectsRow } from './appearance/ReduceEffectsRow';
 import { useScreenOpen } from '../shoot-mode';
 import { useTheme } from '../state/theme-context';
 
-const MESSAGE = 'YouCoded is drawing without your graphics chip, so it may feel slow. Reduced effects keep it responsive.';
+// Words: Destin's, retyped on the real screen (deck W-11, 2026-12-13).
+const MESSAGE = 'GPU acceleration is unavailable, so your app may feel slow. You can enable reduced visual effects to keep things responsive. Change this any time in settings.';
 /** "Don't ask again", remembered on this computer. WHY localStorage: the same choice the plugin turned-off notice
  *  makes for "once" (PluginTurnedOffNotice.tsx); it survives relaunches and is shared by every window. */
 export const LIGHTER_OFFER_OFF_KEY = 'youcoded-reduce-effects-offer-off';
@@ -60,7 +63,6 @@ export function LighterEffectsOffer() {
     if (dontAsk) { try { localStorage.setItem(LIGHTER_OFFER_OFF_KEY, '1'); } catch { /* benign: storage refused, so it asks again next launch — the worst case is one more offer */ } }
     setOpen(false);
   };
-  const enable = () => { setReducedEffects(true); close(); };
   return (
     <Dialog
       screen="chat/lighter-offer"
@@ -70,18 +72,23 @@ export function LighterEffectsOffer() {
       // WHY dim only (deck W-4, ticked): this appears exactly when blurring is slow; a blurred background behind it
       // is redone every frame the theme's particles move, so the window itself would lag.
       dimOnly
-      title="Reduce visual effects"
+      title="Reduce visual effects?"
       footer={
         <div className="flex items-center justify-between gap-3">
           <label className="flex items-center gap-2 text-2xs text-fg-muted whitespace-nowrap cursor-pointer">
             <Toggle checked={dontAsk} onChange={setDontAsk} aria-label="Don't ask again" />
             Don't ask again
           </label>
-          <Button size="sm" className="whitespace-nowrap" onClick={enable}>Enable reduced effects</Button>
+          <Button size="sm" className="whitespace-nowrap" onClick={close}>Dismiss</Button>
         </div>
       }
     >
-      <p className="text-sm text-fg-2">{MESSAGE}</p>
+      {/* WHY the Settings row itself, at the top (deck P-15): the switch acts at once, the window stays open so the
+          change can be seen and undone, and Dismiss closes it either way. */}
+      <div className="space-y-3">
+        <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
+        <p className="text-sm text-fg-2">{MESSAGE}</p>
+      </div>
     </Dialog>
   );
 }
