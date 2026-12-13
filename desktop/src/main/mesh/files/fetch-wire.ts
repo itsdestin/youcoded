@@ -19,10 +19,14 @@ export const KIND_FETCH_END = 'fetch.end';
 export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END]);
 
 /** One piece. WHY 256 KiB: a sealed frame must stay well under the relay's 1 MiB, and a smaller piece means a cancel or a lost piece costs little. */
-export const FETCH_CHUNK_BYTES = 256 * 1024;
+export const FETCH_CHUNK_LEGACY = 256 * 1024;
+/** The piece size a copy asks for (768 KiB, owner-approved: three times the bytes per relay message, the relay's budget being counted in messages). */
+export const FETCH_CHUNK_BYTES = 768 * 1024;
+/** The most a holder honours: whatever size is asked is clamped to this, so a sealed frame stays under the relay's 1 MiB with headroom. */
+export const FETCH_CHUNK_MAX = 768 * 1024;
 /** The most a copy may be in bytes (the bundle). Above this the person is told `too-large` with the numbers before anything is sent. WHY a ceiling at all: the count of pieces is read from a stranger's frame. */
 export const FETCH_MAX_BYTES = 32 * 1024 * 1024 * 1024;
-const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_BYTES);
+const MAX_PARTS = Math.ceil(FETCH_MAX_BYTES / FETCH_CHUNK_LEGACY);   // the smallest piece makes the most pieces
 
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const PROJECT = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -109,17 +113,18 @@ export function parseHeadBody(body: unknown): HeadBody {
 }
 
 // ---- get / chunk / end ------------------------------------------------------------------------------------------------------------
-export interface GetBody { id: string; index: number }
-export const getBody = (b: GetBody): CborValue => ({ id: b.id, index: b.index });
+/** `size`: the piece size the asker counts in (absent: 256 KiB, as every earlier version). The holder honours it up to FETCH_CHUNK_MAX. */
+export interface GetBody { id: string; index: number; size?: number }
+export const getBody = (b: GetBody): CborValue => ({ id: b.id, index: b.index, ...(b.size !== undefined ? { size: b.size } : {}) });
 export function parseGetBody(body: unknown): GetBody {
-  return guard(() => { const m = asMap(body, 'get'); onlyKeys(m, ['id', 'index'], 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS) }; }) as GetBody;
+  return guard(() => { const m = asMap(body, 'get'); onlyKeys(m, ['id', 'index', 'size'], 'get'); return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), ...(m.size !== undefined ? { size: asUint(m.size, 'size', FETCH_CHUNK_MAX) } : {}) }; }) as GetBody;
 }
 export interface ChunkBody { id: string; index: number; bytes: Buffer }
 export const chunkBody = (b: ChunkBody): CborValue => ({ id: b.id, index: b.index, bytes: b.bytes });
 export function parseChunkBody(body: unknown): ChunkBody {
   return guard(() => {
     const m = asMap(body, 'chunk'); onlyKeys(m, ['id', 'index', 'bytes'], 'chunk');
-    const bytes = asBytes(m.bytes, 'bytes'); if (bytes.length === 0 || bytes.length > FETCH_CHUNK_BYTES) throw new RangeError('chunk size');
+    const bytes = asBytes(m.bytes, 'bytes'); if (bytes.length === 0 || bytes.length > FETCH_CHUNK_MAX) throw new RangeError('chunk size');
     return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), bytes };
   }) as ChunkBody;
 }

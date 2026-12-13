@@ -23,7 +23,7 @@ import { findStays, freeBytesNear } from './fetch-place';
 import { surveyFolder, type Survey } from './survey';
 import { CarrierGit } from './git-run';
 import {
-  FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
+  FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
 } from './fetch-wire';
@@ -443,13 +443,15 @@ export class FetchHolder {
     await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, req: t.req, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at } satisfies Kept)));
   }
 
-  private async get(sender: string, g: { id: string; index: number }): Promise<void> {
+  private async get(sender: string, g: { id: string; index: number; size?: number }): Promise<void> {
     const k = `${sender}:${g.id}`; const t = this.#transfers.get(k);
     if (!t) return;                                               // not ours, or already finished: the asker's wait ends in its own time
     this.touch(k);
-    const start = g.index * FETCH_CHUNK_BYTES;
+    // WHY the asker's size, clamped: the asker counts pieces in its own size (absent: the 256 KiB of every earlier version); more than FETCH_CHUNK_MAX is never sent, so a sealed frame stays inside the relay's limit
+    const size = Math.max(1, Math.min(g.size ?? FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX));
+    const start = g.index * size;
     if (start >= t.total) return;
-    const len = Math.min(FETCH_CHUNK_BYTES, t.total - start);
+    const len = Math.min(size, t.total - start);
     const buf = Buffer.alloc(len);
     const fh = await fs.promises.open(t.file, 'r');
     try { const r = await fh.read(buf, 0, len, start); if (r.bytesRead !== len) throw new Error('the prepared copy is shorter than it should be'); } finally { await fh.close(); }
@@ -504,6 +506,8 @@ export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false
 export interface ClientOptions {
   link: FetchLink;
   /** How long one ask waits for its answer, and how many times it asks (with the SAME id). */
+  /** The piece size a new copy asks for (default FETCH_CHUNK_BYTES, 768 KiB). Tests that count pieces in the earlier size set 256 KiB. */
+  chunkBytes?: number;
   askWaitMs?: number; askTries?: number;
   /** The most time a holder gets to prepare a copy (the whole history is cut into one file). */
   prepareMs?: number;
@@ -514,7 +518,8 @@ export interface ClientOptions {
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 /** Pieces already on disk from an earlier try at the SAME file (same SHA-256), and where to record the ones that arrive. */
-export interface ResumeState { have: Set<number>; save(have: ReadonlySet<number>): Promise<void> }
+/** `chunk`: the piece size `have` counts in (absent: 256 KiB, the size of every earlier version). `save` gets the size in use, which can drop to 256 KiB when the holder does not understand a larger one. */
+export interface ResumeState { have: Set<number>; chunk?: number; save(have: ReadonlySet<number>, chunk: number): Promise<void>; /** the size changed before any piece arrived */ sized?(chunk: number): void }
 export type DownloadResult = { ok: true } | { ok: false; reason: 'cut' | 'cancelled' | 'verify-failed' | 'disk'; };
 
 export class FetchClient {
@@ -555,6 +560,9 @@ export class FetchClient {
     } finally { this.#infos.delete(key); }
   }
 
+  /** The piece size a new copy asks for. */
+  get chunkBytes(): number { return this.#o.chunkBytes ?? FETCH_CHUNK_BYTES; }
+
   /** Ask `to` to prepare the copy. The holder may need minutes for a big project; the same request is repeated every few seconds (a repeat is answered from memory, never worked twice). */
   async begin(to: string, project: string, chat: string, signal?: AbortSignal, repo = false, have?: string): Promise<BeginResult> {
     const id = newId(); const key = `${to}:${id}`;
@@ -579,11 +587,16 @@ export class FetchClient {
 
   /** Pull every piece of the prepared copy into `dest` (a new file), check it against the holder's SHA-256, and say `end`. `onProgress` gets the real bytes received so far. On any failure `dest` is removed. */
   async download(to: string, id: string, head: HeadBody, dest: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal, resume?: ResumeState): Promise<DownloadResult> {
-    const total = head.total!; const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
+    const total = head.total!;
+    // WHY a size of its own that can change: a half-finished copy continues at the size it started with (resume.chunk); a holder that does not understand the asked size is met at 256 KiB (below)
+    let chunk = resume?.chunk ?? this.chunkBytes; let parts = Math.max(1, Math.ceil(total / chunk));
     const key = `${to}:${id}`; const wait = this.#o.pieceWaitMs ?? 8000; const tries = this.#o.pieceTries ?? 5; const win = this.#o.window ?? 6;
     const got = new Set<number>(resume?.have ?? []); const asked = new Map<number, { at: number; n: number }>();
-    const sizeOf = (i: number): number => (i === parts - 1 ? total - i * FETCH_CHUNK_BYTES : FETCH_CHUNK_BYTES);
+    const sizeOf = (i: number): number => (i === parts - 1 ? total - i * chunk : chunk);
     let done = 0; for (const i of got) done += sizeOf(i);
+    let next = 0;
+    // WHY only before the first piece arrived: nothing is on disk at the other size yet, so starting over at 256 KiB loses nothing. An older holder either drops the request (it does not know the `size` key) or answers at 256 KiB.
+    const toLegacy = (): void => { chunk = FETCH_CHUNK_LEGACY; parts = Math.max(1, Math.ceil(total / chunk)); asked.clear(); next = 0; resume?.sized?.(chunk); };
     let failed: DownloadResult | null = null; let writes: Promise<void> = Promise.resolve();
     // WHY r+ when continuing: the pieces already in the file are kept; a new file is created exclusively (never over something else)
     const fh = await fs.promises.open(dest, resume ? 'r+' : 'wx', 0o600);
@@ -591,32 +604,33 @@ export class FetchClient {
     const stored = new Set<number>(got); let lastSave = Date.now();
     const fail = (r: DownloadResult): void => { failed ??= r; };
     this.#chunks.set(key, (index, bytes) => {
-      const want = index === parts - 1 ? total - index * FETCH_CHUNK_BYTES : FETCH_CHUNK_BYTES;
+      if (got.size === 0 && chunk !== FETCH_CHUNK_LEGACY && bytes.length === (index === Math.ceil(total / FETCH_CHUNK_LEGACY) - 1 ? total - index * FETCH_CHUNK_LEGACY : FETCH_CHUNK_LEGACY) && bytes.length !== (index === parts - 1 ? total - index * chunk : chunk)) toLegacy();
+      const want = index === parts - 1 ? total - index * chunk : chunk;
       // WHY exact sizes: a piece of the wrong size would shift everything after it; it is dropped and asked for again like a lost one
       if (index >= parts || got.has(index) || bytes.length !== want) return;
       got.add(index); done += bytes.length;
-      writes = writes.then(() => fh.write(bytes, 0, bytes.length, index * FETCH_CHUNK_BYTES).then(() => { stored.add(index); })).catch((e) => { this.#o.log?.('fetch-write-failed', { code: String((e as { code?: string }).code ?? 'error') }); fail({ ok: false, reason: 'disk' }); });
+      writes = writes.then(() => fh.write(bytes, 0, bytes.length, index * chunk).then(() => { stored.add(index); })).catch((e) => { this.#o.log?.('fetch-write-failed', { code: String((e as { code?: string }).code ?? 'error') }); fail({ ok: false, reason: 'disk' }); });
       onProgress(done, total);
     });
     try {
       onProgress(done, total);
-      let next = 0;
       while (got.size < parts && !failed) {
         if (signal?.aborted) { fail({ ok: false, reason: 'cancelled' }); break; }
         // keep `win` pieces in flight: ask for new ones, and again for any that waited too long
         const now = Date.now(); let inFlight = 0;
         // WHY asked once, at the FIRST late piece: five retries of 8 s each took ~40 s to notice a device that had simply been switched off; presence knows within moments
         if (this.#o.isOnline && [...asked].some(([i, a]) => !got.has(i) && a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
-        for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: i }))) { a.n--; a.at = now - wait + 500; } } }
-        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: next }))) break; asked.set(next, { at: now, n: 1 }); next++; inFlight++; }   // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
+        if (got.size === 0 && chunk !== FETCH_CHUNK_LEGACY && [...asked.values()].some((a) => now - a.at > wait)) { toLegacy(); continue; }
+        for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: i, ...(chunk !== FETCH_CHUNK_LEGACY ? { size: chunk } : {}) }))) { a.n--; a.at = now - wait + 500; } } }
+        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } if (!this.sendBulk(to, KIND_FETCH_GET, getBody({ id, index: next, ...(chunk !== FETCH_CHUNK_LEGACY ? { size: chunk } : {}) }))) break; asked.set(next, { at: now, n: 1 }); next++; inFlight++; }   // WHY not marked asked when there is no room: it is asked again at the next turn (an ask is bulk traffic: one message per piece)
         await sleep(10, signal);
         // every two seconds what is certainly on disk is recorded, so a crash of this app loses at most a couple of seconds of pieces
-        if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; const snap = new Set(stored); await fh.sync(); await resume.save(snap); }   // WHY the snapshot BEFORE the sync: a piece that lands during the sync is not yet synced and must not be recorded
+        if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; const snap = new Set(stored); await fh.sync(); await resume.save(snap, chunk); }   // WHY the snapshot BEFORE the sync: a piece that lands during the sync is not yet synced and must not be recorded
       }
       await writes;
       const snap = new Set(stored);
       await fh.sync();
-      if (resume) await resume.save(snap);
+      if (resume) await resume.save(snap, chunk);
     } finally {
       this.#chunks.delete(key); await fh.close();
       // WHY no `end` after a cut or a suspend: the holder then keeps the prepared file, which is what lets the next try continue; a finished or stopped copy says `end` so the holder deletes it

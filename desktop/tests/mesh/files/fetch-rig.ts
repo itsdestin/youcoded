@@ -43,7 +43,7 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
       allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string'),
       unsharedOfChat: async () => 'no-project', share: async () => { throw new Error('not shared in this rig'); }, keep: async () => undefined, unshare: async () => undefined, ...o.holderPort },
   });
-  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20 }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, ...o.clientOpts });
+  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20 }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, chunkBytes: 256 * 1024, ...o.clientOpts });
   fs.mkdirSync(path.join(a.root), { recursive: true });
   return r;
 }

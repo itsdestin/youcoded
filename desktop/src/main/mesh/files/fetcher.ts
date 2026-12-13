@@ -22,7 +22,7 @@ import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
+import { FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -31,6 +31,10 @@ import { ensureYoucodedExcluded } from './git-exclude';
 
 const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
+/** The folder the project's git history is built in, beside the project (renamed to `.git` last). */
+const GIT_TEMP_NAME = /^\.(.+)\.yc-git-[a-f0-9]{16}$/;
+/** A history folder older than this and not in use by this run is left from a copy that was killed. */
+const GIT_TEMP_STALE_MS = 10 * 60_000;
 
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
@@ -84,7 +88,7 @@ export interface FetcherOptions {
 interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** to continue after a restart: the chat, the device that holds the project, the files' size, when the first try began, and the folders made for the copy (removed again if it is given up) */ chat?: string; holder?: string; bytes?: number; at?: number; madeParent?: string | null; /** how far the copy got when the app stopped: `checking` = unpacking began, `placing` = about to rename (see sweep); `tip` = the head the copy must have */ stage?: 'checking' | 'placing'; tip?: string; /** the copy was given up (a Stop or a failure) and its removal began: the sweep finishes removing it and never continues it */ abandoned?: true; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
 const PARTIAL_STATE = path.join('.youcoded', 'fetch-partial.json');
 /** What a cut copy remembers about the file it was pulling: which file (head, size, SHA-256) and which pieces are on disk. */
-interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string }
+interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string; /** the piece size `have` counts in (absent: 256 KiB, written before the size could change) */ chunk?: number }
 const encodeHave = (got: ReadonlySet<number>, parts: number): string => { const b = Buffer.alloc(Math.ceil(parts / 8)); for (const i of got) if (i >= 0 && i < parts) b[i >> 3] |= 1 << (i & 7); return b.toString('base64'); };
 const decodeHave = (s: string, parts: number): Set<number> => { const b = Buffer.from(s, 'base64'); const out = new Set<number>(); for (let i = 0; i < parts && (i >> 3) < b.length; i++) if (b[i >> 3] & (1 << (i & 7))) out.add(i); return out; };
 async function readPartial(file: string): Promise<PartialState | null> {
@@ -99,6 +103,8 @@ interface Job { job: string; chat: string; ctl: AbortController; done: Promise<v
 export class ProjectFetcher {
   readonly #o: FetcherOptions;
   readonly #jobs = new Map<string, Job>();
+  /** history folders this run is building right now (never swept) */
+  readonly #repoTemps = new Set<string>();
   /** Set when this device is stopping: nothing new is started (a queued copy stays in the journal for the next launch). */
   #stopping = false;
   /** Copies left by an earlier run that wait their turn (one runs at a time). They stay in the journal meanwhile. */
@@ -208,10 +214,20 @@ export class ProjectFetcher {
     const gitDest = path.join(dest, '.git');
     if (signal.aborted || (await fs.promises.lstat(gitDest).then(() => true, () => false /* benign: no repository here yet */))) return;
     // WHY two tries: the first leaves out what the files copy already carried (half the bytes); if anything about that does not check out, the second asks for the whole history. Never a wrong copy, at worst a slower one.
-    for (const thin of [true, false]) {
-      try { if (await this.copyRepoOnce(dest, project, chat, holder, signal, onProgress, thin ? filesTip : undefined)) return; }
-      catch (cause) { if (signal.aborted || !thin) throw cause; this.#o.log?.('fetch-repo-thin-retry', { err: String((cause as Error)?.message ?? cause).slice(0, 200) }); }
-      if (!thin) return;
+    try {
+      await this.sweepRepoTemps(path.dirname(dest)).catch((cause) => reportFailure({ what: 'remove a half-built project history left beside a project', cause, where: 'mesh.fetch' }));
+      // WHY checked first: the history is built beside the project; a parent folder that cannot be written would fail quietly after a long download
+      await fs.promises.access(path.dirname(dest), fs.constants.W_OK);
+      for (const thin of [true, false]) {
+        try { if (await this.copyRepoOnce(dest, project, chat, holder, signal, onProgress, thin ? filesTip : undefined)) return; }
+        catch (cause) { if (signal.aborted || !thin) throw cause; this.#o.log?.('fetch-repo-thin-retry', { err: String((cause as Error)?.message ?? cause).slice(0, 200) }); }
+        if (!thin) return;
+      }
+    } catch (cause) {
+      if (signal.aborted) return;
+      // WHY visible (same list as a history too large to copy): the files are here but the history is not
+      this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 200) });
+      this.#o.port.noteProblem?.(dest, 'history-not-copied');
     }
   }
   /** One try. True: finished, or there is nothing to copy / a visible reason was noted (no second try); false: ask again for the whole history. */
@@ -229,6 +245,7 @@ export class ProjectFetcher {
     // WHY built beside the project and renamed into place last (review): a fetch that fails or is killed must not leave a half-built `.git` (an unborn HEAD) that the "already has a .git" check above would take for done. The folder
     // is complete or absent; a failure removes it and the next copy attempt tries again.
     const temp = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-git-${b.id.slice(0, 16)}`);
+    this.#repoTemps.add(temp);
     try {
       await ensureDir(path.dirname(file));
       // WHY the numbers go to the same strip (run 3: "about 4 minutes of placing with no visible change"): the history is a second download of about the size of the files, and
@@ -273,6 +290,7 @@ export class ProjectFetcher {
     } finally {
       await fs.promises.rm(file, { force: true });
       await fs.promises.rm(temp, { recursive: true, force: true });
+      this.#repoTemps.delete(temp);
     }
   }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
@@ -326,7 +344,7 @@ export class ProjectFetcher {
       let freshRetry = false; let waited = false;
       // what the window is shown while waiting: the last real numbers, so they never jump back to 0 (also on a resumed copy: from the note about the file)
       let shown = { done: 0, total: 0 }; let busySince: number | null = null; let busyStreak = 0;
-      if (o.resumed) { const n0 = await readPartial(stateFile); if (n0) { const sz = await fs.promises.stat(file).then((x) => x.size, () => 0 /* benign: no file yet */); const have0 = [...decodeHave(n0.have, n0.parts)].filter((i) => Math.min(n0.total, (i + 1) * FETCH_CHUNK_BYTES) <= sz); shown = { done: have0.reduce((n, i) => n + Math.min(FETCH_CHUNK_BYTES, n0.total - i * FETCH_CHUNK_BYTES), 0), total: n0.total }; } }
+      if (o.resumed) { const n0 = await readPartial(stateFile); if (n0) { const sz = await fs.promises.stat(file).then((x) => x.size, () => 0 /* benign: no file yet */); const c0 = n0.chunk ?? FETCH_CHUNK_LEGACY; const have0 = [...decodeHave(n0.have, n0.parts)].filter((i) => Math.min(n0.total, (i + 1) * c0) <= sz); shown = { done: have0.reduce((n, i) => n + Math.min(c0, n0.total - i * c0), 0), total: n0.total }; } }
       // 4a + 4b. the holder prepares, this device pulls; a cut waits and tries again, continuing from what arrived
       for (;;) {
         if (!waited) this.progress(job, 'preparing', 0, 0, emit);   // after a wait the window keeps showing `waiting` with the real numbers
@@ -359,23 +377,26 @@ export class ProjectFetcher {
         }
         lastBegin = b.id; began = b; total = b.head.total!; busySince = null; busyStreak = 0;
         // pieces from an earlier try count only for the SAME file: same head, same size, same SHA-256. Anything else (the holder's project moved on, a different cut) is discarded quietly.
-        const sha = b.head.sha!.toString('hex'); let have = new Set<number>(); const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
+        const sha = b.head.sha!.toString('hex'); let have = new Set<number>();
         const st = await readPartial(stateFile);
-        if (st && st.project === f.project && st.tip === b.head.tip && st.total === total && st.sha === sha && st.parts === parts) {
+        // WHY the note's own size (resume across the size change): a half-finished copy continues counting pieces in the size it began with; a fresh copy uses today's size
+        let chunk = this.#o.client.chunkBytes;
+        if (st && st.project === f.project && st.tip === b.head.tip && st.total === total && st.sha === sha && st.parts === Math.max(1, Math.ceil(total / (st.chunk ?? FETCH_CHUNK_LEGACY)))) {
+          chunk = st.chunk ?? FETCH_CHUNK_LEGACY; const stParts = st.parts;
           const size = await fs.promises.stat(file).then((s) => s.size, () => -1 /* benign: no file = nothing to continue */);
           // WHY a size check: a file shorter than a recorded piece's end lost it (a truncated disk write); only pieces entirely inside the file are trusted
-          if (size >= 0) have = new Set([...decodeHave(st.have, parts)].filter((i) => Math.min(total, (i + 1) * FETCH_CHUNK_BYTES) <= size));
+          if (size >= 0) have = new Set([...decodeHave(st.have, stParts)].filter((i) => Math.min(total, (i + 1) * chunk) <= size));
         }
         if (have.size === 0) { await fs.promises.rm(file, { force: true }); }
         await ensureDir(path.dirname(file));
         // the room: what is already on disk counts (the partial file is part of the room this copy takes)
-        let haveBytes = 0; for (const i of have) haveBytes += Math.min(FETCH_CHUNK_BYTES, total - i * FETCH_CHUNK_BYTES);
+        let haveBytes = 0; for (const i of have) haveBytes += Math.min(chunk, total - i * chunk);
         // WHY the shared formula: one number for the card and for this check (see bytesNeeded)
         const need = bytesNeeded({ bytes: f.bytes, historyBytes: total }); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
         if (free + haveBytes < need) { result = { reason: 'not-enough-space', needBytes: need, freeBytes: free }; throw new Stop(); }
         if (have.size === 0 && !(await fs.promises.stat(file).then(() => true, () => false /* benign: nothing there yet */))) await fs.promises.writeFile(file, Buffer.alloc(0), { flag: 'wx', mode: 0o600 });
-        const save = async (got: ReadonlySet<number>): Promise<void> => { await writeFileDurable(stateFile, Buffer.from(JSON.stringify({ version: 1, project: f.project, tip: b.head.tip!, total, sha, parts, have: encodeHave(got, parts) } satisfies PartialState))); };
-        await save(have);
+        const save = async (got: ReadonlySet<number>, c: number): Promise<void> => { const ps = Math.max(1, Math.ceil(total / c)); await writeFileDurable(stateFile, Buffer.from(JSON.stringify({ version: 1, project: f.project, tip: b.head.tip!, total, sha, parts: ps, have: encodeHave(got, ps), chunk: c } satisfies PartialState))); };
+        await save(have, chunk);
         // WHY a trailing timer: at most four updates a second, but the LAST number seen is always sent (a stall right after a burst must still show how far it got)
         let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: haveBytes, tot: total }; shown = { done: haveBytes, total };
         const flush = (): void => { pending = null; last = Date.now(); this.progress(job, 'downloading', latest.done, latest.tot, emit); };
@@ -383,7 +404,7 @@ export class ProjectFetcher {
           latest = { done, tot }; shown = { done, total: tot };
           if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
           else if (!pending) pending = setTimeout(flush, 250);
-        }, ctl.signal, { have, save });
+        }, ctl.signal, { have, chunk, save, sized: (c) => { void save(new Set(), c).catch(() => undefined /* benign: the next save writes it again */); } });
         if (pending) clearTimeout(pending);
         if (dl.ok) break;
         if (dl.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
@@ -577,7 +598,29 @@ export class ProjectFetcher {
         await this.writeJournal((j) => j.filter((x) => x.job !== e.job));
       } catch (cause) { reportFailure({ what: 'finish cleaning up a project copy that was cut short', cause, where: 'mesh.fetch' }); }
     }
+    // WHY here too: a history folder left by a killed app sits in the project's PARENT folder, outside every journal; the folders this device syncs name those parents
+    for (const parent of new Set(this.#o.port.syncedFolders().map((f) => path.dirname(f)))) await this.sweepRepoTemps(parent).catch((cause) => reportFailure({ what: 'remove a half-built project history left beside a project', cause, where: 'mesh.fetch' }));
     return { removed, resumedSync, resumed };
+  }
+
+  /**
+   * Remove history folders (`.<project>.yc-git-<16 hex>`) that a killed app left in `parent`. Ours only: the name has the exact shape, it is a plain folder that looks like a git repository (HEAD and objects), its
+   * name belongs to a sibling folder that exists, it is older than ten minutes and this run is not using it. Anything else is left alone.
+   */
+  async sweepRepoTemps(parent: string): Promise<number> {
+    let removed = 0; const now = Date.now();
+    for (const name of await fs.promises.readdir(parent).catch(() => [] as string[] /* benign: no such folder */)) {
+      const m = GIT_TEMP_NAME.exec(name); if (!m) continue;
+      const full = path.join(parent, name);
+      if (this.#repoTemps.has(full)) continue;
+      const st = await fs.promises.lstat(full).catch(() => null /* benign: gone already */);
+      if (!st || !st.isDirectory() || st.isSymbolicLink() || now - st.mtimeMs < GIT_TEMP_STALE_MS) continue;
+      const sibling = await fs.promises.lstat(path.join(parent, m[1])).then((x) => x.isDirectory(), () => false /* benign: no such project here */);
+      const shaped = (await fs.promises.stat(path.join(full, 'HEAD')).then((x) => x.isFile(), () => false)) && (await fs.promises.stat(path.join(full, 'objects')).then((x) => x.isDirectory(), () => false));
+      if (!sibling || !shaped) continue;
+      await fs.promises.rm(full, { recursive: true, force: true }); removed++;
+    }
+    return removed;
   }
 
   /** Continue a copy left by an earlier run of the app (same job id and temp folder; it waits for the other device if it is not on yet). */
