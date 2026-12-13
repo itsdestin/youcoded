@@ -17,14 +17,14 @@ function isMediaPictureTool(toolName: string | undefined): boolean {
   return !!toolName && PICTURE_TOOL.test(toolName);
 }
 
-export const SERVICE_NAMES: Record<MediaServiceKey, string> = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' };
+const SERVICE_NAMES: Record<MediaServiceKey, string> = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' };
 /** Every page a notice may open. Allow-listed: this is the only place an address for a media notice comes from. */
-export const BILLING_PAGES: Record<MediaServiceKey, string> = {
+const BILLING_PAGES: Record<MediaServiceKey, string> = {
   openrouter: 'https://openrouter.ai/settings/credits',
   openai: 'https://platform.openai.com/settings/organization/billing/overview',
   google: 'https://aistudio.google.com/billing',
 };
-export const VERIFY_PAGES: Partial<Record<MediaServiceKey, string>> = {
+const VERIFY_PAGES: Partial<Record<MediaServiceKey, string>> = {
   openai: 'https://platform.openai.com/settings/organization/general',
 };
 
