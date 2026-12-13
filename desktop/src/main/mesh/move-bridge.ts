@@ -23,6 +23,8 @@ export interface MoveHostApp {
   signInRefusal?(runtime: string): Promise<'signed-out' | null>;
   /** Start (resume) the chat as a background tab of the existing window: no new window, no focus taken. `sessionId` is the id the transcript was placed under. True when it started (or already runs). */
   startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
+  /** Is a reply being written in ANY live session on this device? WHY (mesh/awake.ts): the device is kept awake per reply. Optional so a fake without it simply never holds the device awake. */
+  anyReplyRunning?(): boolean;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
   messageWaiting(chat: string): boolean;
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */

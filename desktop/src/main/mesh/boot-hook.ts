@@ -16,6 +16,7 @@ import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
 import { NativeHome } from '../native-home';
 import { setMeshStartFailed } from './active';
 import { trailingThrottle } from './trailing-throttle';
+import { moveHost } from './move-bridge';
 
 export interface MeshBootInput {
   userData: string;
@@ -82,7 +83,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let tellChats: (() => void) | null = null;
   let chatsThrottle: import('./trailing-throttle').TrailingThrottle | null = null;
   let tellPresence: (() => void) | null = null;
+  let stopAwake: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
+    stopAwake?.(); stopAwake = null;
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -192,6 +195,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     if (sw.testMode && sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
+    // WHY here (DECISIONS §2): stay awake while a reply runs on this device. The blocker is the app's one keep-awake door (a computer: the real blocker; the phone: its wake lock through the host bridge). Loaded late so Mesh-off pulls in nothing.
+    // WHY 2 hours only on a computer: the phone's wake lock has its own 4 hour ceiling in BackendService.kt.
+    // WHY a failed load is skipped: the always-on launcher (superhost-main.ts) runs plain Node with no Electron and no replies of its own to keep awake.
+    try { const { startReplyAwake, COMPUTER_MAX_HOLD_MS } = await import('./awake'); const { powerSaveBlocker } = await import('electron');
+      stopAwake = startReplyAwake({ anyReplyRunning: () => moveHost()?.anyReplyRunning?.() ?? false, blocker: powerSaveBlocker, now: Date.now, maxHoldMs: (i.platform ?? process.platform) === 'android' ? null : COMPUTER_MAX_HOLD_MS }); }
+    catch { /* benign: no Electron here (a plain-Node launcher) means nothing to keep awake */ }
     const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
     running = handle; runningSvc = svc;
     return handle;
