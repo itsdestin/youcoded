@@ -237,6 +237,17 @@ describe('what an iPhone can do', () => {
     expect([IOS_LOCAL_CAPABILITIES.git, IOS_LOCAL_CAPABILITIES.terminalScreenRead, IOS_LOCAL_CAPABILITIES.contentSearch]).toEqual([false, false, false]);
     expect(IOS_LOCAL_CAPABILITIES.nativeSessions).toBe(true);
   });
+
+  // Card #352: GitHub sync and Drive backup both need a program, so Backup & sync is hidden on iPhone only.
+  it('only the iPhone hides Backup & sync, and every screen that asks the key honours it', () => {
+    expect(IOS_LOCAL_CAPABILITIES.cloudSync).toBe(false);
+    expect([DESKTOP_WINDOW_CAPABILITIES.cloudSync, ANDROID_LOCAL_CAPABILITIES.cloudSync, REMOTE_SCREEN_CAPABILITIES.cloudSync]).toEqual([true, true, true]);
+    expect(normalizeCapabilities({}).cloudSync).toBe(true);
+    const settings = read('desktop', 'src', 'renderer', 'components', 'SettingsPanel.tsx');
+    const phoneSettings = settings.slice(settings.indexOf('function AndroidSettings'), settings.indexOf('function DesktopSettings'));
+    expect(phoneSettings).toMatch(/getCapabilities\(\)\.cloudSync && <SyncSection/);
+    expect(read('desktop', 'src', 'renderer', 'components', 'StatusBar.tsx')).toMatch(/show\('sync-warnings'\) && getCapabilities\(\)\.cloudSync/);
+  });
 });
 
 describe('the backend bundle the app carries', () => {

@@ -612,6 +612,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   assistantBrowser: true,
   programs: true,
   claudeCode: true,
+  cloudSync: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 

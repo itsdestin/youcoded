@@ -73,6 +73,13 @@ export interface Capabilities {
    *  Everything else that needs a program (git, the terminal, local models) still asks `programs`. Default TRUE for
    *  the same reason as `programs`. (Backend twin: claude-box.ts canRunClaudeCode.) */
   claudeCode: boolean;
+  /** Backup & sync can work here: cross-device sync (git to GitHub) and extra backups (rclone to Google Drive).
+   *  False ONLY on the iPhone app's own backend (2026-12-12, card #352): both need a separate program, which iOS
+   *  forbids (`programs`), so every option in Backup & sync was a dead end there — GitHub's asked the person to
+   *  install a computer tool. Destin: "we can hide github for now". Its own key, not `programs`, so bringing sync
+   *  to iPhone later (card #352: inside the box, or via Mesh) flips one value. Default TRUE like `programs`: an
+   *  older host is never an iPhone, and a phone watching a computer sees the COMPUTER's sync. */
+  cloudSync: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -96,6 +103,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   assistantBrowser: true,
   programs: true,
   claudeCode: true,
+  cloudSync: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -127,6 +135,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // TRUE on purpose (see the key's comment): an older host is never an iPhone.
   programs: true,
   claudeCode: true,
+  cloudSync: true,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -153,6 +162,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   assistantBrowser: false,
   programs: true,
   claudeCode: true,
+  cloudSync: true,
 };
 
 /** What the iPhone app's own page can do on the phone's own backend (not paired to a computer).
@@ -179,6 +189,8 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   programs: false,
   // Raised to true in the handshake when this iPhone can run the box (remote-server.ts).
   claudeCode: false,
+  // See the key's comment: git and rclone cannot start on an iPhone.
+  cloudSync: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

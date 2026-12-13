@@ -2705,7 +2705,10 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
         <PerformanceButton />
 
-        <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
+        {/* WHY hidden where `cloudSync` is false (the iPhone, card #352; Destin 2026-12-12 "we can hide github for
+            now"): GitHub sync and Drive backup both need a program iOS cannot start, so every choice inside was a dead
+            end. Android keeps it. Bringing it back is card #352. */}
+        {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
 
         <ConnectToDesktopButton />
 

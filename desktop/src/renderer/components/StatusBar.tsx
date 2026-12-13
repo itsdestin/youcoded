@@ -16,7 +16,7 @@ import { FastIcon } from './Icons';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import OpenTasksChip from './OpenTasksChip';
-import { isAndroid, isRemoteMode } from '../platform';
+import { isAndroid, isRemoteMode, getCapabilities } from '../platform';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
@@ -1659,7 +1659,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           Red "Sync failing" for any danger-level warning,
           orange "Sync warning" for warn-only,
           nothing when synced. Click opens the panel where the descriptive copy lives. */}
-      {show('sync-warnings') && (() => {
+      {/* WHY `cloudSync` (card #352): on an iPhone sync cannot run and its Settings row is hidden, so "Sync off" would
+          nag about something the person cannot turn on, and clicking it would open nothing. */}
+      {show('sync-warnings') && getCapabilities().cloudSync && (() => {
         const handler = onOpenSync || onRunSync;
         const severity = deriveWarningSeverity(syncWarnings ?? []);
         if (severity === null) return null;

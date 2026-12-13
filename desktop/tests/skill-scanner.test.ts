@@ -176,6 +176,15 @@ describe('scanSkills — unreadable instructions', () => {
     expect(byId['fine'].unreadable).toBeUndefined();
   });
 
+  it('leaves out hidden folders and folders with no SKILL.md under ~/.claude/skills/ instead of listing them as broken skills', () => {
+    fs.mkdirSync(path.join(tmpHome, '.claude', 'plugins'), { recursive: true });
+    write(path.join(tmpHome, '.claude', 'skills', '.trash', 'old', 'SKILL.md'), '---\nname: old\n---\nbody');
+    write(path.join(tmpHome, '.claude', 'skills', '.hidden-skill', 'SKILL.md'), '---\nname: hidden\n---\nbody');
+    write(path.join(tmpHome, '.claude', 'skills', 'Synced', 'notes.txt'), 'not a skill');
+    write(path.join(tmpHome, '.claude', 'skills', 'fine', 'SKILL.md'), '---\nname: Fine\n---\nbody');
+    expect(scanSkills().map((s) => s.id)).toEqual(['fine']);
+  });
+
   it('does not mark a commands/ folder (a slash command, not a broken skill)', () => {
     const install = path.join(tmpHome, 'cache', 'acme');
     fs.mkdirSync(path.join(install, 'commands', 'ship'), { recursive: true });
