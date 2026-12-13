@@ -74,7 +74,7 @@ const VIRTUAL_MAC = /^(00:50:56|00:0c:29|00:05:69|08:00:27|00:15:5d|02:42|00:1c:
 const VIRTUAL_RANGE = [[172, 17], [192, 168, 56], [192, 168, 99], [192, 168, 122]] as const;
 const inVirtualRange = (ip: string): boolean => { const a = v4(ip); return !!a && VIRTUAL_RANGE.some((r) => r.every((x, i) => a[i] === x)); };
 /** True for an interface that is a tunnel or virtual adapter by its type (hardware address, mask) or by its address range, whatever it is named. */
-export function looksVirtual(i: os.NetworkInterfaceInfo): boolean {
+function looksVirtual(i: os.NetworkInterfaceInfo): boolean {
   if (i.mac === '00:00:00:00:00:00' || VIRTUAL_MAC.test(i.mac ?? '')) return true;
   if (i.netmask === '255.255.255.255') return true;
   return inVirtualRange(i.address);
