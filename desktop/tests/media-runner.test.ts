@@ -516,12 +516,12 @@ describe('G4: every result ends with one machine line', () => {
 });
 
 describe('making a video', () => {
-  let startVideo: ReturnType<typeof vi.fn>; let started: any[];
+  let startVideo: ReturnType<typeof vi.fn>; let started: any[]; let reserved: any[]; let discarded: string[];
   const callVideo = (args: Record<string, unknown> = { prompt: 'waves on a beach' }) => runner.run({ sessionId: S, tool: 'make_video', args, cwd } as any);
   beforeEach(() => {
-    started = [];
+    started = []; reserved = []; discarded = [];
     startVideo = vi.fn(async () => ({ provider: 'google', jobId: 'int_1', model: 'gemini-omni-1.2-flash', durationSec: 8 }));
-    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async (row: any) => { started.push(row); } } as any });
+    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async (row: any) => { started.push(row); }, reserve: async (row: any) => { reserved.push({ row, chargeState: spent().charges.map((c) => c.state) }); }, discard: async (_k: string, id: string) => { discarded.push(id); } } as any });
   });
 
   it('asks first, then sends the one paid request, records the job with its owner data and returns at once without settling', async () => {
@@ -542,6 +542,10 @@ describe('making a video', () => {
     expect(spent().charges.map((c) => c.state)).toEqual(['sent']); // the poller settles it, not the runner
     expect(parseMediaLine(r.text)).toMatchObject({ kind: 'video', id: started[0].id, service: 'google' });
     expect(r.mediaId).toBe(started[0].id);
+    // The provisional row (no job id) was written before the paid request, with the charge still only reserved.
+    expect(reserved).toHaveLength(1);
+    expect(reserved[0].row).toMatchObject({ id: started[0].id, chargeId: started[0].chargeId, jobId: '' });
+    expect(reserved[0].chargeState).toEqual(['reserved']);
   });
   it('a decline releases the reservation and sends nothing', async () => {
     const p = callVideo(); await answer('decline');
@@ -554,6 +558,7 @@ describe('making a video', () => {
     let p = callVideo(); await answer('approve');
     expect(parseMediaLine((await p).text)).toMatchObject({ kind: 'refused', charged: 'none' });
     expect(spent().charges).toEqual([]);
+    expect(discarded).toEqual([reserved[0].row.id]); // the provisional row is not left behind
     startVideo.mockRejectedValueOnce(new Error('socket hang up'));
     p = callVideo(); await answer('approve');
     const r = await p;
@@ -562,7 +567,7 @@ describe('making a video', () => {
     expect(startVideo).toHaveBeenCalledTimes(2);
   });
   it('a job that cannot be recorded becomes "may have been charged"', async () => {
-    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async () => { throw new Error('lock busy'); } } as any });
+    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async () => { throw new Error('lock busy'); }, reserve: async () => {}, discard: async () => {} } as any });
     const p = callVideo(); await answer('approve');
     expect(parseMediaLine((await p).text)).toMatchObject({ charged: 'maybe' });
     expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);

@@ -52,11 +52,28 @@ const BASE_DELAY_MS = 5_000;
 const MAX_DELAY_MS = 60_000;
 const DEADLINE_MS = 30 * 60_000;
 const MAX_DOWNLOAD_TRIES = 3;
+// WHY a cut-off on every poll: a service that accepts the connection and never answers would otherwise hold its job (and, in a one-at-a-time
+// loop, every other job) for ever, and the 30-minute deadline could never be reached.
+const POLL_TIMEOUT_MS = 30_000;
+// WHY 60 s without a new byte: a clip is tens of megabytes; a stream that has delivered nothing for a minute is stuck, not slow.
+const DOWNLOAD_STALL_MS = 60_000;
+const STALL_CHECK_MS = 10_000;
+// WHY a small limit: several videos may finish together, but each download is a long network stream and a disk write.
+const MAX_STEPS_AT_ONCE = 3;
+// WHY a slow look at another app's jobs: if that app is closed or dies its video is ours to finish, but nothing should run while there is none.
+const FOREIGN_RECHECK_MS = 60_000;
+const MAX_TAIL_TRIES = 10;
+
+/** What is left to do once the file is saved. Each flag is set the moment that step succeeded, so a retry repeats only what is missing. */
+interface Saved { file: string; name: string; cost: number; costComputed: boolean; madeAt: string; recorded: boolean; settled: boolean; tries: number }
 
 interface Live {
   row: VideoJobRow;
   nextAt: number; misses: number; downloadTries: number;
+  /** When the deadline clock started: the job's start, or its adoption by this app (an adopted job gets a fresh deadline). */
+  since: number;
   abort: AbortController; stopped: boolean; busy: boolean;
+  saved?: Saved;
   fact: MediaJobFact;
 }
 
@@ -64,10 +81,13 @@ const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 export class MediaJobs {
   private readonly jobs = new Map<string, Live>();
-  /** The last fact of every job this process has handled, finished ones too, so a window opened later still draws its card. */
+  /** The last fact of every job still being made. A finished job is dropped: its file record answers from then on. */
   private readonly facts = new Map<string, { chatKey: string; fact: MediaJobFact }>();
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private ticking = false;
+  private foreignTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly foreignChats = new Set<string>();
+  private steps = 0;
+  private inService = 0;
   private disposed = false;
   private readonly now: () => number;
   private readonly base: number; private readonly max: number; private readonly deadline: number;
@@ -77,6 +97,14 @@ export class MediaJobs {
     this.base = d.baseDelayMs ?? BASE_DELAY_MS; this.max = d.maxDelayMs ?? MAX_DELAY_MS; this.deadline = d.deadlineMs ?? DEADLINE_MS;
   }
   private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* logging must not matter */ } }
+
+  /** Before the paid request: a row with no job id. WHY: a crash between "paid" and "recorded" then leaves a row the next app can write off honestly. */
+  async reserve(row: VideoJobRow): Promise<void> {
+    await this.d.ledger.putJob(row.chatKey, { ...row, jobId: '' } as unknown as Omit<Job, 'owner'>);
+  }
+
+  /** The paid request failed: the provisional row is no longer needed. */
+  async discard(chatKey: string, id: string): Promise<void> { await this.d.ledger.removeJob(chatKey, id).catch(() => {}); }
 
   /** The service accepted the job: record it in the ledger FIRST (a crash right after is then adopted, not lost), then watch it. */
   async start(row: VideoJobRow): Promise<void> {
@@ -98,7 +126,8 @@ export class MediaJobs {
 
   private register(row: VideoJobRow): void {
     const fact: MediaJobFact = { mediaId: row.id, state: 'making' };
-    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, downloadTries: 0, abort: new AbortController(), stopped: false, busy: false, fact });
+    // WHY since = now: a job adopted after a crash may be hours old by its start time, yet a finished video could be waiting; it gets a full deadline from here.
+    this.jobs.set(row.id, { row, nextAt: this.now() + this.base, misses: 0, downloadTries: 0, since: this.now(), abort: new AbortController(), stopped: false, busy: false, fact });
     this.setFact(row.chatKey, fact);
     this.schedule();
   }
@@ -112,62 +141,110 @@ export class MediaJobs {
     if (before && JSON.stringify(before.fact) === JSON.stringify(fact)) return;
     this.d.publish(chatKey, this.factsFor(chatKey));
   }
+  /** WHY dropped, not kept as 'done': once the file record exists the card reads it (media:info), so the fact would only be a second, staler copy. */
+  private dropFact(chatKey: string, mediaId: string): void {
+    this.facts.delete(mediaId);
+    this.d.publish(chatKey, this.factsFor(chatKey));
+  }
   /** This chat's jobs for the card: what this process knows, plus a job another running app owns (it is in the ledger, not here). */
   factsFor(chatKey: string): MediaJobFact[] {
     const out: MediaJobFact[] = [];
     for (const v of this.facts.values()) if (v.chatKey === chatKey) out.push(v.fact);
-    for (const j of this.d.ledger.view(chatKey).jobs) if (!this.facts.has(j.id)) out.push({ mediaId: j.id, state: 'making' });
+    let foreign = false;
+    for (const j of this.d.ledger.view(chatKey).jobs) if (!this.facts.has(j.id)) { out.push({ mediaId: j.id, state: 'making' }); foreign = true; }
+    if (foreign) { this.foreignChats.add(chatKey); this.scheduleForeign(); }
     return out;
   }
   /** Tell the windows of one chat what is known now (a chat just opened or resumed). */
   republish(chatKey: string): void { const f = this.factsFor(chatKey); if (f.length) this.d.publish(chatKey, f); }
 
+  /** Look again, slowly, only while another app's job exists in a chat we have shown. WHY: nothing runs when there is none (performance rule 2). */
+  private scheduleForeign(): void {
+    if (this.foreignTimer || this.disposed || this.foreignChats.size === 0) return;
+    this.foreignTimer = setTimeout(() => { this.foreignTimer = null; void this.recheckForeign(); }, FOREIGN_RECHECK_MS);
+    (this.foreignTimer as { unref?: () => void }).unref?.();
+  }
+  private async recheckForeign(): Promise<void> {
+    if (this.disposed) return;
+    await this.adopt().catch((e) => this.log('WARN', 'media: could not look for other apps\' jobs', { error: String(e) }));
+    for (const k of [...this.foreignChats]) if (!this.d.ledger.view(k).jobs.some((j) => !this.facts.has(j.id))) this.foreignChats.delete(k);
+    this.scheduleForeign();
+  }
+
   // ---- the one timer ----
   private schedule(): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    if (this.disposed || this.ticking || this.jobs.size === 0) return;
-    const next = Math.min(...[...this.jobs.values()].map((j) => j.nextAt));
-    this.timer = setTimeout(() => { this.timer = null; void this.tick(); }, Math.max(0, next - this.now()));
+    if (this.disposed || this.steps >= MAX_STEPS_AT_ONCE) return;
+    const waiting = [...this.jobs.values()].filter((j) => !j.busy);
+    if (waiting.length === 0) return;
+    const next = Math.min(...waiting.map((j) => j.nextAt));
+    this.timer = setTimeout(() => { this.timer = null; this.tick(); }, Math.max(0, next - this.now()));
     // WHY unref: the poller must never be what keeps the app's process alive at quit.
     (this.timer as { unref?: () => void }).unref?.();
   }
 
-  private async tick(): Promise<void> {
-    if (this.ticking || this.disposed) return;
-    this.ticking = true;
+  /** WHY every due job runs on its own, not one after another: a slow job must never make the others wait. */
+  private tick(): void {
+    if (this.disposed) return;
+    const due = [...this.jobs.values()].filter((j) => j.nextAt <= this.now() && !j.busy);
+    for (const j of due) {
+      if (this.steps >= MAX_STEPS_AT_ONCE) break;
+      this.steps++;
+      void this.step(j).catch((e) => this.log('WARN', 'media: video poll step failed', { error: String(e) })).finally(() => { this.steps--; this.schedule(); });
+    }
+    this.schedule();
+  }
+
+  /** Ask the service with a cut-off: a call that never answers is "could not ask", never a verdict. */
+  private async inService_<T>(j: Live, ms: number, call: (signal: AbortSignal) => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; why: 'timeout' | 'aborted' }> {
+    const cut = new AbortController();
+    const signal = AbortSignal.any([j.abort.signal, cut.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<'timeout'>((res) => { timer = setTimeout(() => { cut.abort(); res('timeout'); }, ms); });
+    this.inService++;
     try {
-      const due = [...this.jobs.values()].filter((j) => j.nextAt <= this.now() && !j.busy);
-      for (const j of due) { if (this.jobs.get(j.row.id) === j) await this.step(j).catch((e) => this.log('WARN', 'media: video poll step failed', { error: String(e) })); }
-    } finally { this.ticking = false; this.schedule(); }
+      const got = await Promise.race([call(signal).then((value) => ({ value })), timedOut]);
+      return got === 'timeout' ? { ok: false, why: 'timeout' } : { ok: true, value: got.value };
+    } catch (e) {
+      if (j.stopped || this.disposed || e instanceof MediaAbortError || (e as Error)?.name === 'AbortError') return { ok: false, why: cut.signal.aborted ? 'timeout' : 'aborted' };
+      throw e;
+    } finally { clearTimeout(timer); this.inService--; }
+  }
+
+  private jobOf(row: VideoJobRow): VideoJob {
+    return { provider: row.provider, jobId: row.jobId, model: row.model, durationSec: row.durationSec, ...(row.videoUri ? { videoUri: row.videoUri } : {}) };
   }
 
   private async step(j: Live): Promise<void> {
     j.busy = true;
     try {
       const { row } = j;
-      if (this.now() - row.startedAt > this.deadline) return await this.finish(j, 'timed-out');
+      if (j.saved) return await this.finishSaved(j);
+      // WHY no job id means "lost": the row was written before the paid request and the app ended before the service answered.
+      if (!row.jobId) return await this.finish(j, 'lost');
       const key = await this.d.keyForRow(row.account);
       // WHY unconfirmed and not a guess: the account the job was paid on is gone, so nothing can ask the service what happened.
       if (!key) return await this.finish(j, 'lost');
-      const job: VideoJob = { provider: row.provider, jobId: row.jobId, model: row.model, durationSec: row.durationSec, ...(row.videoUri ? { videoUri: row.videoUri } : {}) };
       let r: VideoPollResult;
-      try { r = await this.d.video.pollVideo(job, { key, signal: j.abort.signal }); }
-      catch (e) {
-        if (j.stopped || e instanceof MediaAbortError || (e as Error)?.name === 'AbortError') return;
+      try {
+        const got = await this.inService_(j, POLL_TIMEOUT_MS, (signal) => this.d.video.pollVideo(this.jobOf(row), { key, signal }));
+        if (!got.ok) { if (j.stopped || this.disposed) return; r = { state: 'unknown', error: 'no answer in time' }; } else r = got.value;
+      } catch (e) {
         r = { state: 'unknown', error: String((e as Error)?.message ?? e) }; // a throw we did not expect is "could not ask", never a verdict
       }
       if (j.stopped) return;
       switch (r.state) {
-        case 'queued': case 'running': return this.progress(j, r);
-        case 'unknown':
-          // WHY: 'unknown' says nothing about the money. Transient: keep asking, slower. Permanent (401/404): asking again cannot help, so the honest end is "may have been charged".
-          if (r.permanent) return await this.finish(j, 'lost', r.error);
-          j.misses++; j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.misses);
-          this.log('INFO', 'media: video poll could not be answered', { id: row.id, error: r.error });
-          return;
         case 'completed': return await this.complete(j, r);
-        default: return await this.finish(j, r.state, r.error); // failed | cancelled | expired
+        case 'failed': case 'cancelled': case 'expired': return await this.finish(j, r.state, r.error);
       }
+      // WHY the deadline is checked only after asking: a video that finished while this app was closed (or slow to answer) must be downloaded,
+      // never written off just because the clock ran out.
+      if (this.now() - j.since > this.deadline) return await this.finish(j, 'timed-out');
+      if (r.state === 'queued' || r.state === 'running') return this.progress(j, r);
+      // unknown. WHY: it says nothing about the money. Transient: keep asking, slower. Permanent (401/404): asking again cannot help, so the honest end is "may have been charged".
+      if (r.permanent) return await this.finish(j, 'lost', r.error);
+      j.misses++; j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.misses);
+      this.log('INFO', 'media: video poll could not be answered', { id: row.id, error: r.error });
     } finally { j.busy = false; }
   }
 
@@ -186,7 +263,8 @@ export class MediaJobs {
   }
 
   // ---- endings ----
-  private async complete(j: Live, r: VideoPollResult): Promise<void> {
+  /** Download the finished video. Returns true when the file is saved (and `j.saved` says what is left). */
+  private async download(j: Live, r: VideoPollResult): Promise<void> {
     const { row } = j;
     const key = await this.d.keyForRow(row.account);
     if (!key) return await this.finish(j, 'lost');
@@ -200,11 +278,27 @@ export class MediaJobs {
         // WHY a placeholder made with wx: never overwrite a file, even one made a moment ago; the download renames over our own placeholder.
         try { await fs.writeFile(file, '', { flag: 'wx' }); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || n >= 999) throw e; }
       }
-      const job: VideoJob = { provider: row.provider, jobId: row.jobId, model: row.model, durationSec: row.durationSec, ...(row.videoUri ? { videoUri: row.videoUri } : {}) };
-      await this.d.video.downloadVideo(job, file, { key, signal: j.abort.signal });
+      const placed = file;
+      // WHY a stall watch beside the stream: the provider only reports done or failed; a stream that stops delivering must not hold the job for ever.
+      const stall = new AbortController();
+      let lastSize = -1, lastMove = this.now(), watch: ReturnType<typeof setTimeout> | undefined;
+      const check = () => {
+        watch = setTimeout(() => {
+          void fs.stat(placed + '.part').then((st) => st.size, () => 0).then((size) => {
+            if (size !== lastSize) { lastSize = size; lastMove = this.now(); }
+            if (this.now() - lastMove >= DOWNLOAD_STALL_MS) stall.abort(); else check();
+          });
+        }, STALL_CHECK_MS);
+        (watch as { unref?: () => void }).unref?.();
+      };
+      check();
+      try {
+        const got = await this.inService_(j, 24 * 3600_000, (signal) => this.d.video.downloadVideo(this.jobOf(row), file, { key, signal: AbortSignal.any([signal, stall.signal]) }));
+        if (!got.ok) throw new MediaAbortError(true);
+      } finally { clearTimeout(watch); }
     } catch (e) {
       if (file) await fs.rm(file, { force: true }).catch(() => {});
-      if (j.stopped) return;
+      if (j.stopped || this.disposed) return;
       j.downloadTries++;
       this.log('WARN', 'media: video download failed', { id: row.id, tries: j.downloadTries, error: String((e as Error)?.message ?? e) });
       if (j.downloadTries < MAX_DOWNLOAD_TRIES) { j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** j.downloadTries); return; }
@@ -212,19 +306,43 @@ export class MediaJobs {
       await this.d.ledger.settle(row.chatKey, row.chargeId, cost).catch((er) => this.log('WARN', 'media: could not settle a charge', { error: String(er) }));
       return await this.end(j, { state: 'failed', reason: 'download' }, { jobState: 'failed' });
     }
-    // The label is best effort: a missing label keeps the video (design §7).
-    await this.d.writeLabel(file, 'mp4', { maker: row.maker, madeAt }).catch(() => undefined);
-    const real = await fs.realpath(file);
-    const rec = { path: real, kind: 'video', chatKey: row.chatKey, name, maker: row.maker, costUsd: cost, costComputed: r.costComputed ?? false, madeAt, mime: 'video/mp4', durationSec: row.durationSec };
-    await this.d.ledger.recordFile(row.id, rec);
-    await this.d.ledger.settle(row.chatKey, row.chargeId, cost).catch((er) => this.log('WARN', 'media: could not settle a charge', { error: String(er) }));
-    await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {});
+    // WHY re-checked: Stop may have been pressed while the last bytes arrived; the person asked for it to stop, so the half-finished file goes.
+    if (j.stopped) { await fs.rm(file, { force: true }).catch(() => {}); return; }
+    j.saved = { file, name, cost, costComputed: r.costComputed ?? false, madeAt, recorded: false, settled: false, tries: 0 };
+    return await this.finishSaved(j);
+  }
+
+  private async complete(j: Live, r: VideoPollResult): Promise<void> { return this.download(j, r); }
+
+  /**
+   * Everything after the download, each step on its own. WHY: the video is already on disk and paid for; a hiccup in bookkeeping must be retried
+   * alone, never by downloading (and paying bandwidth for) the whole video again.
+   */
+  private async finishSaved(j: Live): Promise<void> {
+    const { row } = j; const s = j.saved!;
+    try {
+      if (!s.recorded) {
+        // The label is best effort: a missing label keeps the video (design §7).
+        await this.d.writeLabel(s.file, 'mp4', { maker: row.maker, madeAt: s.madeAt }).catch(() => undefined);
+        const real = await fs.realpath(s.file);
+        const rec = { path: real, kind: 'video', chatKey: row.chatKey, name: s.name, maker: row.maker, costUsd: s.cost, costComputed: s.costComputed, madeAt: s.madeAt, mime: 'video/mp4', durationSec: row.durationSec };
+        await this.d.ledger.recordFile(row.id, rec);
+        s.recorded = true;
+      }
+      if (!s.settled) { await this.d.ledger.settle(row.chatKey, row.chargeId, s.cost); s.settled = true; }
+      await this.d.ledger.removeJob(row.chatKey, row.id);
+    } catch (e) {
+      s.tries++;
+      this.log('WARN', 'media: could not finish saving a video, will retry', { id: row.id, tries: s.tries, error: String((e as Error)?.message ?? e) });
+      if (s.tries < MAX_TAIL_TRIES) { j.nextAt = this.now() + Math.min(this.max, this.base * 2 ** Math.min(s.tries, 6)); return; }
+      // Out of tries: the file is safe on disk; stop watching (the ledger keeps the job, so a later start settles it).
+    }
     this.jobs.delete(row.id);
-    this.setFact(row.chatKey, { mediaId: row.id, state: 'done' });
+    this.dropFact(row.chatKey, row.id);
     this.schedule();
   }
 
-  /** An ending with no video: the charge stays counted as "may have been charged". */
+/** An ending with no video: the charge stays counted as "may have been charged". */
   private async finish(j: Live, reason: MediaJobReason | 'failed' | 'cancelled' | 'expired', detail?: string): Promise<void> {
     const { row } = j;
     await this.d.ledger.markUnconfirmed(row.chatKey, row.chargeId).catch((e) => this.log('WARN', 'media: could not mark a charge unconfirmed', { error: String(e) }));
@@ -236,10 +354,11 @@ export class MediaJobs {
   private async end(j: Live, fact: Omit<MediaJobFact, 'mediaId'>, extras: VideoFileExtras): Promise<void> {
     const { row } = j;
     const rec = { path: '', kind: 'video', chatKey: row.chatKey, name: `${row.stem}.mp4`, maker: row.maker, madeAt: new Date(this.now()).toISOString(), durationSec: row.durationSec, jobReason: fact.reason, ...extras };
-    await this.d.ledger.recordFile(row.id, rec).catch((e) => this.log('WARN', 'media: could not record a video that did not arrive', { error: String(e) }));
+    const recorded = await this.d.ledger.recordFile(row.id, rec).then(() => true, (e) => { this.log('WARN', 'media: could not record a video that did not arrive', { error: String(e) }); return false; });
     await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {});
     this.jobs.delete(row.id);
-    this.setFact(row.chatKey, { mediaId: row.id, ...fact });
+    // WHY dropped only once recorded: the file record is what the card reads afterwards; if it could not be written the fact is all there is.
+    if (recorded) this.dropFact(row.chatKey, row.id); else this.setFact(row.chatKey, { mediaId: row.id, ...fact });
     this.schedule();
   }
 
@@ -249,14 +368,17 @@ export class MediaJobs {
    */
   async stop(chatKey: string, mediaId: string): Promise<boolean> {
     const j = this.jobs.get(mediaId);
-    if (!j || j.row.chatKey !== chatKey || j.stopped) return false;
+    // WHY refused once saved: the video exists and is paid for; there is nothing left to stop, and the card is told so.
+    if (!j || j.row.chatKey !== chatKey || j.stopped || j.saved) return false;
     j.stopped = true; j.abort.abort();
     await this.finish(j, 'stopped');
     return true;
   }
 
   /** true while no poll round is running (tests wait on this instead of sleeping). */
-  get idle(): boolean { return !this.ticking; }
+  get idle(): boolean { return this.steps === 0; }
+  /** true while every running step is waiting on the service (nothing local left to do): a hung call can never be "idle". */
+  get parked(): boolean { return this.steps > 0 && this.steps === this.inService; }
 
   /** The state of one job this process knows (for media:info on a video that is not a file yet). */
   factOf(mediaId: string): MediaJobFact | undefined { return this.facts.get(mediaId)?.fact; }
@@ -264,6 +386,7 @@ export class MediaJobs {
   dispose(): void {
     this.disposed = true;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.foreignTimer) { clearTimeout(this.foreignTimer); this.foreignTimer = null; }
     for (const j of this.jobs.values()) j.abort.abort();
   }
 }

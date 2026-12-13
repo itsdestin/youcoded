@@ -80,7 +80,7 @@ export interface MediaRunnerDeps {
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
   /** Video (task 7): the one paid POST, and the poller that finishes the job afterwards. Absent = make_video says it is not available. */
   video?: { startVideo(req: VideoStartRequest & { provider: VideoProvider }): Promise<VideoJob> };
-  jobs?: Pick<MediaJobs, 'start'>;
+  jobs?: Pick<MediaJobs, 'start' | 'reserve' | 'discard'>;
   homeDir: string;
   now?: () => Date;
   fetch?: typeof fetch;
@@ -289,27 +289,32 @@ export class MediaRunner {
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
     if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
-    // WHY before the POST, as for pictures: a crash after this point is "may have been charged" (the dead app's `sent` charge), never a lost charge.
-    await this.d.ledger.markSent(chatKey, chargeId);
-    held.chargeId = null;
-    const svc = offer.maker.service;
-    let job: VideoJob;
-    try {
-      // The ONE paid request, never retried (providers/video.ts).
-      job = await this.d.video.startVideo({ provider: svc === 'google' ? 'google' : 'openrouter', key, model: offer.maker.model, prompt: args.prompt, aspect: args.aspect, durationSec: offer.durationSec!, signal, fetch: this.d.fetch });
-    } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
-
-    // The job is now the service's; record it so the poller (and, if we die, the next app) finishes it.
+    // The job's own facts, made BEFORE the paid request so the provisional row below and the final row agree.
     const now = (this.d.now ?? (() => new Date()))();
     const home = path.resolve(this.d.homeDir);
     const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
     const mediaId = 'm_' + randomUUID().replace(/-/g, '').slice(0, 16);
+    const svc = offer.maker.service;
+    const row = {
+      id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: (svc === 'google' ? 'google' : 'openrouter') as VideoProvider, jobId: '', model: offer.maker.model,
+      durationSec: offer.durationSec!, dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`, maker: offer.maker.label, service: svc, startedAt: now.getTime(),
+    };
+    // WHY a provisional row (no job id) before the POST: if the app dies between "sent" and "accepted", the next app finds this row and says "may have been
+    // charged" for it; without it the ledger knew only a sent charge and the chat never got a card for the video.
+    try { await this.d.jobs.reserve(row); }
+    catch { await this.safeRelease(chatKey, chargeId); return err('Not done: this app could not note the video before starting it. Nothing was charged.'); }
+    // WHY before the POST, as for pictures: a crash after this point is "may have been charged" (the dead app's `sent` charge), never a lost charge.
+    await this.d.ledger.markSent(chatKey, chargeId);
+    held.chargeId = null;
+    let job: VideoJob;
     try {
-      await this.d.jobs.start({
-        id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: job.provider, jobId: job.jobId, model: job.model,
-        durationSec: job.durationSec, ...(job.videoUri ? { videoUri: job.videoUri } : {}), dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`,
-        maker: offer.maker.label, service: svc, startedAt: now.getTime(),
-      });
+      // The ONE paid request, never retried (providers/video.ts).
+      job = await this.d.video.startVideo({ provider: row.provider, key, model: offer.maker.model, prompt: args.prompt, aspect: args.aspect, durationSec: offer.durationSec!, signal, fetch: this.d.fetch });
+    } catch (e) { await this.d.jobs.discard(chatKey, mediaId); return this.failed(chatKey, chargeId, offer, e); }
+
+    // The job is now the service's; record it so the poller (and, if we die, the next app) finishes it.
+    try {
+      await this.d.jobs.start({ ...row, provider: job.provider, jobId: job.jobId, model: job.model, durationSec: job.durationSec, ...(job.videoUri ? { videoUri: job.videoUri } : {}) });
     } catch (e) {
       // The service has the job but we could not record it: nothing can finish it, so the honest state is "may have been charged".
       await this.safeUnconfirmed(chatKey, chargeId);
