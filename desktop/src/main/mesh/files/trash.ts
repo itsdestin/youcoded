@@ -42,11 +42,13 @@ export async function removeToTrash(root: string, rel: string, o: { trash?: Tras
     // WHY the same rule as the sweep (review S3): when the hidden folder or the holding place is a link (something else made it) a file moved "into" it would land wherever the link points; nothing is moved and the caller reports `left`
     const hid = path.join(root, '.youcoded'); const day = path.join(hid, 'deleted', dayName(o.today ?? new Date()));
     for (const d of [hid, path.join(hid, 'deleted')]) if (!(await isPlainDirOrAbsent(d))) return 'left';
-    const dest = path.join(day, ...rel.split('/'));
-    await fs.promises.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
-    if (!(await isPlainDirOrAbsent(day))) return 'left';
-    // a second removal of the same name on the same day keeps both
-    let target = dest; for (let n = 2; await fs.promises.lstat(target).then(() => true, () => false /* benign: free name */); n++) target = `${dest}.${n}`;
+    // WHY a second removal of the same name on the same day goes into a numbered DAY folder (`2026-12-13.2/...`) and not to a renamed file: the original path stays exactly
+    // what it was, so the "Restore deleted files" list (held.ts) can put the file back where it came from. Both are kept.
+    let dayDir = day;
+    for (let n = 2; await fs.promises.lstat(path.join(dayDir, ...rel.split('/'))).then(() => true, () => false /* benign: free name */); n++) dayDir = `${day}.${n}`;
+    const target = path.join(dayDir, ...rel.split('/'));
+    await fs.promises.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    if (!(await isPlainDirOrAbsent(dayDir))) return 'left';
     try { await fs.promises.rename(abs, target); }
     catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
@@ -71,6 +73,6 @@ export async function sweepHolding(root: string, today: Date = new Date(), repor
   const cutoff = dayName(new Date(today.getTime() - HOLD_DAYS * 86_400_000));
   let n = 0;
   // WHY only real folders: a day folder that is itself a link is left alone (rm of a link removes the link, but nothing here ever reaches through one)
-  for (const d of names) if (d.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(d.name) && d.name < cutoff) { await fs.promises.rm(path.join(base, d.name), { recursive: true, force: true }); n++; }
+  for (const d of names) if (d.isDirectory() && /^\d{4}-\d{2}-\d{2}(\.\d+)?$/.test(d.name) && d.name.slice(0, 10) < cutoff) { await fs.promises.rm(path.join(base, d.name), { recursive: true, force: true }); n++; }
   return n;
 }

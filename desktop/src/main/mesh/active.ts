@@ -18,7 +18,13 @@ export const setMeshStartFailed = (v: boolean, reason?: string): void => { start
 /** What `mesh:state` answers while no engine is running. */
 let switchBlocked: NonNullable<MeshState['switchBlocked']> | null = null;
 export const setSwitchBlocked = (v: NonNullable<MeshState['switchBlocked']> | null): void => { switchBlocked = v; };
-export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true, ...(startFailedReason ? { startFailedReason } : {}) } : switchBlocked ? { on: true, switchBlocked } : { on: false });
+// WHY remembered here: the phone lost its Mesh key and must be paired again (key-loss.ts). `mesh:state` says so (`needsRepair`) until a pairing succeeds; the marker file keeps it across restarts.
+let needsRepair = false; let repairDir: string | null = null;
+export const setNeedsRepair = (v: boolean, userData?: string): void => { needsRepair = v; if (userData) repairDir = userData; };
+/** Called once the device is in a set again: the marker is removed and the flag drops. */
+export function clearNeedsRepairIfPaired(): void { if (!needsRepair) return; needsRepair = false; if (repairDir) void import('./key-loss').then((m) => m.clearNeedsRepair(repairDir as string)).catch(() => { needsRepair = true; /* benign: the marker stayed, so it is still true and the next state read tries again */ }); }
+export const needsRepairNow = (): boolean => needsRepair;
+export const meshOffState = (): MeshState => ({ ...(startFailed ? { on: true, startFailed: true, ...(startFailedReason ? { startFailedReason } : {}) } : switchBlocked ? { on: true, switchBlocked } : { on: false }), ...(needsRepair ? { needsRepair: true } : {}) });
 /** The GitHub backup's last upload and failures for `mesh:state` (undefined = no GitHub backup on this device, so nothing is added to the answer). */
 export function backupForState(): MeshState['backup'] {
   if (!backupRunning()) return undefined;

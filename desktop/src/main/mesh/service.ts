@@ -1800,6 +1800,23 @@ export class MeshService {
     this.#attentionQueued = true;
     queueMicrotask(() => { this.#attentionQueued = false; for (const cb of [...this.#attentionCbs]) { try { cb(); } catch (cause) { reportFailure({ what: 'tell a screen that the sync problems changed', cause, where: 'mesh.service' }); } } });
   }
+  /** Removed files held in each registered project's holding place (files/held.ts), for "Restore deleted files". Projects whose folder is not here are left out. */
+  async heldFiles(): Promise<Array<{ project: string; name: string; folder: string; files: import('./files/held').HeldFile[] }>> {
+    const ids = this.#projectIds; if (!ids) return [];
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const { listHeld } = await import('./files/held'); const out = [];
+    for (const [id, folder] of known) { const files = await listHeld(folder); if (files.length > 0) out.push({ project: id, name: path.basename(folder) || folder, folder, files }); }
+    return out;
+  }
+  /** Put held files back (ids from `heldFiles`: `<project>|<file id>`). Never overwrites: see files/held.ts. */
+  async restoreHeldFiles(ids: string[]): Promise<{ restored: Array<{ id: string; path: string; keptAs: string }>; failed: string[] }> {
+    const projects = await this.#projectIds?.all(); const known = new Map<string, string>(projects ?? []); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const byProject = new Map<string, string[]>(); const failed: string[] = [];
+    for (const id of ids) { const bar = id.indexOf('|'); const p = bar > 0 ? id.slice(0, bar) : ''; if (!known.has(p)) { failed.push(id); continue; } byProject.set(p, [...(byProject.get(p) ?? []), id.slice(bar + 1)]); }
+    const { restoreHeld } = await import('./files/held'); const restored: Array<{ id: string; path: string; keptAs: string }> = [];
+    for (const [p, list] of byProject) { const r = await restoreHeld(known.get(p) as string, list, { deviceName: this.o.deviceName }); for (const x of r.restored) restored.push({ ...x, id: `${p}|${x.id}` }); for (const f of r.failed) failed.push(`${p}|${f}`); }
+    return { restored, failed };
+  }
   /** For every registered project (running or absent): the chats that belong to it, from this device's list of chats. `chatIds` are the chats; `recorded` are the folder names the chats themselves carry (what ANOTHER device calls the project's folder),
    *  so a screen can tie a chat row from another device to the local project either way. Chats that were deleted are left out. */
   async projectChats(): Promise<Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }>> {

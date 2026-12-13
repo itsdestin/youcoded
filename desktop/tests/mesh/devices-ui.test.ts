@@ -629,7 +629,9 @@ describe('the Mesh switch is off', () => {
     // (+1: the window tells the engine a chat switched to using its project, for one log line)
     // (+1: restore chats from GitHub into this device's Mesh, one time)
     // (+1: restore from the chosen backup provider: GitHub, Drive or iCloud)
-    expect(meshChannels.length).toBe(29);
+    // (+3: removed files list, restore, restore all)
+    // (+4: battery exemption status, request and the ask-once memory get and set)
+    expect(meshChannels.length).toBe(36);
     // (+1: back up now, the real push-only GitHub backup, once, right away)
     expect(meshChannels.find((c) => c.name === 'mesh:backup-now')?.remoteAllowed).toBe(false);
     expect(meshChannels.find((c) => c.name === 'mesh:restore-from-github')?.remoteAllowed).toBe(false);

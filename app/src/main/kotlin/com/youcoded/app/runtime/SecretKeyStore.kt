@@ -58,7 +58,7 @@ object SecretKeyStore {
         SecretVault.Opened(null, SecretVault.UNAVAILABLE)
     }
 
-    /** For the pair-again flow (not built yet): forget the loss after the old Mesh key file has been removed. */
+    /** For the pair-again flow (backend mesh/key-loss.ts, via BackendService "acknowledgeKeyLoss"): forget the loss after the old Mesh key file has been removed. */
     @Synchronized
     fun acknowledgeLoss(context: Context) = vault(context).acknowledgeLoss()
 }
