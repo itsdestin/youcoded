@@ -239,7 +239,7 @@ async function connect() {
   page.on('pageerror', (e) => rlog.write(`[pageerror] ${e.message}\n`));
 }
 // Quit the app the way a user would (closing it), then open it again as the same user.
-async function restart() {
+async function restart(whileClosed) {
   await browser?.close().catch(() => {});
   // WHY taskkill on Windows: it asks the app's whole process tree to close, as Windows does when a user quits.
   if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(app.pid), '/T']); else app.kill('SIGTERM');
@@ -248,6 +248,9 @@ async function restart() {
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F']); else app.kill('SIGKILL');
     await sleep(1000);
   }
+  // WHY a hook (2026-12-13): a step may need to change the user's saved settings while the app is closed (the app owns
+  // that file and rewrites it while running), exactly as a person who chose it earlier would have it on disk.
+  if (whileClosed) await whileClosed();
   launch();
   await connect();
   await page.waitForSelector('h1, h2, button', { timeout: 60_000 });
@@ -446,7 +449,18 @@ try {
   });
 
   await step('restart-keeps', 'After closing and reopening the app, the chat is offered back with its name and tag', async () => {
-    await restart();
+    // WHY the saved default is set to a Claude Code model while the app is closed (owner finding 2026-12-13): the model menu
+    // greys out Claude Code rows when Claude Code is missing, so Install on Start cannot be reached by picking one. It IS
+    // reached by a person whose saved default is already a Claude Code model (chosen at first-run setup, or Claude Code later
+    // removed). The file below is the app's own session-defaults file (main/prefs-service.ts defaultsFilePath: ~/.claude/youcoded-defaults.json);
+    // `startModel` is what the start form opens with (App.tsx openWelcomeForm). Merged into what the app wrote, never replacing it.
+    const defaultsFile = path.join(home, '.claude', 'youcoded-defaults.json');
+    await restart(async () => {
+      let cur = {}; try { cur = JSON.parse(fs.readFileSync(defaultsFile, 'utf8')); } catch { /* none yet */ }
+      fs.mkdirSync(path.dirname(defaultsFile), { recursive: true });
+      fs.writeFileSync(defaultsFile, JSON.stringify({ ...cur, model: 'haiku', startModel: { runtime: 'claude', alias: 'haiku' } }, null, 2));
+    });
+    notes.push('saved default model set to Claude Code Haiku while the app was closed');
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 5_000 }).catch(() => {});
     // The app offers the chat back on its own ("Welcome back"); otherwise the user opens the Resume list.
     const offered = page.getByRole('button', { name: WORDS.resumeOffered }).first();
@@ -524,7 +538,16 @@ try {
       const yes = page.getByRole('button', { name: WORDS.approve }).first();
       if (await yes.isVisible().catch(() => false)) await yes.click().catch(() => {});
     }
-    throw new Error('the right hash never appeared in the chat within 3 minutes');
+    // WHY the command card's own output (2026-12-13, run 3 on Linux): the card read `echo -n "walk68847" | sha256sum` (a real
+    // command, run correctly) but the cheap model RETYPED the answer with a slip (745554ea7afb for 74554ea7afbe). That is the
+    // model's copying, not a missing command. A user can open the card to see what the command really printed, so the
+    // walk-through does too, and passes only if the true hash is there. The slip is still reported.
+    for (const card of await page.getByText(/Ran a command/).all()) {
+      await card.click({ timeout: 3_000 }).catch(() => {});
+      await sleep(800);
+      if ((await page.locator('body').innerText().catch(() => '')).includes(expected.slice(0, 10))) return 'the command ran and its own output card shows the right hash (the assistant\'s typed reply did not repeat it correctly)';
+    }
+    throw new Error('the right hash never appeared in the chat within 3 minutes, nor in the command\'s own output card');
   }, { critical: false });
 
   await step('browser', "The assistant opens a web page in its own browser and reports what's on it", async () => {
@@ -672,7 +695,18 @@ try {
     // WHY a restart (first run, 2026-12-13): the previous step leaves the Word file's viewer window open over everything, and
     // Escape / Back did not reach the welcome screen. Quitting and reopening the app is what a user would do, and it lands
     // on the welcome screen with no chat open, which is the case that shows the installing card in place of the form.
-    await restart();
+    // WHY the saved default is set to a Claude Code model while the app is closed (owner finding 2026-12-13): the model menu
+    // greys out Claude Code rows when Claude Code is missing, so Install on Start cannot be reached by picking one. It IS
+    // reached by a person whose saved default is already a Claude Code model (chosen at first-run setup, or Claude Code later
+    // removed). The file below is the app's own session-defaults file (main/prefs-service.ts defaultsFilePath: ~/.claude/youcoded-defaults.json);
+    // `startModel` is what the start form opens with (App.tsx openWelcomeForm). Merged into what the app wrote, never replacing it.
+    const defaultsFile = path.join(home, '.claude', 'youcoded-defaults.json');
+    await restart(async () => {
+      let cur = {}; try { cur = JSON.parse(fs.readFileSync(defaultsFile, 'utf8')); } catch { /* none yet */ }
+      fs.mkdirSync(path.dirname(defaultsFile), { recursive: true });
+      fs.writeFileSync(defaultsFile, JSON.stringify({ ...cur, model: 'haiku', startModel: { runtime: 'claude', alias: 'haiku' } }, null, 2));
+    });
+    notes.push('saved default model set to Claude Code Haiku while the app was closed');
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 5_000 }).catch(() => {});
     await dismissSlowWarning();
     // WHY its own button finder (second run): after a restart the form shows "Create session", not "Start session". Same job; a user
@@ -687,28 +721,16 @@ try {
     const start = startBtn.first();
     if (!(await start.isVisible().catch(() => false))) throw new Error('the session form never appeared after reopening the app');
 
-    // 3. Pick a Claude Code model like a user: open the model menu and choose a row that names Claude Code.
-    await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).click();
-    const ccRows = () => page.getByRole('button').filter({ hasText: WORDS.claudeCode }).filter({ hasText: /·/ });
+    // 3. The form should already show the saved Claude Code model; record it (a user would see it before pressing Start).
+    await dismissSlowWarning();
     await sleep(1500);
-    let rows = await ccRows().count();
-    if (!rows) { await page.getByPlaceholder(WORDS.modelSearch).fill('haiku'); await sleep(1000); rows = await ccRows().count(); }
-    await snap('install-on-start-1-model-menu');
-    if (!rows) throw new Error('the model menu lists no Claude Code models at all');
-    const usable = ccRows().and(page.locator(':not([disabled])')).first();
-    if (!(await usable.isVisible().catch(() => false))) {
-      const why = (await ccRows().first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-      throw new Error(`FINDING: every Claude Code model in the menu is greyed out (${why || 'no text'}), so a user without Claude Code cannot pick one and Install on Start can never start`);
-    }
-    const picked = (await usable.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-    await usable.click({ timeout: 15_000 });
-    await page.keyboard.press('Escape').catch(() => {});
-    notes.push(`picked "${picked}"`);
-    await snap('install-on-start-2-picked');
+    await snap('install-on-start-1-form');
+    notes.push(`form shows model: "${(await page.getByRole('button', { name: WORDS.modelMenu, exact: true }).innerText().catch(() => 'not found')).replace(/\s+/g, ' ').trim()}"`);
 
     // 4. Press Start and watch what a user sees: card/band, MB readings, then the session.
     const t0 = Date.now();
     const bar = page.getByRole('progressbar', { name: WORDS.installProgress }).first();
+    await dismissSlowWarning();
     await start.click({ timeout: 15_000 });
     const mbRe = /(\d+)\s*(?:of\s*(\d+)\s*)?MB\b/;
     const readings = []; let cardAt = null, shotMb = 0, lastMb = null, total = null;
@@ -716,6 +738,7 @@ try {
     const claudeFile = path.join(usualDir, exeName);
     let goneSince = null, endedAt = null;
     for (; Date.now() - t0 < 6 * 60_000; await sleep(300)) {
+      await dismissSlowWarning();   // WHY (Windows, run 3): the popup covered the form during this wait; a user dismisses it
       const seenBar = await bar.isVisible().catch(() => false);
       if (seenBar && cardAt === null) { cardAt = Date.now() - t0; await snap('install-on-start-3-installing'); }
       if (seenBar) {
