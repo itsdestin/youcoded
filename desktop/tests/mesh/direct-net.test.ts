@@ -286,7 +286,7 @@ describe('direct path: two devices of one set hear each other (two-computer run 
   // A fake multicast network that carries the REAL announcement packets between two devices' own sockets; each hears its own packets too, as the real group does.
   function bus() {
     const socks: Array<{ cb: (p: Buffer, from: string) => void; iface: () => string }> = [];
-    const mkSocket = (): PacketSocket => { const me = { cb: (_p: Buffer, _f: string) => undefined, iface: () => '127.0.0.1' }; socks.push(me); return { send: (pkt) => { for (const s of socks) queueMicrotask(() => s.cb(Buffer.from(pkt), '127.0.0.1')); }, onPacket: (cb) => { me.cb = cb; }, close: () => undefined }; };
+    const mkSocket = (): PacketSocket => { const me: { cb: (p: Buffer, from: string) => void; iface: () => string } = { cb: () => undefined, iface: () => '127.0.0.1' }; socks.push(me); return { send: (pkt) => { for (const s of socks) queueMicrotask(() => s.cb(Buffer.from(pkt), '127.0.0.1')); }, onPacket: (cb) => { me.cb = cb; }, close: () => undefined }; };
     return mkSocket;
   }
   it('the other device\'s announcement is dialled and a link forms; our own announcement is not dialled (no "self" refusal), and "heard" is logged once per address', async () => {
