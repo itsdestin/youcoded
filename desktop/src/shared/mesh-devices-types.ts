@@ -236,6 +236,8 @@ export interface MeshSyncProblemProject { project: string; name: string; folder:
 export type MeshSyncProblemsResult = { ok: true; projects: MeshSyncProblemProject[]; canResetup: boolean } | { ok: false; failure: { reason: string } };
 /** `notOnDevice` = chats GitHub holds that this device did not have before; `keptAsVersion` = chats where a copy on GitHub differed and was kept beside the device's own. `complete` false = some chat could not be taken in yet (run again). */
 export type MeshRestoreFromGithubResult = { ok: true; notOnDevice: number; keptAsVersion: number; complete: boolean } | { ok: false; failure: { reason: 'off' | 'not-paired' | 'no-github' | 'failed' } };
+export type MeshBackupProvider = 'github' | 'drive' | 'icloud';
+export type MeshRestoreFromBackupResult = MeshRestoreFromGithubResult | { ok: false; failure: { reason: 'not-available' } };
 export type MeshResetupResult = { ok: true } | { ok: false; failure: { reason: string } };
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
@@ -296,6 +298,7 @@ export interface MeshChannelTypes {
   'mesh:sync-problems': { request: Record<string, never>; response: MeshSyncProblemsResult };
   'mesh:resetup-project': { request: { project: string }; response: MeshResetupResult };
   'mesh:restore-from-github': { request: Record<string, never>; response: MeshRestoreFromGithubResult };
+  'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -343,8 +346,8 @@ export interface MeshBridge {
   resetupProject?(req: { project: string }): Promise<MeshResetupResult>;
   /** One-time restore of chats from GitHub (the old `main` plus every backup branch) into this device's Mesh. Add-only; safe to run again. */
   restoreFromGithub?(): Promise<MeshRestoreFromGithubResult>;
-  /** Provider-neutral restore (IPC `mesh:restore-from-backup`, argument `{ provider }`). The engine builder adds the main side; until it does, this is absent and Backup & sync offers Restore only for GitHub. */
-  restoreFromBackup?(req: { provider: 'github' | 'drive' | 'icloud' }): Promise<MeshRestoreFromGithubResult>;
+  /** One-time restore of chats from the chosen backup (GitHub, Google Drive or iCloud: equals, one feature) into this device's Mesh. `not-available` when that provider's restore does not exist (yet) or cannot work on this device. */
+  restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
   onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;

@@ -631,6 +631,7 @@ export const IPC = {
   MESH_RESETUP_PROJECT: 'mesh:resetup-project',
   // One-time restore of chats from GitHub (main plus every mesh-backup branch) into the running Mesh, for a fresh device. Window-only; needs a screen to call it.
   MESH_RESTORE_FROM_GITHUB: 'mesh:restore-from-github',
+  MESH_RESTORE_FROM_BACKUP: 'mesh:restore-from-backup',
   MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
   // The window tells the app log that a chat switched to its project's files (the renderer's own console lines never reach desktop.log). Carries nothing: no chat id, no text.
   MESH_NOTE_SWITCHED: 'mesh:note-switched',

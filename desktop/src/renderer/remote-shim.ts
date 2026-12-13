@@ -3616,6 +3616,7 @@ export function installShim(): void {
       noteSwitched: () => invoke('mesh:note-switched', {}),
       syncProblems: () => invoke('mesh:sync-problems', {}),
       resetupProject: (req: { project: string }) => invoke('mesh:resetup-project', req),
+      restoreFromBackup: (req: { provider: 'github' | 'drive' | 'icloud' }) => invoke('mesh:restore-from-backup', req),
       onSyncProblemsChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:sync-problems-changed', handler); return () => removeListener('mesh:sync-problems-changed', handler); },
       onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },

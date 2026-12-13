@@ -620,7 +620,7 @@ describe('the Mesh switch is off', () => {
     expect(() => pushToWindows('mesh:notices-changed')).not.toThrow(); // no window has asked: nothing to push to, nothing happens
     expect(fs.readdirSync(userData)).toEqual([]);
   });
-  it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
+  it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', async () => {
     // the copy channels are window-only too, and answer "off" with the switch off
     for (const n of ['mesh:fetch-project-facts', 'mesh:fetch-project', 'mesh:fetch-project-cancel']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed).toBe(false);
     // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip), upload-attachment, the two move calls (facts, move) and watch-call (the window's door to a watched chat's own device)
@@ -628,8 +628,15 @@ describe('the Mesh switch is off', () => {
     // (+2: the list of projects whose sync needs a person, and set-up-again for one)
     // (+1: the window tells the engine a chat switched to using its project, for one log line)
     // (+1: restore chats from GitHub into this device's Mesh, one time)
-    expect(meshChannels.length).toBe(27);
+    // (+1: restore from the chosen backup provider: GitHub, Drive or iCloud)
+    expect(meshChannels.length).toBe(28);
     expect(meshChannels.find((c) => c.name === 'mesh:restore-from-github')?.remoteAllowed).toBe(false);
+    expect(meshChannels.find((c) => c.name === 'mesh:restore-from-backup')?.remoteAllowed).toBe(false);
+    // the provider-neutral restore: Drive and iCloud say "not available" by name (no restore exists for them yet); an unknown provider says the same; GitHub goes to the real restore (off here: no running Mesh)
+    const restore = async (provider: unknown) => meshChannels.find((c) => c.name === 'mesh:restore-from-backup')!.handler({ provider } as never, {} as never);
+    for (const p of ['drive', 'icloud', 'dropbox', undefined]) expect(await restore(p), String(p)).toEqual({ ok: false, failure: { reason: 'not-available' } });
+    expect(await restore('github')).toMatchObject({ ok: false });
+    expect(await restore('github')).not.toEqual({ ok: false, failure: { reason: 'not-available' } });
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

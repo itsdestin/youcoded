@@ -43,6 +43,12 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_SYNC_PROBLEMS, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.syncProblems(), { ok: true as const, projects: [], canResetup: false }) }),
   // Restore from GitHub (main + every mesh-backup branch) on a fresh device. Window-only.
   defineChannel({ name: IPC.MESH_RESTORE_FROM_GITHUB, kind: 'handle', remoteAllowed: false, handler: async () => (activeMeshUi() ? (await import('../mesh/switchover/restore-github')).restoreFromGithubNow() : OFF) }),
+  // Restore from the chosen backup provider (Destin, DECISIONS 8: GitHub, Google Drive and iCloud are equals, one feature). GitHub goes to the same restore as above; Drive and iCloud have no restore yet, so they say so by name
+  // (never "nothing to restore"). Window-only.
+  defineChannel({ name: IPC.MESH_RESTORE_FROM_BACKUP, kind: 'handle', remoteAllowed: false, handler: async (req) => {
+    if (req?.provider === 'github') return activeMeshUi() ? (await import('../mesh/switchover/restore-github')).restoreFromGithubNow() : OFF;
+    return { ok: false as const, failure: { reason: 'not-available' as const } };
+  } }),
   defineChannel({ name: IPC.MESH_RESETUP_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.resetupProject(typeof req?.project === 'string' ? req.project : ''), { ok: false as const, failure: { reason: 'off' } }) }),
   // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
