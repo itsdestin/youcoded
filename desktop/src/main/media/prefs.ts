@@ -3,14 +3,26 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import type { ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
   v: 1;
   lastMaker: Partial<Record<MediaKind, string>>;
   voice: string | null;
+  /** The Read aloud voice (card 267 task 9): free built-in by default. */
+  readAloud: ReadAloudSettings;
 }
-const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: 'builtin', makerId: null, voice: null });
+const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
+function parseReadAloud(j: any): ReadAloudSettings {
+  return {
+    // WHY anything unknown means built-in: a surprise value must never silently turn on a paid voice.
+    mode: j?.mode === 'cloud' ? 'cloud' : 'builtin',
+    makerId: typeof j?.makerId === 'string' ? j.makerId : null,
+    voice: typeof j?.voice === 'string' ? j.voice : null,
+  };
+}
 
 // WHY lenient parsing, unlike the spend ledger: this file holds no money. A corrupt or odd file
 // just means "forget my last choice", so it falls back to defaults rather than refusing.
@@ -23,7 +35,7 @@ function parse(raw: string | null): MediaPrefs {
     for (const k of ['picture', 'sound', 'video'] as const) {
       if (typeof j.lastMaker?.[k] === 'string') lastMaker[k] = j.lastMaker[k];
     }
-    return { v: 1, lastMaker, voice: typeof j.voice === 'string' ? j.voice : null };
+    return { v: 1, lastMaker, voice: typeof j.voice === 'string' ? j.voice : null, readAloud: parseReadAloud(j.readAloud) };
   } catch { return defaults(); }
 }
 
@@ -40,7 +52,7 @@ export class MediaPrefsStore {
 
   /** Merge a patch; a `lastMaker` patch changes only the kinds it names. Locked because the dev
    *  and built apps share this folder. */
-  async update(patch: { lastMaker?: MediaPrefs['lastMaker']; voice?: string | null }): Promise<MediaPrefs> {
+  async update(patch: { lastMaker?: MediaPrefs['lastMaker']; voice?: string | null; readAloud?: Partial<ReadAloudSettings> }): Promise<MediaPrefs> {
     let out = defaults();
     const ok = await mutateFileUnderLock(this.file, (raw) => {
       const cur = parse(raw);
@@ -48,6 +60,7 @@ export class MediaPrefsStore {
         v: 1,
         lastMaker: { ...cur.lastMaker, ...(patch.lastMaker ?? {}) },
         voice: patch.voice === undefined ? cur.voice : patch.voice,
+        readAloud: parseReadAloud({ ...cur.readAloud, ...(patch.readAloud ?? {}) }),
       };
       return JSON.stringify(out);
     });

@@ -11,7 +11,7 @@ afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 
 describe('MediaPrefsStore', () => {
   it('returns defaults when nothing is saved', async () => {
-    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null });
+    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'builtin', makerId: null, voice: null } });
   });
   it('persists across instances', async () => {
     await new MediaPrefsStore({ homeRoot: home }).update({ lastMaker: { picture: 'google/nano' }, voice: 'alloy' });
@@ -28,8 +28,21 @@ describe('MediaPrefsStore', () => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, '{{{');
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null });
+    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'builtin', makerId: null, voice: null } });
     await s.update({ voice: 'v' });
     expect((await s.get()).voice).toBe('v');
+  });
+  it('the read-aloud voice defaults to the free built-in one, and a patch keeps what it does not name', async () => {
+    const s = new MediaPrefsStore({ homeRoot: home });
+    expect((await s.get()).readAloud).toEqual({ mode: 'builtin', makerId: null, voice: null });
+    await s.update({ readAloud: { mode: 'cloud', makerId: 'openai-voice' } });
+    await s.update({ readAloud: { voice: 'nova' } });
+    expect((await s.get()).readAloud).toEqual({ mode: 'cloud', makerId: 'openai-voice', voice: 'nova' });
+  });
+  it('ignores a saved read-aloud mode it does not know', async () => {
+    const f = path.join(home, '.youcoded', 'media-prefs.json');
+    await fs.mkdir(path.dirname(f), { recursive: true });
+    await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'surprise', makerId: 5, voice: 'x' } }));
+    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toEqual({ mode: 'builtin', makerId: null, voice: 'x' });
   });
 });

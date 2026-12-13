@@ -320,6 +320,14 @@ const IPC = {
   MEDIA_SAVE_AS: 'media:save-as',
   MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
   MEDIA_STOP_VIDEO: 'media:stop-video',
+  MEDIA_PREFS_GET: 'media:prefs-get',
+  MEDIA_PREFS_SET: 'media:prefs-set',
+  TTS_STATUS: 'tts:status',
+  TTS_DOWNLOAD: 'tts:download',
+  TTS_SPEAK: 'tts:speak',
+  TTS_STOP: 'tts:stop',
+  TTS_ACK: 'tts:ack',
+  TTS_CHUNK: 'tts:chunk',
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
   NATIVE_SUPPORTED: 'native:supported',
@@ -2121,6 +2129,21 @@ contextBridge.exposeInMainWorld('claude', {
     saveAs: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_SAVE_AS, { sessionId, mediaId }),
     clearUnconfirmed: (sessionId: string, chargeId: string) => ipcRenderer.invoke(IPC.MEDIA_CLEAR_UNCONFIRMED, { sessionId, chargeId }),
     stopVideo: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_STOP_VIDEO, { sessionId, mediaId }),
+    prefsGet: () => ipcRenderer.invoke(IPC.MEDIA_PREFS_GET),
+    prefsSet: (patch: Record<string, unknown>) => ipcRenderer.invoke(IPC.MEDIA_PREFS_SET, { readAloud: patch }),
+  },
+  // Read aloud (card 267 task 9). The built-in voice's sound arrives as tts:chunk pushes to THIS window only.
+  tts: {
+    status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
+    download: () => ipcRenderer.invoke(IPC.TTS_DOWNLOAD),
+    speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
+    stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
+    ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
+    onEvent: (cb: (e: unknown) => void) => {
+      const listener = (_e: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(IPC.TTS_CHUNK, listener);
+      return () => ipcRenderer.removeListener(IPC.TTS_CHUNK, listener);
+    },
   },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.

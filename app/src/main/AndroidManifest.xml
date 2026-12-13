@@ -28,6 +28,11 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- WHY (card 267 task 9): the same rule for Read aloud. The phone's own voice is another app's text-to-speech
+             service; without this entry TextToSpeech finds no engine and Read aloud reports the phone has none. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application

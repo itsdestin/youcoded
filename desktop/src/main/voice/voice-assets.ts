@@ -90,6 +90,22 @@ export type VoiceFetch = (
  *  real download starts. */
 const defaultFetch: VoiceFetch = (url, init) => electron.net.fetch(url, init);
 
+/** A set of files that is "the model" for something other than voice typing, folders kept (card 267 task 9: the built-in read-aloud voice).
+ *  WHY generalised here and not a second downloader: the checks that make an install safe — verify every file, build it beside its
+ *  final place, marker last, atomic rename, resume a part-file, one install at a time — are exactly the ones voice typing's model
+ *  needed, and the sherpa-onnx runtime is the SAME download for both. */
+export interface VoiceFileSet {
+  /** Identity of this exact set (a pin bump changes it, so the old folder is replaced). */
+  id: string;
+  /** Plain-language name for error messages. */
+  label: string;
+  /** Absolute folder the set is installed into (marker inside). */
+  rootDir: string;
+  /** The folder inside rootDir that holds the files (what the engine is pointed at). */
+  innerDir: string;
+  files: Array<{ rel: string; url: string; digest: DigestPin; bytes: number }>;
+}
+
 interface CompleteMarker {
   sherpaVersion: string;
   /** What must still exist for this directory to count as usable. */
@@ -133,6 +149,96 @@ export class VoiceAssets {
     if (!this.isComplete(runtimeDir(this.userDataPath))) return null;
     if (!this.isComplete(this.modelRoot(), VOICE_MODEL_ID)) return null;
     return p;
+  }
+
+  /** True only when the sherpa runtime AND every file of the set are in place (same rule as `installed`). */
+  fileSetInstalled(set: VoiceFileSet): boolean {
+    return this.isComplete(runtimeDir(this.userDataPath)) && this.isComplete(set.rootDir, set.id);
+  }
+
+  private fileSetInFlight = new Map<string, Promise<void>>();
+
+  /** Download whatever is missing (the runtime, if voice typing has not already put it here, and every file of the set), verify,
+   *  and move it into place. A second call for the same set while one runs joins it. */
+  async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+    const running = this.fileSetInFlight.get(set.id);
+    if (running) return running;
+    const p = (async () => {
+      // WHY wait for voice typing's own install: both unpack the runtime into one folder, and each deletes the other's scratch.
+      await this.inFlight?.catch(() => {});
+      await this.runInstallFileSet(set, onProgress);
+    })().finally(() => this.fileSetInFlight.delete(set.id));
+    this.fileSetInFlight.set(set.id, p);
+    return p;
+  }
+
+  private async runInstallFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
+    if (this.fileSetInstalled(set)) { onProgress({ phase: 'ready' }); return; }
+    const runtime = pickRuntime(process.platform, process.arch);
+    if (!runtime) {
+      const message = `Reading aloud with the built-in voice is not available on this computer (${process.platform} ${process.arch}) — the speech engine is not published for it.`;
+      onProgress({ phase: 'error', message });
+      throw new Error(message);
+    }
+    const root = voiceRoot(this.userDataPath);
+    const runtimeFinal = runtimeDir(this.userDataPath);
+    const needRuntime = !this.isComplete(runtimeFinal);
+    // Part-files live beside the final folder, so a retry resumes and a rename into place stays on one disk.
+    const partDir = `${set.rootDir}.download`;
+    const partial = `${set.rootDir}.unpacking`;
+    fs.mkdirSync(root, { recursive: true });
+    const totalBytes = (needRuntime ? runtime.bytes + VOICE_WRAPPERS.bytes : 0) + set.files.reduce((n, f) => n + f.bytes, 0);
+    let carried = 0;
+    const report = (inThis: number) => {
+      const receivedBytes = carried + inThis;
+      onProgress({ phase: 'downloading', receivedBytes, totalBytes, percent: totalBytes > 0 ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : 0 });
+    };
+    const runtimeArchive = path.join(root, `${runtime.npmPackage}-${SHERPA_VERSION}.tgz.download`);
+    const wrapperArchive = path.join(root, `${VOICE_WRAPPERS.npmPackage}-${SHERPA_VERSION}.tgz.download`);
+    try {
+      if (needRuntime) {
+        await this.getVerified(runtime, runtimeArchive, report); carried += runtime.bytes;
+        await this.getVerified(VOICE_WRAPPERS, wrapperArchive, report); carried += VOICE_WRAPPERS.bytes;
+      }
+      for (const f of set.files) {
+        const dest = path.join(partDir, ...f.rel.split('/'));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report);
+        carried += f.bytes;
+      }
+      report(0);
+      onProgress({ phase: 'unpacking' });
+      if (needRuntime) {
+        const runtimePartial = `${runtimeFinal}.unpacking`;
+        fs.rmSync(runtimePartial, { recursive: true, force: true });
+        fs.mkdirSync(runtimePartial, { recursive: true });
+        await unpackTarGz(runtimeArchive, runtimePartial);
+        await unpackTarGz(wrapperArchive, runtimePartial);
+        requireLayout(runtimePartial, runtime.requiredRelPaths, 'speech runtime');
+        requireLayout(runtimePartial, VOICE_WRAPPERS.requiredRelPaths, 'speech runtime');
+        writeMarkerAndRename(runtimePartial, runtimeFinal, [...runtime.requiredRelPaths, ...VOICE_WRAPPERS.requiredRelPaths]);
+        fs.rmSync(runtimeArchive, { force: true });
+        fs.rmSync(wrapperArchive, { force: true });
+      }
+      fs.rmSync(partial, { recursive: true, force: true });
+      for (const f of set.files) {
+        const to = path.join(partial, set.innerDir, ...f.rel.split('/'));
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.renameSync(path.join(partDir, ...f.rel.split('/')), to);
+      }
+      const required = set.files.map((f) => `${set.innerDir}/${f.rel}`);
+      requireLayout(partial, required, set.label);
+      writeMarkerAndRename(partial, set.rootDir, required, set.id);
+      fs.rmSync(partDir, { recursive: true, force: true });
+      onProgress({ phase: 'ready' });
+    } catch (e: unknown) {
+      onProgress({ phase: 'error', message: e instanceof Error ? e.message : String(e) });
+      throw e;
+    } finally {
+      // Scratch never survives a failure; part-files do, on purpose, so a retry resumes.
+      fs.rmSync(partial, { recursive: true, force: true });
+      fs.rmSync(`${runtimeFinal}.unpacking`, { recursive: true, force: true });
+    }
   }
 
   private modelRoot(): string {

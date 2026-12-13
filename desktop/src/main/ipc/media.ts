@@ -20,4 +20,7 @@ export const mediaChannels: MainChannelDef[] = [
   // Stop on a video being made: ids only; main resolves the chat from the session id, so a screen can only stop its own chat's video.
   defineChannel({ name: IPC.MEDIA_STOP_VIDEO, kind: 'handle', handler: (p) => support().stopVideo(p?.sessionId, p?.mediaId) }),
   defineChannel({ name: IPC.MEDIA_CLEAR_UNCONFIRMED, kind: 'handle', handler: (p) => support().clearUnconfirmed(p?.sessionId, p?.chargeId) }),
+  // Read aloud's voice setting (design §11): computer and the Android app only. A paired phone is refused: it cannot change the computer's settings.
+  defineChannel({ name: IPC.MEDIA_PREFS_GET, kind: 'handle', remoteAllowed: false, handler: async () => ({ readAloud: (await support().prefs.get()).readAloud }) }),
+  defineChannel({ name: IPC.MEDIA_PREFS_SET, kind: 'handle', remoteAllowed: false, handler: async (p) => ({ readAloud: (await support().prefs.update({ readAloud: p?.readAloud ?? {} })).readAloud }) }),
 ];

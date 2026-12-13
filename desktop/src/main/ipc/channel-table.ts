@@ -61,6 +61,7 @@ import { gameChannels } from './game';
 import { uiChannels } from './ui';
 import { browserChannels } from './browser';
 import { mediaChannels } from './media';
+import { ttsChannels } from './tts';
 import { appChannels } from './app';
 import { shellChannels } from './shell';
 import { windowChannels } from './window';
@@ -118,6 +119,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...uiChannels,
   ...browserChannels,
   ...mediaChannels,
+  ...ttsChannels,
   ...appChannels,
   ...shellChannels,
   ...windowChannels,

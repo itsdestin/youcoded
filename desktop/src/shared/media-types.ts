@@ -5,6 +5,7 @@
 // limits next to the ask (main/media/ask.ts) and ignores any price or list a renderer sends back, so a
 // compromised or stale screen can never approve a price it was not shown.
 
+import type { ReadAloudSettings } from './tts-types';
 type MediaKindName = 'picture' | 'sound' | 'video';
 
 /** One maker on the card's list. `priceUsd` is main's estimate for THIS maker (the ceiling when unknown). */
@@ -142,6 +143,9 @@ export interface MediaOutcomeLine {
 }
 
 export interface MediaChannelTypes {
+  /** The Read aloud voice setting (computer and the Android app only: a paired phone cannot change the computer's settings). */
+  'media:prefs-get': { request: void; response: { readAloud: ReadAloudSettings } };
+  'media:prefs-set': { request: { readAloud: Partial<ReadAloudSettings> }; response: { readAloud: ReadAloudSettings } };
   'media:answer': { request: MediaAnswerRequest; response: MediaAnswerResult };
   'media:info': { request: { sessionId: string; mediaId: string }; response: MediaInfoResult };
   'media:read': { request: { sessionId: string; mediaId: string }; response: MediaReadResult };
@@ -166,4 +170,6 @@ export interface MediaBridge {
   saveAs: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   clearUnconfirmed: (sessionId: string, chargeId: string) => Promise<MediaFileActionResult>;
   stopVideo: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
+  prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>;
+  prefsSet: (patch: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }>;
 }

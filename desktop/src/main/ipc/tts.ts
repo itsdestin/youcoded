@@ -1,0 +1,76 @@
+// tts.ts — read aloud (card 267 task 9, design §9/§11): tts:status / download / speak / stop / ack. The sound itself is pushed on tts:chunk to the
+// ONE window that asked (the built-in voice, computer only) or returned in the answer (a cloud voice, which is how a paired phone and a remote
+// browser get it: they can receive no pushed audio).
+//
+// Phone policy (design §11, answered 2026-12-13: allow): status / speak / stop are open to a paired phone and a remote browser, where speak can only
+// use the cloud voice. download and ack belong to the built-in voice on THIS computer, so they stay desktopOnly.
+import { IPC } from '../../shared/backend-contract';
+import type { TtsSpeakRequest, TtsSpeakResult, TtsStatus } from '../../shared/tts-types';
+import { getMediaSupport } from '../media/service';
+import { listSoundMakers } from '../media/catalog';
+import { getTtsService } from '../voice/tts-handlers';
+import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
+
+const support = () => { const s = getMediaSupport(); if (!s) throw new Error('read aloud is not ready'); return s; };
+const windowOf = (ctx: MainChannelCtx): number => ctx.windowId ?? ctx.sender?.id ?? -1;
+const SERVICE_WORDS: Record<string, string> = { google: 'Google', openai: 'OpenAI' };
+/** WHY bounds: a phone can send this, and every sentence of a cloud read is paid text. */
+const MAX_SENTENCES = 4000;
+const MAX_CHARS = 120_000;
+
+function validate(p: TtsSpeakRequest): string | null {
+  if (!p || typeof p.readId !== 'string' || !/^[\w-]{1,64}$/.test(p.readId)) return 'That reading has no id.';
+  if (!Array.isArray(p.sentences) || p.sentences.length === 0 || p.sentences.length > MAX_SENTENCES) return 'There is nothing to read, or it is too long.';
+  let total = 0;
+  for (const s of p.sentences) { if (typeof s !== 'string') return 'There is nothing to read.'; total += s.length; }
+  if (total > MAX_CHARS) return 'This is too long to read aloud in one go.';
+  if (!Number.isInteger(p.from) || p.from < 0 || p.from >= p.sentences.length) return 'That place in the message does not exist.';
+  return null;
+}
+
+async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
+  const s = support();
+  const settings = (await s.prefs.get()).readAloud;
+  const desktop = ctx.door === 'desktop';
+  const accounts = await s.readAloud.accounts();
+  const pick = await s.readAloud.choose(settings);
+  return {
+    settings,
+    // WHY a phone or remote browser is always cloud (owner, 2026-12-13): the built-in voice only runs on a computer.
+    route: desktop ? (settings.mode === 'cloud' ? 'cloud' : 'builtin') : (pick ? 'cloud' : 'none'),
+    builtin: desktop ? getTtsService().builtinState() : null,
+    cloud: pick
+      ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
+      : { ready: false, reason: 'No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.' },
+    makers: listSoundMakers().map((m) => ({ id: m.id, service: SERVICE_WORDS[m.service] ?? m.service, label: m.label, voices: [...m.voices], defaultVoice: m.defaultVoice, hasAccount: !!accounts[m.id] })),
+  };
+}
+
+export const ttsChannels: MainChannelDef[] = [
+  defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
+  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => getTtsService().download(windowOf(ctx)) }),
+  defineChannel({
+    name: IPC.TTS_SPEAK, kind: 'handle',
+    handler: async (p, ctx): Promise<TtsSpeakResult> => {
+      const bad = validate(p);
+      if (bad) return { ok: false, error: bad, kind: 'failed' };
+      const s = support();
+      const settings = (await s.prefs.get()).readAloud;
+      // The built-in voice only for the computer's own window, and only when that is what the person chose.
+      if (ctx.door === 'desktop' && settings.mode === 'builtin' && !p.sample) return getTtsService().speak(windowOf(ctx), p);
+      return s.readAloud.speak(p, settings);
+    },
+  }),
+  defineChannel({
+    name: IPC.TTS_STOP, kind: 'handle',
+    handler: async (p, ctx) => {
+      if (p && typeof p.readId === 'string') {
+        if (ctx.door === 'desktop') await getTtsService().stop(windowOf(ctx), p.readId);
+        await support().readAloud.stop(p.readId);
+      }
+      return { ok: true as const };
+    },
+  }),
+  // Fire-and-forget: one tiny message per sentence played.
+  defineChannel({ name: IPC.TTS_ACK, kind: 'on', desktopOnly: true, handler: (p, ctx) => { if (p && typeof p.readId === 'string' && typeof p.seq === 'number') getTtsService().ack(windowOf(ctx), p.readId, p.seq); } }),
+];

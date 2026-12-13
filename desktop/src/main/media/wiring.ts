@@ -18,6 +18,7 @@ import * as google from './providers/google';
 import * as openai from './providers/openai';
 import * as openrouter from './providers/openrouter';
 import { makeSound } from './providers/sound';
+import { CloudReadAloud } from './read-aloud';
 
 /** Largest made file main will hand to a window, and to a phone (a phone's link is slower and smaller-screened). */
 const MEDIA_READ_MAX_BYTES = 40 * 1024 * 1024;
@@ -48,6 +49,9 @@ export interface MediaSupportDeps {
 
 export interface MediaSupport {
   runner: MediaRunner;
+  /** Read aloud through a paid cloud voice (card 267 task 9). */
+  readAloud: CloudReadAloud;
+  prefs: MediaPrefsStore;
   asks: MediaAsks;
   ledger: MediaLedger;
   chatKeys: ChatKeys;
@@ -77,8 +81,9 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   const asks = new MediaAsks({ publish: d.publishAsk });
   // chatKeys is declared below; the publisher above only runs later, from the poller.
   const chatKeys = new ChatKeys({ ledger, isNative: d.isNative, warn: (m, data) => d.log('WARN', m, data) });
+  const prefs = new MediaPrefsStore();
   const runner = new MediaRunner({
-    ledger, asks, prefs: new MediaPrefsStore(), chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,
+    ledger, asks, prefs, chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,
     orModels: new OpenRouterImageModels(),
     session: {
       fullAutoInput: (id): FullAutoInput => ({ isClaude: d.isClaude(id), mode: d.records.facts(id)?.permissionMode ?? null, hookMode: d.records.hookPermissionModeOf(id) }),
@@ -86,6 +91,8 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
     },
     providers: { google, openai, openrouter }, writeLabel, video: { startVideo }, sound: makeSound, jobs, homeDir: d.homeDir ?? os.homedir(), log: d.log,
   });
+
+  const readAloud = new CloudReadAloud({ runner, ledger, registry: d.registry as any, sound: makeSound, chatKeyOf: (id) => chatKeys.keyOf(id), log: d.log });
 
   /** A made file this chat owns, or why not. The chat key is resolved HERE from the session id: a screen never names a path or a chat. */
   function recordFor(sessionId: string, mediaId: string): { rec: FileRecord } | { error: string } {
@@ -114,7 +121,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   }
 
   return {
-    runner, asks, ledger, chatKeys, jobs,
+    runner, readAloud, prefs, asks, ledger, chatKeys, jobs,
     republishJobs(sessionId) { const k = chatKeys.keyOf(sessionId); if (k) jobs.republish(k); },
     async stopVideo(sessionId, mediaId) {
       const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;

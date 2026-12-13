@@ -114,6 +114,7 @@ import { reconcileInstalls } from './install-reconcile';
 import { startSocial, destroySocialHandlers } from './social-handlers';
 import { initArcadeOps } from './arcade-handlers';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
+import { shutdownTts } from './voice/tts-handlers';
 import { BuddyWindowManager } from './buddy-window-manager';
 import { createBuddyTray } from './buddy-tray';
 import { BAR_SIZE, MASCOT_SIZE, CHAT_SIZE } from './buddy-bar-geometry';
@@ -2035,6 +2036,7 @@ async function runShutdown(): Promise<void> {
   // A second before-quit listener would run on only two of the three routes and
   // leave a 1.14 GB speech process behind on the third.
   try { shutdownVoiceHandlers(); } catch {}
+  try { shutdownTts(); } catch {} // the read-aloud voice's own process (card 267 task 9)
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());

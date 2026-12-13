@@ -1,0 +1,136 @@
+// The computer's side of the built-in read-aloud voice (src/main/voice/tts-service.ts): when it is ready, the one-time download,
+// the separate speaking process, who gets the audio, and letting go of the process when idle. Fakes only: no sherpa, no network.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { TtsService, TTS_IDLE_UNLOAD_MS, type TtsWorkerHandle } from '../src/main/voice/tts-service';
+import type { TtsEvent } from '../src/shared/tts-types';
+import type { VoiceAssetProgress, VoiceFileSet } from '../src/main/voice/voice-assets';
+
+afterEach(() => vi.useRealTimers());
+const set = { id: 'v', label: 'the read-aloud voice', rootDir: '/x', innerDir: 'v', files: [] } as VoiceFileSet;
+
+function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
+  let installed = over.installed ?? true;
+  const pushed: Array<[number, TtsEvent]> = [];
+  const workers: Array<{ sent: any[]; killed: boolean; emit: (m: any) => void; exit: (c: number | null) => void }> = [];
+  let installProgress: ((p: VoiceAssetProgress) => void) | null = null;
+  let finishInstall: (() => void) | null = null;
+  const alive = new Set([1, 2]);
+  const svc = new TtsService({
+    fileSet: set,
+    assets: {
+      fileSetInstalled: () => installed,
+      installFileSet: (_s, on) => new Promise<void>((res, rej) => { installProgress = on; finishInstall = () => { installed = true; on({ phase: 'ready' }); res(); }; (svc as any).__fail = rej; }),
+    },
+    spawnWorker: (): TtsWorkerHandle => {
+      const w = { sent: [] as any[], killed: false, onMsg: (_m: any) => {}, onExit: (_c: number | null) => {} };
+      const rec = { sent: w.sent, get killed() { return w.killed; }, emit: (m: any) => w.onMsg(m), exit: (c: number | null) => w.onExit(c) };
+      workers.push(rec as any);
+      return { send: (m) => w.sent.push(m), kill: () => { w.killed = true; }, onMessage: (cb) => { w.onMsg = cb; }, onExit: (cb) => { w.onExit = cb; } };
+    },
+    deliver: (id, e) => { if (alive.has(id)) pushed.push([id, e]); },
+    isWindowAlive: (id) => alive.has(id),
+    unsupportedReason: () => (over.platformOk === false ? 'Not available on this computer (win32 arm64).' : null),
+  });
+  return { svc, pushed, workers, alive, progress: () => installProgress!, finish: () => finishInstall!() };
+}
+const speak = (over: Record<string, unknown> = {}) => ({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, ...over });
+
+describe('TtsService', () => {
+  it('says needs-download (with the size) until the voice is on this computer, then ready', () => {
+    const t = build({ installed: false });
+    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download', sizeMb: expect.any(Number) });
+    expect(build().svc.builtinState()).toEqual({ state: 'ready' });
+  });
+
+  it('is unavailable, with the specific reason, on a computer the speech engine is not published for', () => {
+    expect(build({ platformOk: false }).svc.builtinState()).toEqual({ state: 'unavailable', reason: 'Not available on this computer (win32 arm64).' });
+  });
+
+  it('reading before the download answers "needs download" and starts no process', async () => {
+    const t = build({ installed: false });
+    expect(await t.svc.speak(1, speak())).toEqual({ ok: false, needs: 'download' });
+    expect(t.workers.length).toBe(0);
+  });
+
+  it('download pushes progress to the asking window only, and the state follows it', async () => {
+    const t = build({ installed: false });
+    const done = t.svc.download(1);
+    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
+    t.progress()({ phase: 'downloading', receivedBytes: 1, totalBytes: 2, percent: 50 });
+    expect(t.svc.builtinState()).toEqual({ state: 'downloading', percent: 50 });
+    t.progress()({ phase: 'unpacking' });
+    expect(t.svc.builtinState()).toEqual({ state: 'unpacking' });
+    t.finish(); await done;
+    expect(t.svc.builtinState()).toEqual({ state: 'ready' });
+    expect(t.pushed.every(([id]) => id === 1)).toBe(true);
+    expect(t.pushed.map(([, e]) => (e as any).state?.state)).toEqual(expect.arrayContaining(['downloading', 'unpacking', 'ready']));
+  });
+
+  it('a failed download is reported with the downloader\'s own words and the card can retry', async () => {
+    const t = build({ installed: false });
+    const done = t.svc.download(1);
+    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
+    t.progress()({ phase: 'error', message: 'Could not download the voice: HTTP 503' });
+    (t.svc as any).__fail(new Error('Could not download the voice: HTTP 503'));
+    expect(await done).toEqual({ ok: false, error: 'Could not download the voice: HTTP 503' });
+    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download' });
+  });
+
+  it('forwards speaking to ONE process and sends its sound to the window that asked, nobody else', async () => {
+    const t = build();
+    expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
+    expect(t.workers.length).toBe(1);
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0 });
+    const samples = new Float32Array([0.5]);
+    t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
+    t.workers[0].emit({ type: 'done', readId: 'r1' });
+    expect(t.pushed.map(([id, e]) => [id, e.type])).toEqual([[1, 'chunk'], [1, 'done']]);
+    expect((t.pushed[0][1] as any).samples).toBeInstanceOf(ArrayBuffer);
+    await t.svc.speak(2, speak({ readId: 'r2' }));
+    expect(t.workers.length).toBe(1); // the same process
+  });
+
+  it('passes the page\'s acknowledgements and Stop through, ignoring a window that is not the reader', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.svc.ack(1, 'r1', 0); t.svc.ack(2, 'r1', 5);
+    await t.svc.stop(1, 'r1');
+    expect(t.workers[0].sent.slice(1)).toEqual([{ type: 'ack', readId: 'r1', seq: 0 }, { type: 'stop', readId: 'r1' }]);
+  });
+
+  it('a process that dies mid-reading becomes one error for that reading, and the next reading starts a new one', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.workers[0].exit(1);
+    expect(t.pushed.filter(([, e]) => e.type === 'error').length).toBe(1);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    expect(t.workers.length).toBe(2);
+  });
+
+  it('an error from the process is passed on verbatim', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.workers[0].emit({ type: 'error', readId: 'r1', message: 'engine said no' });
+    expect(t.pushed.at(-1)![1]).toEqual({ type: 'error', readId: 'r1', message: 'engine said no' });
+  });
+
+  it('stops the reading when its window goes away', async () => {
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.alive.delete(1);
+    t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples: new Float32Array(1) });
+    expect(t.workers[0].sent.at(-1)).toEqual({ type: 'stop', readId: 'r1' });
+  });
+
+  it('lets go of the speaking process after ten idle minutes, and on shutdown', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const t = build();
+    await t.svc.speak(1, speak());
+    t.workers[0].emit({ type: 'done', readId: 'r1' });
+    await vi.advanceTimersByTimeAsync(TTS_IDLE_UNLOAD_MS + 1000);
+    expect(t.workers[0].killed).toBe(true);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    t.svc.shutdown();
+    expect(t.workers[1].killed).toBe(true);
+  });
+});

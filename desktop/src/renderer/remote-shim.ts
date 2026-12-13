@@ -31,6 +31,7 @@ import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventS
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
+import { createRemoteTtsBridge } from './remote-tts-bridge';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 // boundary). These interfaces mirror marketplace-auth-store.ts and
@@ -3412,7 +3413,11 @@ export function installShim(): void {
       saveAs: (sessionId: string, mediaId: string) => invoke('media:save-as', { sessionId, mediaId }),
       clearUnconfirmed: (sessionId: string, chargeId: string) => invoke('media:clear-unconfirmed', { sessionId, chargeId }),
       stopVideo: (sessionId: string, mediaId: string) => invoke('media:stop-video', { sessionId, mediaId }),
+      prefsGet: () => invoke('media:prefs-get'),
+      prefsSet: (patch: Record<string, unknown>) => invoke('media:prefs-set', { readAloud: patch }),
     },
+    // Read aloud (card 267 task 9): remote-tts-bridge.ts — the phone's own voice in the Android app, a cloud voice everywhere else.
+    tts: createRemoteTtsBridge({ invoke, addListener, removeListener, isPaired: () => targetUrl !== null }),
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {
