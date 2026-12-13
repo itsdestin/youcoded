@@ -132,7 +132,7 @@ const MAX_TAGS = 15_000;
  *  for 8,376ms. Measured at the commit before this fix (e1eee255^): the same
  *  payload was rejected by the guard in 3ms with Readability never called —
  *  see "does not freeze on comment bodies containing surrogate-expanding
- *  lowercase folds" in web-fetch-tool.test.ts for the pinned numbers.
+ *  lowercase folds" in assistant-fetches-a-web-page.test.ts for the pinned numbers.
  *
  *  The fix removes the aliasing at the root: there is only ever ONE string
  *  (`html`) and one index space. Where a case-insensitive comparison is
@@ -288,7 +288,7 @@ function domTooDeep(document: Document): boolean {
  *  handled by jumping straight to the end of the string ONCE, never retried
  *  character-by-character. Measured on the same 200,000-char adversarial
  *  input this replaces: see "does not freeze on 200,000 unterminated '<'
- *  characters" in tests/web-fetch-tool.test.ts for the pinned number.
+ *  characters" in tests/assistant-fetches-a-web-page.test.ts for the pinned number.
  *
  *  WHY there is no `lower = html.toLowerCase()` here (Important finding,
  *  round 4, 2026-08-06 review): an earlier version of this function built
@@ -313,7 +313,7 @@ function domTooDeep(document: Document): boolean {
  *  Fixed the same way as walkTags: fold only the bounded needle
  *  ("<script"/"<style"/their closers) via foldStartsWith/indexOfFold, never
  *  the whole document — see "does not leak script source or drop visible
- *  text on an İ-prefixed too-complex fallback" in web-fetch-tool.test.ts. */
+ *  text on an İ-prefixed too-complex fallback" in assistant-fetches-a-web-page.test.ts. */
 export function stripToText(html: string): string {
   const n = html.length;
   const parts: string[] = [];

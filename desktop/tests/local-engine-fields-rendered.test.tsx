@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // local-engine-fields-rendered.test.tsx — the engine card's share of the text
 // main computes and the screens did not draw. (The Local Models row's share
-// lives in LocalModelsSection.test.tsx.)
+// lives in local-models-settings.test.tsx.)
 //
 // WHY THIS FILE EXISTS. Every field below was already being produced by the
 // backend and thrown away by the renderer, which is invisible in every other

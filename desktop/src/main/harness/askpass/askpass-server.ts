@@ -119,7 +119,7 @@ export interface AskpassServerConfig {
    *  the XDG_RUNTIME_DIR/tmpdir scheme, design §2.2). */
   socketDirOverride?: string;
   /** Injectable verifier — defaults to `verifyAskpassPeer` wired against the
-   *  fields above. `askpass-server.test.ts` (design §9) drives THIS
+   *  fields above. `password-prompt-helper.test.ts` (design §9) drives THIS
    *  server's own protocol logic (handshake, byte cap, attempt counting,
    *  deliver/refuse/withdraw) with a stub here, independent of real /proc
    *  state or a real sudo. Takes an `AbortSignal` (T3-4) — `verifyAskpassPeer`

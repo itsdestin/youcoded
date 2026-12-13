@@ -13,7 +13,7 @@ import {
 // ---------------------------------------------------------------------------
 // Fakes. The safeStorage fake "encrypts" by prefixing so tests can tell
 // ciphertext from plaintext without real key material; exec/fetch fakes keep
-// every test offline (house pattern — see github-auth.test.ts).
+// every test offline (house pattern — see github-sign-in.test.ts).
 // ---------------------------------------------------------------------------
 
 const SECRET = 'gho_supersecrettoken_should_never_leak';

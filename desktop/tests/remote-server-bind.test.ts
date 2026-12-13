@@ -83,7 +83,7 @@ describe('the listener is private by construction', () => {
 
     await server.start();
 
-    // Reach into the private httpServer the way tests/remote-files.test.ts reaches into
+    // Reach into the private httpServer the way tests/files-from-a-phone.test.ts reaches into
     // other private state — there is no public accessor, and adding one only for a test
     // would be a larger change than the pin it replaces.
     const address = (server as any).httpServer.address();

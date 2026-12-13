@@ -14,17 +14,16 @@
 //       consumer never has to distinguish replay from live.
 import {
   createReconnectingWs,
-  type ReconnectingWebSocketLike,
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
 // WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
 const SYNC_HUB_URL = 'wss://api.youcoded.ai/sync/hub';
 
-// Structural socket surface + injectable constructor. Named exports so the
-// state-machine test (tests/sync-hub-socket.test.ts) can substitute a fake
-// socket. Both alias the shared engine's types (identical shape).
-export type SyncHubWebSocketLike = ReconnectingWebSocketLike;
+// Injectable constructor, so the state-machine test
+// (tests/sync-hub-connection.test.ts) can substitute a fake socket. It aliases
+// the shared engine's type. WHY no socket-shape alias any more: nothing imported
+// it once the old sync-hub-socket test was replaced (knip: unused export).
 export type WebSocketCtor = ReconnectingWebSocketCtor;
 
 // Who currently holds a session lease (returned on lease-result, and carried in

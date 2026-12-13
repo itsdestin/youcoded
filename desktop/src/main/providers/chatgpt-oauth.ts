@@ -679,7 +679,7 @@ export function classifyErrorBody(input: ClassifyErrorInput): ClassifiedError {
  *  "(provider error <status>)" whenever it sees a status, which would break the
  *  card's exact wording. A plain Error has none of those, so the message the
  *  user sees is byte for byte the one built here (pinned in
- *  tests/chatgpt-oauth.test.ts). `name` is set so a log line can tell them
+ *  tests/chatgpt-token-and-limit-parsing.test.ts). `name` is set so a log line can tell them
  *  apart; nothing reads it for control flow. */
 function plainError(name: string, message: string): Error {
   const e = new Error(message);

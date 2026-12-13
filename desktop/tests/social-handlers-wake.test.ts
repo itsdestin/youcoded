@@ -1,7 +1,7 @@
 // Review B1 (2026-09-23): pins the WIRING in social-handlers.ts that releases
 // the presence suspend latch — the input-type filter on webContents
 // 'input-event' and the poller's wakeEvidence() call. The pure pieces are
-// pinned in presence-socket.test.ts; this drives the real start-up with a
+// pinned in who-is-online.test.ts; this drives the real start-up with a
 // fake Electron (no windows, no network, no real sleep).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';

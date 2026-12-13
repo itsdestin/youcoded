@@ -1,5 +1,5 @@
 // Design: docs/active/specs/2026-09-24-welcome-back-design.md §4, §6.
-// A deterministic id generator (same DI shape as welcome-back-store.test.ts's
+// A deterministic id generator (same DI shape as welcome-back-memory.test.ts's
 // fake fs) lets these assert on exact ordering — including that a reused
 // request never sends a second push.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';

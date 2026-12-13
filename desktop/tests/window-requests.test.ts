@@ -627,7 +627,7 @@ describe('tagging and flagging conversations through the real store', () => {
   });
 });
 
-// Each Welcome back hook against a fake store (welcome-back-store.test.ts covers the store itself): these prove the handlers call it
+// Each Welcome back hook against a fake store (welcome-back-memory.test.ts covers the store itself): these prove the handlers call it
 // at the right moments with the right ids.
 describe('Welcome back tracking hooks', () => {
   const claudeManager = (id: string) => ({ createSession: vi.fn(() => ({ id, provider: 'claude', cwd: '/tmp', status: 'active' })) });

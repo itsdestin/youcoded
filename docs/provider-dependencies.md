@@ -67,7 +67,7 @@ All three are constrained by published model capability.
   active session's context or history mid-turn. The resulting single operating
   window also supplies the context-usage display.
 
-Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
+Guards: `cloud-context.test.ts`, `chatgpt-token-and-limit-parsing.test.ts`, and
 `cloud-model-catalogue.test.ts`. These use fixtures/fake catalogs, not paid live probes.
 
 ## Touchpoints (to be filled as built)

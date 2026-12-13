@@ -1,7 +1,7 @@
 // proc-info.ts — reads the process facts verify.ts's chain needs (real exe,
 // exact argv/environ, ppid, start time, TracerPid, and the setuid/ownership
 // chain up to a genuine sudo), behind an injectable `ProcReader` interface so
-// askpass-verify.test.ts can drive every refusal with fakes instead of real
+// password-prompt-peer-check.test.ts can drive every refusal with fakes instead of real
 // /proc state (design §3, §9).
 //
 // Every read here is ASYNC (fs.promises / a promisified koffi call) — this
@@ -481,7 +481,7 @@ const unsupportedReader: ProcReader = {
   comm: async () => null,
 };
 
-/** Real, platform-appropriate `ProcReader`. `askpass-verify.test.ts` never
+/** Real, platform-appropriate `ProcReader`. `password-prompt-peer-check.test.ts` never
  *  calls this — it drives verify.ts with hand-built fakes — this is what
  *  askpass-server.ts wires up for real use. */
 export function createProcReader(platform: NodeJS.Platform = process.platform): ProcReader {

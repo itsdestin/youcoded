@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // handle-prompt.test.tsx
 // Render tests for the post-sign-in handle prompt (HandlePrompt.tsx).
-// Follows the same provider/mock conventions as account-section.test.tsx:
+// Follows the same provider/mock conventions as account-settings.test.tsx:
 // HandlePrompt reads state via useAccount(), so we wrap it in a real
 // AccountProvider and drive state through a mocked window.claude.account.
 
