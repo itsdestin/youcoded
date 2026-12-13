@@ -199,6 +199,9 @@ function fire(key: string, match: (r: Registration) => boolean, ...payload: unkn
   for (const r of [...(registry.get(key) ?? [])]) if (match(r)) r.cb(...payload);
 }
 
+/** Pushes one event into every listener the app registered for a bridge channel (`sessionCreated`, `sessionDestroyed`, ...), the way the main process would. */
+export function fireBridge(key: string, ...payload: unknown[]): void { fire(key, () => true, ...payload); }
+
 function wrapBridge(claude: any, calls: string[]): void {
   const realOn = claude.on;
   const onCache = new Map<string, Cb>();

@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+// Two-computer runs 11-13, through the REAL App: the window that LOST a chat to a move. The engine's events on that device, in the order the run logs show:
+//   1. session:destroyed [old, 0]          (the chat's own tab ends)
+//   2. session:created   {new watch tab}   (the window selects every new tab)
+//   3. session:destroyed [old, 0, new]     (the engine names the new tab)
+// The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
+import React from 'react';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
+import { act } from '@testing-library/react';
+
+vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
+vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
+vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
+vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
+  const real = await importOriginal<any>();
+  return { ...real, default: (await import('./helpers/busy-app-probes')).probe(real.default, 'chat') };
+});
+vi.mock('../src/renderer/components/TerminalView', async (importOriginal) => {
+  const real = await importOriginal<any>();
+  return { ...real, default: (await import('./helpers/busy-app-probes')).probe(real.default, 'terminal') };
+});
+
+import { mountBusyApp, fireBridge, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
+
+(Element.prototype as any).scrollIntoView ??= () => {};
+beforeAll(async () => { await import('../src/renderer/App'); }, 120_000);
+
+describe('a chat taken to another device, seen by the window that lost it (whole app)', () => {
+  let app: BusyApp;
+  const composer = () => document.querySelector<HTMLTextAreaElement>('#root textarea.input-bar-textarea')!;
+  const WATCH = { id: 'watch-1', name: 'Moved chat', cwd: '/home/destin/busy-app', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: 1_753_800_000_000, provider: 'claude', model: 'claude-sonnet-4-6' };
+  // The three engine events on the losing device, in the orders the logs allow: the old tab's own end can arrive before the new tab exists (a), or only after the engine already named the new one (b).
+  const ORDERS = { a: ['end', 'create', 'name'], b: ['create', 'name', 'end'], c: ['create', 'name'] } as const;
+  const events = async (order: keyof typeof ORDERS) => {
+    const old = app.sessionIds[0];
+    for (const step of ORDERS[order]) {
+      await act(async () => {
+        if (step === 'end') fireBridge('sessionDestroyed', old, 0);
+        else if (step === 'create') fireBridge('sessionCreated', WATCH);
+        else fireBridge('sessionDestroyed', old, 0, WATCH.id);
+      });
+      if (step === 'create') await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
+      await app.wait(100);
+    }
+    await app.wait(500);
+  };
+  beforeEach(async () => { vi.useFakeTimers({ toFake: [...FAKE_TIMERS] }); app = await mountBusyApp({ sessions: 2 }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['a', 'b', 'c'] as const)('on a DIFFERENT chat (event order %s): stays there, and the typed text waits in the new tab', async (order) => {
+    const [x, y] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-L1'); await app.switchTo(y);
+    await events(order);
+    expect(app.visibleId()).toBe(y);                 // never switched away
+    expect(composer().value).toBe('');               // the chat on screen is untouched
+    await app.switchTo(WATCH.id);
+    expect(composer().value).toBe('DRAFT-L1');       // the draft is in the moved chat's new tab
+  });
+
+  it.each(['a', 'b', 'c'] as const)('on the OLD tab itself (event order %s): the new tab comes to the front with the typed text', async (order) => {
+    const [x] = app.sessionIds;
+    await app.switchTo(x); await app.type('DRAFT-L2');
+    await events(order);
+    // (not visibleId(): the probe keeps the closed old tab's last 'visible' mark) the box on screen holds the text, and it is the new tab's: the chat's own box
+    expect(composer().value).toBe('DRAFT-L2');
+  });
+});
