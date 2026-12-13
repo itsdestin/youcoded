@@ -106,4 +106,39 @@ describe('the project\'s own git history on a first copy', () => {
     expect(git(d, 'fsck', '--full', '--no-dangling')).toBe('');
     expect(fs.readdirSync(path.dirname(d))).toEqual(['work']);
   }, 90000);
+
+  // WHY (review): a killed app leaves `.<name>.yc-git-*` beside the project for ever; only ours, precisely matched, old and unused, are removed
+  it('leftover history folders from a killed app are swept (only ours, old, shaped like a repository, beside the project), before a copy and at start', async () => {
+    const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA);
+    const parent = path.dirname(dest(r)); fs.mkdirSync(path.join(parent, 'work'), { recursive: true });
+    const mk = (name: string, o: { head?: boolean; ageMin?: number } = {}): string => {
+      const d = path.join(parent, name); fs.mkdirSync(path.join(d, 'objects'), { recursive: true }); if (o.head !== false) fs.writeFileSync(path.join(d, 'HEAD'), 'ref: refs/heads/main\n');
+      const t = new Date(Date.now() - (o.ageMin ?? 60) * 60_000); fs.utimesSync(d, t, t); return d;
+    };
+    const stale = mk('.work.yc-git-0123456789abcdef'); const fresh = mk('.work.yc-git-fedcba9876543210', { ageMin: 1 });
+    const noHead = mk('.work.yc-git-aaaaaaaaaaaaaaaa', { head: false }); const noSibling = mk('.other.yc-git-bbbbbbbbbbbbbbbb'); const lookalike = mk('.work.yc-git-notahexname1234567');
+    expect(await r.fetcher.sweepRepoTemps(parent)).toBe(1);   // only `stale`: fresh is too new, the others are not shaped like ours
+    expect(fs.existsSync(stale)).toBe(false);
+    expect([fresh, noHead, noSibling, lookalike].every((d) => fs.existsSync(d))).toBe(true);
+    expect(fs.existsSync(path.join(parent, 'work'))).toBe(true);                         // the project itself is never touched
+  }, 60000);
+
+  it('a copy sweeps a leftover history folder beside its destination', async () => {
+    const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA);
+    const parent = path.dirname(dest(r)); const left = path.join(parent, '.work.yc-git-0123456789abcdef');
+    fs.mkdirSync(path.join(left, 'objects'), { recursive: true }); fs.writeFileSync(path.join(left, 'HEAD'), 'ref: refs/heads/main\n'); const old = new Date(Date.now() - 3_600_000); fs.utimesSync(left, old, old);
+    expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
+    expect(fs.existsSync(left)).toBe(false); expect(git(dest(r), 'log', '--format=%s')).toBe('first');
+  }, 60000);
+
+  it('a parent folder that cannot be written is put on the sync problems list (the files are still copied)', async () => {
+    const noted: Array<[string, string]> = [];
+    const r = await jobRig({ homeA: (base) => base }, { noteProblem: (f, why) => { noted.push([f, why]); } }); repoOnA(r.folderA);
+    const real = fs.promises.access.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'access').mockImplementation(async (p, mode) => { if (String(p) === path.dirname(dest(r))) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); return real(p, mode); });
+    try { expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle(); } finally { spy.mockRestore(); }
+    expect(r.events.some((e) => e.type === 'done')).toBe(true);
+    expect(noted).toEqual([[dest(r), 'history-not-copied']]);
+    expect(fs.existsSync(path.join(dest(r), '.git'))).toBe(false);
+  }, 60000);
 });

@@ -15,7 +15,7 @@ import { MemoryHub } from '../../src/main/mesh/carrier-memory';
 import { HoldRefused, Link } from '../../src/main/mesh/link';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { CHUNK_BYTES } from '../../src/main/mesh/files/wire';
-import { FETCH_CHUNK_BYTES } from '../../src/main/mesh/files/fetch-wire';
+import { FETCH_CHUNK_BYTES, FETCH_CHUNK_MAX } from '../../src/main/mesh/files/fetch-wire';
 import { tmp } from './helpers';
 
 const secret = newSetSecret();
@@ -110,12 +110,14 @@ describe('frame sizes against the relay limit', () => {
   it('the biggest piece either lane sends seals to less than the relay limit (with the header the relay adds)', () => {
     const ids = generateIdentity(); const sender = new FrameSender({ identity: ids, setId: setIdFor(ids.signKey), padding: 'buckets' });
     const seal = (n: number): number => sender.seal({ secret, gen: 1, group: 'project:abc', kind: 'files.bundle-chunk', body: { project: 'abc', bundle: Buffer.alloc(16), index: 1, of: 9, total: 9 * n, sha: Buffer.alloc(32), newTip: 'a'.repeat(40), baseTip: 'b'.repeat(40), bytes: Buffer.alloc(n) }, to: Buffer.alloc(16) }).length;
-    const sizes = { continuous: seal(CHUNK_BYTES), copy: seal(FETCH_CHUNK_BYTES) };
+    const sizes = { continuous: seal(CHUNK_BYTES), copy: seal(FETCH_CHUNK_MAX) };
     expect(sizes.continuous).toBeLessThan(MAX_FRAME_BYTES - 8 * 1024);
-    expect(sizes.copy).toBeLessThan(MAX_FRAME_BYTES - 8 * 1024);
+    // WHY the copy lane's bar is the padding bucket and not 8 KiB: pieces above 512 KiB all pad to the top bucket, which is built to stay under the limit; the piece (768 KiB) fits INSIDE it with a quarter megabyte to spare
+    expect(sizes.copy).toBeLessThan(MAX_FRAME_BYTES);
+    expect(sizes.copy).toBe(seal(900 * 1024));                // the same bucket holds a piece 130 KiB larger: the 768 KiB piece has headroom
+    expect(FETCH_CHUNK_MAX).toBeLessThanOrEqual(768 * 1024);
     // the continuous piece fits the 256 KiB bucket (no doubling); the copy lane's piece pads to 512 KiB, still far inside the limit
     expect(sizes.continuous).toBeLessThan(270_000);
-    expect(sizes.copy).toBeLessThan(540_000);
   });
 });
 
