@@ -40,6 +40,8 @@ export interface TurnUsageTally {
   cacheCreationTokens: number;
   /** Typed prompts already read, by the entry they follow (parentUuid → text): see the re-recorded prompt check below. */
   promptsByParent?: Map<string, string>;
+  /** When the latest compaction boundary line was written, until the summary after it is read: see the compact-summary branch. */
+  compactBoundaryAt?: number;
 }
 
 export function emptyTurnUsageTally(): TurnUsageTally {
@@ -117,6 +119,16 @@ export function parseTranscriptLine(
     return [{ type: 'user-message', sessionId, uuid: parsed.uuid || '', timestamp, data: queueWireData(queuedText) }];
   }
 
+  // WHY remember the boundary: Claude Code now PRECOMPUTES compaction summaries in the background (compactMetadata.precomputed),
+  // so the summary line keeps the time it was written, minutes or hours BEFORE the compaction happened. The boundary line written
+  // just ahead of it carries the real time. Without it a /compact's summary looked older than the /compact itself, the computer
+  // refused to match the two (session-live prepareTranscript), and three minutes later said "Compaction may have failed".
+  // Not matched by parentUuid: attachment lines usually sit between the two (owner's transcripts, 2026-12).
+  if (parsed?.type === 'system' && parsed.subtype === 'compact_boundary') {
+    if (recordedAt) tally.compactBoundaryAt = recordedAt;
+    return [];
+  }
+
   // Only process user / assistant message lines
   if (parsed.type !== 'user' && parsed.type !== 'assistant') {
     return [];
@@ -144,13 +156,17 @@ export function parseTranscriptLine(
         ? content
         : extractTextFromBlocks(content);
       const summary = stripSystemTags(summaryRaw);
+      // The compaction's real time: its boundary's when that is later (a precomputed summary), else the summary's own.
+      // An old summary read again pairs with its own old boundary, so it still never passes for a new compaction.
+      const compactedAt = Math.max(recordedAt, tally.compactBoundaryAt ?? 0);
+      delete tally.compactBoundaryAt;
       events.push({
         type: 'compact-summary',
         sessionId,
         uuid,
         // WHY: delayed delivery/replay must not relabel when compaction occurred.
-        timestamp: recordedAt || timestamp,
-        data: { ...(summary ? { summary } : {}), sourceTimestamp: recordedAt },
+        timestamp: compactedAt || timestamp,
+        data: { ...(summary ? { summary } : {}), sourceTimestamp: compactedAt },
       });
       return events;
     }

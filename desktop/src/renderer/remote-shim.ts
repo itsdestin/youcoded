@@ -16,6 +16,7 @@ import { TABLE_ERROR_FLAG } from '../shared/table-error-flag';
 import { REMOTE_UNSUPPORTED_EVENT, hasFeatureName, remoteFeatureName, remoteUnsupportedMessage, saidInPlace } from './remote-unsupported';
 import { REMOTE_RECONNECTED_EVENT, REMOTE_REFRESH_EVENT, OUTCOME_UNKNOWN_EVENT } from './remote-events';
 import { FILL_PROTOCOL_VERSION } from '../shared/fill-protocol';
+import { COMPACT_CONTROL_TIMEOUT_MS } from '../shared/claude-control-types';
 import { CLOSE_REPLACED, CLOSE_DEVICE_EXPIRED } from '../shared/remote-close-codes';
 import { firstFrameProtocols, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
 import { markPage, startConnection, markConnection, markWake, takeReport } from './remote-timings';
@@ -2355,7 +2356,11 @@ export function installShim(): void {
       } },
       control: (sessionId: string, request: import('../shared/claude-control-types').ClaudeControlRequest) => {
         if (request.kind === 'send-text') noteSendEpoch(sessionId, request.sendId);
-        return invoke('session:claude-control', { sessionId, request });
+        // WHY: the computer answers /compact only when the summary is written (often over a minute), so the ordinary 30 s
+        // limit made a phone report "can't tell" for a compaction that worked. Wait out the computer's own backstop, plus room
+        // for the minute it may sit before Claude Code picks it up.
+        const compact = request.kind === 'command' && request.command === 'compact';
+        return invoke('session:claude-control', { sessionId, request }, compact ? { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS + 2 * 60_000 } : undefined);
       },
       // WHY a no-op (2026-10-14, Android clean rebuild): only the old Kotlin runtime needed the page to read its terminal for it;
       // every host now runs the desktop backend, which reads the terminal itself (session-screens.ts).
