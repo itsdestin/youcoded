@@ -1,0 +1,40 @@
+// hand-over-follow.ts — what THIS window does with its tabs when a chat is taken to another device (two-computer runs 11 and 12).
+//
+// The engine tells the losing window in two steps: the chat's own tab ends (`session:destroyed [old, 0]`), the new watch tab is created (the window selects every new tab), then it names the new tab
+// (`session:destroyed [old, 0, new]`). Two rules follow, both about the PERSON's place:
+//  * the typed-but-unsent text of the old tab goes to the new tab (never overwriting text there, never sent);
+//  * the new tab comes to the front ONLY if the old tab was the one on screen. A person looking at a different chat is put back on it: the window's own "select every new tab" had moved them, and the text just waits in the new tab.
+// WHY here and not inside App.tsx: App is far too big to drive in a test; the real message box and these rules are driven together in tests/mesh-move-draft-flow.test.tsx.
+import { carryDraft } from './swap-tab';
+
+type Box = Parameters<typeof carryDraft>[0];
+export interface HandOverFollow {
+  /** A new tab was created; `previous` is the tab that was selected just before the window selected it. */
+  created(id: string, previous: string | null): void;
+  /** One `session:destroyed` event. Returns the tab to select now (or null: leave the choice to the usual rule) and a tab to show as soon as it appears. */
+  destroyed(i: { id: string; focusId: string | null; selected: string | null; existingIds: string[]; box: Box }): { select: string | null; wait: string | null };
+}
+
+export function createHandOverFollow(): HandOverFollow {
+  const wasOnScreen = new Set<string>();       // old tabs that ended while on screen
+  const before = new Map<string, string | null>(); // new tab -> the tab selected before it
+  const bounded = <T,>(s: Set<T> | Map<T, unknown>) => { if (s.size > 50) s.delete(s.keys().next().value as T); };
+  return {
+    created(id, previous) { before.set(id, previous); bounded(before); },
+    destroyed(i) {
+      if (!i.focusId) {
+        // the first event: the old tab ends. Noted while it is still known whether it was on screen.
+        if (i.selected === i.id) { wasOnScreen.add(i.id); bounded(wasOnScreen); }
+        return { select: null, wait: null };
+      }
+      const onScreen = wasOnScreen.delete(i.id) || i.selected === i.id;
+      carryDraft(i.box, i.id, i.focusId);
+      const prev = before.get(i.focusId) ?? null;
+      before.delete(i.focusId);
+      if (onScreen) return i.existingIds.includes(i.focusId) ? { select: i.focusId, wait: null } : { select: null, wait: i.focusId };
+      // a different chat was on screen: the window selected the new tab on creation; put the person back
+      if (i.selected === i.focusId && prev && prev !== i.id && i.existingIds.includes(prev)) return { select: prev, wait: null };
+      return { select: null, wait: null };
+    },
+  };
+}

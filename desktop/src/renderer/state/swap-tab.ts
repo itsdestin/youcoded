@@ -19,13 +19,3 @@ export function carryDraft(box: DraftBox | null | undefined, from: string, to: s
   box.transferDraft(from, to);
   return true;
 }
-
-/**
- * After typed text was carried to a chat's new tab (the chat moved away from this window), which tab must be on screen. WHY not left to `chooseAfterDestroyedHere` (two-computer run 11): the old tab had already closed by the time
- * the new tab was named, so another tab was selected and the carried text sat unseen in the background. The box that held the text keeps it VISIBLE: the new tab is shown now, or as soon as it appears (`wait`).
- */
-export function showCarriedDraftTab(i: { carried: boolean; focusId: string; existingIds: string[]; /** the old tab was the one on screen when the chat moved */ wasOnScreen: boolean }): { select: string | null; wait: boolean } {
-  // WHY only then: a person looking at a DIFFERENT chat is never switched away; the text just waits in the new tab.
-  if (!i.carried || !i.wasOnScreen) return { select: null, wait: false };
-  return i.existingIds.includes(i.focusId) ? { select: i.focusId, wait: false } : { select: null, wait: true };
-}

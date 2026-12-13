@@ -481,6 +481,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (draft) {
         draftsRef.current.set(toId, draft);
         writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: settled(draft.attachments) });
+        // WHY (two-computer run 12): when the receiving tab is ALREADY the one on screen its box was filled from the store before this text arrived, so it stayed empty and the carried text was invisible
+        // (and was then dropped when the person switched away). Only an empty box is filled; nothing is sent.
+        if (toId === sessionId && !(inputRef.current?.value ?? text) && attachments.length === 0) { setText(draft.text); setAttachments(draft.attachments); }
       }
       clearRecoveryDraft(`composer:${fromId}`);
       movedDraftFromRef.current = fromId;

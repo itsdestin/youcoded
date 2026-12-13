@@ -61,7 +61,8 @@ import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/sess
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
-import { carryDraft, chooseAfterDestroyedHere, showCarriedDraftTab } from './state/swap-tab';
+import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
+import { createHandOverFollow } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
@@ -335,9 +336,9 @@ function AppInner() {
   // without re-subscribing on every change (e.g. the artifact tool-use handler
   // which needs to resolve cwd by sessionId).
   const sessionsRef = useRef<any[]>([]);
-  // a carried draft's tab that was not in the list yet when it was named: shown as soon as it appears (swap-tab.ts showCarriedDraftTab)
+  // a carried draft's tab that was not in the list yet when it was named: shown as soon as it appears (state/hand-over-follow.ts)
   const showWhenItAppearsRef = useRef<string | null>(null);
-  const lostScreenRef = useRef<Set<string>>(new Set()); // ids of closed tabs that were on screen when they closed
+  const handOverRef = useRef(createHandOverFollow()); // what this window does with its tabs when a chat is taken to another device (state/hand-over-follow.ts)
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -472,6 +473,7 @@ function AppInner() {
   const mayAutoSelect = () => !isRemoteMode() || placeDecidedRef.current;
   // WHY: replies and pushes must share recovery/transfer selection policy, including reused writers.
   const selectCreatedSession = useCallback((id: string, recovering = recoveryBatchRef.current) => {
+    handOverRef.current.created(id, sessionIdRef.current); // so a chat taken to another device can put the person back where they were
     if ((!isRemoteMode() || placeDecidedRef.current) && !pendingRef.current?.active)
       setSessionId((current) => recovering ? current ?? id : id);
   }, []);
@@ -1372,7 +1374,12 @@ function AppInner() {
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
       // WHY (two-computer run 10): a chat that moved away from this window ends its old tab first and opens the new watch tab after; the end-of-tab event then arrives a second time, naming the new tab. The old tab is already gone: only its typed-but-unsent text is carried over (never overwriting, never sent).
-      if (focusSessionId && !sessionsRef.current.some((x) => x.id === id)) { carryDraft(inputBarRef.current, id, focusSessionId); return; }
+      // The same follow rules as below (state/hand-over-follow.ts): this early return used to skip them, which is why run 12's draft never showed and the window was left on the moved chat.
+      if (focusSessionId && !sessionsRef.current.some((x) => x.id === id)) {
+        const out = handOverRef.current.destroyed({ id, focusId: focusSessionId, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id), box: inputBarRef.current });
+        if (out.select) setSessionId(out.select); else if (out.wait) showWhenItAppearsRef.current = out.wait;
+        return;
+      }
       forgetNativeStartup(id);
       // WHY (Mesh move that waits for a reply to end): a tab that is gone (closed here or on another device) must not still be moved or continued by a timer that was set before it closed, or the chat the person just closed comes back.
       cancelPendingMove(id);
@@ -1396,14 +1403,13 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
-      // WHY remembered: a chat that moved away ends its tab first and names the new one a moment later (second event); by then another tab is selected, so whether THIS tab was on screen is noted now.
-      if (!focusSessionId && sessionIdRef.current === id) { lostScreenRef.current.add(id); if (lostScreenRef.current.size > 50) lostScreenRef.current.delete(lostScreenRef.current.values().next().value as string); }
       // WHY (review): a watch tab replaced by this device's own session of the same chat keeps what was typed in it; the main process names that session as the focus
-      if (focusSessionId) {
-        // WHY the new tab is also SHOWN when text was carried (run 11): the old tab's own end already selected another tab, so the carried text sat unseen. Nothing is sent.
-        const show = showCarriedDraftTab({ carried: carryDraft(inputBarRef.current, id, focusSessionId), focusId: focusSessionId, existingIds: sessionsRef.current.map((s) => s.id), wasOnScreen: lostScreenRef.current.delete(id) || sessionIdRef.current === id });
-        if (show.select) setSessionId(show.select);
-        else if (show.wait) showWhenItAppearsRef.current = focusSessionId;
+      // WHY (two-computer runs 11 and 12): a chat taken to another device ends its tab, then names the new one. The typed text follows, the new tab comes to the front only if the old one was on screen,
+      // and a person on a different chat is put back on it (state/hand-over-follow.ts; driven with the real message box in tests/mesh-move-draft-flow.test.tsx). Watch-tab replacement by a local session is the same call.
+      {
+        const out = handOverRef.current.destroyed({ id, focusId: focusSessionId ?? null, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id), box: inputBarRef.current });
+        if (out.select) setSessionId(out.select);
+        else if (out.wait) showWhenItAppearsRef.current = out.wait;
       }
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
