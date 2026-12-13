@@ -8,7 +8,7 @@ import { MediaLedger } from '../src/main/media/ledger';
 import { MediaAsks } from '../src/main/media/ask';
 import { MediaRunner } from '../src/main/media/runner';
 import { CloudReadAloud, groupSentences } from '../src/main/media/read-aloud';
-import { MediaProviderError } from '../src/main/media/errors';
+import { MediaProviderError, MediaAbortError } from '../src/main/media/errors';
 import type { MediaAskFact } from '../src/shared/media-types';
 import type { ProviderConfig } from '../src/shared/provider-types';
 import type { ReadAloudSettings } from '../src/shared/tts-types';
@@ -185,6 +185,23 @@ describe('a paused cloud reading survives any pause length', () => {
     expect(ledger.view(S).charges.length).toBe(2);
     expect(sound).toHaveBeenCalledTimes(2);
   });
+  it('a Play that is declined at the limit card can be tried again: the place is kept until a resume really starts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    reader = make({ idleMs: 1000 });
+    const sentences = long(40);
+    const first: any = await reader.speak(req({ sentences }), settings());
+    await vi.advanceTimersByTimeAsync(1500);
+    await vi.waitFor(() => expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']));
+    // fill the limit so the resume meets the limit card, and decline it
+    const c = await ledger.reserve(S, 4.985, 'g1'); if (!c.ok) throw new Error('setup'); await ledger.markSent(S, c.chargeId); await ledger.settle(S, c.chargeId, 4.985);
+    const p = reader.speak(req({ sentences, from: first.to + 1 }), settings());
+    await vi.waitFor(() => expect(asks.openAskId(S)).toBeTruthy());
+    asks.answer({ askId: asks.openAskId(S)!, choice: 'decline' } as any);
+    expect(await p).toMatchObject({ ok: false, kind: 'limit' });
+    // the person frees room and presses Play again: it is NOT "already read"
+    const again: any = await (async () => { await ledger.setLimit(S, 50, ledger.limitOptions(S)).catch(() => {}); return reader.speak(req({ sentences, from: first.to + 1 }), settings()); })();
+    expect(again.error ?? '').not.toMatch(/already read/);
+  });
   it('only the place the ended reading stopped at may continue; any other part-way start is still refused', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     reader = make({ idleMs: 1000 });
@@ -195,6 +212,16 @@ describe('a paused cloud reading survives any pause length', () => {
     const bad: any = await reader.speak(req({ sentences, from: first.to + 3 }), settings());
     expect(bad.ok).toBe(false);
     expect(sound).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a cloud reading part that the service never answers', () => {
+  it('says the service did not answer in 5 minutes and that it may have been charged (not stopped)', async () => {
+    sound.mockRejectedValueOnce(new MediaAbortError(true, true));
+    const r: any = await reader.speak(req(), settings());
+    expect(r).toMatchObject({ ok: false, kind: 'failed' });
+    expect(r.error).toMatch(/did not answer within 5 minutes/); expect(r.error).toMatch(/may have been charged/i); expect(r.error).not.toMatch(/stopped|cancel/i);
+    expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['unconfirmed']);
   });
 });
 

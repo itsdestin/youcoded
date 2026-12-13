@@ -7,7 +7,7 @@
 // use it: every call is an ordinary request with the sound in its answer.
 import type { ProviderConfig } from '../../shared/provider-types';
 import type { ReadAloudSettings, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
-import { MediaProviderError } from './errors';
+import { MediaAbortError, MediaProviderError } from './errors';
 import { DEFAULT_SOUND_MAKER_ID, estimateSound, getSoundMaker, listSoundMakers, type SoundMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
@@ -118,13 +118,13 @@ export class CloudReadAloud {
       // WHY only the remembered place may start part-way: a pause longer than the idle time ended the old reading, and Play asks for the next part.
       const idled = this.idledAt.get(req.readId);
       if (req.from !== 0 && !(idled && idled.from === req.from)) return OUT_OF_PLACE;
-      this.idledAt.delete(req.readId);
+      // WHY the place is only forgotten once the resume really starts (below): a Play declined at the limit card, or one that failed, can be pressed again.
       this.beginning.add(req.readId);
       let begun: Reading | Extract<TtsSpeakResult, { ok: false }>;
       const ac = new AbortController(); this.beginAborts.set(req.readId, ac);
       try { begun = await this.begin(req, settings, ac.signal); } finally { this.beginning.delete(req.readId); this.beginAborts.delete(req.readId); }
       if ('ok' in begun) return begun;
-      r = begun;
+      r = begun; this.idledAt.delete(req.readId);
       // Stop may have come in while the set-up awaited: let the held charge go and ask for nothing.
       if (this.stopped.has(req.readId)) { await this.releaseUnused(req.readId, r); return STOPPED; }
     }
@@ -208,7 +208,7 @@ export class CloudReadAloud {
   }
 
   private async failedGroup(readId: string, r: Reading, e: unknown, text: string): Promise<TtsSpeakResult> {
-    const user = e instanceof MediaProviderError ? e.message : `The voice service could not read this: ${(e as Error)?.message ?? String(e)}`;
+    const user = e instanceof MediaAbortError && e.timedOut ? 'The voice service did not answer within 5 minutes.' : e instanceof MediaProviderError ? e.message : `The voice service could not read this: ${(e as Error)?.message ?? String(e)}`;
     if (r.spentUsd > 0) {
       // Some was already spoken and paid: settle that. The failed part may have been billed too unless the service plainly refused it, so it is
       // recorded as "may have been charged" in a charge of its own (it is not part of what was spoken).

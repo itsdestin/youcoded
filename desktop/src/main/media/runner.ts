@@ -61,6 +61,8 @@ export interface MediaRunRequest {
   tool: MediaToolName;
   args: Record<string, unknown>;
   cwd: string;
+  /** True when `cwd` is only a stand-in because the chat's folder is not known: "inside the project" cannot be decided, so an edited picture always asks. */
+  cwdUnknown?: boolean;
   /** The provider row the chat itself runs on (native), if any. */
   chatRowId?: string | null;
   signal?: AbortSignal;
@@ -189,7 +191,7 @@ export class MediaRunner {
     }
 
     // 3 + 4. RESERVE, then the money card (shared with video)
-    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'picture', SHAPE_WORDS[args.aspect], edit, !!edit?.external);
+    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'picture', SHAPE_WORDS[args.aspect], edit, !!edit && (!!edit.external || !!req.cwdUnknown));
     if ('result' in reserved) return reserved.result;
     offer = reserved.offer; const chargeId = reserved.chargeId;
     const ledger = this.d.ledger;
@@ -246,7 +248,9 @@ export class MediaRunner {
       const outcome = await this.d.asks.ask(sessionId, {
         fact: {
           kind: 'approve', media, prompt: prompt.slice(0, 300), makerId: offer.maker.id, shape,
-          makers: offers.map(toAskMaker), ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}) } } : {}),
+          makers: offers.map(toAskMaker), // WHY outside + folder only on a forced card: the person is being asked to send a file from beyond this chat's project, so the card says where it is
+          // (a folder to read, never the file path or a way to open it) and the card hides "Allow for this chat", which cannot apply.
+          ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}), ...(forceCard ? { outside: true, folder: path.dirname(edit.path) } : {}) } } : {}),
         },
         makerIds: offers.map((o) => o.maker.id), skip: allowed, signal,
         onAnswered: (o) => { if (o.choice === 'allow-chat') this.allowNow.add(chatKey); },
@@ -491,6 +495,11 @@ export class MediaRunner {
     const svc = offer.maker.service;
     // WHY the charge id rides in the line when money MAY have moved: it is what lets Clear remove exactly that charge from the total.
     const maybe = (kind: MediaOutcomeLine['kind']): MediaOutcomeLine => ({ kind, charged: 'maybe', service: svc, charge: chargeId });
+    if (e instanceof MediaAbortError && e.timedOut) {
+      // WHY not "Canceled": nobody stopped it. The service took the request and never answered in time, so it may have billed it.
+      await this.safeUnconfirmed(chatKey, chargeId);
+      return err(`The ${service} service did not answer within 5 minutes, so the request was given up on. It may have been charged — check your ${service} account. Do not retry unless the user asks.`, maybe('unknown'));
+    }
     if (e instanceof MediaAbortError) {
       if (!e.sent) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
       await this.safeUnconfirmed(chatKey, chargeId);

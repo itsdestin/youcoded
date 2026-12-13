@@ -41,7 +41,9 @@ export interface MediaAskFact {
   shape?: string;
   /** The picture being edited, so the card can show a small copy (S-edit). WHY a media id and never a path: a window is never handed a file path;
    *  main records the source in its file index and the card loads the thumbnail with media:read like any made picture. */
-  edit?: { name: string; mediaId?: string };
+  edit?: { name: string; mediaId?: string;
+    /** Set only when the picture is from outside the chat's project (or the project is unknown): the card names its folder and offers no Allow for this chat. */
+    outside?: boolean; folder?: string };
   limit?: { spentUsd: number; limitUsd: number; options: number[] };
   at: number;
 }

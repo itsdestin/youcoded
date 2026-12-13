@@ -76,6 +76,18 @@ describe('the money card, drawn from the fact', () => {
     draw({ ...approve, edit: { name: 'cabin.png' } });
     expect(screen.getByText('Changing a picture')).toBeInTheDocument();
   });
+  it('a picture from outside the project shows its folder and has no "Allow for this chat" (it can never apply)', () => {
+    draw({ ...approve, edit: { name: 'tax.png', outside: true, folder: '/home/me/Documents' } });
+    expect(screen.getByText(/tax\.png/)).toBeInTheDocument();
+    expect(screen.getByText(/\/home\/me\/Documents/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Allow for this chat/ })).toBeNull();
+    expect(screen.queryByText(/covers more pictures/)).toBeNull(); // and the sentence about that button goes too
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+  it('a picture inside the project keeps "Allow for this chat"', () => {
+    draw({ ...approve, edit: { name: 'cabin.png' } });
+    expect(screen.getByRole('button', { name: /Allow for this chat/ })).toBeInTheDocument();
+  });
   it('G2: an edit shows a small copy of the picture, read from main by media id (never a path)', async () => {
     const read = vi.fn().mockResolvedValue({ ok: true, mime: 'image/png', base64: 'AAAA', sizeBytes: 3 });
     const info = vi.fn().mockResolvedValue({ ok: true, info: { mediaId: 'm_0123456789abcdef', kind: 'reference', name: 'cabin.png', onThisComputer: true } });

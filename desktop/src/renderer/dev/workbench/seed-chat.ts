@@ -269,6 +269,7 @@ export function buildHydratePayload(): SerializedChatState {
   const mediaAsks: Record<string, import('../../../shared/media-types').MediaAskFact> = {
     approve: { id: 'ma_wb1', kind: 'approve', media: 'picture', prompt: 'A quiet mountain valley at sunset, purple hills and a low orange sun', makers, makerId: 'nano-banana', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     edit: { id: 'ma_wb2', kind: 'approve', media: 'picture', prompt: 'Make the sky stormy and add rain', makers, makerId: 'nano-banana', edit: { name: 'cabin.png', mediaId: 'm_5e1f2a3b4c5d6e7f' }, limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    'edit-outside': { id: 'ma_wb2o', kind: 'approve', media: 'picture', prompt: 'Make the sky stormy and add rain', makers, makerId: 'nano-banana', edit: { name: 'cabin.png', mediaId: 'm_5e1f2a3b4c5d6e7f', outside: true, folder: '/home/destin/Documents/Photos' }, limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     'chatgpt-only': { id: 'ma_wb3', kind: 'chatgpt-only', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
     'no-provider': { id: 'ma_wb4', kind: 'no-provider', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
     // Card #267 task 8: the same card for a sound (makers are the sound makers; the request is the text to be spoken), and its two notices.

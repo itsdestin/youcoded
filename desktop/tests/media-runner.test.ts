@@ -350,6 +350,27 @@ describe('editing a picture', () => {
     await answer('decline'); await p;
     expect(providers.google.makePicture).not.toHaveBeenCalled();
   });
+  it('when the chat\'s folder is not known, a picture edit always gets the card (it cannot be called "inside the project")', async () => {
+    const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
+    await ledger.init(); await ledger.setAllowChat(S, true);
+    const p = call({ prompt: 'x', edit_image: src }, { cwdUnknown: true }); await waitCard();
+    expect(open().edit).toMatchObject({ name: 'in.png', outside: true });
+    await answer('decline'); await p;
+    expect(providers.google.makePicture).not.toHaveBeenCalled();
+  });
+  it('the card for an outside picture names its folder as well as the file, and says it is outside', async () => {
+    const outside = path.join(home, 'elsewhere'); await fs.mkdir(outside);
+    const src = path.join(outside, 'tax.png'); await fs.writeFile(src, pngBytes(64, 64));
+    const p = call({ prompt: 'x', edit_image: src }); await waitCard();
+    expect(open().edit).toMatchObject({ name: 'tax.png', outside: true, folder: path.dirname(src) });
+    await answer('decline'); await p;
+  });
+  it('a picture inside the project has no outside mark and no folder on its card', async () => {
+    const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
+    const p = call({ prompt: 'x', edit_image: 'in.png' }); await waitCard();
+    expect(open().edit?.outside).toBeUndefined(); expect(open().edit?.folder).toBeUndefined();
+    await answer('decline'); await p;
+  });
   it('a picture inside the project still follows Allow for this chat with no card', async () => {
     const src = path.join(cwd, 'in.png'); await fs.writeFile(src, pngBytes(64, 64));
     await ledger.init(); await ledger.setAllowChat(S, true);
@@ -360,6 +381,16 @@ describe('editing a picture', () => {
     await fs.writeFile(path.join(cwd, 'x.txt'), 'hi');
     const r = await call({ prompt: 'x', edit_image: 'x.txt' });
     expect(r.text).toMatch(/not a PNG, JPEG or WebP/); expect(spent().charges).toEqual([]);
+  });
+});
+
+describe('a paid picture request the service never answers', () => {
+  it('is worded as "did not answer in 5 minutes, may have been charged", not as a cancel', async () => {
+    providers.google.makePicture.mockRejectedValueOnce(new MediaAbortError(true, true));
+    const p = call(); await answer('approve'); const r = await p;
+    expect(r.text).toMatch(/did not answer within 5 minutes/); expect(r.text).toMatch(/may have been charged/i); expect(r.text).not.toMatch(/cancel|stopped/i);
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'unknown', charged: 'maybe' });
+    expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
   });
 });
 

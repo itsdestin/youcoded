@@ -23,8 +23,9 @@ export class MediaProviderError extends Error {
  *  "unconfirmed" (design §6, "Stop pressed after sending"). We report sent:true for any abort after
  *  fetch() was called, since we cannot tell whether the bytes went out first (conservative). */
 export class MediaAbortError extends Error {
-  constructor(readonly sent: boolean) {
-    super(sent ? 'Stopped after the request was sent.' : 'Stopped before anything was sent.');
+  /** `timedOut`: nobody pressed Stop; the whole-request time limit (providers/common.ts) ran out. WHY separate: it must never be worded as a cancel. */
+  constructor(readonly sent: boolean, readonly timedOut = false) {
+    super(timedOut ? 'The service did not answer within 5 minutes.' : sent ? 'Stopped after the request was sent.' : 'Stopped before anything was sent.');
     this.name = 'AbortError';
   }
 }

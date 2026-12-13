@@ -101,11 +101,14 @@ export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { ses
       body: ask.edit || (narrow && makers.length > 0) ? (
         <div className="flex flex-col gap-2">
           {ask.edit && <EditThumb sessionId={sessionId} edit={ask.edit} />}
+          {/* WHY the folder: a picture from outside the chat's project is about to leave this computer; the person must see where it lives, not only its name. */}
+          {ask.edit?.outside && ask.edit.folder && <p className="text-3xs text-fg-muted break-all">From outside this project: {ask.edit.folder}</p>}
           {narrow && makers.length > 0 && picker(false)}
         </div>
       ) : undefined,
-      note: approveNote(maker, ask.limit?.limitUsd, ask.media),
-      money: { approve: 'Approve', decline: 'Decline', chat: 'Allow for this chat' },
+      note: approveNote(maker, ask.limit?.limitUsd, ask.media, !ask.edit?.outside),
+      // WHY no Allow for this chat on an outside picture: the main process asks for every such file, so the button could never apply and would only mislead.
+      money: { approve: 'Approve', decline: 'Decline', ...(ask.edit?.outside ? {} : { chat: 'Allow for this chat' }) },
       answer: answerFor,
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ask` and the picks are the whole input

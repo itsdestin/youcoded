@@ -309,8 +309,16 @@ describe('a paid request that never gets an answer', () => {
       expect(f).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(2000);
       const e: any = await settled;
-      expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true);
+      expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true); expect(e.timedOut).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+  it('a Stop pressed by the person is not reported as a timeout', async () => {
+    const f = silent(); const ac = new AbortController();
+    const settled = sendOnce(f as any, 'https://x.test', { method: 'POST', signal: ac.signal }, 'k').then(() => null, (e: unknown) => e);
+    await vi.waitFor(() => expect(f).toHaveBeenCalled());
+    ac.abort();
+    const e: any = await settled;
+    expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true); expect(e.timedOut).toBeFalsy();
   });
   it('is generous: longer than the slowest picture the services take (about two minutes)', () => {
     expect(PAID_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000);

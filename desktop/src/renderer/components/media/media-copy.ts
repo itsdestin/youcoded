@@ -30,10 +30,11 @@ export function limitText(usd: number): string {
 
 /** The note under the request, as approved: "It costs about $0.03, charged to your Google account. “Allow for this chat” covers more pictures up to this
  *  chat’s $5.00 limit." With several accounts of one service the account's own name is said instead of the service. */
-export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined, media: MediaAskFact['media'] = 'picture'): string {
+export function approveNote(maker: MediaAskMaker | undefined, limitUsd: number | undefined, media: MediaAskFact['media'] = 'picture', canAllowChat = true): string {
   const cost = !maker ? '' : !maker.priceKnown ? 'The price is not known yet.' : `It costs ${priceText(maker)}, charged to your ${maker.accountLabel ?? maker.service} account.`;
   const cover = `“Allow for this chat” covers more ${media === 'video' ? 'videos' : media === 'sound' ? 'sounds' : 'pictures'}${limitUsd !== undefined ? ` up to this chat’s ${formatUsd(limitUsd)} limit` : ''}.`;
-  return [cost, cover].filter(Boolean).join(' ');
+  // WHY dropped when the button is not offered (a picture from outside the project): the sentence would explain a button that is not there.
+  return [cost, canAllowChat ? cover : ''].filter(Boolean).join(' ');
 }
 
 /** Header line of the approve card. */

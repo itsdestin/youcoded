@@ -86,7 +86,8 @@ export class MediaRelayServer extends RelayCore {
         this.claimed.add(claim);
         try {
         const args = c.args && typeof c.args === 'object' && !Array.isArray(c.args) ? (c.args as Record<string, unknown>) : {};
-        const r = await d.run({ sessionId: c.sessionId, tool: c.tool as MediaRunRequest['tool'], args, cwd: d.cwdOf(c.sessionId) ?? process.cwd(), signal: c.signal });
+        const r = await d.run({ sessionId: c.sessionId, tool: c.tool as MediaRunRequest['tool'], args, cwd: d.cwdOf(c.sessionId) ?? process.cwd(), ...(d.cwdOf(c.sessionId) ? {} : { cwdUnknown: true }), signal: c.signal });
+        // WHY cwdUnknown: process.cwd() is this app's own folder, not the chat's; using it for the "inside the project" check could let an edit_image of the wrong folder through unasked.
         return { text: r.text, ...(r.isError ? { isError: true } : {}) };
         } finally { this.claimed.delete(claim); }
       },

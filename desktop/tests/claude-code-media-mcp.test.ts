@@ -27,7 +27,7 @@ beforeAll(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-media-relay-'));
   server = new MediaRelayServer({
     socketDir: isWin ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'ycm-')),
-    isClaudeSession: (id) => id === 'cc-1',
+    isClaudeSession: (id) => id === 'cc-1' || id === 'cc-nofolder',
     toolNameOf: (id, tu) => open.get(`${id}|${tu}`),
     cwdOf: (id) => (id === 'cc-1' ? '/work/project' : undefined),
     waitMs: 300,
@@ -99,6 +99,15 @@ describe('media relay for Claude Code: round trip', () => {
     expect(res.result.isError).toBeUndefined();
     expect(runCalls).toHaveLength(1);
     expect(runCalls[0]).toMatchObject({ sessionId: 'cc-1', tool: 'make_picture', args: { prompt: 'a cat', aspect: '1:1' }, cwd: '/work/project' });
+    r.child.kill();
+  });
+
+  it('a chat whose folder is not known is passed on as "folder unknown", never as this app\'s own folder', async () => {
+    open.set('cc-nofolder|toolu_nf', PIC());
+    const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-nofolder' });
+    r.send(call(3, { prompt: 'a cat' }, 'toolu_nf'));
+    await r.next(3);
+    expect(runCalls[0].cwdUnknown).toBe(true);
     r.child.kill();
   });
 

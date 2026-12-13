@@ -16,13 +16,15 @@ export function redact(text: string, key: string): string {
 export const PAID_REQUEST_TIMEOUT_MS = 300_000;
 
 /** The caller's signal plus the whole-request timeout, and a way to stop the timer once the body is read. */
-function withTimeout(signal: AbortSignal | null | undefined): { signal: AbortSignal; done: () => void } {
+function withTimeout(signal: AbortSignal | null | undefined): { signal: AbortSignal; done: () => void; timedOut: () => boolean } {
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   if (signal?.aborted) ac.abort(); else signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => ac.abort(), PAID_REQUEST_TIMEOUT_MS);
+  let fired = false;
+  const timer = setTimeout(() => { fired = true; ac.abort(); }, PAID_REQUEST_TIMEOUT_MS);
   (timer as { unref?: () => void }).unref?.();
-  return { signal: ac.signal, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); } };
+  // WHY `fired`: lets the caller tell "the time ran out" from "the person pressed Stop" (both look like an AbortError).
+  return { signal: ac.signal, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }, timedOut: () => fired && !signal?.aborted };
 }
 
 /** Sends exactly once. Abort handling (see MediaAbortError): an already-aborted signal never sends
@@ -39,13 +41,13 @@ export async function sendOnce(
       // WHY redirect:'error': a 307/308 would make fetch re-send the paid POST (and its key) to another URL.
       res = await fetchImpl(url, { ...init, signal: t.signal, redirect: 'error' });
     } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
       const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
       throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
     }
     let text: string;
     try { text = await res.text(); } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
       throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
     }
     return { status: res.status, text };
@@ -141,13 +143,13 @@ export async function sendOnceBytes(
     try {
       res = await fetchImpl(url, { ...init, signal: t.signal, redirect: 'error' });
     } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
       const detail = redact(e instanceof Error ? `${e.name}: ${e.message}` : String(e), key);
       throw new MediaProviderError('unknown', 'The request could not be completed.', `Network error: ${detail}`);
     }
     let bytes: Buffer;
     try { bytes = Buffer.from(await res.arrayBuffer()); } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
+      if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true, t.timedOut());
       throw new MediaProviderError('unknown', 'The reply could not be read.', redact(`HTTP ${res.status}; body unreadable: ${(e as Error)?.message ?? e}`, key));
     }
     // The text view is only for error replies; a success body is never decoded.
