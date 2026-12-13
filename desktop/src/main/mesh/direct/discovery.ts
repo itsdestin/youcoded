@@ -66,12 +66,25 @@ export function isPrivateAddress(ip: string): boolean {
 export const isLoopback = (ip: string): boolean => { if (ip === '::1') return true; const a = v4(ip.replace(/^::ffff:/, '')); return !!a && a[0] === 127 && a.every((x) => x <= 255); };
 // WHY by name too: a VPN's address can sit in a private range (a company VPN hands out 10.x), but a listener must never be offered to it (W-5).
 const VPN_NAME = /^(tailscale|ts\d|wg|tun|tap|utun|ppp|zt|ipsec|vpn|docker|br-|veth|virbr|vmnet|vboxnet)/i;
+// WHY more than the name (review N5): a VPN or virtual adapter can be called anything ("Ethernet 3", a user's wireguard config name, Hyper-V's "vEthernet"). What does not change is how it looks:
+//  - a tunnel has no hardware address (all zeros) or a single-host mask (/32) because it is a point-to-point link, not a network with neighbours;
+//  - virtual machines and containers get hardware addresses from a few well-known vendor ranges;
+//  - the common virtual-network address ranges (Docker's bridge, VirtualBox host-only, Docker Machine, libvirt) are never the person's wifi.
+const VIRTUAL_MAC = /^(00:50:56|00:0c:29|00:05:69|08:00:27|00:15:5d|02:42|00:1c:42|52:54:00):/i;
+const VIRTUAL_RANGE = [[172, 17], [192, 168, 56], [192, 168, 99], [192, 168, 122]] as const;
+const inVirtualRange = (ip: string): boolean => { const a = v4(ip); return !!a && VIRTUAL_RANGE.some((r) => r.every((x, i) => a[i] === x)); };
+/** True for an interface that is a tunnel or virtual adapter by its type (hardware address, mask) or by its address range, whatever it is named. */
+export function looksVirtual(i: os.NetworkInterfaceInfo): boolean {
+  if (i.mac === '00:00:00:00:00:00' || VIRTUAL_MAC.test(i.mac ?? '')) return true;
+  if (i.netmask === '255.255.255.255') return true;
+  return inVirtualRange(i.address);
+}
 /** The IPv4 addresses this device may listen on and announce from: private range, not a VPN or virtual bridge, not loopback. */
 export function privateInterfaceAddresses(ifaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
   const out: string[] = [];
   for (const [name, list] of Object.entries(ifaces)) {
     if (VPN_NAME.test(name)) continue;
-    for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal && isPrivateAddress(i.address)) out.push(i.address);
+    for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal && isPrivateAddress(i.address) && !looksVirtual(i)) out.push(i.address);
   }
   return out;
 }

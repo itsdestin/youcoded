@@ -173,6 +173,19 @@ describe('direct addresses (threat model W-5)', () => {
     const nic = (address: string, internal = false) => [{ address, family: 'IPv4' as const, internal, netmask: '', mac: '', cidr: null }];
     expect(privateInterfaceAddresses({ wlan0: nic('192.168.1.5'), lo: nic('127.0.0.1', true), tailscale0: nic('100.100.1.1'), tun0: nic('10.8.0.2'), docker0: nic('172.17.0.1'), eth0: nic('203.0.113.9') } as never)).toEqual(['192.168.1.5']);
   });
+  it('N5: a tunnel or virtual adapter is left out by its type or address range, whatever it is called', () => {
+    const nic = (address: string, mac: string, netmask = '255.255.255.0') => [{ address, family: 'IPv4' as const, internal: false, netmask, mac, cidr: null }];
+    const real = '3c:22:fb:11:22:33';
+    expect(privateInterfaceAddresses({
+      'Wi-Fi': nic('192.168.1.5', real),
+      'Ethernet 3': nic('10.9.0.2', '00:00:00:00:00:00'),                  // a tunnel: no hardware address
+      'Corp Link': nic('10.20.0.7', real, '255.255.255.255'),               // a point-to-point link: one-host mask
+      'vEthernet (Default Switch)': nic('172.20.5.1', '00:15:5d:aa:bb:cc'), // Hyper-V's hardware address range
+      'Local Area Connection': nic('192.168.56.1', real),                   // VirtualBox host-only range
+      'Network Bridge': nic('172.17.0.1', real),                            // Docker's bridge range
+      'Home Mesh': nic('10.0.0.8', real),
+    } as never).sort()).toEqual(['10.0.0.8', '192.168.1.5']);
+  });
   it('a peer list file keeps only well-formed host:port entries', () => {
     expect(parsePeerList('192.168.1.2:4000, 10.0.0.5:99999,junk,[fd00::1]:5000\n10.0.0.6:7')).toEqual([{ host: '192.168.1.2', port: 4000 }, { host: 'fd00::1', port: 5000 }, { host: '10.0.0.6', port: 7 }]);
   });
