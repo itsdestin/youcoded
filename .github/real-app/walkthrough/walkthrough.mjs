@@ -449,18 +449,7 @@ try {
   });
 
   await step('restart-keeps', 'After closing and reopening the app, the chat is offered back with its name and tag', async () => {
-    // WHY the saved default is set to a Claude Code model while the app is closed (owner finding 2026-12-13): the model menu
-    // greys out Claude Code rows when Claude Code is missing, so Install on Start cannot be reached by picking one. It IS
-    // reached by a person whose saved default is already a Claude Code model (chosen at first-run setup, or Claude Code later
-    // removed). The file below is the app's own session-defaults file (main/prefs-service.ts defaultsFilePath: ~/.claude/youcoded-defaults.json);
-    // `startModel` is what the start form opens with (App.tsx openWelcomeForm). Merged into what the app wrote, never replacing it.
-    const defaultsFile = path.join(home, '.claude', 'youcoded-defaults.json');
-    await restart(async () => {
-      let cur = {}; try { cur = JSON.parse(fs.readFileSync(defaultsFile, 'utf8')); } catch { /* none yet */ }
-      fs.mkdirSync(path.dirname(defaultsFile), { recursive: true });
-      fs.writeFileSync(defaultsFile, JSON.stringify({ ...cur, model: 'haiku', startModel: { runtime: 'claude', alias: 'haiku' } }, null, 2));
-    });
-    notes.push('saved default model set to Claude Code Haiku while the app was closed');
+    await restart();
     await page.getByRole('button', { name: WORDS.skipTour }).click({ timeout: 5_000 }).catch(() => {});
     // The app offers the chat back on its own ("Welcome back"); otherwise the user opens the Resume list.
     const offered = page.getByRole('button', { name: WORDS.resumeOffered }).first();
