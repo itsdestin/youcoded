@@ -1,6 +1,6 @@
 // LighterEffectsOffer — the small window that offers Reduce visual effects when the app is drawing without its
 // graphics chip (card #351, deck docs/active/design/2026-12-12-lighter-effects). Destin picked the small-window design
-// (D-3); after the build he put the Settings switch row at its top, made the button Dismiss and retyped the words
+// (D-3); after the build he put the Settings switch row in it (above the buttons), made the button Dismiss and retyped the words
 // (deck W-11 / P-15). Built like Close session: ✕ to close, "Don't ask again" at the bottom left balanced by the one
 // filled button (design guide principle 6, P-15).
 //
@@ -83,11 +83,12 @@ export function LighterEffectsOffer() {
         </div>
       }
     >
-      {/* WHY the Settings row itself, at the top (deck P-15): the switch acts at once, the window stays open so the
+      {/* WHY the Settings row itself, under the message just above the buttons (deck P-15, then W-13: "put it on the
+          bottom above the dismiss button and dont ask toggle"): the switch acts at once, the window stays open so the
           change can be seen and undone, and Dismiss closes it either way. */}
       <div className="space-y-3">
-        <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
         <p className="text-sm text-fg-2">{MESSAGE}</p>
+        <ReduceEffectsRow checked={reducedEffects} onChange={setReducedEffects} />
       </div>
     </Dialog>
   );
