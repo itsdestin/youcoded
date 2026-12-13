@@ -676,7 +676,8 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // three chat-snapshot members, and a missing getIncognito took the whole
     // app down at boot with "is not a function".
     // Verified 2026-07-29: preload.ts:372,518,523,525,586,808,810,900-905.
-    getPlatform: async () => 'linux' as const,
+    // `?os=win32|darwin` pictures the computer-only screens of those systems (the same-wifi network window); anything else is Linux as before
+    getPlatform: async () => { const o = new URLSearchParams(window.location.search).get('os'); return (o === 'win32' || o === 'darwin' ? o : 'linux') as 'win32' | 'darwin' | 'linux'; },
     getHomePath: async () => '/home/destin',
     getFavorites: async () => [],
     setFavorites: async () => undefined,

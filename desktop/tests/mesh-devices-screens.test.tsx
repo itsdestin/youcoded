@@ -150,6 +150,53 @@ describe('the background-running ask after pairing a phone (design-2 S-1)', () =
   });
 });
 
+// the system's name is cached for the page's life, so the test names it through the platform module itself
+let osNow = 'linux';
+vi.mock('../src/renderer/platform', async (orig) => { const m = await orig<typeof import('../src/renderer/platform')>(); return { ...m, useCurrentPlatform: () => osNow }; });
+describe('the same-wifi switch (design-2 S-4 / S-5)', () => {
+    const set = vi.fn(async (enabled: boolean) => ({ enabled, available: true }));
+  beforeEach(() => {
+    osNow = 'linux'; set.mockClear();
+    Object.assign(bridge, { directSet: set });
+  });
+  afterEach(() => { delete (bridge as unknown as Record<string, unknown>).directSet; });
+  const sw = () => screen.getByRole('switch', { name: 'Connect directly on home wifi' });
+  it('is hidden unless the engine says it is available', async () => {
+    current = state([DESKTOP, PHONE], { direct: { enabled: true, available: false } });
+    await openDevices();
+    expect(screen.queryByText('Connect directly on home wifi')).toBeNull();
+  });
+  it('on Linux it turns on and off at once, with no window', async () => {
+    current = state([DESKTOP, PHONE], { direct: { enabled: false, available: true } });
+    await openDevices();
+    fireEvent.click(sw());
+    await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+  });
+  it.each(['win32', 'darwin'])('on %s, turning it ON shows the window first: Cancel leaves it off, Continue turns it on; turning OFF asks nothing', async (name) => {
+    osNow = name;
+    current = state([DESKTOP, PHONE], { direct: { enabled: false, available: true } });
+    await openDevices();
+    await new Promise((r) => setTimeout(r, 20)); // settle: the system name arrives asynchronously
+    fireEvent.click(sw());
+    expect(await screen.findByText('Allow YouCoded on your network?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull());
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.click(sw());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    cleanup();
+    set.mockClear();
+    current = state([DESKTOP, PHONE], { direct: { enabled: true, available: true } });
+    await openDevices();
+    await new Promise((r) => setTimeout(r, 20)); // settle
+    fireEvent.click(sw());
+    await waitFor(() => expect(set).toHaveBeenCalledWith(false));
+    expect(screen.queryByText('Allow YouCoded on your network?')).toBeNull();
+  });
+});
+
 describe('this phone must be paired again (design-2 S-2)', () => {
   it('a red box replaces this device\'s own row, Pair again inside opens the existing join flow, and nothing shows without the flag', async () => {
     current = state([DESKTOP, PHONE], { needsRepair: true });

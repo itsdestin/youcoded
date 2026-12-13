@@ -102,6 +102,11 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('repair', params('repair')),
   { name: 'settings/devices-repair', tags: ['settings', 'dialog', 'mesh'], ...params('repair') },
   { name: 'settings/devices-repair#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-repair', ...params('repair') },
+  // design-2 S-4 / S-5: the same-wifi switch row, and the small window before the computer's own network question (Windows and Mac)
+  ...dlg('direct', params('direct')),
+  ...dlg('direct-off', params('direct-off')),
+  { name: 'settings/devices-direct-ask', tags: ['settings', 'dialog', 'mesh'], ...params('direct-off', { os: 'win32' }) },
+  { name: 'settings/devices-direct-ask#phone', tags: ['settings', 'dialog', 'mesh', 'narrow'], viewport: PHONE, mark: 'settings/devices-direct-ask', ...params('direct-off', { os: 'win32' }) },
   // C-1: the list
   ...dlg('list', params('list')),
   // design-2 S-6: the box at the top of Devices while a paired device's clock is off

@@ -8,10 +8,11 @@
 // Reference surfaces: Remote access's paired-phones list (the rows), Backup & sync's Remove backup popup (the remove popup), and the
 // one-job popup card (OneJobCard) every small popup in the app uses.
 import { QRCodeSVG } from 'qrcode.react';
+import { Toggle } from '../settings-toggle';
 import { Button, Callout, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
-import { agoText, combineIntroFor, failureWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
+import { agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
 
 const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 
@@ -47,6 +48,20 @@ export function DeviceListBody({ devices, now, onRemove, inSet, onRepair }: { de
         : row(here)}</section>}
       {others.length > 0 && <section><SectionLabel className="mb-2">{W.otherDevices}</SectionLabel><div className="space-y-2">{others.map(row)}</div></section>}
     </div>
+  );
+}
+
+/** The same-wifi switch (design-2 S-4). Shown only when the engine says it is `available`, so shipped builds do not show it until release. */
+export function DirectRow({ enabled, busy, onToggle }: { enabled: boolean; busy: boolean; onToggle: () => void }) {
+  return <SettingRow variant="item" title={directWords.title} description={directWords.description} control={<Toggle enabled={enabled} disabled={busy} label={directWords.title} onToggle={onToggle} />} />;
+}
+
+/** The small window before the computer's own network question (design-2 S-5): only Windows and Mac ask one. */
+export function DirectAskBody({ onContinue, onCancel }: { onContinue: () => void; onCancel: () => void }) {
+  return (
+    <OneJobCard actions={<><Button variant="primary" onClick={onContinue}>{directWords.continue}</Button><Button variant="secondary" onClick={onCancel}>{directWords.cancel}</Button></>}>
+      <OneJobText><p>{directWords.askBody}</p></OneJobText>
+    </OneJobCard>
   );
 }
 

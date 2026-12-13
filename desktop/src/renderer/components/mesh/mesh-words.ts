@@ -515,3 +515,13 @@ export const trashWords = {
   keptAs: (path: string, keptAs: string) => `${path} was put back as ${keptAs}, because a file with that name is already there.`,
   someFailed: (n: number) => (n === 1 ? "1 file couldn't be restored." : `${n} files couldn't be restored.`),
 } as const;
+
+/** The same-wifi switch in Devices and the window before the computer's own network question (design-2 S-4 / S-5, "popup"). All wording is DRAFT. */
+export const directWords = {
+  title: 'Connect directly on home wifi',
+  description: 'Devices on the same wifi talk to each other directly, without the relay.',
+  askTitle: 'Allow YouCoded on your network?',
+  askBody: "Your computer is about to ask whether YouCoded may find other devices on your network. Choose Allow, so your devices can connect directly on your wifi.",
+  continue: 'Continue',
+  cancel: 'Cancel',
+} as const;

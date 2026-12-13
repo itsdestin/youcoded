@@ -31,6 +31,9 @@ const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: tr
 /** The state each `?mesh=` value shows. Unknown or missing = the Mesh is off (what a real user sees). */
 function meshVariant(v: string | null): MeshState {
   switch (v) {
+    // design-2 S-4: the same-wifi switch is shown (available), on or off
+    case 'direct': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: true, available: true } });
+    case 'direct-off': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: false, available: true } });
     case 'list': case 'chats': case 'chats-flow': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     case 'chats-solo': return base([DESKTOP]);
     // switched on but the engine could not start: `mesh:state` says so and nothing else is filled in

@@ -7,13 +7,14 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from '../memo-while-closed';
 import { Dialog, SettingRow } from '../ui';
+import { useCurrentPlatform } from '../../platform';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
-import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
+import { DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
 import { BatteryAsk } from './BatteryAsk';
-import { clockWords, nothingToCombine, W } from './mesh-words';
+import { clockWords, directWords, nothingToCombine, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
@@ -111,7 +112,25 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState<string | null>(null);
   const [report, setReport] = useState(false);
+  // design-2 S-4/S-5: the same-wifi switch, and (Windows and Mac only) the small window shown before it is turned ON
+  const [directBusy, setDirectBusy] = useState(false);
+  const [directAsk, setDirectAsk] = useState(false);
+  const os = useCurrentPlatform();
+  useScreenOpen('settings/devices-direct-ask', () => setDirectAsk(true)); // photo-only: `shoot` opens the window by name
   const b = bridge();
+  const setDirect = async (enabled: boolean) => {
+    setDirectBusy(true);
+    try { await b?.directSet?.(enabled); } catch (cause) { console.warn("[mesh] couldn't change the same-wifi setting:", cause instanceof Error ? cause.message : cause); } finally { setDirectBusy(false); await refresh(); }
+  };
+  const toggleDirect = async () => {
+    if (!s?.direct) return;
+    // WHY the window only when turning ON, and only here: those two systems ask their own network question the first time the app listens; the person is told why first. Cancel leaves it off.
+    // WHY the system is asked again when the hook has not answered yet: a fast tap must not skip the window.
+    let name: string | null | undefined = os;
+    if (!name) { try { name = await (window.claude as { getPlatform?: () => Promise<string> } | undefined)?.getPlatform?.(); } catch { /* benign: no answer means no window; the switch then just turns on */ } }
+    if (!s.direct.enabled && (name === 'win32' || name === 'darwin')) setDirectAsk(true);
+    else void setDirect(!s.direct.enabled);
+  };
 
   // WHY (review F15): an invitation still open in the engine when this popup opens at its list (a page reload lost the Add screen) is closed, so no code is left showing with no sign of it.
   const handledOpen = useRef(false);
@@ -288,6 +307,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         {/* design-2 S-6: the box at the top, only while the engine reports a clock gap; it goes the moment the gap is gone */}
         {s.clockSkew && <Callout tone="warning" title={clockWords.title}>{clockWords.line(s.clockSkew)} {clockWords.fix}</Callout>}
         {note && <Callout compact tone="info">{note}</Callout>}
+        {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={directBusy} onToggle={() => void toggleDirect()} />}
         {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
         <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} />
       </div>
@@ -305,6 +325,9 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
       </Dialog>
       {/* design-2 S-1: right after a pairing succeeds here (this device joined, or added one), a phone is asked once about running in the background */}
       <BatteryAsk trigger={joining?.stage === 'done' || hosting?.stage === 'added'} />
+      <Dialog open={directAsk} onClose={() => setDirectAsk(false)} size="panel" title={directWords.askTitle} screen="settings/devices-direct-ask">
+        <DirectAskBody onContinue={() => { setDirectAsk(false); void setDirect(true); }} onCancel={() => setDirectAsk(false)} />
+      </Dialog>
       {reportBox}
     </>
   );
