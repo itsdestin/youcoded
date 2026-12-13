@@ -57,7 +57,7 @@ describe('the float look respects effect settings', () => {
 });
 
 // WHY here: this file already applies real themes to the page. The floor itself is decided in computeTerminalSurface
-// (theme-engine.test.ts); this proves the decided value is what actually reaches the terminal.
+// (applying-a-theme.test.ts); this proves the decided value is what actually reaches the terminal.
 describe('how see-through the terminal is under a wallpaper', () => {
   it.each([[0.4, '0.8'], [0.9, '0.9']])('a theme asking for %s gets %s (the floor only raises)', (asked, got) => {
     applyThemeToDom({ ...theme({}), background: { ...wallpaper, 'terminal-opacity': asked } } as any, false);

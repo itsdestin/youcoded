@@ -2,10 +2,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
-// WHY: tests/theme-engine.test.ts is a pure-function suite with no DOM: it can't
+// WHY: tests/applying-a-theme.test.ts is a pure-function suite with no DOM: it can't
 // assert on injected <style> elements. This file exercises applyThemeToDom's
 // DOM side effects directly (jsdom environment), mirroring the minimal theme
-// shape from theme-validator.test.ts's "accepts a minimal valid theme" case.
+// shape from checking-a-theme-pack.test.ts's "accepts a minimal valid theme" case.
 const minimalTheme = {
   name: 'Test Theme',
   slug: 'test-theme',

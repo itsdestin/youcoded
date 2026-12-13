@@ -451,7 +451,7 @@ export class ProviderRegistry {
           // deprecated and inert. Harmless on the wire, but it made this branch
           // argue both sides of its own claim. OpenRouter includes full usage
           // details on every response without being asked; the captured request
-          // body is pinned in provider-cost-check.test.ts.
+          // body is pinned in what-a-chat-costs.test.ts.
           // Lets the harness check its own arithmetic: OpenRouter reports the
           // real, authoritative dollar figure it charged for each request, and
           // `costForUsage` only ever computed an estimate from a rate card.

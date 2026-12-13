@@ -212,7 +212,7 @@ files:
 # ${platform} is the BUILD machine's OS — every installer is built on its own OS (both release
 # workflows). A platform with no pinned bundle (ARM Linux) has no folder; electron-builder then
 # warns "file source doesn't exist" and packs no Office, and the app opens Office files with the
-# computer's default app. Pinned by tests/office/fetch-office.test.ts.
+# computer's default app. Pinned by tests/office/office-engine-download.test.ts.
 extraResources:
   # WHY: native contextual BPE needs an ordinary absolute file, not an asar member.
   # This small matching tokenizer ships independently of the existing model download.
