@@ -340,6 +340,10 @@ describe('a watched folder, end to end', () => {
     const initial = path.join(root, 'initial', 'child');
     await fs.promises.mkdir(initial, { recursive: true });
     await fs.promises.writeFile(path.join(initial, 'existing.txt'), 'initial bytes');
+    // WHY settle (settle: a precondition, not a wait for an event): macOS file events are delivered with a short
+    // delay, so a file written a moment BEFORE the watch starts can still be reported as a change after it
+    // (red on the macOS CI shard). Let that delay pass so "already there at startup" really is already there.
+    await settle();
     await watchProject(root, 1);
     await untilLive(initial);
     const p = path.join(root, 'b.md');
