@@ -480,3 +480,13 @@ export const clockWords = {
     return `${who}'s clock is ${clockWords.gap(c.seconds)} ${c.seconds < 0 ? 'behind' : 'ahead of'} this device's, so direct connections at home are paused.`;
   },
 } as const;
+
+/** The one-time popup after pairing a phone (design-2 S-1, "popup"). All wording is DRAFT. */
+export const batteryWords = {
+  title: 'Keep syncing when the app is closed',
+  body: 'Android can stop YouCoded in the background, which pauses syncing between your devices. Allow YouCoded to keep running so your devices stay up to date.',
+  allow: 'Allow',
+  later: 'Not now',
+  stillLimited: "Syncing may still pause when the app is closed. You can change this in Android's battery settings.",
+  done: 'OK',
+} as const;

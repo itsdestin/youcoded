@@ -12,6 +12,7 @@ import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
 import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
+import { BatteryAsk } from './BatteryAsk';
 import { clockWords, nothingToCombine, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
@@ -293,6 +294,8 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       <Dialog screen="settings/devices" open={open} onClose={close} title={title} size={size} destructive={destructive} onBack={onBack} footer={footer}>
         {body}
       </Dialog>
+      {/* design-2 S-1: right after a pairing succeeds here (this device joined, or added one), a phone is asked once about running in the background */}
+      <BatteryAsk trigger={joining?.stage === 'done' || hosting?.stage === 'added'} />
       {reportBox}
     </>
   );

@@ -90,6 +90,65 @@ describe('the Settings row', () => {
   });
 });
 
+describe('the background-running ask after pairing a phone (design-2 S-1)', () => {
+  const battery = { available: true, on: false, shown: false };
+  beforeEach(() => {
+    Object.assign(battery, { available: true, on: false, shown: false });
+    Object.assign(bridge, {
+      batteryExemptionStatus: async () => ({ available: battery.available, on: battery.on }),
+      batteryAskShown: async () => ({ shown: battery.shown }),
+      setBatteryAskShown: async (v: boolean) => { calls.push(['setBatteryAskShown', v]); battery.shown = v; return ok; },
+      batteryExemptionRequest: async () => { calls.push(['batteryExemptionRequest']); return ok; },
+    });
+  });
+  afterEach(() => { for (const k of ['batteryExemptionStatus', 'batteryAskShown', 'setBatteryAskShown', 'batteryExemptionRequest']) delete (bridge as unknown as Record<string, unknown>)[k]; });
+  const justPaired = () => state([DESKTOP, PHONE], { joining: { stage: 'done' } });
+  it('asks once right after a pairing, and Not now marks it asked without asking Android', async () => {
+    current = justPaired();
+    await openDevices();
+    expect(await screen.findByText('Keep syncing when the app is closed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(calls).toContainEqual(['setBatteryAskShown', true]));
+    expect(calls.some((c) => c[0] === 'batteryExemptionRequest')).toBe(false);
+    await waitFor(() => expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull());
+  });
+  it('Allow marks it asked, opens Android\'s question, and re-reads when the app comes back: off says so plainly', async () => {
+    current = justPaired();
+    await openDevices();
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(calls).toContainEqual(['batteryExemptionRequest']));
+    expect(calls).toContainEqual(['setBatteryAskShown', true]);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await screen.findByText(/Syncing may still pause/)).toBeInTheDocument();
+  });
+  it('Allow then back with it on: the popup is simply gone', async () => {
+    current = justPaired();
+    await openDevices();
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(calls).toContainEqual(['batteryExemptionRequest']));
+    battery.on = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull());
+  });
+  it.each([
+    ['not a phone', { available: false }],
+    ['already allowed', { on: true }],
+    ['already asked', { shown: true }],
+  ])('is not shown when %s', async (_n, over) => {
+    Object.assign(battery, over);
+    current = justPaired();
+    await openDevices();
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
+    expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull();
+  });
+  it('is not shown on a plain list with no pairing just done', async () => {
+    current = state([DESKTOP, PHONE]);
+    await openDevices();
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to appear
+    expect(screen.queryByText('Keep syncing when the app is closed')).toBeNull();
+  });
+});
+
 describe('a wrong clock (design-2 S-6)', () => {
   it('the box at the top of Devices says which device and roughly how far, honestly by sign, and is gone when the gap is cleared', async () => {
     current = state([DESKTOP, PHONE, LAPTOP], { clockSkew: { peer: 'laptop', peerName: 'Laptop', seconds: -300 } });
