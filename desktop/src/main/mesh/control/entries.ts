@@ -30,6 +30,7 @@ const KIND_TALK_ONLY = 'talk-only';
 const KIND_DELETED = 'deleted';
 const KIND_RESTORED = 'restored';
 const KIND_FORMAT = 'format';
+const KIND_SEAL = 'seal';
 
 const MAX_TITLE = 200;
 const MAX_NAME = 120;
@@ -68,7 +69,14 @@ export interface TalkOnlyBody { kind: 'talk-only'; on: boolean; version: string 
 export interface DeletedBody { kind: 'deleted'; version: string | null }
 export interface RestoredBody { kind: 'restored'; deleted: string }
 export interface FormatBody { kind: 'format'; minAppVersion: number }
-export type ParsedBody = ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | ReleasedBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
+/**
+ * One writer per chat: the holder's durable statement, written once its Claude session has ended and its feed has caught up to the file,
+ * that its complete head of the chat is `lines` lines with chain `hash` (`replyEndLines` = where its last finished reply ends). `lease` is
+ * the host entry (claim or takeover) the holder holds. WHY a new kind and not a field on `released`: a seal is written BEFORE the taker acts,
+ * `released` after. Old builds keep and relay it and ignore it (unknown kind), so a mixed set stays safe. Meaning: control/seal.ts.
+ */
+export interface SealBody { kind: 'seal'; lease: string; lines: number; hash: string; replyEndLines: number }
+export type ParsedBody = SealBody | ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | ReleasedBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
 
 /** What a loud refusal is called, so a caller (and a test) can tell WHY an entry was not taken. */
 export type RefusalWhy = 'malformed' | 'unknown-author' | 'bad-signature' | 'bad-body' | 'no-chat' | 'host-not-author';
@@ -161,6 +169,13 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
   [KIND_TALK_ONLY]: (b) => { const m = asMap(b, 'talk-only'); onlyKeys(m, ['on', 'version'], 'talk-only'); if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'talk-only on'); return { kind: 'talk-only', on: m.on, version: optVersion(m.version) }; },
   [KIND_DELETED]: (b) => { const m = asMap(b, 'deleted'); onlyKeys(m, ['version'], 'deleted'); return { kind: 'deleted', version: optVersion(m.version) }; },
   [KIND_RESTORED]: (b) => { const m = asMap(b, 'restored'); onlyKeys(m, ['deleted'], 'restored'); return { kind: 'restored', deleted: id32(m.deleted, 'deleted') }; },
+  [KIND_SEAL]: (b) => {
+    const m = asMap(b, 'seal'); onlyKeys(m, ['lease', 'lines', 'hash', 'replyEndLines'], 'seal');
+    const lines = asUint(m.lines, 'lines'); const replyEndLines = asUint(m.replyEndLines, 'replyEndLines');
+    // WHY: a finished reply cannot end beyond the lines that exist; refusing keeps a garbled seal from asking a taker to wait for lines nobody has.
+    if (replyEndLines > lines) throw new MeshCryptoError('malformed', 'seal: reply end beyond lines');
+    return { kind: 'seal', lease: id32(m.lease, 'lease'), lines, hash: id32(m.hash, 'hash'), replyEndLines };
+  },
   [KIND_FORMAT]: (b) => { const m = asMap(b, 'format'); onlyKeys(m, ['minAppVersion'], 'format'); return { kind: 'format', minAppVersion: asUint(m.minAppVersion, 'minAppVersion', 1 << 20) }; },
 };
 
@@ -185,7 +200,8 @@ export type NewEntry =
   | { kind: 'talk-only'; on: boolean; version?: string | null }
   | { kind: 'deleted'; version?: string | null }
   | { kind: 'restored'; deleted: string }
-  | { kind: 'format'; minAppVersion: number };
+  | { kind: 'format'; minAppVersion: number }
+  | { kind: 'seal'; lease: string; lines: number; hash: string; replyEndLines: number };
 const bytes32 = (h: string): Buffer => Buffer.from(h, 'hex');
 
 function bodyValue(n: NewEntry): CborValue {
@@ -205,6 +221,7 @@ function bodyValue(n: NewEntry): CborValue {
     case 'deleted': return { version: n.version ? bytes32(n.version) : null };
     case 'restored': return { deleted: bytes32(n.deleted) };
     case 'format': return { minAppVersion: n.minAppVersion };
+    case 'seal': return { lease: bytes32(n.lease), lines: n.lines, hash: bytes32(n.hash), replyEndLines: n.replyEndLines };
   }
 }
 

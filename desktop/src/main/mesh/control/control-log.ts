@@ -28,6 +28,7 @@ import { FrameReject, failureCode } from '../link';
 import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
 import { decide, type DecideRoster, type Decision, type DecisionTools } from './decide';
+import { currentSeal, type SealInfo } from './seal';
 
 const KIND_CTL_ENTRIES = 'ctl.entries';
 const KIND_CTL_SUM = 'ctl.sum';
@@ -118,6 +119,12 @@ export class ControlLog {
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
+  /** One writer per chat (control/seal.ts): "my complete head of this chat is `lines` lines; I append nothing more to the main lineage." Written by the holder of `lease` only. */
+  seal(chat: string, a: { lease: string; lines: number; hash: string; replyEndLines: number }): Promise<SignedEntry> { return this.make(chat, { kind: 'seal', ...a }); }
+  /** The seal of the lease that is host now, or null (control/seal.ts `currentSeal`). */
+  currentSeal(chat: string, roster: DecideRoster): Promise<SealInfo | null> {
+    return this.serial(async () => { const parsed = (await this.load(chat)).parsed; const d = decide(chat, parsed, roster); return currentSeal(parsed, d); });
+  }
   format(chat: string, minAppVersion: number): Promise<SignedEntry> { return this.make(chat, { kind: 'format', minAppVersion }); }
 
   /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */
