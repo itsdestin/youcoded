@@ -29,9 +29,11 @@ export interface ReportItemButtonProps {
   name: string;
   /** The listed maker; the hide choice is offered only when there is one, and never for YouCoded's own items. */
   author?: string;
+  /** Closes the page this flag sits on. Called when a hide takes effect, because that page's item is about to vanish. */
+  onHidden?: () => void;
 }
 
-export default function ReportItemButton({ kind, itemId, name, author }: ReportItemButtonProps) {
+export default function ReportItemButton({ kind, itemId, name, author, onHidden }: ReportItemButtonProps) {
   const [open, setOpen] = useState(false);
   const label = `Report ${name}`;
   return (
@@ -39,12 +41,12 @@ export default function ReportItemButton({ kind, itemId, name, author }: ReportI
       <Button variant="ghost" size="icon" aria-label={label} title={label} onClick={() => setOpen(true)}>
         <FlagIcon />
       </Button>
-      {open && <ReportItemDialog kind={kind} itemId={itemId} name={name} author={author} onClose={() => setOpen(false)} />}
+      {open && <ReportItemDialog kind={kind} itemId={itemId} name={name} author={author} onHidden={onHidden} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ReportItemDialog({ kind, itemId, name, author, onClose }: ReportItemButtonProps & { onClose(): void }) {
+function ReportItemDialog({ kind, itemId, name, author, onHidden, onClose }: ReportItemButtonProps & { onClose(): void }) {
   const { signedIn } = useAccount();
   const [reason, setReason] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -53,10 +55,19 @@ function ReportItemDialog({ kind, itemId, name, author, onClose }: ReportItemBut
   useEffect(() => () => { gone.current = true; if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
 
   const sending = phase.kind === 'sending';
-  const close = useCallback(() => { if (!sending) onClose(); }, [sending, onClose]);
+  // WHY the hide waits for the dialog to close (fresh review F2): hiding at once removed this item from the
+  // marketplace lists while its own page was still open, so the page swapped to "not found" under the dialog and
+  // the confirmation was never seen. Now the confirmation shows first; on close the item's page closes too
+  // (onHidden), then the maker is hidden, in the same update, so the person lands back on the list.
+  const hidePending = useRef(false);
+  const finish = useCallback(() => {
+    onClose();
+    if (hidePending.current && author) { hidePending.current = false; onHidden?.(); hideMaker(author); }
+  }, [onClose, onHidden, author]);
+  const close = useCallback(() => { if (!sending) finish(); }, [sending, finish]);
   useEscClose(true, close);
   // The confirmation stays a moment so it is read, then the dialog closes by itself.
-  const closeSoon = useCallback(() => { closeTimer.current = setTimeout(() => { if (!gone.current) onClose(); }, 2000); }, [onClose]);
+  const closeSoon = useCallback(() => { closeTimer.current = setTimeout(() => { if (!gone.current) finish(); }, 2000); }, [finish]);
 
   const send = useCallback(async () => {
     if (sending) return;
@@ -73,7 +84,7 @@ function ReportItemDialog({ kind, itemId, name, author, onClose }: ReportItemBut
 
   const hide = useCallback(() => {
     if (!author) return;
-    hideMaker(author);
+    hidePending.current = true;
     setPhase({ kind: 'hidden' });
     closeSoon();
   }, [author, closeSoon]);

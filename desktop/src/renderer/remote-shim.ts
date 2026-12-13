@@ -2716,7 +2716,7 @@ export function installShim(): void {
       // instead of stubbing. Android has no in-app updater and no branch for
       // them, so it answers `{ok:false, unsupported:true}`; the About toggle is
       // desktop-gated and never calls them there.
-      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
+      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean; unsupported?: true }> =>
         invoke('update:get-beta-channel'),
       setBetaChannel: (enabled: boolean): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
         invoke('update:set-beta-channel', { enabled }),

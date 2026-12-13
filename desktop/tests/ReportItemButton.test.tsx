@@ -59,11 +59,17 @@ describe('ReportItemButton', () => {
 
   it('signed out, reporting waits for sign-in but hiding the maker still works', async () => {
     signedIn = false;
-    open();
+    const onHidden = vi.fn();
+    open({ onHidden });
     expect(screen.getByRole('button', { name: 'Report' })).toBeDisabled();
     expect(screen.getByText('Sign in to send a report.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hide everything from Alice' }));
     expect(screen.getByRole('status')).toHaveTextContent("Alice's items no longer show");
+    // The hide waits for the dialog to close, so the item's own page is not swapped to "not found" under it.
+    expect(store.get('youcoded-hidden-makers')).toBeUndefined();
+    expect(onHidden).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(onHidden).toHaveBeenCalledTimes(1);
     expect(isHiddenMaker('alice ', JSON.parse(store.get('youcoded-hidden-makers')!))).toBe(true);
     expect(reportItem).not.toHaveBeenCalled();
   });

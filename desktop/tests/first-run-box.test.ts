@@ -50,7 +50,7 @@ describe('setup on a device whose Claude Code runs in the box', () => {
     await fr.run();
     expect(ensure).toHaveBeenCalledTimes(1);
     expect(m.detectClaude).not.toHaveBeenCalled();
-    expect(m.detectAuth).not.toHaveBeenCalled();
+    expect(m.detectAuth).not.toHaveBeenCalled(); // asked only once the box is up
     expect(fr.getState().currentStep).toBe('AUTHENTICATE');
   });
 
@@ -59,6 +59,28 @@ describe('setup on a device whose Claude Code runs in the box', () => {
     const fr = new FirstRunManager();
     await fr.run();
     expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+  });
+
+  it('once the box is up and already signed in, setup finishes instead of asking to log in again', async () => {
+    let started!: () => void;
+    ensure.mockReturnValue(new Promise<void>((r) => { started = r; }));
+    m.detectAuth.mockResolvedValue({ installed: true, version: 'a@b.c' });
+    const fr = new FirstRunManager();
+    await fr.run();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE'); // the box is still starting
+    started();
+    await vi.waitFor(() => expect(fr.getState().currentStep).toBe('COMPLETE'));
+    expect(fr.getState().authComplete).toBe(true);
+  });
+
+  it('a box that is up but signed out leaves setup on the sign-in screen', async () => {
+    ensure.mockResolvedValue(undefined);
+    const fr = new FirstRunManager();
+    await fr.run();
+    await vi.waitFor(() => expect(m.detectAuth).toHaveBeenCalled());
+    await Promise.resolve(); // settle: the signed-out answer changes nothing
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+    expect(fr.getState().authComplete).toBe(false);
   });
 
   it('without a box, setup asks Claude Code as before', async () => {

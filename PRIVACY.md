@@ -89,7 +89,7 @@ Signing in is optional. You need it for reviews, likes, friends, games leaderboa
 - **Installs.** Which marketplace plugins you have installed, linked to your account. The app reports this as you install, and re-reports your full list when you sign in. Counts shown in the marketplace are totals built from these records. *(An earlier version of this policy said install counts were not tied to a user. That was wrong for signed-in users.)*
 - **Reviews, comments and thumbs.** Your star ratings, written reviews, comments and thumbs up or down on plugins, with the time. Reviews and comments are public. They show your display name and handle.
 - **Theme likes.** Which themes you liked.
-- **Reports.** If you report someone else's review: who, which plugin, your reason, and the result.
+- **Reports.** If you report someone else's review: who, which plugin, your reason, and the result. If you report a marketplace item (a skill, plugin or theme): which item, your reason, and the result. Choosing to hide everything from one maker is not sent to us; that list stays on your device.
 - **Automatic safety check on reviews and comments.** The text of each review or comment is sent to Cloudflare's AI service (a safety model) to decide if it should be hidden pending review. Hidden items can be seen by you and by the project owner.
 
 **How long:** Until you delete your account (reviews, likes, installs and so on are deleted with it). Reports you filed are deleted with your account too.

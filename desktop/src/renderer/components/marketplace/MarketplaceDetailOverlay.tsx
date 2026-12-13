@@ -318,7 +318,7 @@ function SkillDetail({
         <>
           <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
           {/* Report the item or hide its maker (deck iphone-app-store Q-5): only for what the marketplace lists. */}
-          {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} />}
+          {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
         </>
       }
       chips={
@@ -617,7 +617,7 @@ function ThemeDetail({
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (drives the Appearance panel), distinct from the public like. */}
           <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
-          {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} />}
+          {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} onHidden={onClose} />}
         </>
       }
       quickActionsOnTitle

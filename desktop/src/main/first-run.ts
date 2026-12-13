@@ -350,7 +350,25 @@ export class FirstRunManager extends EventEmitter {
       // here held the setup screen on its check. Instead the download starts now, in the background, and setup
       // goes on: a brand-new install cannot be signed in yet anyway. "Log in with Claude" waits for this same start
       // (installClaude), behind the card's "Installing Claude Code…", usually finished by then.
-      box.ensure().catch(() => { /* benign: register.ts logs a failed start, and the next ask tries again */ });
+      // WHY the sign-in check follows the start (fresh review F3): a setup that resumes at sign-in after a restart
+      // re-runs this detection, and the box may already be signed in. Once the box is up, ask it; if it is signed
+      // in, mark sign-in done (setup then skips the step) or, if setup is already waiting on the sign-in screen with
+      // no login under way, finish it the way a completed login does.
+      void box.ensure()
+        .then(() => detectAuth())
+        .then((auth) => {
+          if (!auth.installed || this.state.authComplete) return;
+          this.updatePrereq('auth', { status: 'installed' });
+          this.updateState({ authComplete: true });
+          if (this.state.currentStep === 'AUTHENTICATE' && this.state.authMode === 'none') {
+            log('INFO', 'first-run', 'Box already signed in: finishing setup');
+            this.advanceTo('LAUNCH_WIZARD');
+            this.updateState({ statusMessage: 'Launching setup wizard...' });
+            this.emit('launch-wizard');
+            this.advanceTo('COMPLETE');
+          }
+        })
+        .catch(() => { /* benign: register.ts logs a failed start, and the next ask tries again */ });
       this.updatePrereq('claude', { status: 'waiting' });
     } else {
       this.updatePrereq('claude', { status: 'checking' });
