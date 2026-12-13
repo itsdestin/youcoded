@@ -205,10 +205,23 @@ describe('direct messages: strict parsing of what a peer sends', () => {
 
 describe('peer arbiter (design 5.4: with no keeper, the lowest-id online device plays the register)', () => {
   const ids = [Buffer.alloc(16, 3), Buffer.alloc(16, 1), Buffer.alloc(16, 2)];
-  it('the arbiter is the lowest id among the devices online, this one included', () => {
-    expect(arbiterOf([ids[0], ids[2]], ids[1]).equals(ids[1])).toBe(true);
-    expect(arbiterOf([ids[1]], ids[0]).equals(ids[1])).toBe(true);
-    expect(arbiterOf([], ids[2]).equals(ids[2])).toBe(true);
+  // WHY a found salt: the arbiter is now the lowest HASHED id, so the tests below that need "device 1 is the arbiter" use a salt that makes it so
+  const saltFor = (winner: Buffer): Buffer => { for (let i = 0; ; i++) { const s = Buffer.from(`meeting-${i}`); if (arbiterOf(ids, ids[0], s).equals(winner)) return s; } };
+  const SALT = saltFor(ids[1]);
+  it('the arbiter is the lowest-ranked device among those online, this one included, and every device names the same one', () => {
+    expect(arbiterOf([ids[0], ids[2]], ids[1], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([ids[1]], ids[0], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([ids[0], ids[1]], ids[2], SALT).equals(ids[1])).toBe(true);
+    expect(arbiterOf([], ids[2], SALT).equals(ids[2])).toBe(true);
+  });
+  it('F21-23: a member that picks the lowest possible id does not become the arbiter by it (it wins about its fair share of meetings, not all of them)', () => {
+    const grinder = Buffer.alloc(16, 0);                                   // the lowest id there is: it wins every time under "lowest raw id"
+    const others = [Buffer.alloc(16, 7), Buffer.alloc(16, 9)];
+    let wins = 0;
+    for (let i = 0; i < 300; i++) if (arbiterOf(others, grinder, Buffer.from(`m${i}`)).equals(grinder)) wins++;
+    expect(wins).toBeGreaterThan(40); expect(wins).toBeLessThan(160);       // a fair third is about 100
+    // and the answer depends on the meeting's value, so an id cannot be made ahead of time for it
+    expect(new Set([...Array(30).keys()].map((i) => arbiterOf(others, grinder, Buffer.from(`m${i}`)).toString('hex'))).size).toBeGreaterThan(1);
   });
   // A tiny network: every send is delivered to the other arbiter object at once, on the next turn.
   function net(online: Record<string, string[]>) {
@@ -217,7 +230,7 @@ describe('peer arbiter (design 5.4: with no keeper, the lowest-id online device 
     for (const id of ids) {
       const me = hex(id);
       arbs.set(me, new PeerArbiter({
-        self: id, timeoutMs: 40,
+        self: id, timeoutMs: 40, salt: () => SALT,
         online: () => online[me].map((h) => Buffer.from(h, 'hex')),
         send: (to, kind, body) => {
           sent.push(`${me.slice(0, 2)}>${hex(to).slice(0, 2)}:${kind}`);
