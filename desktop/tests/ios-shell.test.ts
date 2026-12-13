@@ -154,6 +154,25 @@ describe('Claude Code in the box', () => {
     }
   });
 
+  it('with a box, installing Claude Code is waiting for the box to start, and its failure is the install\'s', async () => {
+    const { installClaude } = await import('../src/main/prerequisite-installer');
+    const { setClaudeBox } = await import('../src/main/claude-box');
+    const before = process.env.YOUCODED_HOST_OS;
+    const base = { available: () => true, startWorker: () => { throw new Error('unused'); }, runClaude: async () => ({ stdout: '', stderr: '' }) };
+    try {
+      process.env.YOUCODED_HOST_OS = 'ios';
+      let started = 0;
+      setClaudeBox({ ...base, ensure: async () => { started++; } });
+      expect(await installClaude()).toEqual({ success: true });
+      expect(started).toBe(1);
+      setClaudeBox({ ...base, ensure: async () => { throw new Error('the box did not start in time'); } });
+      expect(await installClaude()).toEqual({ success: false, error: 'the box did not start in time' });
+    } finally {
+      setClaudeBox(null);
+      if (before === undefined) delete process.env.YOUCODED_HOST_OS; else process.env.YOUCODED_HOST_OS = before;
+    }
+  });
+
   it('Claude Code is offered where programs run, or where a box was plugged in and can run', async () => {
     const { canRunClaudeCode, claudeBox, setClaudeBox } = await import('../src/main/claude-box');
     const fake = { available: () => true, ensure: async () => {}, startWorker: () => { throw new Error('unused'); }, runClaude: async () => ({ stdout: '', stderr: '' }) };

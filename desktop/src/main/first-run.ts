@@ -8,6 +8,7 @@ import { returnToApp } from './headless/host-bridge';
 // two copies of these steps drifted and the newer one broke in the installed app).
 import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
+import { claudeBox } from './claude-box';
 import {
   FirstRunState,
   FirstRunStep,
@@ -342,18 +343,29 @@ export class FirstRunManager extends EventEmitter {
     });
 
     // Claude Code
-    this.updatePrereq('claude', { status: 'checking' });
-    const claudeResult = await detectClaude();
-    this.updatePrereq('claude', {
-      status: claudeResult.installed ? 'installed' : 'waiting',
-      version: claudeResult.version,
-    });
+    const box = claudeBox();
+    if (box) {
+      // WHY (iPhone, Destin 2026-12-12: "start it early"): a fresh install's box must download Claude Code (about
+      // 110 MB) and its tools before anything can ask it a question, up to a minute and a half. Waiting for that
+      // here held the setup screen on its check. Instead the download starts now, in the background, and setup
+      // goes on: a brand-new install cannot be signed in yet anyway. "Log in with Claude" waits for this same start
+      // (installClaude), behind the card's "Installing Claude Code…", usually finished by then.
+      box.ensure().catch(() => { /* benign: register.ts logs a failed start, and the next ask tries again */ });
+      this.updatePrereq('claude', { status: 'waiting' });
+    } else {
+      this.updatePrereq('claude', { status: 'checking' });
+      const claudeResult = await detectClaude();
+      this.updatePrereq('claude', {
+        status: claudeResult.installed ? 'installed' : 'waiting',
+        version: claudeResult.version,
+      });
 
-    // Auth
-    const authResult = await detectAuth();
-    if (authResult.installed) {
-      this.updatePrereq('auth', { status: 'installed' });
-      this.updateState({ authComplete: true });
+      // Auth
+      const authResult = await detectAuth();
+      if (authResult.installed) {
+        this.updatePrereq('auth', { status: 'installed' });
+        this.updateState({ authComplete: true });
+      }
     }
 
     log('INFO', 'first-run', 'Detection complete');

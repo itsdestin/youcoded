@@ -1262,6 +1262,13 @@ async function runClaudeBootstrap(): Promise<void> {
 const CLAUDE_INSTALL_LOCK_RETRIES = 3;
 
 export async function installClaude(): Promise<{ success: boolean; error?: string }> {
+  // WHY (iPhone): the box installs Claude Code itself as it starts (claude-box.ts), and a fresh install's setup
+  // already began that start in the background (first-run.ts detectAll). Installing is waiting for it.
+  const box = claudeBox();
+  if (box) {
+    try { await box.ensure(); return { success: true }; }
+    catch (e) { return { success: false, error: String((e as Error)?.message ?? e) }; }
+  }
   try {
     log('INFO', 'prereq', 'Installing Claude Code via native installer...');
 
