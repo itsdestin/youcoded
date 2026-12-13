@@ -1067,3 +1067,19 @@ describe('launch keeps the installer when the signed-file fetch fails', () => {
     expect(kept).toBe(false);
   });
 });
+
+// "Get beta builds": an iPhone app is updated by Apple alone, so its backend says it has no channel and the row hides.
+describe('update service beta channel', () => {
+  beforeEach(() => { vi.resetModules(); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('reports no channel on an iPhone, and the saved setting everywhere else', async () => {
+    vi.stubEnv('YOUCODED_HOST_OS', 'ios');
+    const phone = (await import('../src/main/update-service')).getUpdateService();
+    expect(phone.betaChannelState()).toEqual({ betaChannel: null, effective: false, unsupported: true });
+    vi.resetModules();
+    vi.stubEnv('YOUCODED_HOST_OS', 'android');
+    const android = (await import('../src/main/update-service')).getUpdateService();
+    expect(android.betaChannelState()).toEqual({ betaChannel: null, effective: false });
+  });
+});

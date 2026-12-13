@@ -173,6 +173,9 @@ function createUpdateService() {
   }
 
   function betaChannelState(): UpdateBetaChannelState {
+    // WHY (2026-12-12 iPhone sweep): an iPhone app is updated only by Apple (App Store / TestFlight), like
+    // getUpdateStatus above, so "Get beta builds" there was a switch that changed nothing. Saying so hides the row.
+    if (hostOs() === 'ios') return { betaChannel: null, effective: false, unsupported: true };
     const saved = updateSettings.read().betaChannel;
     return { betaChannel: saved, effective: updateSettings.resolve(app.getVersion()) };
   }
