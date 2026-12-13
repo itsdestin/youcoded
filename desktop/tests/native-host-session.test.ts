@@ -582,6 +582,9 @@ describe('the memory-window size of a cloud chat', () => {
     state.prefs = { ...state.prefs, chatgpt: 'medium' };
     expect(await h.resume('old', t.root)).toBe(true);
     expect(await windowAfterTurn('old')).toBe(500000);
+    // WHY: the first reopen also saves its size fire-and-forget. Without waiting, a slow disk
+    // lets the second reopen read "nothing saved" and take the new default (872000, flaky on CI).
+    await vi.waitFor(() => expect(sizeOf('old')).toBe('medium'));
     await h.destroy('old');
     state.prefs = { ...state.prefs, chatgpt: 'long' };
     expect(await h.resume('old', t.root)).toBe(true);
