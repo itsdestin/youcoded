@@ -3111,6 +3111,16 @@ function AppInner() {
     return () => window.removeEventListener('youcoded:resume-session', onResume);
   }, [handleResumeSession]);
 
+  // A chat that moved away from this window keeps its typed-but-unsent text in the chat's new view (MoveChat.followMove names both tabs; two-computer run 10). Never overwrites text already in the new box, never sends.
+  useEffect(() => {
+    const onCarry = (e: Event) => {
+      const d = (e as CustomEvent).detail as { from?: string; to?: string };
+      if (d?.from && d.to) carryDraft(inputBarRef.current, d.from, d.to);
+    };
+    window.addEventListener('youcoded:carry-draft', onCarry);
+    return () => window.removeEventListener('youcoded:carry-draft', onCarry);
+  }, []);
+
   // Mesh "Continue here" from a watched chat's strip (WatchChat.tsx). WHY its own event and not youcoded:resume-session: the strip must be told whether the local chat
   // started, and must close the watched copy only after it did. A failed resume leaves the watched copy as the person's only view of the chat; session:destroy on a
   // watched id just closes the watch (ipc/session.ts), and WITHOUT userClose it tells no other device anything (this is "Continue here", not the person closing the chat). The resume itself is the same handleResumeSession call the Resume list makes.

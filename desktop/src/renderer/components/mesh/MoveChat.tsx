@@ -63,7 +63,9 @@ function useRunningFacts(sessionId: string): { replyRunning: boolean; messageWai
  *  chat view and unmounts the popup in the middle of these calls. Everything below is plain calls and runs to its end; `shown()` only decides whether a failure can be drawn in the popup. */
 export interface FollowMoveDeps {
   moveChat: () => Promise<{ ok: true; chatId: string } | { ok: false; failure: MeshFailure }>;
-  openChat: (chatId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  openChat: (chatId: string) => Promise<{ ok: true; sessionId?: string } | { ok: false; reason: string }>;
+  /** Carry this window's typed-but-unsent text to the chat's new view (the tab `openChat` made); called BEFORE `destroyOld`. Nothing is sent. */
+  carryDraft?: (toSessionId: string) => void;
   destroyOld: () => void;
   shown: () => boolean;
   tries?: number; gapMs?: number;
@@ -80,12 +82,12 @@ function cancelFollow(key: string): void { followTokens.set(key, (followTokens.g
 function newFollow(key: string): () => boolean { cancelFollow(key); const mine = followTokens.get(key); return () => followTokens.get(key) !== mine; }
 // WHY copy-not-here-yet too (Y3): the other device's copy can be announced a moment after the move; giving up on that first answer lost the person's only view of the chat
 const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed', 'copy-not-here-yet']);
-async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs' | 'cancelled'>, chatId: string): Promise<boolean | 'cancelled'> {
+async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs' | 'cancelled'>, chatId: string): Promise<{ sessionId?: string } | false | 'cancelled'> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
     if (d.cancelled?.()) return 'cancelled';   // WHY checked before every try (review): up to 18 s of retries must not open a tab the person no longer wants
-    let r: { ok: true } | { ok: false; reason: string };
+    let r: { ok: true; sessionId?: string } | { ok: false; reason: string };
     try { r = await d.openChat(chatId); } catch { return false; }
-    if (r.ok) return true;
+    if (r.ok) return { sessionId: r.sessionId };
     // the engine's list still names the old device for a moment: ask again (these words mean "not there yet").
     // WHY the other three (live bug: after Move to another device this window was left EMPTY, because the old chat was already ended): the new device may still be starting the chat, so it answers 'host-offline' / 'not-hosted' / 'gone' for a few seconds; giving up on the first of those lost the person's only view.
     if (!NOT_YET.has(r.reason)) return false;
@@ -105,6 +107,8 @@ export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }):
   const opened = await openAfterMove(d, chatId);
   if (opened === 'cancelled') return;
   if (!opened) { d.onOpenFailed(chatId, d.shown()); return; }
+  // WHY the typed-but-unsent text moves BEFORE the old tab closes (two-computer run 10: it was lost with the tab): the box that held it keeps it, now in the chat's new view. Nothing is sent.
+  if (opened.sessionId) { try { d.carryDraft?.(opened.sessionId); } catch (cause) { reportFailure({ what: 'keep the typed text for the moved chat', cause, where: 'MoveChat.followMove', show: 'log-only' }); } }
   // WHY the old copy is closed only after the new one is open: a failed open leaves the person's only view of the chat in place.
   d.destroyOld();
   if (d.shown()) d.onDone();
@@ -169,6 +173,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     moveChat: () => bridge()!.moveChat({ ...req(target.id), ...(model ? { model } : {}) }),
     openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
+    carryDraft: (to) => { window.dispatchEvent(new CustomEvent('youcoded:carry-draft', { detail: { from: sessionId, to } })); },
     destroyOld: () => { void window.claude.session.destroy(sessionId); },
     shown: () => alive.current,
     onMoveFailed: (failure) => {
