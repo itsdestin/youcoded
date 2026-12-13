@@ -188,6 +188,24 @@ export interface RelayCoreOptions {
   socketDir?: string;
 }
 
+/**
+ * Removes relay socket files left by app runs that no longer exist (a crash skips stop()). Best effort and async; only files named like ours
+ * (`br-`/`md-<pid>-<hex>.sock`) whose pid is gone are touched. WHY: they pile up in the runtime folder otherwise.
+ */
+async function sweepDeadSockets(dir: string): Promise<void> {
+  try {
+    for (const f of await fs.promises.readdir(dir)) {
+      const m = /^(?:br|md)-(\d+)-[0-9a-f]+\.sock$/.exec(f);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (pid === process.pid) continue;
+      let alive = true;
+      try { process.kill(pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === 'EPERM'; }
+      if (!alive) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined);
+    }
+  } catch { /* best effort */ }
+}
+
 /** A short, private socket path (Unix) or a per-process pipe name (Windows). */
 export async function relaySocketPathFor(o: { socketTag: string; pipeTag: string; label: string }, platform: NodeJS.Platform, socketDir?: string): Promise<string> {
   const tag = randomBytes(4).toString('hex');
@@ -196,6 +214,7 @@ export async function relaySocketPathFor(o: { socketTag: string; pipeTag: string
   const dir = socketDir ?? (process.env.XDG_RUNTIME_DIR ? path.join(process.env.XDG_RUNTIME_DIR, 'youcoded') : path.join('/tmp', `yc-${uid}`));
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.promises.chmod(dir, 0o700);
+  await sweepDeadSockets(dir);
   const p = path.join(dir, `${o.socketTag}-${process.pid}-${tag}.sock`);
   // macOS limits a socket path to 104 bytes (Linux 108).
   if (Buffer.byteLength(p) >= 100) throw new Error(`${o.label} relay socket path too long: ${p}`);

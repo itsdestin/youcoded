@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  MediaRelayServer, MEDIA_RELAY_JS, MEDIA_TOOL_TIMEOUT_MS, deployMediaRelay, mediaToolsAsMcp, waitForOpenToolCall,
+  MediaRelayServer, MEDIA_RELAY_JS, MEDIA_TOOL_TIMEOUT_MS, TOOL_CALL_WAIT_MS, deployMediaRelay, mediaToolsAsMcp, waitForOpenToolCall,
 } from '../src/main/media/claude-code-media-mcp';
 import { deployBrowserRelay } from '../src/main/assistant-browser/claude-code-browser-mcp';
 import { mediaTools } from '../src/main/harness/tools/media';
@@ -21,14 +21,14 @@ let configPath = '';
 let serverId = '';
 let runCalls: any[] = [];
 /** Tool calls the fake transcript shows open, per session. */
-let open = new Set<string>();
+let open = new Map<string, string>();
 
 beforeAll(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-media-relay-'));
   server = new MediaRelayServer({
     socketDir: isWin ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'ycm-')),
     isClaudeSession: (id) => id === 'cc-1',
-    toolIsRunning: (id, tu) => open.has(`${id}|${tu}`),
+    toolNameOf: (id, tu) => open.get(`${id}|${tu}`),
     cwdOf: (id) => (id === 'cc-1' ? '/work/project' : undefined),
     waitMs: 300,
     run: async (req) => {
@@ -39,10 +39,12 @@ beforeAll(async () => {
   });
   const socket = await server.start();
   const dep = await deployMediaRelay(root, process.execPath, socket, server.token);
-  configPath = dep.configPath; serverId = dep.serverId;
+  configPath = dep.configPath; serverId = dep.serverId; server.serverId = dep.serverId;
 });
 afterAll(async () => { await server.stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
-beforeEach(() => { runCalls = []; open = new Set(); });
+beforeEach(() => { runCalls = []; open = new Map(); });
+/** The tool name Claude Code shows in the transcript for this server's make_picture. */
+const PIC = () => `mcp__${serverId}__make_picture`;
 
 function startRelay(sessionEnv: Record<string, string>): { child: ChildProcess; send: (m: unknown) => void; next: (id: number) => Promise<any> } {
   const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')).mcpServers[serverId];
@@ -89,7 +91,7 @@ describe('media relay for Claude Code: round trip', () => {
   });
 
   it('runs the runner for an open tool call of its own chat, with the chat folder, and returns the text', async () => {
-    open.add('cc-1|toolu_1');
+    open.set('cc-1|toolu_1', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
     r.send(call(3, { prompt: 'a cat', aspect: '1:1' }, 'toolu_1'));
     const res = await r.next(3);
@@ -101,7 +103,7 @@ describe('media relay for Claude Code: round trip', () => {
   });
 
   it('a runner refusal comes back as an error result', async () => {
-    open.add('cc-1|toolu_2');
+    open.set('cc-1|toolu_2', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
     r.send(call(4, { prompt: 'bad' }, 'toolu_2'));
     const res = await r.next(4);
@@ -111,7 +113,7 @@ describe('media relay for Claude Code: round trip', () => {
   });
 
   it('Esc in Claude Code (cancel) aborts the call in the app', async () => {
-    open.add('cc-1|toolu_3');
+    open.set('cc-1|toolu_3', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
     r.send(call(5, { prompt: 'slow' }, 'toolu_3'));
     await expect.poll(() => runCalls.length).toBe(1);
@@ -131,7 +133,7 @@ describe('media relay for Claude Code: round trip', () => {
 
 describe('media relay: who may call', () => {
   it('refuses a wrong token without running anything', async () => {
-    open.add('cc-1|toolu_1');
+    open.set('cc-1|toolu_1', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1', YOUCODED_MEDIA_TOKEN: 'x'.repeat(48) });
     r.send(call(10, { prompt: 'a cat' }, 'toolu_1'));
     const res = await r.next(10);
@@ -142,7 +144,7 @@ describe('media relay: who may call', () => {
   });
 
   it('refuses a session that is not one of this app\'s Claude Code conversations', async () => {
-    open.add('other|toolu_1');
+    open.set('other|toolu_1', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'other' });
     r.send(call(11, { prompt: 'a cat' }, 'toolu_1'));
     expect((await r.next(11)).result.isError).toBe(true);
@@ -175,13 +177,13 @@ describe('media relay: the _meta tool-call check', () => {
     r.send(call(21, { prompt: 'a cat' }, 'toolu_never'));
     const res = await r.next(21);
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain('does not match a tool call open in this chat');
+    expect(res.result.content[0].text).toContain('does not match a media tool call open in this chat');
     expect(runCalls).toHaveLength(0);
     r.child.kill();
   });
 
   it('an id open in ANOTHER chat does not count', async () => {
-    open.add('cc-2|toolu_x');
+    open.set('cc-2|toolu_x', PIC());
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
     r.send(call(22, { prompt: 'a cat' }, 'toolu_x'));
     expect((await r.next(22)).result.isError).toBe(true);
@@ -192,7 +194,7 @@ describe('media relay: the _meta tool-call check', () => {
   it('a transcript that lags the tool starting is waited for', async () => {
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
     r.send(call(23, { prompt: 'a cat' }, 'toolu_late'));
-    setTimeout(() => open.add('cc-1|toolu_late'), 120);
+    setTimeout(() => open.set('cc-1|toolu_late', PIC()), 120);
     expect((await r.next(23)).result.isError).toBeUndefined();
     expect(runCalls).toHaveLength(1);
     r.child.kill();
@@ -201,18 +203,92 @@ describe('media relay: the _meta tool-call check', () => {
   it('waitForOpenToolCall stops early when the call is cancelled', async () => {
     const ac = new AbortController(); setTimeout(() => ac.abort(), 20);
     const t0 = Date.now();
-    expect(await waitForOpenToolCall({ toolIsRunning: () => false, waitMs: 5000 }, 's', 't', ac.signal)).toBe(false);
+    expect(await waitForOpenToolCall({ toolNameOf: () => undefined, waitMs: 5000 }, 'mcp__x__make_picture', 's', 't', ac.signal)).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1000);
   });
 
   it('the real record answers it: open from tool-use until its result lands', () => {
     const rec = new SessionRecords(); rec.begin('s1');
-    expect(rec.toolIsRunning('s1', 'toolu_a')).toBe(false);
+    expect(rec.toolNameOf('s1', 'toolu_a')).toBeUndefined();
     rec.note('s1', 'transcript:event', { type: 'tool-use', sessionId: 's1', uuid: 'u1', timestamp: 1, data: { toolUseId: 'toolu_a', toolName: 'mcp__x__make_picture', toolInput: {} } });
-    expect(rec.toolIsRunning('s1', 'toolu_a')).toBe(true);
-    expect(rec.toolIsRunning('s2', 'toolu_a')).toBe(false);
+    expect(rec.toolNameOf('s1', 'toolu_a')).toBe('mcp__x__make_picture');
+    expect(rec.toolNameOf('s2', 'toolu_a')).toBeUndefined();
     rec.note('s1', 'transcript:event', { type: 'tool-result', sessionId: 's1', uuid: 'u2', timestamp: 2, data: { toolUseId: 'toolu_a', result: 'ok' } });
-    expect(rec.toolIsRunning('s1', 'toolu_a')).toBe(false);
+    expect(rec.toolNameOf('s1', 'toolu_a')).toBeUndefined();
+  });
+});
+
+describe('media relay: which tool call, and only once', () => {
+  it('an open Bash call\'s id does not pass (the id must be THIS server\'s make_picture)', async () => {
+    open.set('cc-1|toolu_bash', 'Bash');
+    open.set('cc-1|toolu_other', 'mcp__youcoded-media-deadbeef__make_picture'); // another server's tool of the same name
+    const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    r.send(call(30, { prompt: 'a cat' }, 'toolu_bash'));
+    expect((await r.next(30)).result.isError).toBe(true);
+    r.send(call(31, { prompt: 'a cat' }, 'toolu_other'));
+    expect((await r.next(31)).result.isError).toBe(true);
+    expect(runCalls).toHaveLength(0);
+    r.child.kill();
+  });
+
+  it('the same open id claimed twice runs once; the id is free again when the call ends', async () => {
+    open.set('cc-1|toolu_dup', PIC());
+    const a = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    const b = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    a.send(call(40, { prompt: 'slow' }, 'toolu_dup'));
+    await expect.poll(() => runCalls.length).toBe(1);
+    b.send(call(41, { prompt: 'a cat' }, 'toolu_dup'));
+    const second = await b.next(41);
+    expect(second.result.isError).toBe(true);
+    expect(second.result.content[0].text).toContain('already being used');
+    expect(runCalls).toHaveLength(1);
+    a.child.kill(); // cancel: the slow call ends and releases the claim
+    await expect.poll(() => (runCalls[0].signal as AbortSignal).aborted).toBe(true);
+    const c = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    await new Promise((r) => setTimeout(r, 300)); // the aborted call finishes and releases its claim
+    c.send(call(42, { prompt: 'a cat' }, 'toolu_dup'));
+    expect((await c.next(42)).result.isError).toBeUndefined();
+    expect(runCalls).toHaveLength(2);
+    b.child.kill(); c.child.kill();
+  });
+
+  it('two make_picture calls of one assistant message (parallel) both pass', async () => {
+    open.set('cc-1|toolu_p1', PIC()); open.set('cc-1|toolu_p2', PIC());
+    const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    r.send(call(50, { prompt: 'one' }, 'toolu_p1')); r.send(call(51, { prompt: 'two' }, 'toolu_p2'));
+    expect((await r.next(50)).result.isError).toBeUndefined();
+    expect((await r.next(51)).result.isError).toBeUndefined();
+    expect(runCalls.map((c) => c.args.prompt).sort()).toEqual(['one', 'two']);
+    r.child.kill();
+  });
+
+  it('after an interrupt (the call is no longer open) the refusal says plainly that nothing was spent and trying again is fine', async () => {
+    const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
+    r.send(call(60, { prompt: 'a cat' }, 'toolu_gone'));
+    const text = (await r.next(60)).result.content[0].text;
+    expect(text).toContain('nothing was made or charged');
+    expect(text).toContain('you may try again');
+    r.child.kill();
+  });
+
+  it('the media tool names stay exactly [make_picture] for now', () => {
+    // Tasks 7 and 8 add make_video / make_sound: when they do, update this list DELIBERATELY with them.
+    expect(mediaToolsAsMcp().map((t) => t.name)).toEqual(['make_picture']);
+  });
+});
+
+describe.skipIf(isWin)('relay sockets left by dead app runs', () => {
+  it('are swept at start; a live run\'s file and unrelated files are kept', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ycsw-'));
+    // pid 2^22+ is above Linux's default pid_max; pick one that is not alive.
+    let dead = 4_000_000; while (true) { try { process.kill(dead, 0); dead++; } catch { break; } }
+    const mine = `md-${process.pid}-aaaaaaaa.sock`; const stale1 = `md-${dead}-bbbbbbbb.sock`; const stale2 = `br-${dead}-cccccccc.sock`;
+    for (const f of [mine, stale1, stale2, 'notes.txt', `xx-${dead}-dddddddd.sock`]) fs.writeFileSync(path.join(dir, f), '');
+    const other = new MediaRelayServer({ socketDir: dir, isClaudeSession: () => false, toolNameOf: () => undefined, cwdOf: () => undefined, run: async () => ({ text: '' }) });
+    await other.start();
+    const left = fs.readdirSync(dir).filter((f) => !f.startsWith(`md-${process.pid}-`) || f === mine).sort();
+    expect(left).toEqual([mine, 'notes.txt', `xx-${dead}-dddddddd.sock`].sort());
+    await other.stop(); fs.rmSync(dir, { recursive: true, force: true });
   });
 });
 
@@ -221,6 +297,7 @@ describe('media relay: timeout and registration', () => {
     const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')).mcpServers[serverId];
     expect(cfg.timeout).toBe(MEDIA_TOOL_TIMEOUT_MS);
     expect(MEDIA_TOOL_TIMEOUT_MS).toBeGreaterThan(10 * 60 * 1000);
+    expect(TOOL_CALL_WAIT_MS).toBe(10_000);
   });
 
   it('the Browser relay config still carries no timeout key (unchanged)', async () => {

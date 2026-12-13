@@ -2491,7 +2491,6 @@ export function registerIpcHandlers(
   };
   const cleanup = function cleanup(): Promise<void> {
     stopClaudeControlReceipts();
-    void stopMediaRelay();
     stopThemeWatcher();
     statusPush.stop();
     summaryPush.stop();
@@ -2499,7 +2498,7 @@ export function registerIpcHandlers(
     // The runtime's half of quit (sign-in listener, native sessions, admin-password asks,
     // the llama-server, and session-state's topic watchers + maps) lives with the runtime
     // (create-runtime.ts). It returns the engine-stop promise so quit can AWAIT it.
-    return (async () => { await claudeQueues?.close(); await runtime.cleanup(); })();
+    return (async () => { await claudeQueues?.close(); await stopMediaRelay(); await runtime.cleanup(); })();
   };
   // firstRunDeps (first-run local models, 2026-09-14): the native objects setup
   // reaches for an API key, a model app or a local download. Built here because

@@ -193,7 +193,7 @@ interface Rec {
   /** A compaction is in progress: the spinner a screen that opens now must draw (R5-4a; restores what a phone lost in R5-2). */
   compacting: { id: string; startedAt?: number } | null;
   /** Tool calls of the running turn that have started and not finished (the reducer's `running` tools; one-core R5-4b: the stuck check is off while one runs). */
-  runningTools: Set<string>;
+  runningTools: Map<string, string>;
   /** Claude Code has run a hook for this session: its startup dialogs are behind it (the screens' "initialized" gate). */
   started: boolean;
   /** The computer's own "may be stuck" reading for this turn (R5-4b), as last published; the summary and a late screen read it. */
@@ -349,7 +349,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Set(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, hookPermissionMode: null, humanLive: true, modelEverLoaded: false,
+      runningTools: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, hookPermissionMode: null, humanLive: true, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -681,8 +681,9 @@ export class SessionRecords {
   /** The Browser card open for this conversation, or null (session-live.ts publishes only a change). */
   browserAskOf(sessionId: string): BrowserPrompt | null { return this.records.get(sessionId)?.browserAsk ?? null; }
   mediaAskOf(sessionId: string): MediaAskFact | null { return this.records.get(sessionId)?.mediaAsk ?? null; }
-  /** Has this chat's transcript shown this tool call start without a result yet? The media relay's check (task 5). */
-  toolIsRunning(sessionId: string, toolUseId: string): boolean { return this.records.get(sessionId)?.runningTools.has(toolUseId) ?? false; }
+  /** The tool NAME of a call this chat's transcript shows started without a result yet, else undefined. The media relay's check (task 5):
+   *  WHY the name and not just "open": any open call's id (a Bash call's) must not be usable to claim a media call. */
+  toolNameOf(sessionId: string, toolUseId: string): string | undefined { return this.records.get(sessionId)?.runningTools.get(toolUseId); }
   hookPermissionModeOf(sessionId: string): string | null { return this.records.get(sessionId)?.hookPermissionMode ?? null; }
   /**
    * A transcript replay is about to run into this record: until its `replay-complete` is noted, human messages do not count as new
@@ -893,7 +894,7 @@ export class SessionRecords {
         f.attention = 'ok';
         // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
-          if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.add(d.toolUseId); }
+          if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); }
           else rec.runningTools.delete(d.toolUseId);
         }
         return;

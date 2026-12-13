@@ -9,7 +9,7 @@ interface Sessions {
   getSession(id: string): { provider?: string; cwd?: string } | undefined;
   on(event: 'session-created', cb: () => void): unknown;
 }
-interface Records { toolIsRunning(sessionId: string, toolUseId: string): boolean }
+interface Records { toolNameOf(sessionId: string, toolUseId: string): string | undefined }
 
 let relay: MediaRelayServer | null = null;
 
@@ -22,8 +22,8 @@ async function startRelay(sessions: Sessions, records: Records): Promise<void> {
   const server = new MediaRelayServer({
     // WHY late-bound: the runner is installed by registerIpcHandlers; until then a call is told to try again rather than throwing.
     run: async (req) => getMediaSupport()?.runner.run(req) ?? { text: 'Making pictures is not ready yet. Try again in a moment.', isError: true },
-    isClaudeSession: (id) => { const p = sessions.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessions.getSession(id); },
-    toolIsRunning: (id, toolUseId) => records.toolIsRunning(id, toolUseId),
+    isClaudeSession: (id) => sessions.getSession(id)?.provider === 'claude', // WHY: same test as the Browser relay
+    toolNameOf: (id, toolUseId) => records.toolNameOf(id, toolUseId),
     cwdOf: (id) => sessions.getSession(id)?.cwd,
     log: (level, msg, data) => log(level, 'Media', msg, data),
   });
@@ -32,7 +32,9 @@ async function startRelay(sessions: Sessions, records: Records): Promise<void> {
   sessions.on('session-created', () => { void server.ensureListening(); });
   let nodePath = 'node';
   try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* bare 'node' */ }
-  setMediaRelayAttachment(await deployMediaRelay(app.getPath('userData'), nodePath, socketPath, server.token));
+  const att = await deployMediaRelay(app.getPath('userData'), nodePath, socketPath, server.token);
+  server.serverId = att.serverId;
+  setMediaRelayAttachment(att);
 }
 
 export function stopMediaRelay(): Promise<void> {

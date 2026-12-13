@@ -26,7 +26,7 @@ const MEDIA_NAMES = { socketTag: 'md', pipeTag: 'media', label: 'Media' } as con
  */
 export const MEDIA_TOOL_TIMEOUT_MS = 15 * 60 * 1000;
 /** How long a call waits for the transcript to show the tool call it names (the watcher can lag the tool starting). */
-const TOOL_CALL_WAIT_MS = 3000;
+export const TOOL_CALL_WAIT_MS = 10_000;
 const TOOL_CALL_POLL_MS = 100;
 
 export const MEDIA_RELAY_JS = buildRelayScript({
@@ -49,8 +49,8 @@ export function mediaToolsAsMcp(): MediaMcpTool[] {
 export interface MediaRelayDeps {
   run: (req: MediaRunRequest) => Promise<MediaRunResult>;
   isClaudeSession: (sessionId: string) => boolean;
-  /** Does this chat's transcript show this tool call started and not finished? */
-  toolIsRunning: (sessionId: string, toolUseId: string) => boolean;
+  /** The tool name of a call this chat's transcript shows started and not finished, else undefined. */
+  toolNameOf: (sessionId: string, toolUseId: string) => string | undefined;
   cwdOf: (sessionId: string) => string | undefined;
   log?: (level: 'INFO' | 'WARN' | 'ERROR', msg: string, data?: Record<string, unknown>) => void;
   platform?: NodeJS.Platform;
@@ -62,6 +62,10 @@ export interface MediaRelayDeps {
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class MediaRelayServer extends RelayCore {
+  /** This run's server id (`youcoded-media-<hex>`), set once the config is deployed: the transcript names our tools `mcp__<id>__<tool>`. */
+  serverId: string | null = null;
+  /** Tool-call ids a call is using right now. WHY: one open tool call must run at most one media call (a replayed id is refused). */
+  private readonly claimed = new Set<string>();
   constructor(d: MediaRelayDeps) {
     const names = new Set(mediaTools().map((t) => t.name));
     super({
@@ -73,22 +77,29 @@ export class MediaRelayServer extends RelayCore {
         if (!names.has(c.tool)) return { text: `Unknown tool: ${c.tool}`, isError: true };
         // WHY fail closed on a missing id: Claude Code is verified to send it; a caller without one is not Claude Code making a tool call.
         if (!c.toolUseId) return { text: 'Not done: the app could not tell which tool call this is, so nothing was made or charged.', isError: true };
-        if (!(await waitForOpenToolCall(d, c.sessionId, c.toolUseId, c.signal))) {
-          return { text: 'Not done: this request does not match a tool call open in this chat, so nothing was made or charged.', isError: true };
+        const wantName = this.serverId ? `mcp__${this.serverId}__${c.tool}` : '';
+        if (!wantName || !(await waitForOpenToolCall(d, wantName, c.sessionId, c.toolUseId, c.signal))) {
+          // WHY the last sentence: after an interrupt the call is no longer open; the model must know it can simply ask again.
+          return { text: 'Not done: this request does not match a media tool call open in this chat, so nothing was made or charged. If the person interrupted, you may try again.', isError: true };
         }
+        const claim = `${c.sessionId}|${c.toolUseId}`;
+        if (this.claimed.has(claim)) return { text: 'Not done: this tool call is already being used for a picture, so nothing more was made or charged.', isError: true };
+        this.claimed.add(claim);
+        try {
         const args = c.args && typeof c.args === 'object' && !Array.isArray(c.args) ? (c.args as Record<string, unknown>) : {};
         const r = await d.run({ sessionId: c.sessionId, tool: c.tool as MediaRunRequest['tool'], args, cwd: d.cwdOf(c.sessionId) ?? process.cwd(), signal: c.signal });
         return { text: r.text, ...(r.isError ? { isError: true } : {}) };
+        } finally { this.claimed.delete(claim); }
       },
     });
   }
 }
 
-/** Is the named tool call open in the chat's transcript? Waits briefly for a watcher that lags the tool starting; gives up early on cancel. */
-export async function waitForOpenToolCall(d: Pick<MediaRelayDeps, 'toolIsRunning' | 'waitMs'>, sessionId: string, toolUseId: string, signal?: AbortSignal): Promise<boolean> {
+/** Is the named tool call, of the wanted tool, open in the chat's transcript? Waits briefly for a watcher that lags the tool starting; gives up early on cancel. */
+export async function waitForOpenToolCall(d: Pick<MediaRelayDeps, 'toolNameOf' | 'waitMs'>, wantName: string, sessionId: string, toolUseId: string, signal?: AbortSignal): Promise<boolean> {
   const until = Date.now() + (d.waitMs ?? TOOL_CALL_WAIT_MS);
   for (;;) {
-    if (d.toolIsRunning(sessionId, toolUseId)) return true;
+    if (d.toolNameOf(sessionId, toolUseId) === wantName) return true;
     if (signal?.aborted || Date.now() >= until) return false;
     await delay(TOOL_CALL_POLL_MS);
   }
