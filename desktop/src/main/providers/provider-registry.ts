@@ -300,6 +300,19 @@ export class ProviderRegistry {
     } catch { return undefined; }
   }
 
+  /** Every row of one service type, in file order (disabled ones included — the caller picks).
+   *  WHY public + never throwing (media design §2): the media runner chooses the paying account
+   *  deterministically from these rows and must get "none" rather than an exception. */
+  rowsOfType(type: ProviderConfig['type']): ProviderConfig[] {
+    try { return this.readAll().filter((p) => p.type === type).map((p) => ({ ...p })); } catch { return []; }
+  }
+
+  /** The saved key for a row id (same contract as endpointKey, under the name media uses).
+   *  Never throws: a missing row, no key or an undecryptable store all answer undefined. */
+  async keyForRow(id: string): Promise<string | undefined> {
+    return this.endpointKey(id);
+  }
+
   private async keyFor(p: ProviderConfig): Promise<string | undefined> {
     if (!p.secretRef) return undefined;
     // SecretsStore.get returns null for missing/undecryptable — normalize to
