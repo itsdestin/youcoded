@@ -151,7 +151,10 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
         {/* #183: the two update switches get their own group (auto-updates-review#Q-group,
             "own-group"): automatic updates are not about helping build YouCoded, and
             "Updates" is the name the update popup already gives the same two rows. */}
-        <section>
+        {/* WHY the group hides itself when empty (2026-12-12 iPhone sweep): each row draws nothing where the host has
+            no such setting (the iPhone has neither: Apple updates the app), which left an "Updates" heading over
+            nothing. The rows ask the host themselves, so the group follows what they drew. */}
+        <section className="has-[>div:empty]:hidden">
           <SectionLabel className="mb-2">Updates</SectionLabel>
           <div className="space-y-2">
             <BetaChannelRow variant="nav" icon={<FlaskIcon />} />

@@ -151,6 +151,17 @@ describe('the approved float look', () => {
     expect(floatCSS()).not.toMatch(/backdrop-filter:\s*blur/);
   });
 
+  // iPhone: WebKit draws no blur inside a blurred ancestor, so the session menu's frost sits on a ::before there and the
+  // search box inside the menu frosts too (measured on the phone, 2026-12-12). Gated like the rest of the glass.
+  it('on iPhone moves the session menu frost behind its contents, and drops it under Reduced effects', () => {
+    const glass = () => [...document.head.querySelectorAll('style')].map(el => el.textContent ?? '').join('\n');
+    applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, false);
+    expect(glass()).toMatch(/html\[data-phone-os="ios"\]\[data-wallpaper\] \.session-menu\.session-menu\.glass-overlay \{\s*backdrop-filter: none !important;/);
+    expect(glass()).toMatch(/\[data-chrome-style='float'\] \.session-menu\.glass-overlay::before \{\s*backdrop-filter: blur\(6px\)/);
+    applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, true);
+    expect(glass()).not.toContain('data-phone-os="ios"][data-wallpaper] .session-menu');
+  });
+
   it('shows no full-width header band', () => {
     const css = floatCSS();
     expect(css).not.toMatch(/\.chrome-wrapper[^{}]*::after/);

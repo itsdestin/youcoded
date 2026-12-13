@@ -661,6 +661,27 @@ const FLOAT_CHROME_GLASS = `
       background-color: color-mix(in srgb, var(--panel) 26%, transparent) !important;
     }`;
 
+/** iPhone only: the session menu's frost moves from the menu itself onto a layer behind its contents.
+ *  WHY (2026-12-12, measured on the phone): WebKit draws no blur on an element whose ancestor is itself blurred, so the
+ *  menu's floating search box (Destin, 2026-12-07 N-4: glass "we use everywhere else") showed the chat cards sharp
+ *  through it. A ::before is not an ancestor of the box, so both blurs draw; the menu looks the same (a uniform
+ *  fill blurred is the same fill). Same amounts as the menu's own rules above: the popups' blur, or the float
+ *  chrome's lighter 6px. Desktop and Android draw nested blurs and keep the plain rule. */
+const IOS_MENU_GLASS = (panelsBlur: number) => `
+    html[data-phone-os="ios"][data-wallpaper] .session-menu.session-menu.glass-overlay {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+    }
+    html[data-phone-os="ios"][data-wallpaper] .session-menu.glass-overlay::before {
+      content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+      backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
+      -webkit-backdrop-filter: blur(${panelsBlur}px) saturate(1.2);
+    }
+    html[data-phone-os="ios"][data-wallpaper] [data-chrome-style='float'] .session-menu.glass-overlay::before {
+      backdrop-filter: blur(6px) saturate(1.1);
+      -webkit-backdrop-filter: blur(6px) saturate(1.1);
+    }`;
+
 export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false): void {
   const root = document.documentElement;
   const body = document.body;
@@ -958,7 +979,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     [data-wallpaper] .layer-scrim {
       backdrop-filter: blur(${scrimBlur}px);
       -webkit-backdrop-filter: blur(${scrimBlur}px);
-    }${bubbleRule}${FLOAT_CHROME_GLASS}
+    }${bubbleRule}${FLOAT_CHROME_GLASS}${IOS_MENU_GLASS(panelsBlur)}
     `;
   } else {
     // Keep the tag in place but empty it — avoids layout thrash from
