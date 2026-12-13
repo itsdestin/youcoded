@@ -69,6 +69,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-20000000),
+      lastMessageAt: Date.now() + (-10 * 60_000), // idle pill: 'Idle · …' (card #232)
       provider: 'native',
       harnessId: 'coder',
       model: 'google/gemini-2.5-flash',
@@ -81,6 +82,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-25000000),
+      lastMessageAt: Date.now() + (-3 * 3_600_000), // idle pill: 'Idle · …' (card #232)
       provider: 'native',
       harnessId: 'coder',
       model: 'anthropic/claude-sonnet-4-6',
@@ -93,6 +95,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-30000000),
+      lastMessageAt: Date.now() + (-2 * 86_400_000), // idle pill: 'Idle · …' (card #232)
       provider: 'native',
       harnessId: 'coder',
       model: 'x-ai/grok-3',
@@ -105,6 +108,7 @@ export function sessions(): SessionInfo[] {
       skipPermissions: false,
       status: 'idle',
       createdAt: at(-35000000),
+      lastMessageAt: Date.now() + (-45 * 86_400_000), // idle pill: 'Idle · …' (card #232)
       provider: 'native',
       harnessId: 'coder',
       model: 'moonshot/kimi-k1.5',
