@@ -56,6 +56,8 @@ class BackendService : Service() {
     @Volatile private var generation = 0
     private var hostServer: HostSocketServer? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    // WHY: Mesh same-wifi discovery (desktop/src/main/mesh/direct/discovery.ts) needs this to receive multicast packets; held only while it runs.
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var installer: RuntimeInstaller
     private lateinit var statusNotifier: StatusNotifier
@@ -223,6 +225,8 @@ class BackendService : Service() {
         // If it died mid-reply nobody would release the lock (a restarted backend starts with nothing on), so the
         // phone stayed awake up to 4 hours with no work running. Releasing here is harmless if none was held.
         setKeepAwake(false)
+        // WHY too: same reason as above, the backend that took the multicast lock is the only one that could give it back
+        setMulticastLock(false)
         if (gen == generation && !ready) _state.value = State.Failed(lastLines(log))
         return ready
     }
@@ -252,6 +256,7 @@ class BackendService : Service() {
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
         "bringToFront" -> { SignInReturn.bringBack(applicationContext); null }
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }
+        "multicastLock" -> { setMulticastLock(params.optBoolean("on")); null }
         // The backend's live summary ("2 working · 1 waiting for you"): update the always-on notification and show/clear "needs you" alerts.
         "status" -> { tellForeground(); statusNotifier.show(params); null }
         "notify" -> { Notifier.show(applicationContext, params.optString("title"), params.optString("body")); null }
@@ -265,6 +270,16 @@ class BackendService : Service() {
             if (!wl.isHeld) wl.acquire(4 * 60 * 60 * 1000L) // a ceiling, so a forgotten "on" cannot drain the battery forever
         } else {
             wakeLock?.takeIf { it.isHeld }?.release()
+        }
+    }
+
+    private fun setMulticastLock(on: Boolean) {
+        if (on) {
+            val l = multicastLock ?: applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                .createMulticastLock("YouCoded:discovery").also { it.setReferenceCounted(false); multicastLock = it }
+            if (!l.isHeld) l.acquire()
+        } else {
+            multicastLock?.takeIf { it.isHeld }?.release()
         }
     }
 

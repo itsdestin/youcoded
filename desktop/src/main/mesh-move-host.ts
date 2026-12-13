@@ -12,6 +12,8 @@ export interface MoveHostDeps {
   startingFor?(conversationId: string): boolean;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
+  /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
+  liveSessionIds?(): string[];
   /** The app's own teardown (the one session:destroy runs). */
   destroySession(sessionId: string): Promise<boolean>;
   /** The window that owns a session (null: none, a phone's, or unknown). */
@@ -48,6 +50,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   return {
     hasSession: (chat) => sessionOf(chat) !== null,
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
+    // WHY every live session and not only mesh chats: a reply being written on this device is lost if it sleeps, whoever is watching (mesh/awake.ts)
+    anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
     async endSession(chat) {

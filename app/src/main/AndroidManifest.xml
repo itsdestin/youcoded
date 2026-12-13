@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- WHY: same-wifi discovery of the user's own devices (Mesh) listens for small multicast packets, which Android drops unless the app
+         holds a multicast lock. This is a normal permission (no prompt). The lock is held only while discovery runs, and that path is still off in shipped builds. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- WHY: voice prompting. Android only lets an app ASK the user for the
          microphone at runtime if the app also declares it here up front; without

@@ -92,11 +92,24 @@ export class CarrierGit {
     ];
   }
 
+  /** The few variables the PHONE's app hands its backend so the bundled git can run (RuntimeInstaller.kt environment()). Empty on a computer.
+   *  WHY (A6): git on the phone is the Alpine build moved into the app's folder. It finds its helper programs (pack-objects, index-pack: used by bundles and fetches)
+   *  only through GIT_EXEC_PATH, its templates through GIT_TEMPLATE_DIR, and its certificates and /etc redirection through the rest. The allow-list below dropped them all,
+   *  so on a phone the first call that needed a helper failed and project files never synced there. Only taken when YOUCODED_ETC is set (the phone app sets it; no computer does),
+   *  so a computer's environment, and the allow-list's purpose on it, are unchanged. */
+  static phoneRuntimeEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    if (!src.YOUCODED_ETC) return {};
+    const out: NodeJS.ProcessEnv = {};
+    for (const k of ['YOUCODED_ETC', 'GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR', 'GIT_SSL_CAINFO', 'SSL_CERT_FILE', 'LANG']) if (src[k]) out[k] = src[k];
+    return out;
+  }
+
   private env(o: RunOpts): NodeJS.ProcessEnv {
     // WHY an allow-list and not process.env: a variable such as GIT_EXTERNAL_DIFF or GIT_SSH_COMMAND in the user's environment must not reach the carrier.
     const e: NodeJS.ProcessEnv = {
       PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, SystemRoot: process.env.SystemRoot,
       TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP,
+      ...CarrierGit.phoneRuntimeEnv(process.env),
       GIT_DIR: this.o.gitDir, GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0',
       GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
       LC_ALL: 'C', TZ: 'UTC',
