@@ -1,6 +1,7 @@
 // "Copy this chat's project to this device" through the REAL services (two devices, in-memory relay, real git): A shares a folder, B holds the chat but not the folder, B asks, the project
 // arrives over the live lane, is published by one rename, and continuous two-way sync is switched on for it (an edit on either side reaches the other).
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +63,32 @@ describe('copy a chat\'s project through two real services', () => {
     await live(() => fs.existsSync(path.join(dest, 'later.txt')), 'a later edit on A reaches B');
     fs.writeFileSync(path.join(dest, 'back.txt'), 'edit on B\n');
     await live(() => fs.existsSync(path.join(folderA, 'back.txt')), 'an edit on B reaches A (two-way, no divergence)');
+  });
+
+  // WHY (owner, E-9: "this should literally be the same as enabling the existing sync feature"): the receiver gets the project's real git history, once, and the two devices then keep their OWN repositories.
+  it('the receiver ends up with the project\'s own git history (commits, branches), and git\'s folder is never synced afterwards', async () => {
+    const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
+    fs.mkdirSync(folderA, { recursive: true }); git(folderA, 'init', '-q', '--initial-branch=main');
+    fs.writeFileSync(path.join(folderA, 'a.txt'), 'one\n'); git(folderA, 'add', '-A'); git(folderA, 'commit', '-qm', 'first');
+    fs.writeFileSync(path.join(folderA, 'a.txt'), 'two\n'); git(folderA, 'commit', '-qam', 'second');
+    git(folderA, 'branch', 'side'); git(folderA, 'tag', 'v1');
+    const { A, B } = await setup(); await A.svc.shareFolder(folderA);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the answer'); expect(facts.ok).toBe(true); if (!facts.ok) return;
+    const dest = facts.facts.destination;
+    await settle(B.svc.fetchProject(CHAT), 'the start');
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    expect(git(dest, 'log', '--format=%H %s')).toBe(git(folderA, 'log', '--format=%H %s'));          // the same commits
+    expect(git(dest, 'branch', '--format=%(refname:short)').split('\n').sort()).toEqual(['main', 'side']);
+    expect(git(dest, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main'); expect(git(dest, 'tag')).toBe('v1');
+    expect(git(dest, 'status', '--porcelain')).toBe('');                                               // files and index agree (the hidden .youcoded folder is excluded)
+    // afterwards each device keeps ITS OWN repository: a commit on B moves nothing on A
+    const aHead = git(folderA, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(dest, 'b.txt'), 'from B\n'); git(dest, 'add', '-A'); git(dest, 'commit', '-qm', 'on B');
+    await live(() => fs.existsSync(path.join(folderA, 'b.txt')), 'the file reaches A');
+    expect(git(folderA, 'rev-parse', 'HEAD')).toBe(aHead);
+    expect(git(folderA, 'log', '--format=%s')).not.toContain('on B');
   });
 
   it('is unavailable (holder-offline) while the only device that has the project is off', async () => {

@@ -26,6 +26,8 @@ import { FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody,
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
+import { CarrierGit } from './git-run';
+import { ensureYoucodedExcluded } from './git-exclude';
 
 const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
@@ -194,6 +196,40 @@ export class ProjectFetcher {
       try { this.resumeJob(next); return; } catch (cause) { reportFailure({ what: 'continue a waiting project copy', cause, where: 'mesh.fetch' }); }
     }
   }
+  /**
+   * The second half of "the same as turning on the existing sync" (owner, E-9): the receiver ends up with the project's real git history (commits, branches, tags), not only its files.
+   * WHY once, and never again: git's own folder is never part of the synced files (the carrier refuses to write it and never reads it), so after this the two devices each keep their OWN repository, like two
+   * clones, and nothing can make two devices write the same git folder. Nothing is written over an existing `.git`. The bundle is fetched into a fresh repository, so nothing in it can run (no hooks, no config
+   * are taken from it), and `read-tree` only builds the index from the commit: the files the copy just placed are not touched.
+   */
+  private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || (await fs.promises.lstat(path.join(dest, '.git')).then(() => true, () => false /* benign: no repository here yet */))) return;
+    const b = await this.#o.client.begin(holder, project, chat, signal, true);
+    if (!b.ok) { if (b.reason !== 'no-project') this.#o.log?.('fetch-repo-skipped', { why: String(b.reason) }); return; }   // no-project: the sender has no repository of its own, nothing to copy
+    const file = path.join(dest, '.youcoded', 'mesh-files', `repo-${b.id}.bundle`);
+    try {
+      await ensureDir(path.dirname(file));
+      const dl = await this.#o.client.download(holder, b.id, b.head, file, () => undefined, signal);
+      if (!dl.ok) { this.#o.log?.('fetch-repo-skipped', { why: String(dl.reason) }); return; }
+      const gitDir = path.join(dest, '.git');
+      const git = new CarrierGit({ gitDir, cwd: dest, timeoutMs: 6 * 60 * 60 * 1000 });
+      await git.run(['init', '-q', '--initial-branch=main']);
+      await git.run(['config', 'core.bare', 'false']);
+      const heads = (await git.run(['bundle', 'list-heads', file])).out.split('\n').filter(Boolean).map((l) => l.split(' ') as [string, string]);
+      const head = heads.find(([, r]) => r === 'HEAD')?.[0];
+      const branches = heads.filter(([, r]) => r.startsWith('refs/heads/'));
+      // WHY the branch HEAD pointed at: the bundle names only its commit; the branch that holds it (main or master first) is the one the sender was on
+      const same = branches.filter(([sha]) => sha === head).map(([, r]) => r);
+      const current = same.find((r) => r === 'refs/heads/main') ?? same.find((r) => r === 'refs/heads/master') ?? same[0] ?? null;
+      // WHY HEAD parked on a branch that never gets created: git refuses to fetch into the branch that is checked out, and the real one is set after the fetch
+      await git.run(['symbolic-ref', 'HEAD', 'refs/heads/yc-first-copy']);
+      await git.run(['fetch', '-q', file, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], { workTree: dest });
+      if (current) await git.run(['symbolic-ref', 'HEAD', current]);
+      else if (head) await git.run(['update-ref', '--no-deref', 'HEAD', head]);   // a detached HEAD
+      await git.run(['read-tree', 'HEAD'], { workTree: dest, ok: true });   // index only (no -u): the placed files are not touched
+      await ensureYoucodedExcluded(dest, (n) => this.#o.log?.('fetch-repo-note', { note: n }));
+    } finally { await fs.promises.rm(file, { force: true }); }
+  }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
   /** The chat a copy is for (a running one, or one waiting its turn after a restart), or null when this job is not known. */
   chatOf(job: string): string | null { return this.#jobs.get(job)?.chat ?? this.#queue.find((q) => q.job === job)?.chat ?? null; }
@@ -350,6 +386,8 @@ export class ProjectFetcher {
       let syncing = true;
       try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
       catch (cause) { syncing = false; reportFailure({ what: 'switch on sync for a project that was just copied here (the files are here; sync is off for it)', cause, where: 'mesh.fetch' }); }
+      // 7. the project's own git repository, once (best effort: the files and the sync are already whole, so a failure here only leaves the history behind and is logged)
+      if (syncing) await this.copyRepo(dest, f.project, chat, f.holder, ctl.signal).catch((cause) => this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 300) }));
       result = { held: [], syncing };   // (files that execute are applied like any other; the field stays for the screens' type)
     } catch (e) {
       if (!(e instanceof Stop)) {

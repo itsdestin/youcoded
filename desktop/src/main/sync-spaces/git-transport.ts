@@ -234,6 +234,8 @@ export class GitTransport implements SyncTransport {
   private getAuthToken?: () => Promise<string | null>;
   private log: (m: string) => void;
   private unsafeRepoForTests = false;
+  /** The hidden repository's folder name inside `.youcoded`. `sync.git` for two-way sync; the GitHub BACKUP uses `backup.git` so it never writes the repository the Mesh's project files keep their own history in. */
+  private readonly gitDirName: string;
   private readonly isSecret: (rel: string) => boolean;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
@@ -243,13 +245,14 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
+    this.gitDirName = opts.gitDirName ?? 'sync.git';
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
     // Injectable so tests can prove the quiet-fetch stop and the partial-pack
     // sweep without waiting minutes.
@@ -302,7 +305,7 @@ export class GitTransport implements SyncTransport {
   }
 
   private gitDir(space: SyncSpace): string {
-    return path.join(space.root, '.youcoded', 'sync.git');
+    return path.join(space.root, '.youcoded', this.gitDirName);
   }
 
   /** Remove orphaned git `*.lock` files before a sync so a space that was wedged

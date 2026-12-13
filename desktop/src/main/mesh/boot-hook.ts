@@ -141,6 +141,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       trashItem: async (p: string) => { const { shell } = await import('electron'); await shell.trashItem(p); },
       // WHY: the older GitHub-based sync keeps its own hidden history in the same folder name; a folder it manages is never shared here too
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
+      // WHY: the folder list above counts only while two-way sync is really running (see oldTwoWaySyncActive)
+      oldSyncTwoWay: async () => (await import('../sync-spaces/service')).oldTwoWaySyncActive(),
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
       setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),

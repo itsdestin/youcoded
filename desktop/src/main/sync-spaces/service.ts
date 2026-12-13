@@ -142,8 +142,11 @@ export function setSyncSpacesLeaseEventListener(fn: ((ev: LeaseEvent) => void) |
 // per-call inline credential helper: app/gh token when one exists (cached in
 // the client), null otherwise (system credential helper keeps working — the
 // no-migration guarantee). Failure-tolerant: a client error means "no token".
-function makeTransport(): GitTransport {
+function makeTransport(backup = false): GitTransport {
   return new GitTransport({
+    // WHY its own repository for the backup (switch-over, old and new never share files): the Mesh keeps each project's history in `.youcoded/sync.git` and moves its `main` there; the old engine commits,
+    // resets and moves `main` in the same place, so a push-only backup running there would have changed the Mesh's own history. The backup keeps to `backup.git`; it only READS the project's files.
+    ...(backup ? { gitDirName: 'backup.git' } : {}),
     deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
@@ -280,6 +283,12 @@ let started: Promise<void> = Promise.resolve();
 /** Test seam: is the old pull switched off right now. */
 export const isOldSyncPullOff = (): boolean => oldPullOff;
 export function githubSyncConfigured(): boolean { return (manager ?? new SpaceManager()).isEnabled(); }
+/**
+ * Is the older sync genuinely syncing two ways right now (GitHub sync on AND its pull not switched off)? Only then does it "own" project folders.
+ * WHY (two-computer test, 2026-12-12): `spaces()` lists every folder under YouCoded/Projects whether or not any sync was ever set up, and the Mesh took that list as "kept in sync by the older sync",
+ * so on a fresh install no project could be shared. After the switch the old engine is a push-only backup that reads files and never writes them, so it owns nothing either.
+ */
+export function oldTwoWaySyncActive(): boolean { return !oldPullOff && githubSyncConfigured(); }
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
 // WHY a note for rollback (not wired yet): `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
 // backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.
@@ -447,7 +456,7 @@ export async function syncBackupSpacesNow(): Promise<void> {
 }
 
 async function startEngine(log: (m: string) => void, pushOnly = false): Promise<void> {
-  const transport = makeTransport();
+  const transport = makeTransport(pushOnly);
   // Provision-on-demand hook for the engine: every sync cycle for a remote-less
   // space retries repo provisioning through here (poll, debounce, "Sync now"),
   // so a failed enable — gh missing, not signed in — self-heals once the user

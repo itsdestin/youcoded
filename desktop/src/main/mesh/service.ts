@@ -116,6 +116,8 @@ export interface MeshServiceOptions {
   trashItem?: (absPath: string) => Promise<void>;
   /** The folders the older GitHub-based sync manages (boot-hook.ts passes them). A folder in it is never shared by the mesh: the two systems must not both run over one project. */
   syncSpacesRoots?: () => string[] | Promise<string[]>;
+  /** Is the older sync syncing two ways right now? Absent: assumed yes (a folder with its history is never taken over). */
+  oldSyncTwoWay?: () => boolean | Promise<boolean>;
   /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
   projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
@@ -1698,7 +1700,7 @@ export class MeshService {
     // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
     await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention() } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention(), oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)) } });
     link.follow(`project:${projectId}`);
     try {
       await files.init(space);
@@ -1849,6 +1851,8 @@ export class MeshService {
   }
   /** Does the older sync claim this folder: equal to, inside or above a folder it manages, or a hidden history with an `origin` remote (its mark)? */
   private async oldSyncClaims(real: string): Promise<boolean> {
+    // WHY first: only genuinely running two-way sync owns a folder (a fresh install lists every project folder but syncs none; after the switch the old engine is a push-only backup that writes no files)
+    if (!(await (this.o.oldSyncTwoWay?.() ?? true))) return false;
     const k = this.foldKey(path.resolve(real)); const sep = path.sep;
     const within = (a: string, b: string): boolean => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
     for (const r of (await this.o.syncSpacesRoots?.()) ?? []) {

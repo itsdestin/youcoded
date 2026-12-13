@@ -20,6 +20,7 @@ import { writeFileDurable } from '../fs-durable';
 import type { MeshProject } from './project';
 import { findStays, freeBytesNear } from './fetch-place';
 import { surveyFolder, type Survey } from './survey';
+import { CarrierGit } from './git-run';
 import {
   FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
@@ -209,13 +210,15 @@ export class FetchHolder {
     return { reason: null, look };
   }
 
-  private async begin(sender: string, b: { id: string; project: string; chat: string }): Promise<void> {
+  private async begin(sender: string, b: { id: string; project: string; chat: string; repo?: boolean }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number; why?: CannotShareWhy } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
     // WHY the limit and the claim come FIRST (before anything is shared): two requests that arrive together must not both start sharing the same folder, and a busy device shares nothing new
     if (this.#running.size >= 4) return refuse('busy');
     this.#running.set(k, ctl);
+    // WHY a separate, simpler path: the second step of a first copy carries the project's OWN git repository (commits, branches), which the carrier never moves (git's folder is never synced). The folder is already shared here.
+    if (b.repo) { try { await this.beginRepo(sender, b, k, ctl, refuse); } finally { this.#running.delete(k); } return; }
     let file: string | null = null; let sharedHere: HeldProject | null = null; let sharedId = ''; let kept = false; let preparing: string | null = null; let claimed: string | null = null;
     try {
       // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
@@ -303,6 +306,39 @@ export class FetchHolder {
       // WHY released only now: while the sharing is being undone, another request for the same folder must wait (busy), not find a project that is going away
       if (preparing) this.#preparing.delete(preparing);
     }
+  }
+
+  /**
+   * The project's own git repository, cut once as a bundle (`git bundle create --all`). It only READS the repository (git's own bundle command writes the new file, never the repository), and the bundle
+   * goes through the same pieces, checksum and cleanup as a first copy. Nothing arrives in the receiver's folder until the receiver has checked it (fetcher.ts). Refused as `no-project` when there is no ordinary
+   * `.git` folder or it has no commit yet, which the receiver takes as "nothing to copy".
+   */
+  private async beginRepo(sender: string, b: { id: string; project: string; chat: string }, k: string, ctl: AbortController, refuse: (r: HolderRefusal) => void): Promise<void> {
+    const held = this.#o.port.projectById(b.project);
+    const named = await this.#o.port.projectOfChat(b.chat);
+    // WHY the same rule as a file copy: the chat must name this very project
+    if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
+    const gitDir = path.join(held.folder, '.git');
+    const st = await fs.promises.lstat(gitDir).catch(() => null /* benign: no .git here = nothing to copy */);
+    if (!st || !st.isDirectory() || st.isSymbolicLink()) return refuse('no-project');
+    if ([...this.#transfers.values()].some((t) => t.project === held.project)) return refuse('busy');
+    await fs.promises.mkdir(held.project.outDir, { recursive: true, mode: 0o700 });
+    const file = path.join(held.project.outDir, `fetch-${b.id}.bundle`); this.#beingMade.add(file);
+    try {
+      const git = new CarrierGit({ gitDir, cwd: held.folder, timeoutMs: 6 * 60 * 60 * 1000 });
+      const head = (await git.run(['rev-parse', '-q', '--verify', 'HEAD'], { ok: true, signal: ctl.signal })).out.trim();
+      if (!/^[0-9a-f]{40}$/.test(head)) return refuse('no-project');
+      await git.run(['bundle', 'create', '--quiet', file, '--all'], { signal: ctl.signal });
+      const total = (await fs.promises.stat(file)).size;
+      if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
+      const sha = await sha256OfFile(file, ctl.signal);
+      const t: Transfer = { sender, req: b.id, project: held.project, file, total, sha, tip: head, count: 1, timer: null, ctl };
+      this.#transfers.set(k, t); this.touch(k);
+      this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total, sha, tip: head, count: 1 }));
+    } catch (e) {
+      await fs.promises.rm(file, { force: true });
+      if (!ctl.signal.aborted) { this.#o.log?.('fetch-repo-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
+    } finally { this.#beingMade.delete(file); }
   }
 
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */
@@ -495,14 +531,14 @@ export class FetchClient {
   }
 
   /** Ask `to` to prepare the copy. The holder may need minutes for a big project; the same request is repeated every few seconds (a repeat is answered from memory, never worked twice). */
-  async begin(to: string, project: string, chat: string, signal?: AbortSignal): Promise<BeginResult> {
+  async begin(to: string, project: string, chat: string, signal?: AbortSignal, repo = false): Promise<BeginResult> {
     const id = newId(); const key = `${to}:${id}`;
     let answer: HeadBody | null = null;
     this.#heads.set(key, (b) => { answer = b; });
     try {
       const deadline = Date.now() + (this.#o.prepareMs ?? 30 * 60_000); let unsent = 0;
       while (!answer && Date.now() < deadline && !signal?.aborted) {
-        if (!this.send(to, KIND_FETCH_BEGIN, beginBody({ id, project, chat }))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
+        if (!this.send(to, KIND_FETCH_BEGIN, beginBody({ id, project, chat, ...(repo ? { repo: true } : {}) }))) { if (++unsent >= 3) return { ok: false, reason: 'offline' }; } else unsent = 0;
         const until = Date.now() + (this.#o.askWaitMs ?? 6000);
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
       }
