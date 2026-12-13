@@ -6,6 +6,12 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // Lighter-effects deck (2026-12-12): the three designs of the "turn on lighter effects?" offer, and the chat with Reduced effects
+  // on (fully solid panels and bubbles), to set beside the plain chat.
+  { ...chat('chat/lighter-offer', 'notice'), session: 'wb-1', params: { lighterOffer: 'floating' }, newIn: 'after' as const },
+  { ...chat('chat/lighter-offer#band', 'notice'), session: 'wb-1', params: { lighterOffer: 'band' }, newIn: 'after' as const },
+  { ...chat('chat/lighter-offer#dialog', 'dialog'), session: 'wb-1', params: { lighterOffer: 'dialog' }, newIn: 'after' as const },
+  { ...chat('chat#reduced-effects', 'view'), session: 'wb-1', params: { reduced: '1' } },
   // UI-only queue review. Before preserves this branch's existing queue design, not old master.
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },

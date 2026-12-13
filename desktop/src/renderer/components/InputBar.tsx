@@ -22,6 +22,7 @@ import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
 import { NativeStartupNotice } from './NativeStartupNotice';
+import { LighterEffectsBand } from './LighterEffectsOffer';
 import { ChatNoticeStrip } from './ChatNoticeStrip';
 import { chatNoticeUserActed, clearChatNotice } from '../state/chat-notice-store';
 import { ConnectionStrip, type ConnectionStripProps } from './ConnectionStrip';
@@ -1202,6 +1203,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />
       {/* This chat's own notice (held-back send, can't do that here, a command that failed): chat-notice-store.ts. */}
       <ChatNoticeStrip sessionId={sessionId} chatVisible={view !== 'terminal'} />
+      {/* Design round: the "turn on lighter effects?" offer as a strip (LighterEffectsOffer.tsx). */}
+      <LighterEffectsBand />
       {!minimal && <LocalModelDownloadStrip sessionId={sessionId} />}
       {/* Feedback B: the app's thin status band, above the box, while listening. */}
       {voiceListening && voiceStyle.feedback === 'strip' && (

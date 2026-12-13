@@ -704,9 +704,13 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   const rawBubbleBlur = theme.background?.['bubble-blur'] ?? 0;
   const panelsBlur = reducedEffects ? 0 : rawPanelsBlur;
   const bubbleBlur = reducedEffects ? 0 : rawBubbleBlur;
-  const panelsOpacity = theme.background?.['panels-opacity']
+  // WHY Reduced effects makes panels and bubbles fully solid (Destin, lighter-effects deck 2026-12-12: "enabling reduce effects
+  // should just make everything fully opaque"): it used to remove only the blur, leaving see-through panels with the wallpaper
+  // sharp behind text. Solid surfaces read better and need no frosting at all, which is what makes the app light on a
+  // computer drawing without its graphics chip (card #351: the frosting was ~90% of the drawing cost there).
+  const panelsOpacity = reducedEffects ? 1 : theme.background?.['panels-opacity']
     ?? (rawPanelsBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
-  const bubbleOpacity = theme.background?.['bubble-opacity']
+  const bubbleOpacity = reducedEffects ? 1 : theme.background?.['bubble-opacity']
     ?? (rawBubbleBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
 
   root.style.setProperty('--panels-blur', `${panelsBlur}px`);
