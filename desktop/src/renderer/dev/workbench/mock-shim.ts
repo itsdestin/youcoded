@@ -677,7 +677,8 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // app down at boot with "is not a function".
     // Verified 2026-07-29: preload.ts:372,518,523,525,586,808,810,900-905.
     // `?os=win32|darwin` pictures the computer-only screens of those systems (the same-wifi network window); anything else is Linux as before
-    getPlatform: async () => { const o = new URLSearchParams(window.location.search).get('os'); return (o === 'win32' || o === 'darwin' ? o : 'linux') as 'win32' | 'darwin' | 'linux'; },
+    // WHY the window check: node-only tests have no window
+    getPlatform: async () => { const o = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('os'); return (o === 'win32' || o === 'darwin' ? o : 'linux') as 'win32' | 'darwin' | 'linux'; },
     getHomePath: async () => '/home/destin',
     getFavorites: async () => [],
     setFavorites: async () => undefined,
