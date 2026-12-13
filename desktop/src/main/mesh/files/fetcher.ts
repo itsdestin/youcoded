@@ -204,16 +204,26 @@ export class ProjectFetcher {
    * clones, and nothing can make two devices write the same git folder. Nothing is written over an existing `.git`. The bundle is fetched into a fresh repository, so nothing in it can run (no hooks, no config
    * are taken from it), and `read-tree` only builds the index from the commit: the files the copy just placed are not touched.
    */
-  private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal, onProgress: (done: number, total: number) => void): Promise<void> {
+  private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal, onProgress: (done: number, total: number) => void, filesTip: string): Promise<void> {
     const gitDest = path.join(dest, '.git');
     if (signal.aborted || (await fs.promises.lstat(gitDest).then(() => true, () => false /* benign: no repository here yet */))) return;
-    const b = await this.#o.client.begin(holder, project, chat, signal, true);
+    // WHY two tries: the first leaves out what the files copy already carried (half the bytes); if anything about that does not check out, the second asks for the whole history. Never a wrong copy, at worst a slower one.
+    for (const thin of [true, false]) {
+      try { if (await this.copyRepoOnce(dest, project, chat, holder, signal, onProgress, thin ? filesTip : undefined)) return; }
+      catch (cause) { if (signal.aborted || !thin) throw cause; this.#o.log?.('fetch-repo-thin-retry', { err: String((cause as Error)?.message ?? cause).slice(0, 200) }); }
+      if (!thin) return;
+    }
+  }
+  /** One try. True: finished, or there is nothing to copy / a visible reason was noted (no second try); false: ask again for the whole history. */
+  private async copyRepoOnce(dest: string, project: string, chat: string, holder: string, signal: AbortSignal, onProgress: (done: number, total: number) => void, have?: string): Promise<boolean> {
+    const gitDest = path.join(dest, '.git');
+    const b = await this.#o.client.begin(holder, project, chat, signal, true, have);
     if (!b.ok) {
-      if (b.reason === 'no-project') return;   // the sender has no repository of its own, nothing to copy
+      if (b.reason === 'no-project') return true;   // the sender has no repository of its own, nothing to copy
       this.#o.log?.('fetch-repo-skipped', { why: String(b.reason) });
       // WHY visible: the files are here but the history is not; a person must be able to find that out (same list as the other sync problems; the wording is the general one until a screen gives it its own)
       if (b.reason === 'too-large') this.#o.port.noteProblem?.(dest, 'history-not-copied');
-      return;
+      return true;
     }
     const file = path.join(dest, '.youcoded', 'mesh-files', `repo-${b.id}.bundle`);
     // WHY built beside the project and renamed into place last (review): a fetch that fails or is killed must not leave a half-built `.git` (an unborn HEAD) that the "already has a .git" check above would take for done. The folder
@@ -225,7 +235,7 @@ export class ProjectFetcher {
       // showing its bytes under "placing" lets the strip move instead of standing still. At most four updates a second, and the last one always goes out.
       let lastAt = 0;
       const dl = await this.#o.client.download(holder, b.id, b.head, file, (done, tot) => { if (done === tot || Date.now() - lastAt > 250) { lastAt = Date.now(); onProgress(done, tot); } }, signal);
-      if (!dl.ok) { this.#o.log?.('fetch-repo-skipped', { why: String(dl.reason) }); return; }
+      if (!dl.ok) { this.#o.log?.('fetch-repo-skipped', { why: String(dl.reason) }); return true; }
       await fs.promises.rm(temp, { recursive: true, force: true });
       const git = new CarrierGit({ gitDir: temp, cwd: dest, timeoutMs: 6 * 60 * 60 * 1000 });
       await git.run(['init', '-q', '--initial-branch=main', temp]);
@@ -237,12 +247,20 @@ export class ProjectFetcher {
       const holding = head ? branches.filter((x) => x.sha === head) : branches;
       const pick = (list: typeof branches): string | null => list.find((x) => x.r === 'refs/heads/main')?.r ?? list.find((x) => x.r === 'refs/heads/master')?.r ?? list.map((x) => x.r).sort()[0] ?? null;
       const current = pick(holding) ?? pick(branches);
-      if (!current && !head) return;   // nothing a person could use
+      if (!current && !head) return true;   // nothing a person could use
       // WHY HEAD parked on a ref no branch can have: git refuses to fetch into the checked-out branch, and a real branch name could clash
       await git.run(['symbolic-ref', 'HEAD', 'refs/yc-tmp/parked']);
+      // WHY the alternate (the history leaves out what the files copy already carried): the objects the history lacks are in the project's files history here, which git may read from while this one is built. It is
+      // a plain file in the new repository's own folder, removed again below; the objects are then copied in, so the finished `.git` stands alone.
+      if (have) await fs.promises.writeFile(path.join(temp, 'objects', 'info', 'alternates'), `${path.join(dest, '.youcoded', 'sync.git', 'objects')}\n`);
       await git.run(['fetch', '-q', file, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], { workTree: dest });
       if (current) await git.run(['symbolic-ref', 'HEAD', current]);
       else await git.run(['update-ref', '--no-deref', 'HEAD', head!]);   // a detached HEAD
+      if (have) {
+        await git.run(['repack', '-a', '-d', '-q'], { workTree: dest });   // no -l: the borrowed objects are copied in
+        await fs.promises.rm(path.join(temp, 'objects', 'info', 'alternates'), { force: true });
+        await git.run(['fsck', '--connectivity-only', '--no-dangling', '--no-progress']);   // nothing is missing now that nothing is borrowed; if something is, this throws and the whole history is asked for
+      }
       await git.run(['read-tree', 'HEAD'], { workTree: dest });   // index only (no -u): the placed files are not touched
       // WHY marked: a path in the commit that the copy did not bring (a secret, a file over the size limit) would show as "deleted" and `git add -A` would record the deletion. skip-worktree says "leave this one to the person".
       const tracked = (await git.run(['ls-files', '-z'], { workTree: dest })).out.split('\0').filter(Boolean);
@@ -251,6 +269,7 @@ export class ProjectFetcher {
       if (missing.length) await git.run(['update-index', '-z', '--skip-worktree', '--stdin'], { workTree: dest, input: missing.join('\0') + '\0' });
       await fs.promises.rename(temp, gitDest);   // the last step: complete or absent
       await ensureYoucodedExcluded(dest, (n) => this.#o.log?.('fetch-repo-note', { note: n }));
+      return true;
     } finally {
       await fs.promises.rm(file, { force: true });
       await fs.promises.rm(temp, { recursive: true, force: true });
@@ -413,7 +432,7 @@ export class ProjectFetcher {
       try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
       catch (cause) { syncing = false; reportFailure({ what: 'switch on sync for a project that was just copied here (the files are here; sync is off for it)', cause, where: 'mesh.fetch' }); }
       // 7. the project's own git repository, once (best effort: the files and the sync are already whole, so a failure here only leaves the history behind and is logged)
-      if (syncing) await this.copyRepo(dest, f.project, chat, f.holder, ctl.signal, (done, tot) => this.progress(job, 'placing', done, tot, emit)).catch((cause) => this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 300) }));
+      if (syncing) await this.copyRepo(dest, f.project, chat, f.holder, ctl.signal, (done, tot) => this.progress(job, 'placing', done, tot, emit), began!.head.tip!).catch((cause) => this.#o.log?.('fetch-repo-skipped', { err: String((cause as Error)?.message ?? cause).slice(0, 300) }));
       result = { held: [], syncing };   // (files that execute are applied like any other; the field stays for the screens' type)
     } catch (e) {
       if (!(e instanceof Stop)) {

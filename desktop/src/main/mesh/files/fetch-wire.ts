@@ -90,10 +90,10 @@ export function parseInfoBody(body: unknown): InfoBody {
 
 // ---- begin: "send it" and the answer ---------------------------------------------------------------------------------------------------
 /** `repo`: the second step of a first copy. Not the project's files (those arrive through the carrier) but the project's OWN git repository (its commits and branches), cut once as a bundle. */
-export interface BeginBody { id: string; project: string; chat: string; repo?: boolean }
-export const beginBody = (b: BeginBody): CborValue => ({ id: b.id, project: b.project, chat: b.chat, ...(b.repo ? { repo: true } : {}) });
+export interface BeginBody { id: string; project: string; chat: string; repo?: boolean; /** with `repo`: the tip of the project's files history the asker already holds; objects reachable from it are not sent again */ have?: string }
+export const beginBody = (b: BeginBody): CborValue => ({ id: b.id, project: b.project, chat: b.chat, ...(b.repo ? { repo: true } : {}), ...(b.repo && b.have ? { have: b.have } : {}) });
 export function parseBeginBody(body: unknown): BeginBody {
-  return guard(() => { const m = asMap(body, 'begin'); onlyKeys(m, ['id', 'project', 'chat', 'repo'], 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(m.repo === true ? { repo: true } : {}) }; }) as BeginBody;
+  return guard(() => { const m = asMap(body, 'begin'); onlyKeys(m, ['id', 'project', 'chat', 'repo', 'have'], 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200), ...(m.repo === true ? { repo: true } : {}), ...(m.repo === true && m.have !== undefined ? { have: text(m.have, 'have', /^[0-9a-f]{40}$/, 40) } : {}) }; }) as BeginBody;
 }
 /** The prepared copy: how many bytes in all, its SHA-256 (the receiver checks the assembled file against it), the head it holds and how many commits. */
 export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; why?: CannotShareWhy; /** with `no-room`: the bytes the holder needed and had free */ need?: number; free?: number; total?: number; sha?: Buffer; tip?: string; count?: number }

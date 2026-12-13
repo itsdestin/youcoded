@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { CarrierGit } from '../../../src/main/mesh/files/git-run';
+import { createHash, randomBytes } from 'crypto';
 import { CHAT, jobRig } from './fetch-rig';
 
 const git = (cwd: string, ...a: string[]): string => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' }).trim();
@@ -58,4 +59,51 @@ describe('the project\'s own git history on a first copy', () => {
     expect(noted).toEqual([[dest(r), 'history-not-copied']]);
     expect(fs.existsSync(path.join(dest(r), '.git'))).toBe(false);
   }, 60000);
+
+  // WHY (owner: "halve the first copy"): the history leaves out what the files copy already carried; the result must be the same repository
+  const sha = (f: string): string => createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  function bigProject(folder: string): void {
+    git(folder, 'init', '-q', '--initial-branch=main'); fs.appendFileSync(path.join(folder, '.git', 'info', 'exclude'), '.youcoded/\n');
+    fs.writeFileSync(path.join(folder, '.gitignore'), 'ignored.log\n');
+    fs.writeFileSync(path.join(folder, 'big1.bin'), randomBytes(1_500_000)); fs.writeFileSync(path.join(folder, 'big2.bin'), randomBytes(1_500_000)); fs.writeFileSync(path.join(folder, 'gone.txt'), 'will be deleted\n');
+    fs.writeFileSync(path.join(folder, 'edit.txt'), 'v1\n'); git(folder, 'add', '-A'); git(folder, 'commit', '-qm', 'c1');
+    fs.writeFileSync(path.join(folder, 'edit.txt'), 'v2\n'); git(folder, 'commit', '-qam', 'c2'); git(folder, 'tag', 'v1'); git(folder, 'branch', 'side');
+    fs.writeFileSync(path.join(folder, 'edit.txt'), 'v3 not committed\n');              // modified
+    fs.writeFileSync(path.join(folder, 'new.txt'), 'untracked\n'); fs.writeFileSync(path.join(folder, 'ignored.log'), 'ignored\n');   // untracked, ignored
+    fs.rmSync(path.join(folder, 'gone.txt'));                                                                                    // deleted in the worktree
+  }
+  const snapshotOf = (d: string): Record<string, string> => Object.fromEntries([
+    ['log', git(d, 'log', '--all', '--format=%H %D')], ['refs', git(d, 'for-each-ref')], ['head', git(d, 'symbolic-ref', 'HEAD')],
+    ['index', git(d, 'ls-files', '-s')], ['status', git(d, 'status', '--porcelain')], ['fsck', git(d, 'fsck', '--full', '--no-dangling')],
+    ...['big1.bin', 'big2.bin', 'edit.txt', 'new.txt', '.gitignore'].map((f) => [f, sha(path.join(d, f))]), ['ignored', String(fs.existsSync(path.join(d, 'ignored.log')))], ['gone', String(fs.existsSync(path.join(d, 'gone.txt')))],
+  ].map(([k, v]) => [k, v] as [string, string]));
+  const placingTotal = (events: unknown[]): number => { const p = (events as Array<{ type: string; phase?: string; bytesTotal: number }>).filter((e) => e.type === 'progress' && e.phase === 'placing'); return p[p.length - 1].bytesTotal; };
+
+  it('the history leaves out what the files carried: far fewer bytes, and the repository is the same as the sender\'s (tracked, modified, untracked, deleted, ignored)', async () => {
+    const r = await jobRig({ homeA: (base) => base }); bigProject(r.folderA);
+    expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
+    const d = dest(r); const whole = execFileSync('git', ['bundle', 'create', '-', '--all'], { cwd: r.folderA, maxBuffer: 1 << 30 }).length;
+    expect(placingTotal(r.events)).toBeLessThan(whole / 4);                       // the two 1.5 MB files are not sent again
+    const got = snapshotOf(d); const want = snapshotOf(r.folderA);
+    // the secrets and over-limit files do not apply here (none); the working tree and repository must match what the sender has
+    expect(got.log).toBe(want.log); expect(got.refs).toBe(want.refs); expect(got.head).toBe(want.head); expect(got.index).toBe(want.index);
+    expect(got.status).toBe(want.status.replace(/\n? D gone\.txt/, ''));   // a file deleted on the sender is not brought and is not shown as a deletion here (as before)
+    expect(got.fsck).toBe(want.fsck);
+    for (const k of ['big1.bin', 'big2.bin', 'new.txt', '.gitignore', 'gone']) expect(got[k], k).toBe(want[k]);
+    expect(got.ignored).toBe('false');                                            // ignored files are not copied (the carrier's rule, as before)
+    expect(fs.readFileSync(path.join(d, 'edit.txt'), 'utf8')).toBe('v3 not committed\n');
+    expect(fs.existsSync(path.join(d, '.git', 'objects', 'info', 'alternates'))).toBe(false);   // it stands alone
+  }, 90000);
+
+  it('when the short history does not check out, the whole history is asked for and the result is the same', async () => {
+    const r = await jobRig({ homeA: (base) => base }); bigProject(r.folderA);
+    const orig = CarrierGit.prototype.run; let failed = 0;
+    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(function (this: CarrierGit, args: string[], o?: never) { if (args[0] === 'repack' && this.gitDir.includes('.yc-git-') && failed++ === 0) return Promise.reject(new Error('the borrowed objects are not all there')); return orig.call(this, args, o); });
+    try { expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle(); } finally { spy.mockRestore(); }
+    const d = dest(r); expect(failed).toBe(1);
+    expect(placingTotal(r.events)).toBeGreaterThan(2_500_000);                    // the second try carried everything
+    expect(git(d, 'log', '--all', '--format=%H %D')).toBe(git(r.folderA, 'log', '--all', '--format=%H %D'));
+    expect(git(d, 'fsck', '--full', '--no-dangling')).toBe('');
+    expect(fs.readdirSync(path.dirname(d))).toEqual(['work']);
+  }, 90000);
 });
