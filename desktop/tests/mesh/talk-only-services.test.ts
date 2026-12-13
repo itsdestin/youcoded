@@ -20,7 +20,7 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64';
 const CHAT = `claude-code:${SESSION}`;
 const PROJECT = '/synthetic/talk-project';   // WHY a path no device has: the world shares one disk, so "has the project" is told by each service's own seam (projectIsHere)
 
-async function setup(o: { failTalk?: boolean; bHasProject?: { v: boolean } } = {}) {
+async function setup(o: { failTalk?: boolean; signedOut?: boolean; bHasProject?: { v: boolean } } = {}) {
   W = serviceWorld(['A', 'B']);
   // WHY the seam: A "has" the project, B does not (the test world's devices share one real disk)
   const A = await W.boot('A', { projectIsHere: async () => true }); const B = await W.boot('B', { projectIsHere: async () => o.bHasProject?.v ?? false });
@@ -45,6 +45,8 @@ async function setup(o: { failTalk?: boolean; bHasProject?: { v: boolean } } = {
     hasSession: (c) => c === CHAT && state.live !== null, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async (c) => { if (c === CHAT && state.live) { ends.push(state.live); state.live = null; } return { windowId: 7 }; },
     canStart: async () => null,
+    // WHY separate from canStart: the takeover door asks only the sign-in question (a route that skips the screen's own pre-check must still be refused)
+    signInRefusal: async () => (o.signedOut ? 'signed-out' : null),
     startSession: async (a) => { starts.push({ talkOnly: a.talkOnly, note: a.note, cwd: a.cwd, sessionId: a.sessionId }); if (o.failTalk && a.talkOnly) return false; state.live = state.next; return true; },
   };
   bindMoveHost(app);
@@ -106,6 +108,18 @@ describe('talk-only through two real services', () => {
     expect((await A.svc.chats()).filter((r) => r.chatId === CHAT)).toHaveLength(1);
     expect((await A.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.filter((v) => !v.deleted && v.main)).toHaveLength(1);
     expect(A.svc.placedSessionOf(CHAT)).toBe(st.beside!.sessionId);
+  });
+
+  it('a device with no Claude sign-in refuses EVERY takeover at the one door: the chat stays where it was and nothing is started', async () => {
+    const { A, B, starts, state } = await setup({ signedOut: true });
+    // the direct door (the chip menu, a move asked for by another device)
+    await expect(B.svc.takeOver(CHAT, { reason: 'chip', knowing: true })).rejects.toThrow(/signed-out/);
+    // "Continue without project files" and the strips: the screen's own pre-check passes (canStart says yes), the door still refuses, by name
+    const r = await new MeshDevicesUi(B.svc).continueHere({ chatId: CHAT, talkOnly: true });
+    expect(r).toMatchObject({ ok: false, failure: { reason: 'signed-out' } });
+    expect(starts).toEqual([]);
+    expect(state.live).toBe('A');
+    expect((await A.svc.chats()).find((x) => x.chatId === CHAT)?.hostDevice).toBe(A.svc.status().deviceId);
   });
 
   it('a talk-only start that fails after the takeover hands the chat back: it runs on the device it came from, with nothing lost, and the person is told the real reason', async () => {

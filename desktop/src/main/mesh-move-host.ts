@@ -39,6 +39,12 @@ export function signInForTakeover(s: { state: string; expired?: boolean }): stri
 
 export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
   const sessionOf = (chat: string): string | null => meshHost()?.sessionIdForChat(chat) ?? null;
+  // WHY one function for both the start check and the takeover (two-computer run 3: three different routes took a chat over on a device with no Claude sign-in): the assistant's own providers carry their own sign-in, so only a Claude chat is asked.
+  const signInRefusal = async (runtime: string): Promise<'signed-out' | null> => {
+    if (runtime === 'native') return null;
+    const state = await d.claudeSignIn();
+    return state === 'signed-out' || state === 'not-installed' ? 'signed-out' : null;
+  };
   return {
     hasSession: (chat) => sessionOf(chat) !== null,
     replyRunning: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).reply : false; },
@@ -60,11 +66,9 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
       if (!resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider).ok) return 'model-missing';
-      if (a.runtime === 'native') return null; // the assistant's own providers carry their own sign-in; the Claude account state below does not apply to them
-      const state = await d.claudeSignIn();
-      if (state === 'signed-out' || state === 'not-installed') return 'signed-out';
-      return null;
+      return signInRefusal(a.runtime);
     },
+    signInRefusal,
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.

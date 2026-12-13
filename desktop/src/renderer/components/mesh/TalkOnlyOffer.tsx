@@ -15,6 +15,7 @@ import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
 import { copyFacts, earlyRefusal, startCopy, showChatHere } from './project-copy-actions';
 import { abandonCopy, dismissCopy } from '../../state/project-copy';
+import { SignInHere } from './MoveChat';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -96,6 +97,8 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   onStarted: (r: Extract<MeshContinueResult, { ok: true }>) => void; onFailed: (f: MeshFailure) => void; hostName?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
+  // WHY a sign-in stop of its own (two-computer run 3): this device has no working Claude sign-in, so the takeover is refused at the engine's one door. Saying "that device is not signed in" would name the wrong device; this is the same stop the other Continue here routes show.
+  const [signInStop, setSignInStop] = useState(false);
   const [facts, setFacts] = useState<Facts>({ kind: 'loading' });
   const [step, setStep] = useState<'offer' | 'confirm'>('offer');
   const [error, setError] = useState<MeshFetchFailure | undefined>();
@@ -133,7 +136,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     const r = await continueChat();
     if (alive.current) setBusy(false);
     onClose();
-    if (r.ok) onStarted(r); else onFailed(r.failure);
+    if (r.ok) onStarted(r); else if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure);
   }, [target, continueChat, onClose, onStarted, onFailed]);
 
   // Enable sync and download: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
@@ -154,7 +157,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
       void window.claude?.mesh?.cancelFetchProject?.({ job: started.job });
       // WHY the strip is withdrawn and the cancel's late event ignored (review S7): there is no tab to show a "stopped" line on
       abandonCopy(chat, started.job);
-      onClose(); onFailed(r.failure); return;
+      onClose(); if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure); return;
     }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
@@ -164,6 +167,7 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
   const open = !!target;
+  if (signInStop) return <SignInHere onClose={() => setSignInStop(false)} />;
   if (step === 'confirm' && facts.kind === 'ok') {
     return (
       <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">

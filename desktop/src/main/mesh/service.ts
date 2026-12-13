@@ -1220,6 +1220,9 @@ export class MeshService {
   storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+    // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
+    const row = (await this.chats()).find((r) => r.chatId === chat);
+    if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
     const entry = await this.takeOverEntry(chat, o);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
@@ -1331,7 +1334,7 @@ export class MeshService {
             const m = e instanceof Error ? e.message : '';
             // already this device's (a repeat after a restart, or a second request): the chat IS here, which is what was asked
             if (m.startsWith('already-host')) return { ok: true };
-            const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : 'error';
+            const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : m.startsWith('signed-out') ? 'signed-out' : 'error';
             return { ok: false, reason };
           }
           // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.

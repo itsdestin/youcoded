@@ -39,6 +39,15 @@ describe('the offer popup', () => {
     expect(continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:c1', talkOnly: true });
     expect(onFailed).not.toHaveBeenCalled(); expect(onClose).toHaveBeenCalled();
   });
+  it('a refusal for no Claude sign-in shows the sign-in stop, not a failure toast about "that device"', async () => {
+    install(vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } })));
+    const onFailed = vi.fn();
+    render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
+    expect(await screen.findByText(/not signed in to Claude/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+    expect(onFailed).not.toHaveBeenCalled();
+  });
   it('a watched chat is named by its version', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
     install(continueHere);
@@ -54,11 +63,11 @@ describe('the offer popup', () => {
     expect(onClose).toHaveBeenCalled(); expect(continueHere).not.toHaveBeenCalled(); expect(onStarted).not.toHaveBeenCalled();
   });
   it('a refusal goes to the caller\'s own failure display', async () => {
-    install(async () => ({ ok: false, failure: { reason: 'signed-out' } }));
+    install(async () => ({ ok: false, failure: { reason: 'cannot-start' } }));
     const onFailed = vi.fn();
     render(<TalkOnlyOfferFlow target={{ chatId: 'claude-code:c1' }} onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue without project files' }));
-    await waitFor(() => expect(onFailed).toHaveBeenCalledWith({ reason: 'signed-out' }));
+    await waitFor(() => expect(onFailed).toHaveBeenCalledWith({ reason: 'cannot-start' }));
   });
   it('closed (no target) draws nothing', () => {
     render(<TalkOnlyOfferFlow target={null} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);

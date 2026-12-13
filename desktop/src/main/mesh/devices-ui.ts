@@ -307,6 +307,7 @@ export class MeshDevicesUi {
         if (m.startsWith('checking')) return fail('chat-checking');
         if (m.startsWith('chat-body-on-no-device-that-is-on')) return fail('chat-unreachable');
         if (m.startsWith('chat-too-big')) return fail('chat-too-big');
+        if (m.startsWith('signed-out')) return fail('signed-out');
         return fail('error');
       }
     }

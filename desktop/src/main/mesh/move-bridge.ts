@@ -19,6 +19,8 @@ export interface MoveHostApp {
   endSession(chat: string): Promise<{ windowId: number | null }>;
   /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
   canStart(a: MoveStart): Promise<StartRefusal | null>;
+  /** Only the sign-in part of canStart: 'signed-out' when a Claude chat could not run on this device for lack of a working Claude sign-in (assistant chats carry their own sign-in: null). The one question every takeover asks. */
+  signInRefusal?(runtime: string): Promise<'signed-out' | null>;
   /** Start (resume) the chat as a background tab of the existing window: no new window, no focus taken. `sessionId` is the id the transcript was placed under. True when it started (or already runs). */
   startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
