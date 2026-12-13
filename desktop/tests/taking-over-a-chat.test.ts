@@ -61,7 +61,7 @@ describe('handing a chat to another device', () => {
   it('stops every holder of one chat before its single flush, and tears each down natively before the session record', async () => {
     // WHY: a create + resume pair leaves two live ids on one chat; handling only the first left a silent second writer.
     const d = makeDeps({ live: ['nat', 'cc', 'cc2'], providers: { nat: 'native' }, map: { nat: 'c1', cc: 'c1', cc2: 'c1' } });
-    d.destroyNative.mockImplementation(async (id: string) => { await new Promise((r) => setTimeout(r, 5)); d.order.push(`destroyNative:${id}`); }); // really async: an un-awaited call would reorder
+    d.destroyNative.mockImplementation(async (id: string) => { await new Promise((r) => setImmediate(r)); d.order.push(`destroyNative:${id}`); }); // really async (one event-loop turn, no timer): an un-awaited call would reorder
     await take(d, 'c1');
     const at = (s: string) => d.order.indexOf(s);
     expect(d.sessionManager.sendInput).not.toHaveBeenCalledWith('nat', ESC);

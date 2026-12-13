@@ -65,14 +65,18 @@ describe('SearchChain', () => {
   // Hot-path reuse guards (memo + in-flight dedup).
   it('dedups concurrent get() into a single fetch (thundering-herd guard)', async () => {
     let calls = 0;
+    // WHY a gate, not a timer: the fetch resolves only once all three get() calls have been made.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
     const countingFetch = (async () => {
       calls++;
-      // Delay so all concurrent get() calls arrive before this resolve completes.
-      await new Promise((r) => setTimeout(r, 10));
+      await gate;
       return new Response(JSON.stringify({ schemaVersion: 1, chain: [{ backend: 'exa', requiresKey: false }] }), { status: 200 });
     }) as typeof fetch;
     const c = new SearchChain(cacheDir(), countingFetch);
-    const [a, b, d] = await Promise.all([c.get(), c.get(), c.get()]);
+    const all = Promise.all([c.get(), c.get(), c.get()]);
+    release();
+    const [a, b, d] = await all;
     expect(calls).toBe(1);
     expect(a.map((e) => e.backend)).toEqual(['exa']);
     expect(b).toEqual(a);

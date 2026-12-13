@@ -113,6 +113,7 @@ describe('Open folder', () => {
     fireEvent.click(button);
 
     await waitFor(() => expect((window as any).claude.shell.openPath).toHaveBeenCalled());
+    // settle: negative — a failure notice for a successful open would appear shortly after the call.
     await new Promise((r) => setTimeout(r, 10));
     expect(screen.queryByRole('alert')).toBeNull();
   });

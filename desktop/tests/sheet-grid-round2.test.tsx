@@ -23,7 +23,8 @@ function scrollTo(el: HTMLElement, top: number, left = 0) {
   Object.defineProperty(el, 'scrollLeft', { configurable: true, writable: true, value: left });
   act(() => { fireEvent.scroll(el); });
 }
-const settle = (ms = 120) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+// WHY a signal, not a sleep: Find marks land after its own debounce, which a fixed wait outruns on a busy machine.
+const until = (check: () => void) => act(async () => { await vi.waitFor(check); });
 function copyText(el: HTMLElement): string | null {
   let got: string | null = null;
   fireEvent.copy(el, { clipboardData: { setData: (_t: string, v: string) => { got = v; } } });
@@ -64,16 +65,15 @@ describe('Find marks what is on screen, also after scrolling, and only data cell
     const view = render(<CsvView {...csvProps(bigCsv(2000, 100))} />);
     const bar = withBar(view.container);
     fireEvent.change(bar.getByLabelText('Find in document'), { target: { value: '1' } });
-    await settle();
     const all = () => marks.get('artifact-find')!.ranges;
-    expect(all().length).toBeGreaterThan(50);
+    await until(() => { expect(marks.get('artifact-find')?.ranges.length).toBeGreaterThan(50); expect(marks.get('artifact-find-current')?.ranges).toHaveLength(1); });
     // row numbers / column letters hold "1" too and are not counted, so they are not marked
     expect(all().every((r) => !!(r.startContainer.parentElement as HTMLElement).closest('td[data-r]'))).toBe(true);
     expect(marks.get('artifact-find-current')?.ranges).toHaveLength(1);
     // scroll far down: rows that mount now must be marked too (no Next / Previous pressed)
     scrollTo(scroller(view.container), 24 * 1300);
     act(() => notifySheetDrawn());
-    await settle();
+    await until(() => expect(all().some((r) => /^r13\d\dc/.test(r.startContainer.textContent ?? ''))).toBe(true));
     const texts = all().map((r) => r.startContainer.textContent ?? '');
     expect(texts.some((t) => /^r13\d\dc/.test(t))).toBe(true);
     expect(texts.some((t) => /^r0c/.test(t))).toBe(false);
@@ -86,21 +86,19 @@ describe('Find marks what is on screen, also after scrolling, and only data cell
     const bar = withBar(view.container);
     const input = bar.getByLabelText('Find in document');
     fireEvent.change(input, { target: { value: 'r599c19' } });
-    await settle();
+    await until(() => expect(bar.container.textContent).toContain('1/1'));
     expect(bar.container.textContent).toContain('1/1');
     expect(getSheetFind()!.search('r599c19')).toBe(1);
     fireEvent.change(input, { target: { value: 'r500c' } });
-    await settle();
-    expect(bar.container.textContent).toContain('/20');
+    await until(() => expect(bar.container.textContent).toContain('/20'));
     fireEvent.keyDown(input, { key: 'Enter' });
-    await settle(250);
+    await until(() => expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].filter((td) => td.style.boxShadow)).toHaveLength(1));
     const marked = [...view.container.querySelectorAll<HTMLElement>('td[data-r]')].filter((td) => td.style.boxShadow);
     expect(marked).toHaveLength(1);
     expect(marked[0].textContent).toBe('r500c1');
     // clearing the search clears the outline
     fireEvent.change(input, { target: { value: '' } });
-    await settle();
-    expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].some((td) => td.style.boxShadow)).toBe(false);
+    await until(() => expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].some((td) => td.style.boxShadow)).toBe(false));
   });
 });
 
@@ -254,7 +252,7 @@ describe('selection and copy edge cases', () => {
     const copy = entries.find((e) => e.type === 'item' && e.id === 'copy');
     expect(copy && copy.type === 'item' && !copy.disabled).toBe(true);
     if (copy && copy.type === 'item') copy.run();
-    await settle(20);
+    await until(() => expect(written).toHaveLength(1));
     expect(written[0]).toBe('r1c1\tr1c2\nr2c1\tr2c2\nr3c1\tr3c2');
     void el; wrap.remove();
   });

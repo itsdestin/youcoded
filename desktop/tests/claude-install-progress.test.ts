@@ -81,8 +81,15 @@ describe('watching an install', () => {
   });
   it('a listener that throws does not stop the watcher either', async () => {
     const d = tmp();
-    const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: () => { throw new Error('boom'); }, fetchSize: async () => 1 });
-    await sleep(20); expect(() => stop()).not.toThrow();
+    let emits = 0;
+    const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: () => { emits++; throw new Error('boom'); }, fetchSize: async () => 1 });
+    // WHY: the first emit has thrown already; a download appearing afterwards must still be reported (emit called
+    // again), which proves the watcher kept going — a signal, not a 20 ms guess.
+    await vi.waitFor(() => expect(emits).toBeGreaterThan(0));
+    const before = emits;
+    fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64'), Buffer.alloc(40));
+    await vi.waitFor(() => expect(emits).toBeGreaterThan(before));
+    expect(() => stop()).not.toThrow();
   });
   it('once the compressed download is complete the bar holds at full while it unpacks; it does not jump back', async () => {
     const frames = await run((d) => fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64.zst'), Buffer.alloc(100)), async () => 100,
@@ -185,13 +192,13 @@ describe('the "New session" tab that waits for the install', () => {
   it('install ok: the real session starts in that same tab, then the tab is handed over', async () => {
     const d = deferred(); const { c, started } = setup(() => d.p);
     const { tabId } = c.begin({ cwd: '/x' });
-    d.res({ success: true }); await sleep(5);
-    expect(started).toEqual([tabId]); expect(c.tab).toBeNull();
+    d.res({ success: true });
+    await vi.waitFor(() => { expect(started).toEqual([tabId]); expect(c.tab).toBeNull(); });
   });
   it('install fails: the tab stays, with the installer\'s own sentence, and no session starts', async () => {
     const { c, started } = setup(async () => ({ success: false, error: 'No network' }));
-    c.begin({ cwd: '/x' }); await sleep(5);
-    expect(c.tab).toMatchObject({ phase: 'failed', error: 'No network', failedStep: 'install' }); expect(started).toEqual([]);
+    c.begin({ cwd: '/x' });
+    await vi.waitFor(() => expect(c.tab).toMatchObject({ phase: 'failed', error: 'No network', failedStep: 'install' })); expect(started).toEqual([]);
   });
   it('a good install followed by a failed start is reported as a start failure, not an install failure', async () => {
     const { c } = setup(async () => ({ success: true }), async () => { throw new Error('no folder'); });
@@ -200,15 +207,16 @@ describe('the "New session" tab that waits for the install', () => {
   });
   it('Try again re-runs install then start in the same tab', async () => {
     let n = 0; const { c, started, opened } = setup(async () => (++n === 1 ? { success: false, error: 'x' } : { success: true }));
-    const { tabId } = c.begin({ cwd: '/x' }); await sleep(5);
-    c.retry(tabId); await sleep(5);
-    expect(started).toEqual([tabId]); expect(opened).toEqual([tabId]); expect(c.tab).toBeNull();
+    const { tabId } = c.begin({ cwd: '/x' });
+    await vi.waitFor(() => expect(c.tab).toMatchObject({ phase: 'failed' }));
+    c.retry(tabId);
+    await vi.waitFor(() => expect(started).toEqual([tabId])); expect(opened).toEqual([tabId]); expect(c.tab).toBeNull();
   });
   it('closing the tab during the install: it goes, and no session is started when the install ends', async () => {
     const d = deferred(); const { c, started, closed } = setup(() => d.p);
     const { tabId } = c.begin({ cwd: '/x' });
     expect(c.close(tabId)).toBe(true); expect(closed).toEqual([tabId]);
-    d.res({ success: true }); await sleep(5);
+    d.res({ success: true }); await sleep(5); // settle: no session may start after the tab was closed
     expect(started).toEqual([]);
   });
   it('closing the tab while the session is being created leaves no session behind and admits nothing', async () => {
@@ -242,7 +250,8 @@ describe('the "New session" tab that waits for the install', () => {
   });
   it('a press while an earlier tab is failed replaces it rather than leaving two', async () => {
     const { c, closed } = setup(async () => ({ success: false, error: 'x' }));
-    const a = c.begin({ cwd: '/x' }); await sleep(5);
+    const a = c.begin({ cwd: '/x' });
+    await vi.waitFor(() => expect(c.tab).toMatchObject({ phase: 'failed' }));
     const b = c.begin({ cwd: '/x' });
     expect(b.started).toBe(true); expect(b.tabId).not.toBe(a.tabId); expect(closed).toEqual([a.tabId]);
   });

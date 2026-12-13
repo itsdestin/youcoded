@@ -26,7 +26,9 @@ describe('/fast and /effort', () => {
     }
   });
   it('says so when the save fails, and says nothing when it works', async () => {
-    run('/fast on'); await new Promise((r) => setTimeout(r, 10));
+    run('/fast on'); await vi.waitFor(() => expect(set).toHaveBeenCalled());
+    // settle: negative — a late failure toast would arrive after the save resolved.
+    await new Promise((r) => setTimeout(r, 10));
     expect(toasts).toEqual([]);
     set.mockRejectedValue(new Error('disk full'));
     run('/fast on'); run('/effort high');

@@ -695,7 +695,7 @@ describe('model folders outside the app\'s own', () => {
     const t = Date.now(); const list = await m.modelFolders();
     expect(Date.now() - t).toBeLessThan(1000);
     expect([list[1].connected, list[1].modelCount]).toEqual([true, 1]);
-    release(); await new Promise((r) => setTimeout(r, 30)); slow = false;
+    release(); await new Promise((r) => setTimeout(r, 30)); slow = false; // settle: let the released background scan land
     const a = await m.modelFolders({ probe: true }); const b = await m.modelFolders({ probe: true });
     expect(b).toBe(a); // nothing changed: not rebuilt
     put('N-Q4_K_M.gguf'); await priv(m).refreshFolders(RESCAN_MS);

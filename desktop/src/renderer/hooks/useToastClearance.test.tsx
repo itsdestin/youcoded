@@ -53,7 +53,7 @@ describe('toast clearance', () => {
     expect(document.documentElement.style.getPropertyValue(TOAST_CLEARANCE_VAR)).toBe('508px');
     return Promise.resolve().then(async () => {
       container.firstElementChild!.setAttribute('inert', '');
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // settle: the clearance must stay unset
       expect(document.documentElement.style.getPropertyValue(TOAST_CLEARANCE_VAR)).toBe('');
       unmount(); restore();
     });

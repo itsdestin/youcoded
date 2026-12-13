@@ -289,7 +289,9 @@ describe('an Escape-taking overlay that is not a popup', () => {
 // Destin, 2026-12-07: "back gestures dont go back properly, all return to chat". A place opened from
 // the phone menu (which closes as it opens the place) comes back to the menu on Back.
 describe('useBackReturn', () => {
-  const frames = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); };
+  // WHY two animation frames, not a 50 ms sleep: the hook registers its work after exactly two frames
+  // (use-esc-close.ts), and frames queued earlier fire before ours, so this resolves on that signal.
+  const frames = async () => { await act(async () => { await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))); }); };
   function Harness({ api }: { api: { back?: (r: () => void) => () => void; dismiss?: () => void } }) {
     api.back = useBackReturn();
     api.dismiss = useDismissTop();

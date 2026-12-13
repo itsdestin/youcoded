@@ -367,6 +367,7 @@ describe('quitting, closing or reloading with an Office document not saved yet',
     expect(win().postMessage).toHaveBeenCalledWith({ type: 'yc:office-save' }, 'office://t1');
     expect(win().postMessage).toHaveBeenCalledWith({ type: 'yc:office-journal' }, 'office://t1');
     send({ type: 'yc:office-journaled' });
+    // settle: negative — journalDone must still not have fired while the save's bytes are outstanding.
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(journalDone).not.toHaveBeenCalled(); // the save's bytes have not reached main yet
     send({ yc: 'rpc', id: 4, cmd: 'write_editor_bin', args: { data: 'UEs=' } });

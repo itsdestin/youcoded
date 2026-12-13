@@ -78,8 +78,11 @@ describe('recording a version of a file', () => {
   it.each([['read', 'user'], ['delivered', 'agent']] as const)("a '%s' version is kept but does not make the file look recently modified", async (type, author) => {
     await add(V('a.md', { type: 'edit' }));
     const stamp = (await get(projectRoot)).artifacts[0].lastModified;
-    await new Promise((r) => setTimeout(r, 5));
-    await add(V('a.md', { sessionId: 's2', type, author, ...(type === 'delivered' ? { toolUseId: 'toolu_d' } : {}) }));
+    // WHY a faked clock, not a real 5 ms sleep: the clock must have moved on so a wrongly bumped lastModified would differ.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 60_000 });
+    try {
+      await add(V('a.md', { sessionId: 's2', type, author, ...(type === 'delivered' ? { toolUseId: 'toolu_d' } : {}) }));
+    } finally { vi.useRealTimers(); }
     const a = (await get(projectRoot)).artifacts[0];
     expect(a.lastModified).toBe(stamp);
     expect(a.versions).toHaveLength(2);
