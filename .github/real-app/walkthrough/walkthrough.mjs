@@ -703,6 +703,9 @@ try {
     const startBtn = page.getByRole('button', { name: /^(Start|Create) session$/ });
     const foldBtn = page.getByRole('button', { name: WORDS.newSession });
     for (let i = 0; i < 20 && !(await startBtn.first().isVisible().catch(() => false)); i++) {
+      // WHY here too (Windows, run 5): the popup arrives a few seconds AFTER the reopened app shows, so the single dismiss above
+      // came too early and the popup covered the form for the whole wait. A user dismisses it whenever it appears.
+      await dismissSlowWarning();
       if (await foldBtn.isVisible().catch(() => false)) await foldBtn.click({ timeout: 5_000 }).catch(() => {});
       await page.getByRole('button', { name: WORDS.tipGotIt }).click({ timeout: 500 }).catch(() => {});
       await sleep(750);
