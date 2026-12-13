@@ -249,6 +249,22 @@ describe('direct path: slow and heavy records (review N4)', () => {
   });
 });
 
+describe('direct path: either side can start the link (a firewall that blocks one side\'s inbound)', () => {
+  // WHY both directions: if only the lower id ever dialled, a computer whose firewall drops inbound connections could never be reached when it was the one that had to be dialled,
+  // and nothing would ever dial out from it. The code dials from whichever side hears the other (discovery calls dial() on each); this pins that either side alone is enough.
+  it('a link forms when ONLY A dials, and when ONLY B dials; frames then flow both ways', async () => {
+    for (const dialer of ['A', 'B'] as const) {
+      const w = await mk(['A', 'B']);
+      const other = dialer === 'A' ? 'B' : 'A';
+      w.devs[dialer].direct.dial('127.0.0.1', w.devs[other].direct.port);
+      await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+      await send(w.devs.A, 'from A'); await send(w.devs.B, 'from B');
+      expect(w.devs.B.got).toEqual(['from A']); expect(w.devs.A.got).toEqual(['from B']);
+      await w.stop(); open.pop();
+    }
+  });
+});
+
 describe('direct path: choosing a path and switching mid-stream (no frame lost or doubled)', () => {
   const count = (arr: string[]): Map<string, number> => { const m = new Map<string, number>(); for (const x of arr) m.set(x, (m.get(x) ?? 0) + 1); return m; };
   it('relay, then direct (relay cut), then relay again: every frame arrives exactly once', async () => {
