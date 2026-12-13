@@ -41,6 +41,9 @@ export function watchDrawingStatus(onChange: (withoutGpu: boolean) => void): voi
   };
   app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') recheck(); });
   app.on('gpu-info-update', recheck);
+  // WHY one late look (code review F7): Chromium may settle on processor drawing shortly after start-up without either
+  // signal above; a single check once the app has settled catches that. One timer, once.
+  setTimeout(recheck, 15000);
 }
 
 // The offer is shown once per launch across every window: the first window to claim it while drawing without the

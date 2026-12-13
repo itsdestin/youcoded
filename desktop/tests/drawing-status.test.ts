@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let status: Record<string, string> = { gpu_compositing: 'enabled' };
-vi.mock('electron', () => ({ app: { getGPUFeatureStatus: () => status, on: vi.fn() } }));
+vi.mock('electron', () => ({ app: { getGPUFeatureStatus: () => status, on: vi.fn(), getPath: () => '/tmp', getVersion: () => '0.0.0', quit: vi.fn() } }));
 
 beforeEach(() => { vi.resetModules(); });
 
@@ -24,5 +24,18 @@ describe('drawing status', () => {
     status = { gpu_compositing: 'disabled_software' };
     expect(m.claimDrawingOffer()).toBe(true);
     expect(m.claimDrawingOffer()).toBe(false);
+  });
+});
+
+describe('the performance:drawing channel', () => {
+  it('answers without claiming unless asked, and gives the claim once', async () => {
+    status = { gpu_compositing: 'unavailable_software' };
+    const { appChannels } = await import('../src/main/ipc/app');
+    const ch = appChannels.find((c) => c.name === 'performance:drawing')!;
+    expect(ch.desktopOnly).toBe(true);
+    const call = (p: unknown) => (ch as any).handler(p, {});
+    expect(await call({})).toEqual({ withoutGpu: true });
+    expect(await call({ claim: true })).toEqual({ withoutGpu: true, claimed: true });
+    expect(await call({ claim: true })).toEqual({ withoutGpu: true, claimed: false });
   });
 });

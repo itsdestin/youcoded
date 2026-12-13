@@ -104,3 +104,31 @@ describe('Reduced Effects neutralises theme-injected animation', () => {
     expect(css).toContain('.legacy-glow { animation: none !important; }');
   });
 });
+
+// Reduce visual effects makes every surface fully solid (Destin, 2026-12-12, lighter-effects deck: "enabling reduce
+// effects should just make everything fully opaque"; card #351). Seen red by removing the `reducedEffects ? 1 :`.
+describe('Reduce visual effects: every surface fully solid', () => {
+  const glassTheme = { ...minimalTheme, background: { type: 'gradient', value: 'linear-gradient(#000,#111)', 'panels-blur': 12, 'bubble-blur': 12, 'panels-opacity': 0.6, 'bubble-opacity': 0.5, 'terminal-opacity': 0.85 } };
+  const v = (name: string) => document.documentElement.style.getPropertyValue(name);
+  it('keeps the theme see-through with effects on', () => {
+    applyThemeToDom(glassTheme as any, false);
+    expect(v('--panels-opacity')).toBe('0.6');
+    expect(v('--bubble-opacity')).toBe('0.5');
+    expect(v('--terminal-xterm-opacity')).toBe('0.85');
+  });
+  it('panels, bubbles and the terminal are fully solid with Reduce visual effects on', () => {
+    applyThemeToDom(glassTheme as any, true);
+    expect(v('--panels-opacity')).toBe('1');
+    expect(v('--bubble-opacity')).toBe('1');
+    expect(v('--terminal-xterm-opacity')).toBe('1');
+  });
+});
+
+describe('the update chip pulse', () => {
+  it('stops under Reduce visual effects, keeping the chip (deck Q-6)', async () => {
+    const fs = await import('node:fs');
+    const motion = fs.readFileSync('src/renderer/styles/motion.css', 'utf8');
+    expect(motion).toMatch(/html\[data-reduced-effects\] \.update-chip-glow \{ animation: none !important; \}/);
+    expect(fs.readFileSync('src/renderer/components/StatusBar.tsx', 'utf8')).toMatch(/'update-chip-glow [^']*animate-\[version-glow/);
+  });
+});

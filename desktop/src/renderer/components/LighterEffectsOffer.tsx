@@ -5,7 +5,7 @@
 //
 // When it shows (deck W-3, all ticked): drawing without the graphics chip (Chromium's own answer, main/
 // drawing-status.ts), Reduce visual effects off, Don't ask again never chosen, and not yet shown this launch in any
-// window (main hands the claim to the first window that asks). Checked once the app has drawn, and again whenever
+// window (main hands the claim to the first window that asks). Asked once the first screen has drawn, and again whenever
 // drawing moves off the chip mid-run (a graphics reset). Phones and remote browsers always answer "graphics chip".
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Toggle } from './ui';
@@ -39,10 +39,20 @@ export function LighterEffectsOffer() {
         if (!cancelled && r.claimed) setOpen(true);
       }).catch(() => { /* benign: no answer means "do not show" — the offer must never appear by mistake */ });
     };
-    ask();
+    // WHY wait (deck W-4): the window must never delay the app opening. Ask only once the first screen has drawn
+    // (the next frame) and the page has a quiet moment (idle, at most 3 s later).
+    let idle = 0;
+    const frame = requestAnimationFrame(() => {
+      const ric = (window as any).requestIdleCallback as ((cb: () => void, o: { timeout: number }) => number) | undefined;
+      idle = ric ? ric(ask, { timeout: 3000 }) : window.setTimeout(ask, 500);
+    });
     // A graphics reset that ends in processor drawing: ask again (main still hands out only one claim per launch).
     const off = perf.onDrawingChanged?.((s) => { if (s.withoutGpu) ask(); });
-    return () => { cancelled = true; off?.(); };
+    return () => {
+      cancelled = true; off?.(); cancelAnimationFrame(frame);
+      const cic = (window as any).cancelIdleCallback as ((id: number) => void) | undefined;
+      if (idle) (cic ?? window.clearTimeout)(idle);
+    };
   }, [reducedEffects]);
 
   if (!open) return null;
