@@ -63,6 +63,12 @@ The Chat View timeline is built from four event sources:
 - `npm run lint:design` — the design-system check (`@shadcn/lint` through oxlint, config `desktop/.oxlintrc.design.json`): raw palette colors, arbitrary values like `text-[12.5px]`, restyled `components/ui/` primitives, class names Tailwind can't generate. **Report-only** (warnings, exit 0) until each rule's count reaches zero; its messages name the color, size or primitive to use instead. When editing renderer UI, run it on the files you touched and don't add new warnings.
 - `npm run knip` — Dead-code check. **This is the authority on "is X still used?" — do not answer that from a `grep`** (see the workspace `CLAUDE.md` → "Never assert a negative from a single search"). Config + the rationale for every ignore lives in `desktop/knip.jsonc`; it runs as its own step in `desktop-ci.yml`. It gates only on the categories that are clean today (`files`, `unresolved`, `duplicates`, `dependencies`) and reports the rest as warnings, so a green run does NOT mean zero findings — read the output.
 
+### How tests are written here
+
+Fewer, larger tests that use a feature the way a person does: render the real screen (or call the real entry point), click/type/send, then assert what happened — not how it is built. Each test file belongs to one feature (`tests/<Feature>.test.tsx`), never one file per bug or task; a bug fix adds a case to its feature's file. Shared rigs (fake backend, fake phone, render helpers) live in `tests/helpers/`, not copied per file.
+
+Never pin wording or looks: no exact sentences, regex phrases, `toContain` on shown text, CSS classes or colour/spacing values. Find elements by role, label or test id and check the outcome; Destin judges copy and appearance on screenshots. `tests/no-sentence-pins.test.ts` fails on all of these (text the test supplies itself is allowed). Wait on a signal (`vi.waitFor`, an event, fake timers), never a fixed sleep (`tests/test-waits.test.ts`). Rule and reasons: workspace `.claude/rules/test-suite-hygiene.md`.
+
 ### `allowScripts` in package.json
 
 npm 12 (Node 26+) blocks dependency install scripts by default; CI is on Node 22 (npm 10) and never sees this. Without an entry, `npm ci` "succeeds" but leaves `node_modules/electron/` with **no binary inside**, and the failure surfaces much later as `Electron failed to install correctly` when `run-dev.sh` launches. Every fresh checkout and every new worktree hit it.
