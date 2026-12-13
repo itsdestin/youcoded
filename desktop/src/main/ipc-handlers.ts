@@ -2638,7 +2638,8 @@ export function registerIpcHandlers(
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); remoteServer?.broadcastHandedOver(ended, focus); } });
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); // WHY publish (not a raw broadcast): the one door for a session's phone-side push. everyPhone: a phone that was watching the old tab must hear it whether or not it has opened the new one; `windows` is a no-op because endedInto above already told the window.
+      publish(ended, IPC.SESSION_HANDED_OVER, { oldId: ended, newId: focus }, { everyPhone: true, windows: () => undefined }); } });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

@@ -1778,16 +1778,6 @@ describe('RemoteServer terminal relay (the stream itself lives in the session re
     expect(sent[1]).toMatchObject({ type: 'pty:output', payload: { sessionId: 's1', data: '', offset: 5 } });
   });
 
-  it('broadcastHandedOver sends session:handed-over to every connected client through the real broadcast path', async () => {
-    const server = await newServer();
-    const a: any[] = []; const b: any[] = [];
-    server.clients.add({ id: 'c1', ws: { readyState: 1, send: (d: string) => a.push(JSON.parse(d)) }, token: 't', ip: '1.2.3.4', connectedAt: 0 });
-    server.clients.add({ id: 'c2', ws: { readyState: 1, send: (d: string) => b.push(JSON.parse(d)) }, token: 't', ip: '1.2.3.5', connectedAt: 0 });
-    server.broadcastHandedOver('old-1', 'watch-1');
-    expect(a).toEqual([{ type: 'session:handed-over', payload: { oldId: 'old-1', newId: 'watch-1' } }]);
-    expect(b).toHaveLength(1);
-  });
-
   it('broadcast() does no work at all when no client is connected', async () => {
     const server = await newServer();
     const stringify = vi.spyOn(JSON, 'stringify');

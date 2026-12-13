@@ -305,3 +305,15 @@ describe('bytes to a phone with ten busy conversations', () => {
     expect(one.total).toBeLessThan(all.total * 0.12);
   });
 });
+
+// A chat taken to another device reaches phones through publish (not a raw broadcast): every phone, no window leg (endedInto told the window already).
+describe('session:handed-over', () => {
+  it('goes to every phone and to no window when published the way ipc-handlers publishes it', async () => {
+    const { createPublish } = await import('../src/main/publish');
+    const toSockets: any[] = []; const toWindows: any[] = [];
+    const pub = createPublish({ records: { note: () => 1, epochOf: () => 'e' } as any, toWindows: (...a: any[]) => { toWindows.push(a); }, toSockets: (m, ids) => { toSockets.push([m, ids]); } });
+    pub('old', 'session:handed-over', { oldId: 'old', newId: 'new' }, { everyPhone: true, windows: () => undefined });
+    expect(toSockets).toEqual([[{ type: 'session:handed-over', payload: { oldId: 'old', newId: 'new' } }, undefined]]);
+    expect(toWindows).toEqual([]);
+  });
+});
