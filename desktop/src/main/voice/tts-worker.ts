@@ -87,10 +87,10 @@ export class TtsWorkerCore {
 }
 
 /** Load sherpa-onnx's OfflineTts from the downloaded runtime and voice. `requireModule` is injectable for tests. */
-function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown): Promise<TtsEngine> {
+export function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown): Promise<TtsEngine> {
   const addon = addonPath(userDataPath);
   const req = requireModule ?? createRequire(addon);
-  let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number }): { samples: Float32Array } } };
+  let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }): { samples: Float32Array } } };
   try { req(addon); sherpa = req(wrapperEntryPath(userDataPath)) as typeof sherpa; }
   catch (err) { return Promise.reject(new Error(`The speech engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`)); }
   const dir = ttsModelDir(userDataPath);
@@ -100,7 +100,11 @@ function createTtsEngine(userDataPath: string, requireModule?: (p: string) => un
     model: { vits: { model: path.join(dir, TTS_MODEL_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir: path.join(dir, TTS_DATA_DIR) }, numThreads: 2, provider: 'cpu', debug: false },
     maxNumSentences: 1,
   });
-  return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text) => tts.generate({ text, sid: 0, speed: 1 }).samples });
+  // WHY enableExternalBuffer:false: by default sherpa-onnx hands back samples in memory it owns (an
+  // "external" buffer). Electron's V8 memory cage refuses those, so inside the app every reading failed with
+  // "External buffers are not allowed" — plain Node (where the earlier synthesis check ran) accepts them.
+  // false makes sherpa copy the samples into an ordinary buffer. Found on the first real run, 2026-12-13.
+  return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text) => tts.generate({ text, sid: 0, speed: 1, enableExternalBuffer: false }).samples });
 }
 
 function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {

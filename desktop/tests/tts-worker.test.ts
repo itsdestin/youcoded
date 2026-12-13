@@ -2,7 +2,7 @@
 // Contract: sentences are spoken one at a time as chunks; at most a few are ahead of what the page has played (a bounded queue);
 // one reading at a time; Stop is silent; a failing sentence is one error, never a crash.
 import { describe, it, expect } from 'vitest';
-import { TtsWorkerCore, TTS_AHEAD, type TtsWorkerOut } from '../src/main/voice/tts-worker';
+import { TtsWorkerCore, TTS_AHEAD, createTtsEngine, type TtsWorkerOut } from '../src/main/voice/tts-worker';
 
 function setup(opts: { fail?: (text: string) => boolean } = {}) {
   const sent: TtsWorkerOut[] = [];
@@ -87,3 +87,18 @@ describe('TtsWorkerCore', () => {
 import { vi } from 'vitest';
 const vi_waitFor = (fn: () => boolean) => vi.waitFor(() => { if (!fn()) throw new Error('not yet'); });
 const settleTurns = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+describe('the built-in voice engine loader', () => {
+  // WHY: Electron's V8 memory cage refuses sherpa-onnx's default "external" sample buffers, so every reading
+  // in the real app failed with "External buffers are not allowed" while plain-Node checks passed.
+  it('asks sherpa-onnx for ordinary (non-external) sample buffers, which Electron accepts', async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    class FakeOfflineTts {
+      sampleRate = 22050;
+      generate(r: Record<string, unknown>) { requests.push(r); return { samples: new Float32Array([0.5]) }; }
+    }
+    const engine = await createTtsEngine('/nowhere', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    expect(Array.from(engine.generate('Hello.'))).toEqual([0.5]);
+    expect(requests[0]).toMatchObject({ text: 'Hello.', enableExternalBuffer: false });
+  });
+});
