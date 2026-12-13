@@ -64,6 +64,8 @@ export interface DirectOptions {
   allowLoopback?: boolean;
   /** 0 (default): the system picks. */
   port?: number;
+  /** Start with listening and discovery OFF (the person's same-wifi setting is off); setActive(true) turns them on later without a restart. */
+  startPaused?: boolean;
   /** How other devices are found. Omitted: only devices that dial us (or that `dial()` is told about) connect. */
   discovery?: Discovery | null;
   now?: () => number;
@@ -167,6 +169,35 @@ export class DirectCarrier implements Carrier {
   async start(): Promise<number> {
     if (this.#started) return this.#port;
     this.#started = true;
+    if (this.#o.startPaused) { this.#active = false; return 0; }
+    await this.begin();
+    return this.#port;
+  }
+  // WHY a setting that works live (the same-wifi on/off): on = listen and announce; off = no listener, no discovery, no connection, no socket at all. One carrier object stays, so the link's callbacks stay wired.
+  #active = true;
+  #toggle: Promise<void> = Promise.resolve();
+  /** Is the carrier listening and discovering right now? (False while switched off by the person's setting.) */
+  get active(): boolean { return this.#active && this.#started && !this.#stopped; }
+  /** Switch listening, discovery and connections on or off. Safe to call in any order; calls run one after another. */
+  setActive(on: boolean): Promise<void> {
+    const run = this.#toggle.then(() => this.setActiveNow(on), () => this.setActiveNow(on));
+    this.#toggle = run.catch(() => { /* benign: the caller of setActive sees the failure; this copy only keeps the queue moving for the next call */ });
+    return run;
+  }
+  private async setActiveNow(on: boolean): Promise<void> {
+    if (!this.#started || this.#stopped || on === this.#active) return;
+    if (on) { this.#active = true; await this.begin(); this.#change.forEach((cb) => cb()); return; }
+    this.#active = false;
+    if (this.#recheck) clearInterval(this.#recheck); this.#recheck = null;
+    await this.#syncing.catch(() => { /* benign: a failed re-listen is already logged by its caller; this only waits for it to end */ });
+    this.#o.discovery?.stop();
+    for (const p of [...this.#peers.values()]) this.drop(p, 'switched-off');
+    for (const sk of this.#sockets) sk.destroy();
+    await Promise.all([...this.#servers.values()].map((sv) => new Promise<void>((r) => sv.close(() => r()))));
+    this.#servers.clear(); this.#hostsSeen = '';
+    this.#change.forEach((cb) => cb());
+  }
+  private async begin(): Promise<void> {
     // WHY only a successful bind counts as "seen" (review): otherwise the first failed listen is never tried again
     if (await this.syncServers()) this.#hostsSeen = [...this.hostsQuiet()].sort().join(',');
     this.#o.discovery?.start({
@@ -179,7 +210,6 @@ export class DirectCarrier implements Carrier {
     // WHY the same tick also looks at the addresses (review N1): a wifi change or a wake from sleep changes which addresses exist, and no event tells this carrier; listening is moved only when the list really changed.
     this.#recheck = setInterval(() => { this.revalidate(); void this.refreshIfAddressesChanged(); }, this.#lim.recheckMs);
     this.#recheck.unref?.();
-    return this.#port;
   }
   #hostsSeen = '';
   readonly #heard = new Set<string>();
@@ -237,7 +267,7 @@ export class DirectCarrier implements Carrier {
     return run;
   }
   private async syncServersNow(): Promise<boolean> {
-    if (this.#stopped) return true;
+    if (this.#stopped || !this.#active) return true;
     const want = new Set(this.hosts());
     for (const [h, s] of this.#servers) if (!want.has(h)) { s.close(); this.#servers.delete(h); }
     let all = true;
@@ -295,7 +325,7 @@ export class DirectCarrier implements Carrier {
     this.track(sock);
     const addr = sock.remoteAddress?.replace(/^::ffff:/, '');
     // Refused BEFORE any read: not a private caller, or too many handshakes already (W-3).
-    if (!this.okCaller(addr) || this.#stopped || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
+    if (!this.okCaller(addr) || this.#stopped || !this.#active || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
     const a = addr as string;
     this.#pre.set(a, (this.#pre.get(a) ?? 0) + 1); this.#preTotal++;
     // Two clocks: a short one for the whole first message (idle callers are dropped fast), a longer one for the finish. A caller counts as "raw" until
@@ -349,7 +379,7 @@ export class DirectCarrier implements Carrier {
   /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */
   dial(host: string, port: number): void {
     const ep = `${host}:${port}`;
-    if (this.#stopped || this.#dialing.has(ep) || !this.okCaller(host)) return;
+    if (this.#stopped || !this.#active || this.#dialing.has(ep) || !this.okCaller(host)) return;
     // WHY our own announcement is not dialled (two-computer run 9): the multicast group loops our own packets back, so every announcement we made was "heard" and dialled, and the handshake then refused it as `self` every
     // retry (about every 15 s). That filled the log with refusals and hid whether the OTHER device was ever heard. Own = one of the addresses we listen on, at the port we listen on.
     if (port === this.#port && this.hostsQuiet().includes(host)) return;

@@ -764,10 +764,11 @@ export class MeshService {
     const baseCarrier = this.o.carrier ?? (this.#relay ? relayCarrier(this.#relay) : null);
     // The same-wifi direct path: one PathCarrier over the relay (or none) and the direct connections; the link sees one carrier. startDirect() returns null (and opens nothing) unless the fence allows it.
     const dopt = this.o.direct;
+    await this.loadSettings();   // WHY here: the person's same-wifi choice decides whether the path starts listening at all (loaded again later with the rest; reading is harmless)
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.o.testMode }, env: dopt.env, carrier: {
       identity: this.id, secrets: () => this.#book.secrets(), signKeyFor: (d) => this.roster.signKeyFor(d),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
-      log: (e, f) => this.o.log(`direct-${e}`, f),
+      log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false,
     } }) : null;
     this.#base = baseCarrier;
     // WHY (engine state `path`): a same-wifi link forming or dropping changes a device's row from relay to direct and back, so open screens are poked at once, the same way a relay presence change does (they ask for the state again)
@@ -1174,14 +1175,26 @@ export class MeshService {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
     if (!raw) return;
     try {
-      const j = JSON.parse(raw.toString('utf8')) as { storageMode?: unknown };
+      const j = JSON.parse(raw.toString('utf8')) as { storageMode?: unknown; directEnabled?: unknown };
       this.#storageMode = j.storageMode === 'everything' || j.storageMode === 'recent' ? j.storageMode : null;
+      this.#directChosen = typeof j.directEnabled === 'boolean' ? j.directEnabled : null;
     }
     catch (cause) { reportFailure({ what: 'read the mesh settings file (the storage setting stays at its default)', cause, where: 'mesh.service' }); }
   }
-  /** The file holds the storage mode and nothing else, and exists only once a mode was chosen. */
+  /** The file holds the storage mode and the same-wifi choice, and exists only once one of them was chosen. */
   private async saveSettings(): Promise<void> {
-    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ storageMode: this.#storageMode })));
+    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ storageMode: this.#storageMode, ...(this.#directChosen === null ? {} : { directEnabled: this.#directChosen }) })));
+  }
+  /** The person's same-wifi choice (null = never chosen: on, per DECISIONS section 9: same wifi is used whenever it is available). */
+  #directChosen: boolean | null = null;
+  /** Same-wifi setting: `enabled` is the saved choice, `available` is whether this build may run the path at all (the test-mode fence of direct/index.ts: a shipped build has none yet). */
+  directSetting(): { enabled: boolean; available: boolean } { return { enabled: this.#directChosen !== false, available: this.#direct !== null }; }
+  /** Turn the same-wifi path on or off now, and remember the choice across restarts. Off leaves no listener, no discovery and no socket; on starts them again. With no direct path in this build only the choice is saved. */
+  async setDirectEnabled(on: boolean): Promise<{ enabled: boolean; available: boolean }> {
+    this.#directChosen = on;
+    await this.saveSettings();
+    await this.#direct?.setActive(on);
+    return this.directSetting();
   }
   // ---------------------------------------------------------------- how much this device holds (design 2.2, 5.8): engine only, no screen yet
   private startStorageNow(link: Link, store: import('./store').ChatStore): void {

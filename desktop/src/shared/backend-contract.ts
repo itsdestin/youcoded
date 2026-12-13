@@ -645,6 +645,8 @@ export const IPC = {
   MESH_BATTERY_EXEMPTION_REQUEST: 'mesh:battery-exemption-request',
   MESH_BATTERY_ASK_SHOWN: 'mesh:battery-ask-shown',
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
+  MESH_DIRECT_GET: 'mesh:direct-get',
+  MESH_DIRECT_SET: 'mesh:direct-set',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----
   // list = the fixed upgradeable-backend rows (hasKey flags); set/remove-key
   // manage the encrypted key; test = never-throws connectivity check.

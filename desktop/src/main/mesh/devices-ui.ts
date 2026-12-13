@@ -17,7 +17,7 @@ import { NoRelayConfiguredError, type MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshDirectSetting, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent, MeshSyncProblemsResult, MeshSyncAttention, MeshResetupResult, MeshTrashListResult, MeshTrashRestoreResult } from '../../shared/mesh-devices-types';
 import path from 'path';
 import { reportFailure } from '../report-failure';
 import { backupForState, clearNeedsRepairIfPaired, needsRepairNow } from './active';
@@ -114,6 +114,9 @@ export class MeshDevicesUi {
     return { rows, byId };
   }
 
+  directGet(): MeshDirectSetting { return this.#svc.directSetting(); }
+  directSet(enabled: boolean): Promise<MeshDirectSetting> { return this.#svc.setDirectEnabled(enabled); }
+
   private skewView(rows: MeshDeviceRow[]): Pick<MeshState, 'clockSkew'> {
     const k = this.#svc.directClockSkew();
     return k ? { clockSkew: { peer: k.peer, peerName: rows.find((r) => r.id === k.peer)?.name ?? null, seconds: k.seconds } } : {};
@@ -135,6 +138,7 @@ export class MeshDevicesUi {
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
       ...(inSet ? this.skewView(rows) : {}),
+      direct: svc.directSetting(),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
   }

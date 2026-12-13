@@ -135,12 +135,17 @@ export interface MeshState {
   stale?: MeshStaleOffer | null;
   /** Set while a paired device's same-wifi connection is being refused only because its clock and this one differ by more than 2 minutes. `peer` = its device id, `peerName` its name when known, `seconds` = its clock minus this one's (negative: it is behind). Cleared when a connection to it works, or after 10 minutes without another refusal. Absent otherwise. A clock more than about 15 minutes off cannot be told from a stranger, so it is not reported. */
   clockSkew?: { peer: string; peerName: string | null; seconds: number };
+  /** The same-wifi setting, so a screen needs no second call. */
+  direct?: MeshDirectSetting;
 }
 
 /** "Restore deleted files": files removed by another device, held on this one, grouped by project. `id` is opaque (give it to restore). `removedMs` is the day it was removed (start of the day, UTC). */
 export type MeshTrashListResult = { ok: true; projects: Array<{ project: string; name: string; files: Array<{ id: string; path: string; removedMs: number; size: number }> }> } | { ok: false; failure: MeshFailure };
 /** `restored[].keptAs` equals `path` unless a file was already there, in which case the restored one has a "(from <device>, <date>)" name. `failed` ids stay held. */
 export type MeshTrashRestoreResult = { ok: true; restored: Array<{ id: string; path: string; keptAs: string }>; failed: string[] } | { ok: false; failure: MeshFailure };
+
+/** The same-wifi setting. `enabled` = the person's choice (on unless turned off); `available` = this build can run the same-wifi path at all (false while it is behind the test-mode fence: the choice is then only saved). Both false when the Mesh is off. */
+export interface MeshDirectSetting { enabled: boolean; available: boolean }
 
 /** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
 export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here'; names: string[]; by: string }
@@ -320,6 +325,8 @@ export interface MeshChannelTypes {
   'mesh:battery-exemption-request': { request: Record<string, never>; response: { ok: boolean } };
   'mesh:battery-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
   'mesh:battery-ask-shown-set': { request: { shown: boolean }; response: { ok: boolean } };
+  'mesh:direct-get': { request: Record<string, never>; response: MeshDirectSetting };
+  'mesh:direct-set': { request: { enabled: boolean }; response: MeshDirectSetting };
   'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
 
@@ -382,6 +389,10 @@ export interface MeshBridge {
   trashRestore?(ids: string[]): Promise<MeshTrashRestoreResult>;
   trashRestoreAll?(): Promise<MeshTrashRestoreResult>;
   setBatteryAskShown?(shown: boolean): Promise<{ ok: boolean }>;
+  /** The same-wifi setting and whether this build can run it. */
+  directGet?(): Promise<MeshDirectSetting>;
+  /** Turn same-wifi on or off now (no restart); the choice is remembered. */
+  directSet?(enabled: boolean): Promise<MeshDirectSetting>;
   restoreFromBackup?(req: { provider: MeshBackupProvider }): Promise<MeshRestoreFromBackupResult>;
   onSyncProblemsChanged?(cb: () => void): () => void;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
