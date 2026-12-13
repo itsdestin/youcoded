@@ -2052,6 +2052,8 @@ export class MeshService {
   async refreshNetwork(): Promise<void> { await this.#direct?.refreshInterfaces(); }
   /** TEST CONTROL (rig): where the direct listener is, and a way to introduce two devices (a real run uses discovery). Null/no-op when the direct path is off. */
   directPort(): number | null { return this.#direct ? this.#direct.port : null; }
+  /** A paired device whose same-wifi handshake was refused only because the two clocks differ by more than the 2-minute window (null = none). */
+  directClockSkew(): { peer: string; seconds: number } | null { return this.#direct?.clockSkew() ?? null; }
   directDial(host: string, port: number): void { this.#direct?.dial(host, port); }
   directCut(): void { this.#direct?.dropAll(); }
   /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */

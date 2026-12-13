@@ -99,6 +99,23 @@ describe('direct handshake (security MUST 7)', () => {
     let e2: unknown; try { late.resp.m1(late.ini.m1()); } catch (x) { e2 = x; }
     expect((e2 as HandshakeRefused).code).toBe('stale');
   });
+  it('clock skew: a stale refusal names the member and how far its clock is off, but only when the member\'s own signature held (a forger gets bad-signature, never a skew)', () => {
+    const p = pair();
+    const late = run(p, { now: NOW - M1_WINDOW_MS - 5_000 });
+    let e: unknown; try { late.resp.m1(late.ini.m1()); } catch (x) { e = x; }
+    const r = e as HandshakeRefused;
+    expect(r.code).toBe('stale');
+    expect(r.detail?.peer.equals(p.a.deviceId)).toBe(true);
+    expect(r.detail?.skewMs).toBe(-(M1_WINDOW_MS + 5_000));
+    // a device that only holds the secret and names a member, with the wrong time as well: no skew claim
+    const removed = generateIdentity(); const third = generateIdentity(); p.members.add(third.deviceId.toString('hex'));
+    const sk = signKeys([p.a, p.b, third], p.members);
+    const liar = { deviceId: third.deviceId, signSeed: removed.signSeed } as unknown as DeviceIdentity;
+    const ini = new Initiator({ identity: liar, signKeyFor: sk }, secret, NOW - M1_WINDOW_MS - 5_000);
+    const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys([secret], NOW), NOW, new ReplayCache());
+    let e2: unknown; try { resp.m1(ini.m1()); } catch (x) { e2 = x; }
+    expect((e2 as HandshakeRefused).code).toBe('bad-signature'); expect((e2 as HandshakeRefused).detail).toBeUndefined();
+  });
   it('the replay memory is bounded and forgets old entries', () => {
     const c = new ReplayCache(4, 1000);
     for (let i = 0; i < 10; i++) expect(c.check(Buffer.from([i]), 0)).toBe(false);

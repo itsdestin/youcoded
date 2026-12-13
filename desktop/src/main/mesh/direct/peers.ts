@@ -50,6 +50,7 @@ export interface DirectLimits {
 }
 const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000, recordMs: 20_000, heldBytes: 64 * 1024 * 1024, recheckMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
+const SKEW_TTL_MS = 10 * 60_000;
 
 export interface DirectOptions {
   identity: DeviceIdentity;
@@ -182,6 +183,18 @@ export class DirectCarrier implements Carrier {
   }
   #hostsSeen = '';
   readonly #heard = new Set<string>();
+  // A member whose first message was refused ONLY because its clock differs from ours by more than the window. Cleared when that member connects, and forgotten after SKEW_TTL_MS without another refusal (it retries every minute or less while the clocks still differ).
+  readonly #skew = new Map<string, { seconds: number; at: number }>();
+  private noteSkew(peer: string, skewMs: number): void {
+    this.#skew.set(peer, { seconds: Math.round(skewMs / 1000), at: this.now() });
+    this.#change.forEach((cb) => cb());
+  }
+  /** The most recent clock-skew refusal still standing: who (hex id) and how many seconds their clock is ahead of ours (negative = behind). null when none. */
+  clockSkew(): { peer: string; seconds: number } | null {
+    let best: { peer: string; seconds: number; at: number } | null = null;
+    for (const [peer, v] of this.#skew) { if (this.now() - v.at > SKEW_TTL_MS) { this.#skew.delete(peer); continue; } if (!best || v.at > best.at) best = { peer, ...v }; }
+    return best ? { peer: best.peer, seconds: best.seconds } : null;
+  }
   readonly #said = new Set<string>();
   /** One log line per (address, event, reason): the same decision is not repeated every five seconds. */
   private once(ep: string, event: string, why: string): void {
@@ -298,7 +311,12 @@ export class DirectCarrier implements Carrier {
     const resp = new Responder(this.deps(), candidateSlotKeys(this.newestSecret(), this.now()), this.now(), this.#replay);
     let buf = Buffer.alloc(0);
     let stage: 'm1' | 'm3' = 'm1';
-    const fail = (e: unknown): void => { this.log('direct-inbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' }); finish(); sock.destroy(); };
+    const fail = (e: unknown): void => {
+      this.log('direct-inbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' });
+      // the refusal really was about time, from a member whose own signature held: remember it for the state (see clockSkew())
+      if (e instanceof HandshakeRefused && e.code === 'stale' && e.detail) this.noteSkew(e.detail.peer.toString('hex'), e.detail.skewMs);
+      finish(); sock.destroy();
+    };
     const onData = (d: Buffer): void => {
       buf = Buffer.concat([buf, d]);
       try {
@@ -341,7 +359,8 @@ export class DirectCarrier implements Carrier {
     // an address that is heard is dialled unless one of these holds.
     for (const p of this.#peers.values()) if (p.endpoint === ep) { this.once(ep, 'not-dialling', 'already-connected'); return; }
     const r = this.#retry.get(ep);
-    if (r && this.now() < r.until) { this.once(ep, 'not-dialling', 'waiting-after-failure'); return; }
+    // WHY the pause can never be longer than its own cap: a clock set BACK after the failure (the very fix for clock skew) would otherwise leave the wait many minutes long
+    if (r && this.now() < r.until && r.until - this.now() <= 60_000) { this.once(ep, 'not-dialling', 'waiting-after-failure'); return; }
     if (this.#dialing.size >= 8) { this.once(ep, 'not-dialling', 'too-many-dials-at-once'); return; }
     this.#dialing.add(ep);
     const newest = this.newestSecret()[0];
@@ -384,6 +403,7 @@ export class DirectCarrier implements Carrier {
   // ---------------------------------------------------------------- after the handshake
   private adopt(sock: net.Socket, chan: Channel, weDialed: boolean, endpoint: string | null, leftover: Buffer = Buffer.alloc(0)): void {
     if (chan.peer.equals(this.#o.identity.deviceId)) { sock.destroy(); return; }
+    if (this.#skew.delete(chan.peer.toString('hex'))) this.#change.forEach((cb) => cb());   // a handshake with that device worked: its clock is fine now
     const p = new Peer(sock, chan, weDialed, endpoint, this.now());
     const old = this.#peers.get(p.hex);
     if (old) {

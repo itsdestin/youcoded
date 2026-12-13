@@ -114,6 +114,11 @@ export class MeshDevicesUi {
     return { rows, byId };
   }
 
+  private skewView(rows: MeshDeviceRow[]): Pick<MeshState, 'clockSkew'> {
+    const k = this.#svc.directClockSkew();
+    return k ? { clockSkew: { peer: k.peer, peerName: rows.find((r) => r.id === k.peer)?.name ?? null, seconds: k.seconds } } : {};
+  }
+
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
@@ -127,6 +132,7 @@ export class MeshDevicesUi {
       hosting: this.hostingView(),
       joining: this.joiningView(),
       stale: inSet ? this.staleOffer(rows) : null,
+      ...(inSet ? this.skewView(rows) : {}),
       ...(backupForState() ? { backup: backupForState() } : {}),   // WHY: a GitHub backup that stopped must be visible, not quiet
     };
   }

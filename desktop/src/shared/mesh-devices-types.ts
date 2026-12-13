@@ -131,6 +131,8 @@ export interface MeshState {
   hosting?: MeshHosting | null;
   joining?: MeshJoining | null;
   stale?: MeshStaleOffer | null;
+  /** Set while a paired device's same-wifi connection is being refused only because its clock and this one differ by more than 2 minutes. `peer` = its device id, `peerName` its name when known, `seconds` = its clock minus this one's (negative: it is behind). Cleared when a connection to it works, or after 10 minutes without another refusal. Absent otherwise. A clock more than about 15 minutes off cannot be told from a stranger, so it is not reported. */
+  clockSkew?: { peer: string; peerName: string | null; seconds: number };
 }
 
 /** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */

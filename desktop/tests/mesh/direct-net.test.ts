@@ -282,6 +282,32 @@ describe('direct path: an announcement that does not verify is said once (two-co
   });
 });
 
+describe('direct path: clock skew (engine state)', () => {
+  it('a member whose clock is 5 minutes ahead is refused as clock skew and reported with the seconds; once its clock is right and it connects, the report clears; other refusals never set it', async () => {
+    let offsetMs = 5 * 60_000;
+    const w = await mk(['A', 'B'], { clock: (n) => (n === 'B' ? () => Date.now() + offsetMs : undefined) });
+    expect(w.devs.A.direct.clockSkew()).toBeNull();
+    w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port);
+    await vi.waitFor(() => expect(w.devs.A.direct.clockSkew()).not.toBeNull());
+    const k = w.devs.A.direct.clockSkew()!;
+    expect(k.peer).toBe(w.devs.B.hex); expect(Math.abs(k.seconds - 300)).toBeLessThan(5);
+    expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(false);
+    offsetMs = 0;                                                           // the person fixes the clock
+    // the dialler waits out its own pause after the failed try; a fresh dial after the pause is what a real announcement does
+    await vi.waitFor(() => { w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port); expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true); }, { timeout: 15_000, interval: 300 });
+    expect(w.devs.A.direct.clockSkew()).toBeNull();
+  }, 30_000);
+  it('a stranger (not a member) with a wrong clock and a replayed junk packet never set it', async () => {
+    const w = await mk(['A']);
+    const outsider = generateIdentity();
+    const ini = new Initiator({ identity: outsider, signKeyFor: () => outsider.signKey }, secret, Date.now() + 10 * 60_000);
+    const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port }); s.on('error', () => undefined);
+    s.on('connect', () => s.write(ini.m1()));
+    await new Promise((r) => setTimeout(r, 300));   // settle: nothing may be reported
+    expect(w.devs.A.direct.clockSkew()).toBeNull(); s.destroy();
+  });
+});
+
 describe('direct path: what happens after an address is heard is always said (two-computer run 8c)', () => {
   it('a dial that is refused, one that is never answered, a second try inside the pause, and a good dial each leave one plain line with the reason', async () => {
     const lines: string[] = [];

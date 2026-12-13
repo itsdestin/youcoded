@@ -87,7 +87,8 @@ export interface HandshakeDeps {
 
 /** A refusal. `code` is for logs (never bytes); the connection is simply closed. */
 export class HandshakeRefused extends Error {
-  constructor(readonly code: 'bad-length' | 'bad-proof' | 'not-member' | 'self' | 'bad-signature' | 'bad-key' | 'stale' | 'replay') { super(`direct handshake refused: ${code}`); this.name = 'HandshakeRefused'; }
+  /** Only for `stale`, and only when the message is really that member's own (its signature held): who, and how far its clock is from ours (its clock minus ours, ms). */
+  constructor(readonly code: 'bad-length' | 'bad-proof' | 'not-member' | 'self' | 'bad-signature' | 'bad-key' | 'stale' | 'replay', readonly detail?: { peer: Buffer; skewMs: number }) { super(`direct handshake refused: ${code}`); this.name = 'HandshakeRefused'; }
 }
 
 export interface Channel {
@@ -181,13 +182,15 @@ export class Responder {
     // The membership check comes BEFORE any reply: a removed or unknown device gets silence (security MUST 7, threat model R-2/W-6).
     const signKey = this.#d.signKeyFor(devI);
     if (!signKey) throw new HandshakeRefused('not-member');
-    // Fresh: within the window of this device's clock. (The slot is the one the key belongs to; it is signed too, below.)
     const sent = Number(t.readBigUInt64BE());
-    if (!Number.isSafeInteger(sent) || Math.abs(sent - this.#now) > M1_WINDOW_MS) throw new HandshakeRefused('stale');
+    if (!Number.isSafeInteger(sent)) throw new HandshakeRefused('stale');
     // WHY the initiator's own signature before ANY reply (review F1): the keyed check only shows the sender holds a secret, and a removed
     // device holds secrets; naming a current member is free. Only the member itself can sign this.
     const slot = slotOf(sent);
     if (!verifySig(signKey, concat(label('sig-I0'), body.subarray(0, 32), nonce, t, u64(slot)), sig0)) throw new HandshakeRefused('bad-signature');
+    // Fresh: within the window of this device's clock. WHY after the signature (clock-skew state): only the member's own message can say "your clock is off by this much"; before it, anyone holding the secret could make a device show a false warning.
+    // (Beyond one 15-minute slot the keyed check above already fails, which looks the same as a stranger; that is not guessed at.)
+    if (Math.abs(sent - this.#now) > M1_WINDOW_MS) throw new HandshakeRefused('stale', { peer: Buffer.from(devI), skewMs: sent - this.#now });
     if (this.#replay.check(mac, this.#now)) throw new HandshakeRefused('replay'); // (after the signature, so only genuine messages are remembered)
     this.#key = key; this.#m1 = m1; this.#peer = Buffer.from(devI);
     this.#sk = random(32);
