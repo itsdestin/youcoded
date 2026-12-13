@@ -1,6 +1,6 @@
-// Setup on an iPhone (Claude Code runs in "the box", claude-box.ts): a fresh install's box downloads Claude Code
-// (about 110 MB) as it starts. Setup starts that download in the background and moves on, instead of holding its
-// check until the download ends; nothing asks the box a question during setup's checks.
+// Setup on an iPhone (Claude Code runs in "the box", claude-box.ts): the box's first start downloads Claude Code
+// (about 110-200 MB). A phone that never set it up starts nothing during setup's checks ("Log in with Claude" does
+// that); a phone that did starts the box in the background and checks whether it is already signed in.
 import { rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -23,7 +23,11 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 }));
 const ensure = vi.fn();
 let boxPresent = true;
-vi.mock('../src/main/claude-box', () => ({ claudeBox: () => (boxPresent ? { ensure } : null) }));
+let setUpBefore = true;
+vi.mock('../src/main/claude-box', () => ({
+  claudeBox: () => (boxPresent ? { ensure } : null),
+  claudeBoxSetUp: async () => setUpBefore,
+}));
 
 import * as prereq from '../src/main/prerequisite-installer';
 import { FirstRunManager } from '../src/main/first-run';
@@ -35,6 +39,7 @@ beforeEach(() => {
   rmSync(SCRATCH_HOME, { recursive: true, force: true });
   vi.clearAllMocks();
   boxPresent = true;
+  setUpBefore = true;
   m.checkDiskSpace.mockReturnValue({ sufficient: true, availableMB: 10_000 });
   m.detectNode.mockResolvedValue({ installed: false });
   m.detectGit.mockResolvedValue({ installed: true, version: 'git 2.56' });
@@ -44,11 +49,21 @@ beforeEach(() => {
 afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 
 describe('setup on a device whose Claude Code runs in the box', () => {
-  it('starts the box in the background and reaches sign-in without waiting for it', async () => {
+  it('a phone that never set Claude Code up starts nothing during setup, so nothing downloads unasked', async () => {
+    setUpBefore = false;
+    const fr = new FirstRunManager();
+    await fr.run();
+    await Promise.resolve(); await Promise.resolve(); // settle: the "set up before?" answer arrives on a later tick
+    expect(ensure).not.toHaveBeenCalled();
+    expect(m.detectAuth).not.toHaveBeenCalled();
+    expect(fr.getState().currentStep).toBe('AUTHENTICATE');
+  });
+
+  it('once set up before, starts the box in the background and reaches sign-in without waiting for it', async () => {
     ensure.mockReturnValue(new Promise(() => { /* still downloading: never settles in this test */ }));
     const fr = new FirstRunManager();
     await fr.run();
-    expect(ensure).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(ensure).toHaveBeenCalledTimes(1));
     expect(m.detectClaude).not.toHaveBeenCalled();
     expect(m.detectAuth).not.toHaveBeenCalled(); // asked only once the box is up
     expect(fr.getState().currentStep).toBe('AUTHENTICATE');

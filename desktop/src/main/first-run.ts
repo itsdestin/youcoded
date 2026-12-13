@@ -8,7 +8,7 @@ import { returnToApp } from './headless/host-bridge';
 // two copies of these steps drifted and the newer one broke in the installed app).
 import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
-import { claudeBox } from './claude-box';
+import { claudeBox, claudeBoxSetUp } from './claude-box';
 import {
   FirstRunState,
   FirstRunStep,
@@ -345,16 +345,16 @@ export class FirstRunManager extends EventEmitter {
     // Claude Code
     const box = claudeBox();
     if (box) {
-      // WHY (iPhone, Destin 2026-12-12: "start it early"): a fresh install's box must download Claude Code (about
-      // 110 MB) and its tools before anything can ask it a question, up to a minute and a half. Waiting for that
-      // here held the setup screen on its check. Instead the download starts now, in the background, and setup
-      // goes on: a brand-new install cannot be signed in yet anyway. "Log in with Claude" waits for this same start
-      // (installClaude), behind the card's "Installing Claude Code…", usually finished by then.
-      // WHY the sign-in check follows the start (fresh review F3): a setup that resumes at sign-in after a restart
-      // re-runs this detection, and the box may already be signed in. Once the box is up, ask it; if it is signed
-      // in, mark sign-in done (setup then skips the step) or, if setup is already waiting on the sign-in screen with
-      // no login under way, finish it the way a completed login does.
-      void box.ensure()
+      // WHY nothing starts here on a phone that never set Claude Code up (Destin, 2026-12-13: "download when
+      // clicking log in with claude", replacing the 2026-12-12 "start it early"): the box's first start downloads
+      // Claude Code (about 110-200 MB), and a person choosing ChatGPT or a key should never pay for it. "Log in with
+      // Claude" starts it (installClaude), behind the card's "Installing Claude Code…".
+      // WHY the sign-in check, once set up (fresh review F3): a setup that resumes at sign-in after a restart re-runs
+      // this detection, and the box may already be signed in. Once the box is up, ask it; if it is signed in, mark
+      // sign-in done (setup then skips the step) or, if setup is already waiting on the sign-in screen with no login
+      // under way, finish it the way a completed login does.
+      void claudeBoxSetUp()
+        .then((before) => { if (!before) throw new Error('not set up'); return box.ensure(); })
         .then(() => detectAuth())
         .then((auth) => {
           if (!auth.installed || this.state.authComplete) return;
@@ -368,7 +368,7 @@ export class FirstRunManager extends EventEmitter {
             this.advanceTo('COMPLETE');
           }
         })
-        .catch(() => { /* benign: register.ts logs a failed start, and the next ask tries again */ });
+        .catch(() => { /* benign: not set up yet (nothing to ask), or register.ts logged a failed start and the next ask tries again */ });
       this.updatePrereq('claude', { status: 'waiting' });
     } else {
       this.updatePrereq('claude', { status: 'checking' });

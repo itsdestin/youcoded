@@ -8,6 +8,9 @@
 // (`claude --version`, `claude auth status`). Nothing on desktop or Android ever sets a box, so they are unchanged.
 import type { ChildProcess } from 'child_process';
 import type { Duplex } from 'stream';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { canRunPrograms } from './headless/host-bridge';
 
 /** The part of a worker program (child_process) the session manager uses; a box session's thread looks the same. */
@@ -34,7 +37,45 @@ export function hookInlet(): HookInlet | null { return inlet; }
 
 let box: ClaudeBox | null = null;
 /** Called once by the iPhone backend at start-up. Nothing on desktop or Android calls it. */
-export function setClaudeBox(b: ClaudeBox | null): void { box = b; }
+export function setClaudeBox(b: ClaudeBox | null): void { box = b ? gated(b) : null; }
+
+// WHY a gate (Destin, 2026-12-13: "download when clicking log in with claude"): the box's first start downloads
+// Claude Code and its tools (about 110-200 MB). Many places ask Claude Code a quick question (the sign-in check at
+// launch, the account status in Settings), and each one used to start the box, so a person who only ever wanted
+// ChatGPT paid for the download, and Apple's reviewer saw code fetched nobody asked for. Now, until the box has
+// finished one start on this phone, a question is answered the way a computer without Claude Code answers it (a
+// missing program), and only an explicit start (`ensure`: "Log in with Claude", or a Claude Code chat the person
+// opens) begins the download. After that one start, everything behaves as before.
+const READY_MARK = (): string => path.join(os.homedir(), '.claude', 'youcoded-box-ready');
+let setUp: boolean | null = null; // known once read; true for good after the first start
+async function boxSetUp(): Promise<boolean> {
+  if (setUp === null) setUp = await fs.promises.access(READY_MARK()).then(() => true, () => false);
+  return setUp;
+}
+function notSetUp(): Error {
+  return Object.assign(new Error('Claude Code is not set up on this phone yet'), { code: 'ENOENT' });
+}
+function gated(b: ClaudeBox): ClaudeBox {
+  return {
+    available: () => b.available(),
+    ensure: async () => {
+      await b.ensure();
+      if (setUp !== true) {
+        setUp = true;
+        await fs.promises.mkdir(path.dirname(READY_MARK()), { recursive: true }).then(() => fs.promises.writeFile(READY_MARK(), '')).catch(() => { /* benign: asked again next launch, which starts nothing new */ });
+      }
+    },
+    startWorker: (sessionId) => b.startWorker(sessionId),
+    runClaude: async (args, timeoutMs) => {
+      if (!(await boxSetUp())) throw notSetUp();
+      return b.runClaude(args, timeoutMs);
+    },
+  };
+}
+/** Has Claude Code finished setting up on this phone at least once? Answers without starting anything. */
+export function claudeBoxSetUp(): Promise<boolean> { return boxSetUp(); }
+/** Tests only: forget what was read from the phone. */
+export function resetClaudeBoxForTests(): void { setUp = null; }
 
 /** The box, when Claude Code must run in it: this device cannot start programs AND a usable box was plugged in.
  *  Null everywhere else, so a caller's ordinary path stays exactly as it was. */

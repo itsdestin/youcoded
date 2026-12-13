@@ -1262,8 +1262,8 @@ async function runClaudeBootstrap(): Promise<void> {
 const CLAUDE_INSTALL_LOCK_RETRIES = 3;
 
 export async function installClaude(): Promise<{ success: boolean; error?: string }> {
-  // WHY (iPhone): the box installs Claude Code itself as it starts (claude-box.ts), and a fresh install's setup
-  // already began that start in the background (first-run.ts detectAll). Installing is waiting for it.
+  // WHY (iPhone): the box installs Claude Code itself as it starts (claude-box.ts). This is the one place a fresh
+  // phone's box is started for setup ("Log in with Claude", Destin 2026-12-13): installing is that start.
   const box = claudeBox();
   if (box) {
     try { await box.ensure(); return { success: true }; }
