@@ -18,7 +18,7 @@ describe('the project\'s own git history on a first copy', () => {
   it('a fetch that fails leaves NO .git (and no temp folder), so a later attempt starts again', async () => {
     const r = await jobRig({ homeA: (base) => base }); repoOnA(r.folderA);
     const orig = CarrierGit.prototype.run;
-    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(function (this: CarrierGit, args: string[], o?: never) { if (args[0] === 'read-tree' && this.gitDir.includes('.yc-git-')) return Promise.reject(new Error('killed half way')); return orig.call(this, args, o); });
+    const spy = vi.spyOn(CarrierGit.prototype, 'run').mockImplementation(function (this: CarrierGit, args: string[], o?: Parameters<CarrierGit['run']>[1]) { if (args[0] === 'read-tree' && this.gitDir.includes('.yc-git-')) return Promise.reject(new Error('killed half way')); return orig.call(this, args, o); });
     try {
       expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
     } finally { spy.mockRestore(); }

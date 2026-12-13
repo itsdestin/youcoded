@@ -58,8 +58,9 @@ describe('stopping the old sync', () => {
     vi.spyOn(SpaceSyncEngine.prototype, 'stop').mockImplementation(async () => { await gate; });
     await start(); expect(oldTwoWaySyncActive()).toBe(true);
     const switching = setOldSyncPullOff(true);
+    // settle: a negative check (nothing changed while the engine is held mid-cycle), so a fixed wait is right
     await new Promise((r) => setTimeout(r, 50));
-    expect(oldTwoWaySyncActive(), 'engine mid-cycle').toBe(true);
+    expect(!oldTwoWaySyncActive(), 'engine mid-cycle: still counted as syncing').toBe(false);
     release(); await switching;
     expect(oldTwoWaySyncActive(), 'engine stopped').toBe(false);
   });
