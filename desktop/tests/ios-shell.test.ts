@@ -238,6 +238,16 @@ describe('what an iPhone can do', () => {
     expect(IOS_LOCAL_CAPABILITIES.nativeSessions).toBe(true);
   });
 
+  // GPL-2.0 obligation (deck iphone-app-store Q-2): what the build bundles into the box, the iPhone's Licences list names.
+  // A source-text check because the two halves are a shell script and a React file.
+  it('names the Linux box it bundles on the iPhone Licences list', () => {
+    const build = read('ios', 'build-resources.sh');
+    const about = read('desktop', 'src', 'renderer', 'components', 'AboutPopup.tsx');
+    const iosLibs = about.slice(about.indexOf('const IOS_LIBS'), about.indexOf('const ANDROID_LIBS'));
+    if (build.includes('node_modules/unkernel')) expect(iosLibs).toContain('github.com/pithings/unkernel');
+    if (build.includes('UNKERNEL_ALPINE_URL')) expect(iosLibs).toContain('alpinelinux.org');
+  });
+
   // Card #352: GitHub sync and Drive backup both need a program, so Backup & sync is hidden on iPhone only.
   it('only the iPhone hides Backup & sync, and every screen that asks the key honours it', () => {
     expect(IOS_LOCAL_CAPABILITIES.cloudSync).toBe(false);
