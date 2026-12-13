@@ -44,6 +44,23 @@ async function device(chats: Record<string, number>, keepOpen = false): Promise<
 const audit = (mesh: string, extra: Partial<Parameters<typeof takeAudit>[0]> = {}) => takeAudit({ meshDir: mesh, ...extra });
 
 describe('mesh audit', () => {
+  // run 10: the two stores matched, but one device's transcript file for the chat was behind the store (new turns lived in a file the other copy never showed)
+  it('a transcript file behind the chat\'s newest version is reported even when the two stores match, and a file that is whole (also one placed under a fresh id) is not', async () => {
+    const a = await device({ 'claude-code:c1': 5 }); const b = await device({ 'claude-code:c1': 5 });
+    const roots = tmp('audit-roots-'); const proj = path.join(roots, 'proj'); fs.mkdirSync(proj);
+    const file = (name: string, n: number): string => { const f = path.join(proj, name); fs.writeFileSync(f, '{"x":1}\n'.repeat(n)); return f; };
+    file('c1.jsonl', 3);                                                       // B's own file: 2 lines short of the store
+    const x = await audit(a.mesh); const y = await audit(b.mesh, { chatRoots: [roots] });
+    const r = diffAudits(x, y);
+    expect(r.same).toBe(false);
+    expect(r.differences.map((d) => `${d.kind} ${d.id} ${d.detail}`).join('\n')).toMatch(/disk-behind claude-code:c1 on B .* 3 lines .* 5 .*2 missing/);
+    // placed under a fresh id and whole: nothing to report (the chat's own older file does not count against it)
+    const fresh = file('fresh-id.jsonl', 5);
+    fs.mkdirSync(path.join(b.mesh, 'placed'), { recursive: true }); fs.writeFileSync(path.join(b.mesh, 'placed', 'x.json'), JSON.stringify({ chat: 'claude-code:c1', dest: fresh }));
+    const z = await audit(b.mesh, { chatRoots: [roots] });
+    expect(z.chats[0].disk).toEqual({ files: 2, lines: 5, mainLines: 5 });
+    expect(diffAudits(x, z)).toEqual({ same: true, differences: [] });
+  });
   it('two devices holding the same chats give an empty diff, and the audit holds no chat text', async () => {
     const a = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 }); const b = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 });
     const [x, y] = [await audit(a.mesh), await audit(b.mesh)];

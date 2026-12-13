@@ -25,7 +25,9 @@ import { ProjectIds } from '../files/project-ids';
 import { ChatStore } from '../store/store';
 
 export interface AuditVersion { version: string; lines: number; convLines: number; head: string; convHead: string; parent: string | null; damaged: string | null; unstable?: true }
-export interface AuditChat { chat: string; runtime: string | null; versions: AuditVersion[]; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
+/** What the app's own transcript FILES for one chat hold on this device, against the chat's main version in the store. Only present when the audit was given the app's chat folders. */
+interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number }
+export interface AuditChat { chat: string; runtime: string | null; versions: AuditVersion[]; disk?: AuditDisk; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
 export interface AuditProject {
   project: string;
   /** The hidden history's current tip (refs/heads/main of .youcoded/sync.git), or null when there is none yet. */
@@ -48,6 +50,8 @@ export interface AuditOptions {
   deviceId?: string;
   /** Test knobs. */
   maxFileBytes?: number; attempts?: number; tmpDir?: string;
+  /** The app's chat folders (Claude Code's `projects` folder: one folder per project holding `<chat id>.jsonl`). Given: each chat's transcript files are checked against the store (see AuditDisk). */
+  chatRoots?: string[];
 }
 
 const ATTEMPTS = 3;
@@ -96,6 +100,38 @@ async function stableCopy(src: string, dst: string, attempts: number): Promise<b
   await fsp.rm(dst, { recursive: true, force: true });
   try { await copyTree(src, dst); } catch (e) { if (!isGone(e)) throw e; await fsp.rm(dst, { recursive: true, force: true }); }
   return false;
+}
+
+/** Whole lines of a file (read only); 0 when it is gone. */
+async function wholeLines(file: string): Promise<number> {
+  let n = 0;
+  try { const fh = await fsp.open(file, 'r'); try { for await (const chunk of fh.createReadStream({ autoClose: false })) for (const b of chunk as Buffer) if (b === 10) n++; } finally { await fh.close(); } } catch (e) { if (isGone(e)) return 0; throw e; }
+  return n;
+}
+/** Every transcript file of `chat` on this device: `<root>/<project folder>/<id>.jsonl`, plus the file a placement put it under as a fresh id (placed/*.json names it). Read only. */
+async function chatFiles(meshDir: string, roots: string[], chat: string, placed: Array<{ chat: string; dest: string }>): Promise<string[]> {
+  const out = new Set<string>(); const i = chat.indexOf(':'); const id = i > 0 ? chat.slice(i + 1) : '';
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) && !id.includes('..')) {
+    for (const r of roots) for (const sub of await fsp.readdir(r).catch((e: unknown) => { if (isGone(e)) return [] as string[]; throw e; })) { const f = nodePath.join(r, sub, `${id}.jsonl`); if (await lstatOrNull(f)) out.add(f); }
+  }
+  for (const p of placed) if (p.chat === chat && nodePath.isAbsolute(p.dest) && (await lstatOrNull(p.dest))) out.add(p.dest);
+  return [...out];
+}
+/** WHY (two-computer run 10: a chat resumed under a fresh id held its new turns in a file the device's other copy never showed, and the audit said "match"): the store's numbers alone cannot see a transcript FILE that is behind the store. */
+async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Promise<void> {
+  const placed: Array<{ chat: string; dest: string }> = [];
+  for (const n of await fsp.readdir(nodePath.join(meshDir, 'placed')).catch((e: unknown) => { if (isGone(e)) return [] as string[]; throw e; })) {
+    if (!n.endsWith('.json')) continue;
+    try { const j = JSON.parse(await fsp.readFile(nodePath.join(meshDir, 'placed', n), 'utf8')) as { chat?: unknown; dest?: unknown }; if (typeof j.chat === 'string' && typeof j.dest === 'string') placed.push({ chat: j.chat, dest: j.dest }); }
+    catch { /* benign: an unreadable placement note only means one file is not looked at; the chat's own file still is */ }
+  }
+  for (const c of chats) {
+    const files = await chatFiles(meshDir, roots, c.chat, placed);
+    if (files.length === 0) continue;   // this device holds no transcript file for the chat (a device that only watches it): nothing to compare
+    let lines = 0; for (const f of files) lines = Math.max(lines, await wholeLines(f));
+    let main = c.versions[0]; for (const v of c.versions) if (v.lines > main.lines) main = v;   // versions are sorted by id, so a tie keeps the lowest
+    c.disk = { files: files.length, lines, mainLines: main.lines };
+  }
 }
 
 async function auditChats(meshDir: string, tmp: string, attempts: number, notes: string[]): Promise<AuditChat[]> {
@@ -208,6 +244,7 @@ export async function takeAudit(o: AuditOptions): Promise<Audit> {
   const tmp = await fsp.mkdtemp(nodePath.join(o.tmpDir ?? os.tmpdir(), 'mesh-audit-'));
   try {
     const chats = await auditChats(o.meshDir, tmp, attempts, notes);
+    if (o.chatRoots?.length) await addDisk(o.meshDir, o.chatRoots, chats);
     const room = await roomFromRoster(o.meshDir);
     if (!room) notes.push('no relay room: the roster is missing or its first record is unreadable');
     const projects: AuditProject[] = [];

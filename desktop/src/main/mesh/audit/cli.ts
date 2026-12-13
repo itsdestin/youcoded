@@ -1,5 +1,5 @@
 // The audit as commands (read only), run by scripts/mesh-audit.sh:
-//   mesh-audit --mesh-dir <absolute folder> [--project <id>=<absolute folder>]... [--device-id <public id>] [--out <new file>]
+//   mesh-audit --mesh-dir <absolute folder> [--project <id>=<absolute folder>]... [--device-id <public id>] [--chat-root <absolute .claude/projects folder>]... [--out <new file>]
 //        prints the audit as JSON (or writes it to a NEW file), ids, counts and hashes only.
 //   mesh-audit-diff <a.json> <b.json> [--json]
 //        one plain line per difference; exit code 1 when there is any.
@@ -39,7 +39,7 @@ export async function runAuditCli(argv: string[], io: CliIo): Promise<number> {
     if (!meshDir || !nodePath.isAbsolute(meshDir)) { io.out('usage: mesh-audit --mesh-dir <absolute folder> [--project <id>=<absolute folder>]... [--device-id <id>] [--out <new file>]'); return 2; }
     const projectFolders: Record<string, string> = {};
     for (const p of f.get('project') ?? []) { const i = p.indexOf('='); if (i < 1) { io.out('--project is <id>=<absolute folder>'); return 2; } projectFolders[p.slice(0, i)] = p.slice(i + 1); }
-    const audit = await takeAudit({ meshDir, projectFolders, deviceId: f.get('device-id')?.[0] || undefined });
+    const audit = await takeAudit({ meshDir, projectFolders, deviceId: f.get('device-id')?.[0] || undefined, chatRoots: (f.get('chat-root') ?? []).filter((r) => nodePath.isAbsolute(r)) });
     const text = JSON.stringify(audit, null, 1);
     const out = f.get('out')?.[0];
     if (!out) { io.out(text); return 0; }
