@@ -4,6 +4,51 @@ All notable changes to YouCoded are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.5] — 2026-12-13
+
+**Claude Code CLI baseline:** v2.1.346 (desktop review); Android bundles v2.1.325.
+
+A phone layout built for phones, live Claude Code workflows, local models on any drive, a redesigned Context popup, and an app that stays smooth with many chats open.
+
+### What's new
+
+#### The app on a phone
+On a phone the app opens on your last chat, with a full-screen session menu and a bottom bar; swipe the bar up for Games and pinned pages. Swipe right in a chat to open the session menu, and in a phone browser Back closes the top screen instead of leaving the app. Projects and the last message no longer flicker as screens open or the keyboard closes.
+
+#### Claude Code workflows, live
+A running Claude Code workflow shows its steps and helpers live in the chat and in a new Workflow chip, with a Stop button. Messages between your sessions show the session titles and whether each was held, delivered or declined, and a setting controls incoming ones.
+
+#### Local models, anywhere
+- Keep models on an external drive or any folder and choose where downloads go; a drive's models are greyed out while it's unplugged.
+- A newer engine (llama.cpp b13146), picked up automatically at launch; long chats are faster, and models with their own guess-ahead heads reply faster.
+- Hover or tap a model's fit badge to see the memory it needs, what your computer has, and why; laptops whose graphics borrow system memory get a correct reading.
+- A model that can't load says why once, instead of retrying in a loop.
+
+#### A redesigned Context popup
+A ring shows how full the chat is, with the size switch beside it and Clear and Compact in one place. Each ChatGPT and OpenRouter chat keeps its own context size, changed any time and applied straight away.
+
+#### Smooth with many chats open
+- Far fewer freezes with many Claude Code chats open: the app no longer re-reads your whole chat history each time a chat shows activity.
+- Faster start, most on Android phones (about a fifth quicker); no multi-second freeze when it starts with your Linux computer.
+- Less power in the background: theme particles hold still while another app is in front, and streaming replies redraw at most 30 times a second.
+- Without graphics acceleration, the app offers once to turn on Reduce visual effects, which makes panels solid and keeps it responsive.
+
+### Bug fixes and improvements
+
+- **Messages:** a sent message no longer jumps between the chat and the queue or vanishes for a few seconds; chats with background helpers no longer fill with "No response requested."; a chat resumed after a crash marks the cut-off reply "Interrupted."
+- **Sign-in:** "Sign in again" for Claude works when your login runs out; a failed Claude sign-in says so right away instead of spinning for ten minutes.
+- **Compacting:** no more false warnings that /compact may have failed.
+- **Notices:** every warning and error over a chat sits on one solid band, and none are lost when several arrive at once; a Claude Code question that opens while you have text typed in its terminal box now says the chat is waiting.
+- **The assistant on YouCoded's own engine:** reads and searches it asks for together run at the same time; an edit with nothing to match is refused instead of scrambling the file; long output in other languages or with emoji no longer shows stray � characters.
+- **Comments:** commenting on words next to or inside a highlight highlights them; the new-comment box stays beside its words as the text re-wraps.
+- **Local models:** IQ4 versions are described as good 4-bit quality; a model that failed then loaded no longer keeps a red note; the engine card offers Try again when its status can't load.
+- **Phone:** no crash when a file can't be attached; Appearance's theme cards no longer show through the Browse button.
+- **Everything else:** starred themes show straight away in Appearance; the session menu opens more smoothly with tags and pins at once; games say when and why the server ended them; addresses like localhost:3000 open; the release notes no longer open with a stray heading; security updates to bundled libraries; about 100 smaller fixes to files, games, sync and theme editing.
+
+### Known issues
+- A custom provider whose models don't report their conversation size may show a "conversation too long" error that Summarize and continue can't fix. Start a new conversation or pick a model with a known size.
+- On Android, Assistant settings shows the Local models page, but local models don't run on phones.
+
 ## [1.3.4] — 2026-11-19
 
 **Claude Code CLI baseline:** v2.1.328 (desktop review); Android bundles v2.1.325.
