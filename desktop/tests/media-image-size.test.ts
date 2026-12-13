@@ -12,4 +12,13 @@ describe('readImageInfo', () => {
   it('returns null for unknown bytes', () => expect(readImageInfo(new Uint8Array([1, 2, 3, 4]))).toBeNull());
   it('returns null for a truncated PNG', () => expect(readImageInfo(pngBytes(5, 5).slice(0, 12))).toBeNull());
   it('returns null for a zero-size PNG', () => expect(readImageInfo(pngBytes(0, 0))).toBeNull());
+  it('requires the first PNG chunk to be IHDR', () => {
+    const b = Buffer.from(pngBytes(10, 10)); b.write('IDAT', 12, 'ascii');
+    expect(readImageInfo(new Uint8Array(b))).toBeNull();
+  });
+  it('rejects absurd dimensions (over 16384)', () => {
+    expect(readImageInfo(pngBytes(16385, 10))).toBeNull();
+    expect(readImageInfo(pngBytes(16384, 16384))).not.toBeNull();
+    expect(readImageInfo(jpegBytes(20000, 10))).toBeNull();
+  });
 });

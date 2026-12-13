@@ -16,3 +16,15 @@ export class MediaProviderError extends Error {
     this.name = 'MediaProviderError';
   }
 }
+
+/** The call was stopped by its AbortSignal. Named 'AbortError' so generic abort checks still match.
+ *  WHY `sent`: the runner must know whether the paid request could have left the machine. false = never
+ *  sent, so the charge is simply released; true = it may have been billed, so the charge becomes
+ *  "unconfirmed" (design §6, "Stop pressed after sending"). We report sent:true for any abort after
+ *  fetch() was called, since we cannot tell whether the bytes went out first (conservative). */
+export class MediaAbortError extends Error {
+  constructor(readonly sent: boolean) {
+    super(sent ? 'Stopped after the request was sent.' : 'Stopped before anything was sent.');
+    this.name = 'AbortError';
+  }
+}

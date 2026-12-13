@@ -4,7 +4,7 @@
 import { MediaProviderError } from '../errors';
 import { computeGoogleCost } from '../catalog';
 import type { PictureRequest, PictureResult } from '../types';
-import { describeFailure, fromBase64, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
+import { describeFailure, failureStatus, fromBase64, redact, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
 
 /** Block reasons / finish reasons Google itself words as a safety or policy stop. */
 const REFUSAL = new Set(['SAFETY', 'IMAGE_SAFETY', 'PROHIBITED_CONTENT', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION', 'BLOCKLIST']);
@@ -26,24 +26,38 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   }, req.key);
   const parsed = tryJson(text);
 
-  if (status < 200 || status >= 300) {
-    if (status === 429) throw new MediaProviderError('busy', 'Google is busy right now.', describeFailure(status, text, parsed, req.key));
-    throw unknownError(status, text, parsed, req.key);
+  // WHY thought parts are skipped: with thinking on, Gemini can return draft images flagged `thought: true`;
+  // the final picture is the last non-thought image part.
+  const cand = parsed?.candidates?.[0];
+  const candParts: any[] = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+  const inlineParts = candParts.filter((p) => p?.inlineData?.data && p.thought !== true);
+  const bytes0 = status >= 200 && status < 300 ? fromBase64(inlineParts[inlineParts.length - 1]?.inlineData?.data) : null;
+
+  const failed = failureStatus(status, parsed, !!bytes0);
+  if (failed !== null) {
+    const detail = describeFailure(failed, text, parsed, req.key);
+    // WHY not every 429 is "busy": Google also uses RESOURCE_EXHAUSTED for quota and billing limits,
+    // and "try again" would be wrong for those. Only a body that says rate limit counts.
+    const msg = String(parsed?.error?.message ?? '');
+    if (failed === 429 && /rate.?limit|too many requests|requests per minute/i.test(msg)) {
+      throw new MediaProviderError('busy', 'Google is busy right now.', detail);
+    }
+    throw unknownError(failed, text, parsed, req.key);
   }
   if (!parsed || typeof parsed !== 'object') throw unreadable('Reply was not JSON', text, req.key);
 
   const block = parsed.promptFeedback?.blockReason;
   if (typeof block === 'string' && REFUSAL.has(block)) {
-    throw new MediaProviderError('refused', 'The request was refused.', `Blocked: ${block}`);
+    throw new MediaProviderError('refused', 'The request was refused.', redact(`Blocked: ${block}`, req.key));
   }
-  const cand = parsed.candidates?.[0];
   const finish = cand?.finishReason;
-  const inline = (cand?.content?.parts ?? []).find((p: any) => p?.inlineData?.data);
-  const bytes = fromBase64(inline?.inlineData?.data);
-  if (!bytes) {
-    if (typeof finish === 'string' && REFUSAL.has(finish)) throw new MediaProviderError('refused', 'The request was refused.', `Stopped: ${finish}`);
-    const said = (cand?.content?.parts ?? []).map((p: any) => p?.text).filter(Boolean).join(' ');
-    throw new MediaProviderError('unknown', 'The service replied without a picture.', `finishReason: ${finish ?? 'none'}${said ? `; text: ${said}`.slice(0, 600) : ''}`);
+  if (!bytes0) {
+    if (typeof finish === 'string' && REFUSAL.has(finish)) throw new MediaProviderError('refused', 'The request was refused.', redact(`Stopped: ${finish}`, req.key));
+    const said = candParts.filter((p) => !p?.thought).map((p) => p?.text).filter(Boolean).join(' ');
+    const bits = [`finishReason: ${finish ?? 'none'}`];
+    if (block) bits.push(`blockReason: ${block}`);
+    if (said) bits.push(`text: ${said}`.slice(0, 600));
+    throw new MediaProviderError('unknown', 'The service replied without a picture.', redact(bits.join('; '), req.key));
   }
-  return toPicture(bytes, computeGoogleCost(parsed.usageMetadata), true, text, req.key);
+  return toPicture(bytes0, computeGoogleCost(parsed.usageMetadata), true, text, req.key);
 }

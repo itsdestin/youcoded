@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { makePicture as orPicture } from '../src/main/media/providers/openrouter';
 import { makePicture as oaiPicture } from '../src/main/media/providers/openai';
 import { makePicture as gPicture } from '../src/main/media/providers/google';
-import { MediaProviderError } from '../src/main/media/errors';
+import { MediaProviderError, MediaAbortError } from '../src/main/media/errors';
 import { pngBytes, jpegBytes, b64 } from './media-image-fixtures';
 
 const json = (status: number, body: unknown) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -42,10 +42,57 @@ describe('openrouter makePicture', () => {
     expect(body.input_references[0].type).toBe('image_url');
     expect(body.input_references[0].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
   });
-  it('402 -> out-of-credit with a billing link', async () => {
-    const f = fx(json(402, { error: { code: 402, message: 'Insufficient credits' } }));
+  it('402 with limit_source openrouter_credits -> out-of-credit with a billing link', async () => {
+    const f = fx(json(402, { error: { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } } }));
     const e = await fails(orPicture({ ...base, model, fetch: f as any }));
     expect(e.kind).toBe('out-of-credit'); expect(e.billingUrl).toBe('https://openrouter.ai/settings/credits'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('402 with limit_source openrouter_in_flight_budget -> busy (money is not the problem)', async () => {
+    const f = fx(json(402, { error: { code: 402, message: 'Too many requests in flight', metadata: { limit_source: 'openrouter_in_flight_budget' } } }));
+    const e = await fails(orPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('busy'); expect(e.billingUrl).toBeUndefined();
+  });
+  it('any other 402 -> unknown with the raw detail', async () => {
+    const f = fx(json(402, { error: { code: 402, message: 'Key limit exceeded', metadata: { limit_source: 'key_limit' } } }));
+    const e = await fails(orPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('Key limit exceeded');
+    expect((await fails(orPicture({ ...base, model, fetch: fx(json(402, { error: { message: 'nope' } })) as any }))).kind).toBe('unknown');
+  });
+  it('sends with redirect: error so a 307/308 can never re-send the paid POST', async () => {
+    const f = fx(json(200, { data: [{ b64_json: b64(png) }] }));
+    await orPicture({ ...base, model, fetch: f as any });
+    expect((f.mock.calls[0] as any)[1].redirect).toBe('error');
+  });
+  it('asks for the 1K tier so the priced variant is the one billed', async () => {
+    const f = fx(json(200, { data: [{ b64_json: b64(png) }] }));
+    await orPicture({ ...base, model, fetch: f as any });
+    expect(JSON.parse((f.mock.calls[0] as any)[1].body).resolution).toBe('1K');
+  });
+  it('never sends when the signal is already aborted (sent: false)', async () => {
+    const ab = new AbortController(); ab.abort();
+    const f = fx(json(200, {}));
+    const e: any = await orPicture({ ...base, signal: ab.signal, model, fetch: f as any }).catch((x) => x);
+    expect(e).toBeInstanceOf(MediaAbortError); expect(e.name).toBe('AbortError'); expect(e.sent).toBe(false); expect(f).not.toHaveBeenCalled();
+  });
+  it('an abort during the fetch surfaces as MediaAbortError sent: true', async () => {
+    const f = vi.fn(async () => { throw new AbortError(); });
+    const e: any = await orPicture({ ...base, model, fetch: f as any }).catch((x) => x);
+    expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true);
+  });
+  it('an abort while reading the reply body surfaces as MediaAbortError sent: true', async () => {
+    const res = { status: 200, text: async () => { throw new AbortError(); } } as unknown as Response;
+    const e: any = await orPicture({ ...base, model, fetch: (async () => res) as any }).catch((x) => x);
+    expect(e).toBeInstanceOf(MediaAbortError); expect(e.sent).toBe(true);
+  });
+  it('a 200 holding an error object is a failure, classified like the same error over HTTP', async () => {
+    const e = await fails(orPicture({ ...base, model, fetch: fx(json(200, { error: { code: 402, message: 'Insufficient credits', metadata: { limit_source: 'openrouter_credits' } } })) as any }));
+    expect(e.kind).toBe('out-of-credit');
+    const u = await fails(orPicture({ ...base, model, fetch: fx(json(200, { error: { code: 500, message: 'provider crashed' } })) as any }));
+    expect(u.kind).toBe('unknown'); expect(u.serviceDetail).toContain('provider crashed');
+  });
+  it('redacts the key if the service echoes it in an error body', async () => {
+    const e = await fails(orPicture({ ...base, model, fetch: fx(json(401, { error: { message: 'Invalid key sk-test-SECRET' } })) as any }));
+    expect(e.serviceDetail).not.toContain('sk-test-SECRET'); expect(e.serviceDetail).toContain('[key]');
   });
   it('429 -> busy', async () => {
     const f = fx(json(429, { error: { message: 'rate limited' } }));
@@ -73,11 +120,6 @@ describe('openrouter makePicture', () => {
     const e = await fails(orPicture({ ...base, model, fetch: f as any }));
     expect(e.kind).toBe('unknown'); expect(f).toHaveBeenCalledTimes(1);
     expect(e.serviceDetail).not.toContain('sk-test-SECRET'); expect(e.message).not.toContain('sk-test-SECRET');
-  });
-  it('lets an abort through untouched', async () => {
-    const ab = new AbortError();
-    const f = vi.fn(async () => { throw ab; });
-    await expect(orPicture({ ...base, model, fetch: f as any })).rejects.toBe(ab);
   });
 });
 class AbortError extends Error { constructor() { super('aborted'); this.name = 'AbortError'; } }
@@ -160,7 +202,7 @@ describe('google makePicture', () => {
     expect(parts[1].inlineData.mimeType).toBe('image/png');
   });
   it('429 -> busy', async () => {
-    const f = fx(json(429, { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } }));
+    const f = fx(json(429, { error: { code: 429, message: 'Rate limit exceeded, retry shortly', status: 'RESOURCE_EXHAUSTED' } }));
     expect((await fails(gPicture({ ...base, model, fetch: f as any }))).kind).toBe('busy'); expect(f).toHaveBeenCalledTimes(1);
   });
   it('a blocked prompt -> refused', async () => {
@@ -183,5 +225,71 @@ describe('google makePicture', () => {
   });
   it('an unparseable 200 -> unknown', async () => {
     expect((await fails(gPicture({ ...base, model, fetch: fx(json(200, 'garbage')) as any }))).kind).toBe('unknown');
+  });
+});
+
+describe('openai makePicture (follow-up)', () => {
+  const model = 'gpt-image-2.5-flare';
+  const okBody = { data: [{ b64_json: b64(pngBytes(1024, 1024)) }] };
+  it('names an edit upload after its real type', async () => {
+    for (const [mime, name] of [['image/png', 'input.png'], ['image/jpeg', 'input.jpg'], ['image/webp', 'input.webp']] as const) {
+      const f = fx(json(200, okBody));
+      await oaiPicture({ ...base, model, inputImage: { bytes: png, mime }, fetch: f as any });
+      expect(((f.mock.calls[0] as any)[1].body.get('image[]') as File).name).toBe(name);
+    }
+  });
+  it('a 200 holding an error object is a failure', async () => {
+    const e = await fails(oaiPicture({ ...base, model, fetch: fx(json(200, { error: { message: 'blocked', code: 'moderation_blocked' } })) as any }));
+    expect(e.kind).toBe('refused');
+  });
+  it('redacts the key echoed in an error body', async () => {
+    const e = await fails(oaiPicture({ ...base, model, fetch: fx(json(401, { error: { message: 'Incorrect API key provided: sk-test-SECRET' } })) as any }));
+    expect(e.serviceDetail).not.toContain('sk-test-SECRET');
+  });
+  it('sends redirect: error and refuses to send when already aborted', async () => {
+    const f = fx(json(200, okBody)); await oaiPicture({ ...base, model, fetch: f as any });
+    expect((f.mock.calls[0] as any)[1].redirect).toBe('error');
+    const ab = new AbortController(); ab.abort(); const g = fx(json(200, okBody));
+    const e: any = await oaiPicture({ ...base, signal: ab.signal, model, fetch: g as any }).catch((x) => x);
+    expect(e.sent).toBe(false); expect(g).not.toHaveBeenCalled();
+  });
+});
+
+describe('google makePicture (follow-up)', () => {
+  const model = 'gemini-nano-banana-2.1';
+  const img = (w: number, h: number) => ({ inlineData: { mimeType: 'image/png', data: b64(pngBytes(w, h)) } });
+  it('a 429 is busy only when the body clearly says rate limit', async () => {
+    const rl = fx(json(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Rate limit exceeded. Please retry in 20s.' } }));
+    expect((await fails(gPicture({ ...base, model, fetch: rl as any }))).kind).toBe('busy');
+    const quota = fx(json(429, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details.' } }));
+    const e = await fails(gPicture({ ...base, model, fetch: quota as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('current quota');
+  });
+  it('skips thought parts and takes the last real image', async () => {
+    const body = { candidates: [{ content: { parts: [{ ...img(100, 100), thought: true }, img(200, 300), img(512, 512)] } }] };
+    const r = await gPicture({ ...base, model, fetch: fx(json(200, body)) as any });
+    expect([r.width, r.height]).toEqual([512, 512]);
+    const onlyThought = { candidates: [{ content: { parts: [{ ...img(100, 100), thought: true }] }, finishReason: 'STOP' }] };
+    expect((await fails(gPicture({ ...base, model, fetch: fx(json(200, onlyThought)) as any }))).kind).toBe('unknown');
+  });
+  it('puts a non-refusal blockReason in the unknown detail', async () => {
+    const f = fx(json(200, { promptFeedback: { blockReason: 'OTHER' } }));
+    const e = await fails(gPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('OTHER');
+  });
+  it('redacts the key in every detail path (error body and model text)', async () => {
+    const a = await fails(gPicture({ ...base, model, fetch: fx(json(400, { error: { message: 'API key not valid: sk-test-SECRET' } })) as any }));
+    expect(a.serviceDetail).not.toContain('sk-test-SECRET');
+    const b = await fails(gPicture({ ...base, model, fetch: fx(json(200, { candidates: [{ content: { parts: [{ text: 'my key sk-test-SECRET' }] }, finishReason: 'NO_IMAGE' }] })) as any }));
+    expect(b.serviceDetail).not.toContain('sk-test-SECRET');
+  });
+  it('a 200 holding an error object is a failure; sends redirect: error; never sends when aborted', async () => {
+    const e = await fails(gPicture({ ...base, model, fetch: fx(json(200, { error: { code: 503, message: 'overloaded' } })) as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('overloaded');
+    const f = fx(json(200, { candidates: [{ content: { parts: [img(64, 64)] } }] })); await gPicture({ ...base, model, fetch: f as any });
+    expect((f.mock.calls[0] as any)[1].redirect).toBe('error');
+    const ab = new AbortController(); ab.abort(); const g = fx(json(200, {}));
+    const x: any = await gPicture({ ...base, signal: ab.signal, model, fetch: g as any }).catch((y) => y);
+    expect(x.sent).toBe(false); expect(g).not.toHaveBeenCalled();
   });
 });

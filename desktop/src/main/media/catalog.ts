@@ -59,7 +59,10 @@ const OPENAI_PIXELS: Record<PictureAspect, number> = {
 };
 
 // ---- OpenRouter model list ----
-export interface OrModel { id: string; pricing?: Record<string, string> }
+/** `outputImageUsd` = the price of ONE output picture at the 1K tier, from the model's endpoints listing.
+ *  WHY not /models `pricing.image`: that field is the price per INPUT picture (seedream-5-0-pro lists 0.003
+ *  there but bills 0.045 per output picture), so using it would understate the cost 15x. */
+export interface OrModel { id: string; pricing?: Record<string, string>; outputImageUsd?: number }
 
 const DAY_MS = 24 * 3600_000;
 const OPENROUTER_IMAGE_MODELS_URL = 'https://openrouter.ai/api/v1/models?output_modalities=image';
@@ -74,17 +77,19 @@ export class OpenRouterImageModels {
     this.fetchImpl = deps.fetch ?? ((i, o) => fetch(i, o));
     this.now = deps.now ?? Date.now;
   }
-  /** The list, or null when it could not be fetched (a failure is not cached, so the next call retries). */
+  /** The list, or null when it could not be fetched and none is cached. A failed refresh returns the stale
+   *  list (a day-old price beats none); a failure is never cached, so the next call retries. */
   async get(): Promise<OrModel[] | null> {
     if (this.cached && this.now() - this.cached.at <= DAY_MS) return this.cached.models;
     if (!this.inflight) {
       this.inflight = this.load().finally(() => { this.inflight = null; });
     }
-    return this.inflight;
+    return (await this.inflight) ?? this.cached?.models ?? null;
   }
   private async load(): Promise<OrModel[] | null> {
     try {
-      const res = await this.fetchImpl(OPENROUTER_IMAGE_MODELS_URL, { headers: { Accept: 'application/json' } });
+      // WHY a timeout: a hung request would otherwise hold every picture estimate behind it.
+      const res = await this.fetchImpl(OPENROUTER_IMAGE_MODELS_URL, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
       if (!res.ok) return null;
       const body: any = await res.json();
       if (!Array.isArray(body?.data)) return null;
@@ -92,9 +97,29 @@ export class OpenRouterImageModels {
       const models: OrModel[] = body.data
         .filter((m: any) => typeof m?.id === 'string' && Array.isArray(m?.architecture?.output_modalities) && m.architecture.output_modalities.includes('image'))
         .map((m: any) => ({ id: m.id, pricing: m.pricing }));
+      // WHY never cache an empty list: it would hide every OpenRouter maker for a whole day.
+      if (models.length === 0) return null;
+      const wanted = new Set(MAKERS.filter((m) => m.service === 'openrouter').map((m) => m.model));
+      await Promise.all(models.filter((m) => wanted.has(m.id)).map(async (m) => { m.outputImageUsd = await this.outputPrice(m.id); }));
       this.cached = { at: this.now(), models };
       return models;
     } catch { return null; }
+  }
+  /** Per-output-picture price at 1K: the '1k' variant if listed, else the plain (no-variant) entry. Highest
+   *  across providers, since this feeds a spending limit. undefined when it cannot be read. */
+  private async outputPrice(id: string): Promise<number | undefined> {
+    try {
+      const res = await this.fetchImpl(`https://openrouter.ai/api/v1/images/models/${id}/endpoints`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return undefined;
+      const body: any = await res.json();
+      const prices: number[] = [];
+      for (const ep of Array.isArray(body?.endpoints) ? body.endpoints : []) {
+        const out = (Array.isArray(ep?.pricing) ? ep.pricing : []).filter((p: any) => p?.billable === 'output_image' && p?.unit === 'image' && Number.isFinite(p?.cost_usd));
+        const pick = out.find((p: any) => String(p.variant ?? '').toLowerCase() === '1k') ?? out.find((p: any) => p.variant === undefined);
+        if (pick) prices.push(pick.cost_usd);
+      }
+      return prices.length ? Math.max(...prices) : undefined;
+    } catch { return undefined; }
   }
 }
 
@@ -104,23 +129,29 @@ export function listMakers(orModels: OrModel[] | null): Maker[] {
   return MAKERS.filter((m) => m.service !== 'openrouter' || ids.has(m.model));
 }
 
-/** Price before the call. `known:false` means "price unknown": usd is then the picture ceiling. */
-export function estimate(maker: Maker, aspect: PictureAspect, orModels: OrModel[] | null): { usd: number; known: boolean } {
+/** Price before the call. `known:false` means "price unknown": usd is then the picture ceiling.
+ *  `approximate` = a guess to be shown as "about": token-based prices, and every edit (an attached picture
+ *  adds input tokens/charges nobody can state beforehand). */
+export function estimate(maker: Maker, aspect: PictureAspect, orModels: OrModel[] | null, hasInputImage = false): { usd: number; known: boolean; approximate: boolean } {
   if (maker.service === 'google') {
     const per = PRICE_TABLES.google.perImage1K[maker.model];
-    if (per !== undefined) return { usd: per, known: true };
+    if (per !== undefined) {
+      // An attached picture is ~1,120 input tokens (the page's figure for one image).
+      return { usd: per + (hasInputImage ? 1120 * PRICE_TABLES.google.inputPerM / 1e6 : 0), known: true, approximate: hasInputImage };
+    }
   } else if (maker.service === 'openai') {
     const t = PRICE_TABLES.openai;
     const tokens = Math.round(t.mediumTokens1MP * OPENAI_PIXELS[aspect] / (1024 * 1024));
-    // + ~50 prompt tokens at the text rate.
-    return { usd: (tokens * t.imageOutputPerM + 50 * t.textInputPerM) / 1e6, known: true };
+    // + ~50 prompt tokens at the text rate; + a guessed 1,100 image-input tokens when editing.
+    const usd = (tokens * t.imageOutputPerM + 50 * t.textInputPerM + (hasInputImage ? 1100 * t.imageInputPerM : 0)) / 1e6;
+    return { usd, known: true, approximate: true };
   } else {
-    // WHY only the flat `image` price counts: per-token prices need a token count nobody can state beforehand,
-    // so claiming a number would be invented. Real cost still arrives in usage.cost afterwards.
-    const flat = Number(orModels?.find((m) => m.id === maker.model)?.pricing?.image);
-    if (Number.isFinite(flat) && flat > 0) return { usd: flat, known: true };
+    // WHY only the endpoint's per-output-picture price counts: per-token prices need a token count nobody can
+    // state beforehand. Real cost still arrives in usage.cost afterwards.
+    const flat = orModels?.find((m) => m.id === maker.model)?.outputImageUsd;
+    if (flat !== undefined && Number.isFinite(flat) && flat > 0) return { usd: flat, known: true, approximate: hasInputImage };
   }
-  return { usd: ceilingUsd('picture'), known: false };
+  return { usd: ceilingUsd('picture'), known: false, approximate: false };
 }
 
 // ---- computed cost from usage (OpenAI / Google return tokens, not dollars) ----

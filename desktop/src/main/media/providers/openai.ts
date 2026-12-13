@@ -4,7 +4,7 @@
 import { MediaProviderError } from '../errors';
 import { computeOpenAiCost } from '../catalog';
 import type { PictureAspect, PictureRequest, PictureResult } from '../types';
-import { describeFailure, fromBase64, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
+import { describeFailure, failureStatus, fromBase64, sendOnce, toPicture, tryJson, unknownError, unreadable } from './common';
 
 const OPENAI_BILLING_URL = 'https://platform.openai.com/settings/organization/billing/overview';
 
@@ -22,7 +22,9 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
     const form = new FormData();
     form.set('model', req.model); form.set('prompt', req.prompt); form.set('size', size); form.set('n', '1'); form.set('quality', 'medium');
     // WHY no Content-Type header: fetch must add the multipart boundary itself.
-    form.set('image[]', new Blob([req.inputImage.bytes as BlobPart], { type: req.inputImage.mime }), 'input');
+    // WHY a typed filename: OpenAI picks the decoder from the upload's name/type.
+    const ext = req.inputImage.mime === 'image/jpeg' ? 'jpg' : req.inputImage.mime === 'image/webp' ? 'webp' : 'png';
+    form.set('image[]', new Blob([req.inputImage.bytes as BlobPart], { type: req.inputImage.mime }), `input.${ext}`);
     body = form;
   } else {
     url = 'https://api.openai.com/v1/images/generations';
@@ -32,20 +34,22 @@ export async function makePicture(req: PictureRequest): Promise<PictureResult> {
   const { status, text } = await sendOnce(req.fetch ?? fetch, url, { method: 'POST', headers, body, signal: req.signal }, req.key);
   const parsed = tryJson(text);
 
-  if (status < 200 || status >= 300) {
+  const bytes0 = status >= 200 && status < 300 ? fromBase64(parsed?.data?.[0]?.b64_json) : null;
+  const failed = failureStatus(status, parsed, !!bytes0);
+  if (failed !== null) {
     const err = parsed?.error; const code: string | undefined = typeof err?.code === 'string' ? err.code : undefined;
-    const detail = describeFailure(status, text, parsed, req.key);
+    const detail = describeFailure(failed, text, parsed, req.key);
     // Only codes/messages OpenAI itself states.
     if (code === 'organization_must_be_verified' || /organization must be verified/i.test(String(err?.message ?? ''))) {
       throw new MediaProviderError('not-set-up', 'OpenAI needs this account verified before it will make pictures.', detail);
     }
     if (code === 'insufficient_quota') throw new MediaProviderError('out-of-credit', 'OpenAI says this account is out of credit.', detail, OPENAI_BILLING_URL);
     if (code === 'moderation_blocked' || code === 'content_policy_violation') throw new MediaProviderError('refused', 'The request was refused.', detail);
-    if (status === 429) throw new MediaProviderError('busy', 'OpenAI is busy right now.', detail);
-    throw unknownError(status, text, parsed, req.key);
+    if (failed === 429) throw new MediaProviderError('busy', 'OpenAI is busy right now.', detail);
+    throw unknownError(failed, text, parsed, req.key);
   }
   if (!parsed || typeof parsed !== 'object') throw unreadable('Reply was not JSON', text, req.key);
-  const bytes = fromBase64(parsed.data?.[0]?.b64_json);
+  const bytes = bytes0;
   if (!bytes) throw unreadable('Reply held no inline picture', text, req.key);
   return toPicture(bytes, computeOpenAiCost(parsed.usage), true, text, req.key);
 }
