@@ -1,6 +1,7 @@
 // "Continue here" on a chat another device runs (watching deck W-6..W-9, chats-3 O-2), the engine layer: the window names the VERSION it is watching, the engine's own
 // takeOver does the work, and every refusal comes back as a NAMED reason (never a guessed cause). Also the channel: switched off it does nothing, and it refuses a visiting browser.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { failureWords } from '../../src/renderer/components/mesh/mesh-words';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { meshChannels } from '../../src/main/ipc/mesh';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
@@ -54,10 +55,17 @@ describe('Continue here while the other device is on (a reply must not be cut)',
     expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'error' } });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
-  it('a second device wanting the same chat while another holds it is told plainly it is busy (not the general error), and takes nothing', async () => {
-    const t = withHold({ refused: { ok: false, reason: 'busy', notes: [] }, notes: [], held: null });
-    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'target-busy' } });
+  it('a second device wanting the same chat is told where it runs now (never an invented cause), and takes nothing', async () => {
+    const facts = (device: string, name: string, isThis: boolean) => [{ chatId: 'claude-code:abc', device, deviceName: name, isThisDevice: isThis, cwd: null }];
+    let calls = 0;
+    const t = withHold({ refused: { ok: false, reason: 'busy', notes: [] }, notes: [], held: null }); const ui = t.ui;
+    // the chat first runs on Laptop, then (the winner committed) on Desktop
+    (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => (calls++ < 1 ? facts('aa', 'Laptop', false) : facts('bb', 'Desktop', false)) as never;
+    expect(await ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-moved-first', detail: 'Desktop' } });
     expect(t.takeOver).not.toHaveBeenCalled();
+  });
+  it('words: "This chat moved to Desktop first." and nothing about another chat being busy', () => {
+    expect(failureWords({ reason: 'chat-moved-first', detail: 'Desktop' })).toEqual({ message: 'This chat moved to Desktop first.' });
   });
   it('goes ahead when that device is not writing one', async () => {
     const t = withHold({ refused: null, notes: [], held: 'cc'.repeat(16) });

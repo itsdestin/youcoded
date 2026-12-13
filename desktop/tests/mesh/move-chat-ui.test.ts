@@ -15,6 +15,7 @@ function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: strin
     keepers: () => [], seen: { firstSeen: () => 0, get: () => null },
     devicesOnline: async () => o.online ?? [DESK], chatOfVersion: (v: string) => (v === 'ab12' ? 'claude-code:abc' : null),
     chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project, hostDevice: o.host ?? DESK }],
+    projectIsHereFor: async () => true,
     talkOnlyPreflight: async () => o.preflight ?? null,
     projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
   };

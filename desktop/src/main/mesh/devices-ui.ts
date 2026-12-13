@@ -297,7 +297,19 @@ export class MeshDevicesUi {
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
     // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
-    if (hold.refused && !hold.refused.ok) return fail(hold.refused.reason === 'reply-running' || hold.refused.reason === 'message-waiting' ? hold.refused.reason : hold.refused.reason === 'busy' ? 'target-busy' /* WHY named (two devices wanting one chat): the second is told "That device is busy with another chat", not the general notice */ : 'error');
+    if (hold.refused && !hold.refused.ok) {
+      const why = hold.refused.reason;
+      if (why === 'reply-running' || why === 'message-waiting') return fail(why);
+      // WHY `busy` is looked into and not guessed (two devices wanting one chat): another move holds the chat. The cause is told only when it is KNOWN: the chat now runs on another device than before. Otherwise the general notice, never an invented cause.
+      if (why === 'busy') {
+        for (let look = 0; look < 6; look++) {
+          const now = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+          if (now && before && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
+          if (look < 5) await new Promise<void>((r) => setTimeout(r, 500));
+        }
+      }
+      return fail('error');
+    }
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
       svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';

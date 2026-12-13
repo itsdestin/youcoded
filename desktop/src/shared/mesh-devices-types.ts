@@ -65,6 +65,7 @@ export interface MeshFailure {
     | 'device-offline'    // the device the chat was to move to is not connected right now
     | 'no-answer'         // the device did not answer in time (it may or may not have acted; the screen says only that)
     | 'project-missing'   // the chat's project folder is not on the device it was to move to
+    | 'chat-moved-first'  // another of the person's devices took this chat first; `detail` names the device it runs on now
     | 'target-busy'       // the device is already taking over another chat
     | 'reply-running'     // a reply is still being written in the chat, so it cannot move yet
     | 'message-waiting'   // a message is still waiting to be sent in the chat, so it cannot move yet

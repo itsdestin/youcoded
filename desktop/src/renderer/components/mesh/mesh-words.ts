@@ -421,6 +421,8 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
     case 'no-answer': return { message: 'That device did not answer.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
+    // DRAFT: told to the device that lost when two devices tried to take one chat; names where it runs now
+    case 'chat-moved-first': return { message: `This chat moved to ${typeof f.detail === 'string' && f.detail ? f.detail : (deviceName ?? 'another device')} first.` };
     case 'target-busy': return { message: 'That device is busy with another chat. Try again in a moment.' };
     case 'removal-pending': return { message: W.removePending };
     default: return { general: true };
