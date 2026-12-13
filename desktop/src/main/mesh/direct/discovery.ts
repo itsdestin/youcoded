@@ -13,9 +13,10 @@
 //   * ManualPeers: a fixed list of addresses from a file or an environment variable (the design's test-rig input, and the way to use the direct
 //     path on a network that blocks multicast). No packets at all.
 // ANDROID: Node's `dgram` runs there, but Android drops multicast packets unless the app holds a WifiManager MulticastLock (and the manifest
-// declares CHANGE_WIFI_MULTICAST_STATE): the manifest has neither today and there is no host call to take the lock. So on a phone only
-// ManualPeers works until that is added (T6). The TCP side (peers.ts) needs only the INTERNET permission it already has.
+// declares CHANGE_WIFI_MULTICAST_STATE). BOTH now exist (manifest line; host call `multicastLock`, BackendService.kt): UdpDiscovery takes the lock when it
+// starts and gives it back when it stops, through `MulticastLock` below. The direct path itself stays behind its test-only fence (direct/index.ts). The TCP side (peers.ts) needs only the INTERNET permission it already has.
 import dgram from 'dgram';
+import { hasHost, hostNotify } from '../../headless/host-bridge';
 import os from 'os';
 import { LABEL, concat, ctEqual, hmacSha256, random, utf8 } from '../crypto/bytes';
 import { candidateSlotKeys, slotKey, slotOf } from './proto';
@@ -130,9 +131,18 @@ function multicastSocket(ifaces: () => string[], onError: (why: string) => void)
   };
 }
 
+/** What UdpDiscovery asks of the phone while it listens for announcements. WHY a pair of functions: a test stands in for the phone. */
+export interface MulticastLock { acquire(): void; release(): void }
+/** The phone app's WifiManager multicast lock, asked for through the host bridge (a no-op on a computer, where hasHost() is false). WHY only while discovery runs: Android drains the battery for as long as the lock is held. */
+const hostMulticastLock: MulticastLock = {
+  acquire: () => { if (hasHost()) hostNotify('multicastLock', { on: true }); },
+  release: () => { if (hasHost()) hostNotify('multicastLock', { on: false }); },
+};
+
 export class UdpDiscovery implements Discovery {
   #timer: ReturnType<typeof setInterval> | null = null;
   #sock: PacketSocket | null = null;
+  #locked = false;
   #keyMemo: { id: string; keys: Buffer[] } | null = null;
   /** Slot keys are computed once per slot and secret, not per packet (review F14: 191 us per packet at 16 secrets let junk saturate a core). */
   private keys(secrets: Iterable<Uint8Array>, now: number): Buffer[] {
@@ -141,10 +151,15 @@ export class UdpDiscovery implements Discovery {
     return this.#keyMemo.keys;
   }
   /** `allowLoopback` is for tests (a fake network on 127.0.0.1); a real run never sets it. */
-  constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean }) {}
+  constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean;
+    /** Taken while discovery runs. Default: the phone app's lock for the REAL socket, none for an injected one (a test's fake network needs none). */
+    multicastLock?: MulticastLock }) {}
   start(a: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number) => void }): void {
     const sock = this.o.socket ? this.o.socket() : multicastSocket(this.o.interfaces, () => { /* benign: a network that refuses multicast just never announces; ManualPeers is the way around it */ });
     this.#sock = sock;
+    // WHY before the first packet: Android drops multicast packets the app has not asked for, so the lock must be on before we listen or announce
+    const lock = this.o.multicastLock ?? (this.o.socket ? null : hostMulticastLock);
+    if (lock && !this.#locked) { this.#locked = true; lock.acquire(); }
     sock.onPacket((pkt, from) => {
       // Only private-range senders (an announcement from anywhere else is not from this wifi), and only packets made with a secret we hold.
       if (!isPrivateAddress(from) && !(this.o.allowLoopback === true && isLoopback(from))) return;
@@ -166,5 +181,9 @@ export class UdpDiscovery implements Discovery {
     this.#timer = setInterval(tick, this.o.everyMs ?? ANNOUNCE_EVERY_MS);
     this.#timer.unref?.();
   }
-  stop(): void { if (this.#timer) clearInterval(this.#timer); this.#timer = null; this.#sock?.close(); this.#sock = null; }
+  stop(): void {
+    if (this.#timer) clearInterval(this.#timer); this.#timer = null; this.#sock?.close(); this.#sock = null;
+    // WHY released here and only if taken: the phone must not keep the radio awake once discovery is off
+    if (this.#locked) { this.#locked = false; (this.o.multicastLock ?? hostMulticastLock).release(); }
+  }
 }
