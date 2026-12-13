@@ -1,5 +1,5 @@
 // The audit as commands (read only), run by scripts/mesh-audit.sh:
-//   mesh-audit --mesh-dir <absolute folder> [--project <id>=<absolute folder>]... [--device-id <public id>] [--chat-root <absolute .claude/projects folder>]... [--out <new file>]
+//   mesh-audit --mesh-dir <absolute folder> [--project <id>=<absolute folder>]... [--device-id <public id>] [--chat-root <absolute folder of Claude Code chats>]... [--out <new file>]
 //        prints the audit as JSON (or writes it to a NEW file), ids, counts and hashes only.
 //   mesh-audit-diff <a.json> <b.json> [--json]
 //        one plain line per difference; exit code 1 when there is any.
