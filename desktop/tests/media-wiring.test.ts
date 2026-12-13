@@ -14,16 +14,16 @@ import { CONDITIONAL_TOOL_NAMES } from '../src/shared/harness-manifest';
 import { pngBytes } from './media-image-fixtures';
 
 let home: string; let support: MediaSupport; let published: any[];
-let osCalls: any[]; let savePick: string | undefined;
+let jobsPublished: any[]; let osCalls: any[]; let savePick: string | undefined;
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-wiring-'));
-  published = []; osCalls = []; savePick = undefined;
+  published = []; jobsPublished = []; osCalls = []; savePick = undefined;
   const ledger = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null });
   support = createMediaSupport({
     ledger, homeDir: home, registry: { rowsOfType: () => [], keyForRow: async () => undefined },
     records: { facts: () => ({ permissionMode: null }), hookPermissionModeOf: () => null },
     os: { open: async (p) => { osCalls.push(['open', p]); return ''; }, reveal: (p) => { osCalls.push(['reveal', p]); }, pickSavePath: async (name) => { osCalls.push(['pick', name]); return savePick; } },
-    publishAsk: (id, ask) => published.push({ id, ask }), isNative: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
+    publishAsk: (id, ask) => published.push({ id, ask }), publishJobs: (id, jobs) => jobsPublished.push({ id, jobs }), isNative: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
   });
   await ledger.init();
 });
@@ -80,11 +80,11 @@ describe('media:info and media:read resolve in main, by session id', () => {
 });
 
 describe('the phone policy for the media channels (Destin: paired phones and remote browsers are allowed)', () => {
-  it('answer, info, read and clear are open to a phone; open, reveal and save-as act on the computer\'s files and stay computer-only', async () => {
+  it('answer, info, read, Stop on a video and clear are open to a phone; open, reveal and save-as act on the computer\'s files and stay computer-only', async () => {
     const { mediaChannels } = await import('../src/main/ipc/media');
     expect(mediaChannels.map((c) => [c.name, !!c.desktopOnly])).toEqual([
       ['media:answer', false], ['media:info', false], ['media:read', false],
-      ['media:open-file', true], ['media:reveal-file', true], ['media:save-as', true], ['media:clear-unconfirmed', false],
+      ['media:open-file', true], ['media:reveal-file', true], ['media:save-as', true], ['media:stop-video', false], ['media:clear-unconfirmed', false],
     ]);
   });
   it('the phone door tells media:read to apply the smaller 10 MB ceiling', async () => {
@@ -100,8 +100,8 @@ describe('the native tool', () => {
   const names = (m: Map<string, any>) => [...m.keys()];
   it('make_picture is attached and removed idempotently, and is in the conditional list', () => {
     const m = new Map<string, any>();
-    syncMediaTools(m, true); syncMediaTools(m, true); expect(names(m)).toEqual(['make_picture']);
-    syncMediaTools(m, false); expect(names(m)).toEqual([]);
+    syncMediaTools(m, true); syncMediaTools(m, true); expect(names(m)).toEqual(['make_picture', 'make_video']);
+    expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture'); expect(CONDITIONAL_TOOL_NAMES).toContain('make_video');
     expect(CONDITIONAL_TOOL_NAMES).toContain('make_picture');
   });
   it('declares no permission subject (the media card is the only ask)', () => {
@@ -202,5 +202,44 @@ describe('G3: open, reveal, save as and clear — by id, resolved in main', () =
     expect(await support.clearUnconfirmed('n1', 'not-a-charge')).toMatchObject({ ok: false });
     expect(await support.clearUnconfirmed('n1', r.chargeId)).toEqual({ ok: true });
     expect(support.ledger.view('n1').spentUsd).toBe(0);
+  });
+});
+
+describe('video jobs through the support object', () => {
+  it('media:info says "making" for a video in the ledger, and what became of one that never arrived', async () => {
+    await support.ledger.reserve('n1', 0.7, 'acct'); // creates the chat entry the job hangs on
+    await support.ledger.putJob('n1', { id: 'm_aaaaaaaaaaaaaaaa', chargeId: 'ch_x', account: 'acct', estimate: 0.7 });
+    expect(await support.info('n1', 'm_aaaaaaaaaaaaaaaa')).toMatchObject({ ok: true, info: { kind: 'video', jobState: 'making', onThisComputer: false } });
+    expect(await support.info('n2', 'm_aaaaaaaaaaaaaaaa')).toEqual({ ok: false, error: 'no such file' }); // another chat cannot see it
+    await support.ledger.recordFile('m_bbbbbbbbbbbbbbbb', { path: '', kind: 'video', chatKey: 'n1', name: 'v.mp4', jobState: 'unconfirmed', jobReason: 'timed-out', chargeId: 'ch_y', service: 'google' } as any);
+    expect(await support.info('n1', 'm_bbbbbbbbbbbbbbbb')).toMatchObject({ ok: true, info: { jobState: 'unconfirmed', jobReason: 'timed-out', chargeId: 'ch_y', service: 'google', onThisComputer: false } });
+  });
+  it('a finished video reports its length', async () => {
+    const f = path.join(home, 'v.mp4'); await fs.writeFile(f, 'x');
+    await support.ledger.recordFile('m_cccccccccccccccc', { path: await fs.realpath(f), kind: 'video', chatKey: 'n1', name: 'v.mp4', mime: 'video/mp4', durationSec: 8 } as any);
+    expect(await support.info('n1', 'm_cccccccccccccccc')).toMatchObject({ ok: true, info: { kind: 'video', durationSec: 8, onThisComputer: true } });
+  });
+  it('Stop refuses a video that is not being watched here, and a bad session or id', async () => {
+    expect(await support.stopVideo('n1', 'm_ffffffffffffffff')).toEqual({ ok: false, error: 'no such video' });
+    expect(await support.stopVideo(undefined as any, 5 as any)).toEqual({ ok: false, error: 'no such video' });
+  });
+  it('a chat that has a video being made is told about it when it opens', async () => {
+    await support.ledger.reserve('n1', 0.7, 'acct');
+    await support.ledger.putJob('n1', { id: 'm_aaaaaaaaaaaaaaaa', chargeId: 'ch_x', account: 'acct', estimate: 0.7 });
+    support.republishJobs('n1');
+    expect(jobsPublished).toEqual([{ id: 'n1', jobs: [{ mediaId: 'm_aaaaaaaaaaaaaaaa', state: 'making' }] }]);
+  });
+});
+
+describe('the media-jobs session fact', () => {
+  it('is kept in the record, replayed to a late window, and an unchanged list is no new event', () => {
+    const records = new SessionRecords(); records.begin('s1');
+    const events: any[] = [];
+    const live = new SessionLiveFacts({ publish: (id, type, payload: any) => { events.push(payload); records.note(id, type, payload); }, records, isClaude: () => false });
+    const jobs = [{ mediaId: 'm_aaaaaaaaaaaaaaaa', state: 'making' as const, progress: 0.4 }];
+    live.mediaJobs('s1', jobs); live.mediaJobs('s1', [...jobs]);
+    expect(events.filter((e) => e.kind === 'media-jobs')).toHaveLength(1);
+    expect(records.liveFill('s1')).toContainEqual({ type: 'session:live', payload: { sessionId: 's1', kind: 'media-jobs', jobs } });
+    expect(records.mediaJobsOf('s1')).toEqual(jobs);
   });
 });

@@ -29,7 +29,7 @@ import { randomBytes } from 'crypto';
 import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
-import type { MediaAskFact } from '../shared/media-types';
+import type { MediaAskFact, MediaJobFact } from '../shared/media-types';
 import { isHumanUserMessage } from './media/human-message';
 import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
@@ -207,6 +207,8 @@ interface Rec {
   browserAsk: BrowserPrompt | null;
   /** The media money card this conversation is waiting on (a session-live `media-ask`), or null. Same replay-to-late-screens rule as browserAsk. */
   mediaAsk: MediaAskFact | null;
+  /** The videos being made for this conversation (a session-live `media-jobs`), replayed to a late screen like mediaAsk. */
+  mediaJobs: MediaJobFact[];
   /** The `permission_mode` the newest hook event carried (Claude Code's own word), or null. Read beside the scraped mode by the media Full Auto gate. */
   hookPermissionMode: string | null;
   /** false while a transcript replay is running: replayed human messages must not count as new ones (humanUserUuid). */
@@ -349,7 +351,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, hookPermissionMode: null, humanLive: true, modelEverLoaded: false,
+      runningTools: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, mediaAsk: null, mediaJobs: [], hookPermissionMode: null, humanLive: true, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -681,6 +683,7 @@ export class SessionRecords {
   /** The Browser card open for this conversation, or null (session-live.ts publishes only a change). */
   browserAskOf(sessionId: string): BrowserPrompt | null { return this.records.get(sessionId)?.browserAsk ?? null; }
   mediaAskOf(sessionId: string): MediaAskFact | null { return this.records.get(sessionId)?.mediaAsk ?? null; }
+  mediaJobsOf(sessionId: string): MediaJobFact[] { return this.records.get(sessionId)?.mediaJobs ?? []; }
   /** The tool NAME of a call this chat's transcript shows started without a result yet, else undefined. The media relay's check (task 5):
    *  WHY the name and not just "open": any open call's id (a Bash call's) must not be usable to claim a media call. */
   toolNameOf(sessionId: string, toolUseId: string): string | undefined { return this.records.get(sessionId)?.runningTools.get(toolUseId); }
@@ -734,6 +737,8 @@ export class SessionRecords {
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
     // The media money card still waiting: a phone or window that opens now must draw it (card 267 §4).
     if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
+    // The videos being made: a window that opens now must draw their job cards (card 267 task 7).
+    if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
     return out;
   }
@@ -972,6 +977,9 @@ export class SessionRecords {
         return;
       case 'media-ask':
         rec.mediaAsk = live.ask && typeof live.ask === 'object' && typeof live.ask.id === 'string' ? (live.ask as MediaAskFact) : null;
+        return;
+      case 'media-jobs':
+        rec.mediaJobs = Array.isArray(live.jobs) ? (live.jobs as MediaJobFact[]) : [];
         return;
       case 'browser-ask':
         rec.browserAsk = live.prompt && typeof live.prompt === 'object' && typeof live.prompt.id === 'string' ? (live.prompt as BrowserPrompt) : null;

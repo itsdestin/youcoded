@@ -218,6 +218,7 @@ const VIDEO_MAKERS: readonly VideoMaker[] = [
   { id: 'gemini-omni', label: 'Google Gemini Omni', service: 'google', model: 'gemini-omni-1.2-flash', durations: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], defaultDuration: 8 },
 ];
 export const getVideoMaker = (id: string): VideoMaker | undefined => VIDEO_MAKERS.find((m) => m.id === id);
+export const listVideoMakers = (): readonly VideoMaker[] => VIDEO_MAKERS;
 export const videoMakerIds = (): string[] => VIDEO_MAKERS.map((m) => m.id);
 
 /** The service's allowed duration nearest the request (ties go shorter: cheaper). */

@@ -319,6 +319,7 @@ const IPC = {
   MEDIA_REVEAL_FILE: 'media:reveal-file',
   MEDIA_SAVE_AS: 'media:save-as',
   MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
+  MEDIA_STOP_VIDEO: 'media:stop-video',
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
   NATIVE_SUPPORTED: 'native:supported',
@@ -2119,6 +2120,7 @@ contextBridge.exposeInMainWorld('claude', {
     revealFile: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_REVEAL_FILE, { sessionId, mediaId }),
     saveAs: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_SAVE_AS, { sessionId, mediaId }),
     clearUnconfirmed: (sessionId: string, chargeId: string) => ipcRenderer.invoke(IPC.MEDIA_CLEAR_UNCONFIRMED, { sessionId, chargeId }),
+    stopVideo: (sessionId: string, mediaId: string) => ipcRenderer.invoke(IPC.MEDIA_STOP_VIDEO, { sessionId, mediaId }),
   },
   // GPU / performance preference — read and write the preferPowerSaving flag.
   // multiGpuDetected: false in the response means the UI section stays hidden.

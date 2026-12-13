@@ -4198,6 +4198,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       revealFile: async () => ({ ok: true }),
       saveAs: async () => ({ ok: true }),
       clearUnconfirmed: async () => ({ ok: true }),
+      stopVideo: async () => ({ ok: true }),
     },
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;

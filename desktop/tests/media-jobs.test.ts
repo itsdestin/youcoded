@@ -1,0 +1,319 @@
+// The video poller (card 267 task 7, design §6/§13): one poller per owner, backoff, a deadline, 'unknown' never settles or releases, orphan
+// adoption, download + label + settle, Stop. The ledger here is an in-memory stand-in so every interval runs on FAKE timers
+// (test-suite-hygiene: no real setInterval); the crash and adoption tests below use the REAL ledger on real timers.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { MediaJobs, type VideoJobRow, type MediaJobsDeps } from '../src/main/media/jobs';
+import { MediaLedger } from '../src/main/media/ledger';
+import { MediaAbortError } from '../src/main/media/errors';
+import type { MediaJobFact } from '../src/shared/media-types';
+import type { VideoPollResult } from '../src/main/media/types';
+
+const CHAT = 'chat1';
+let dir: string;
+let charges: Map<string, { state: string; cost?: number }>;
+let jobsInLedger: Map<string, any>;
+let files: Record<string, any>;
+let published: Array<{ chatKey: string; jobs: MediaJobFact[] }>;
+let polls: VideoPollResult[]; let pollFn: ReturnType<typeof vi.fn>; let downloadFn: ReturnType<typeof vi.fn>; let labelFn: ReturnType<typeof vi.fn>;
+let t: number;
+let jobs: MediaJobs;
+const orphans: any[] = [];
+
+const row = (over: Partial<VideoJobRow> = {}): VideoJobRow => ({
+  id: 'm_0123456789abcdef', chargeId: 'ch_1', account: 'acct', estimate: 0.8, chatKey: CHAT, provider: 'openrouter', jobId: 'vid_1', model: 'google/veo-3.1-lite',
+  durationSec: 8, dir, stem: '2026-12-13 ocean loop', maker: 'Google Veo 3.1 Lite', service: 'openrouter', startedAt: t, ...over,
+});
+
+function makeDeps(over: Partial<MediaJobsDeps> = {}): MediaJobsDeps {
+  return {
+    ledger: {
+      putJob: async (_k: string, j: any) => { jobsInLedger.set(j.id, j); },
+      removeJob: async (_k: string, id: string) => { jobsInLedger.delete(id); },
+      adoptOrphanJobs: async () => orphans.splice(0),
+      settle: async (_k: string, id: string, cost: number) => { const c = charges.get(id)!; if (c.state !== 'sent') throw new Error('not sent'); charges.set(id, { state: 'settled', cost }); },
+      release: async (_k: string, id: string) => { charges.delete(id); },
+      markUnconfirmed: async (_k: string, id: string) => { const c = charges.get(id)!; if (c.state !== 'sent') throw new Error('not sent'); charges.set(id, { state: 'unconfirmed' }); },
+      recordFile: async (id: string, rec: any) => { files[id] = rec; },
+      view: () => ({ charges: [...charges].map(([id, c]) => ({ id, ...c })), jobs: [...jobsInLedger.values()] }) as any,
+    },
+    keyForRow: async (id) => (id === 'gone' ? undefined : 'key-' + id),
+    video: { pollVideo: pollFn as any, downloadVideo: downloadFn as any },
+    writeLabel: labelFn as any,
+    publish: (chatKey, j) => { published.push({ chatKey, jobs: j }); },
+    now: () => Date.now(),
+    ...over,
+  };
+}
+const last = () => published.at(-1)!.jobs.find((j) => j.mediaId === 'm_0123456789abcdef');
+const ledgerSnapshot = () => ({ charges: Object.fromEntries(charges), jobs: [...jobsInLedger.keys()] });
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'media-jobs-'));
+  t = Date.now();
+  charges = new Map([['ch_1', { state: 'sent' }], ['ch_2', { state: 'sent' }]]);
+  jobsInLedger = new Map(); files = {}; published = []; polls = [];
+  pollFn = vi.fn(async () => polls.shift() ?? { state: 'running' });
+  downloadFn = vi.fn(async (_job: any, dest: string) => { await fs.writeFile(dest, 'mp4bytes'); return { bytes: 8 }; });
+  labelFn = vi.fn(async () => ({ labelled: true }));
+  jobs = new MediaJobs(makeDeps());
+});
+afterEach(async () => { jobs.dispose(); vi.useRealTimers(); await fs.rm(dir, { recursive: true, force: true }); });
+
+// WHY the clock moves in one-second steps and waits for the poller to be idle after each: a poll round does REAL file work, which needs real turns
+// of the event loop while the fake clock stands still. The wait is on the poller's own `idle` signal, not a guess; the 2 ms real sleep only yields.
+import { setTimeout as realSleep } from 'node:timers/promises';
+const whenIdle = async () => { for (let i = 0; i < 5000 && !jobs.idle; i++) await realSleep(2); for (let i = 0; i < 20; i++) { await vi.advanceTimersByTimeAsync(0); await new Promise<void>((r) => setImmediate(r)); } };
+const settleIo = whenIdle;
+const advance = async (ms: number) => { for (let left = ms; left > 0; left -= 1000) { await vi.advanceTimersByTimeAsync(Math.min(1000, left)); await whenIdle(); } };
+
+describe('one poller per owner', () => {
+  it('runs ONE timer for any number of jobs, and none when there are no jobs', async () => {
+    expect(vi.getTimerCount()).toBe(0);
+    await jobs.start(row());
+    await jobs.start(row({ id: 'm_aaaaaaaaaaaaaaaa', chargeId: 'ch_2', jobId: 'vid_2' }));
+    expect(vi.getTimerCount()).toBe(1);
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }, { state: 'completed', costUsd: 0.4, costComputed: false }];
+    await advance(60_000);
+    expect(vi.getTimerCount()).toBe(0); // nothing left to watch: the timer is gone
+    expect(jobsInLedger.size).toBe(0);
+  });
+  it('records the job in the ledger before anything is polled, with its owner fields', async () => {
+    await jobs.start(row());
+    expect(jobsInLedger.get('m_0123456789abcdef')).toMatchObject({ chargeId: 'ch_1', account: 'acct', estimate: 0.8, jobId: 'vid_1' });
+    expect(pollFn).not.toHaveBeenCalled();
+    expect(last()).toMatchObject({ state: 'making' });
+  });
+});
+
+describe('polling', () => {
+  it('reports progress and an estimate of time left, and keeps polling', async () => {
+    polls = [{ state: 'running', progress: 0.25 }];
+    await jobs.start(row());
+    await advance(5_000 + 1);
+    expect(pollFn).toHaveBeenCalledTimes(1);
+    expect(pollFn.mock.calls[0][1]).toMatchObject({ key: 'key-acct' });
+    expect(last()).toMatchObject({ state: 'making', progress: 0.25 });
+    expect(last()!.etaSec).toBeGreaterThan(0);
+    await advance(30_000);
+    expect(pollFn.mock.calls.length).toBeGreaterThan(1);
+    expect(charges.get('ch_1')!.state).toBe('sent'); // still waiting: nothing settled
+  });
+  it('a progress given as a percent is read as one', async () => {
+    polls = [{ state: 'running', progress: 40 }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(last()!.progress).toBeCloseTo(0.4);
+  });
+  it('a transient unknown keeps polling, slower each time (backoff, capped), and never settles or releases', async () => {
+    polls = Array.from({ length: 8 }, () => ({ state: 'unknown' as const, error: 'HTTP 503' }));
+    await jobs.start(row());
+    const stamps: number[] = [];
+    pollFn.mockImplementation(async () => { stamps.push(Date.now()); return polls.shift() ?? { state: 'running' }; });
+    await advance(10 * 60_000);
+    const gaps = stamps.slice(1).map((s, i) => s - stamps[i]);
+    expect(gaps.length).toBeGreaterThan(3);
+    expect(gaps[1]).toBeGreaterThan(gaps[0]);                 // it backs off
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(60_000 + 5); // and is capped
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    expect(files['m_0123456789abcdef']).toBeUndefined();
+    expect(last()).toMatchObject({ state: 'making' });
+  });
+  it('a permanent unknown makes the charge unconfirmed; it is never settled or released on it', async () => {
+    polls = [{ state: 'unknown', permanent: true, error: 'HTTP 404' }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+    expect(jobsInLedger.size).toBe(0);
+    expect(last()).toMatchObject({ state: 'unconfirmed', reason: 'lost', chargeId: 'ch_1', service: 'openrouter' });
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', jobState: 'unconfirmed', jobReason: 'lost', chargeId: 'ch_1' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('the deadline turns the charge into unconfirmed', async () => {
+    await jobs.start(row());
+    pollFn.mockResolvedValue({ state: 'running' });
+    await advance(31 * 60_000);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+    expect(last()).toMatchObject({ state: 'unconfirmed', reason: 'timed-out' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('a deleted account row means unconfirmed, not a guess', async () => {
+    await jobs.start(row({ account: 'gone' }));
+    await advance(6_000);
+    expect(pollFn).not.toHaveBeenCalled();
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+    expect(last()).toMatchObject({ state: 'unconfirmed', reason: 'lost' });
+  });
+});
+
+describe('the service says it did not finish', () => {
+  it.each(['failed', 'cancelled', 'expired'] as const)('%s keeps the charge as "may have been charged" and says why', async (state) => {
+    polls = [{ state, error: 'it broke' }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed'); // WHY not released: nothing in the reply says no money was billed
+    expect(last()).toMatchObject({ state: 'failed', reason: state, detail: 'it broke', chargeId: 'ch_1' });
+    expect(files['m_0123456789abcdef']).toMatchObject({ jobState: 'failed', jobReason: state });
+    expect(jobsInLedger.size).toBe(0);
+  });
+});
+
+describe('completed: download, label, record, settle', () => {
+  it('saves next to the project files, labels it, records it by media id and settles at the real cost', async () => {
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(6_000);
+    const file = path.join(dir, '2026-12-13 ocean loop.mp4');
+    expect((await fs.readFile(file, 'utf8'))).toBe('mp4bytes');
+    expect(labelFn).toHaveBeenCalledWith(file, 'mp4', expect.objectContaining({ maker: 'Google Veo 3.1 Lite' }));
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+    expect(files['m_0123456789abcdef']).toMatchObject({ kind: 'video', chatKey: CHAT, name: '2026-12-13 ocean loop.mp4', maker: 'Google Veo 3.1 Lite', costUsd: 0.4, durationSec: 8, mime: 'video/mp4' });
+    expect(files['m_0123456789abcdef'].path).toBe(await fs.realpath(file));
+    expect(jobsInLedger.size).toBe(0);
+    expect(last()).toMatchObject({ state: 'done' });
+  });
+  it('settles at the estimate when the service gave no price, and never overwrites a file', async () => {
+    await fs.writeFile(path.join(dir, '2026-12-13 ocean loop.mp4'), 'someone else');
+    polls = [{ state: 'completed' }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(await fs.readFile(path.join(dir, '2026-12-13 ocean loop.mp4'), 'utf8')).toBe('someone else');
+    expect(files['m_0123456789abcdef'].name).toBe('2026-12-13 ocean loop (2).mp4');
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.8 });
+  });
+  it('a missing label keeps the video (the label is best effort)', async () => {
+    labelFn.mockResolvedValue({ labelled: false, reason: 'nope' });
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(6_000);
+    expect(last()).toMatchObject({ state: 'done' });
+    expect(charges.get('ch_1')!.state).toBe('settled');
+  });
+  it('a download that keeps failing ends as "could not be saved", the charge settled (it was billed), and leaves no stray file', async () => {
+    downloadFn.mockRejectedValue(new Error('network'));
+    polls = Array.from({ length: 6 }, () => ({ state: 'completed' as const, costUsd: 0.4, costComputed: false }));
+    await jobs.start(row());
+    await advance(10 * 60_000);
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+    expect(last()).toMatchObject({ state: 'failed', reason: 'download' });
+    expect(await fs.readdir(dir)).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('a download that fails once is tried again on the next round', async () => {
+    downloadFn.mockRejectedValueOnce(new Error('blip'));
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }, { state: 'completed', costUsd: 0.4, costComputed: false }];
+    await jobs.start(row());
+    await advance(60_000);
+    expect(last()).toMatchObject({ state: 'done' });
+    expect(charges.get('ch_1')!.state).toBe('settled');
+  });
+});
+
+describe('Stop', () => {
+  it('stops watching: the charge becomes "may have been charged", the job is removed, nothing is settled', async () => {
+    await jobs.start(row());
+    expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(true);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+    expect(jobsInLedger.size).toBe(0);
+    expect(last()).toMatchObject({ state: 'unconfirmed', reason: 'stopped', chargeId: 'ch_1' });
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(60_000);
+    expect(pollFn).not.toHaveBeenCalled();
+  });
+  it('stops a poll that is in flight', async () => {
+    pollFn.mockImplementation((_j: any, o: any) => new Promise((_res, rej) => o.signal.addEventListener('abort', () => rej(new MediaAbortError(true)))));
+    await jobs.start(row());
+    await advance(6_000);
+    expect(pollFn).toHaveBeenCalledTimes(1);
+    await jobs.stop(CHAT, 'm_0123456789abcdef');
+    await advance(1_000);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+  });
+  it('refuses another chat, an unknown id, and a finished job', async () => {
+    await jobs.start(row());
+    expect(await jobs.stop('other-chat', 'm_0123456789abcdef')).toBe(false);
+    expect(await jobs.stop(CHAT, 'm_ffffffffffffffff')).toBe(false);
+    expect(charges.get('ch_1')!.state).toBe('sent');
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await advance(6_000);
+    expect(await jobs.stop(CHAT, 'm_0123456789abcdef')).toBe(false);
+  });
+});
+
+describe('adopting a dead owner\'s jobs, and a restart', () => {
+  it('polls what the ledger hands over, and drops a job whose charge was already settled', async () => {
+    charges.set('ch_3', { state: 'settled', cost: 0.4 });
+    orphans.push({ ...row(), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } }, { ...row({ id: 'm_bbbbbbbbbbbbbbbb', chargeId: 'ch_3', jobId: 'vid_3' }), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    jobsInLedger.set('m_bbbbbbbbbbbbbbbb', {});
+    expect(await jobs.adopt()).toBe(2);
+    expect(jobsInLedger.has('m_bbbbbbbbbbbbbbbb')).toBe(false); // already settled: nothing to watch
+    polls = [{ state: 'completed', costUsd: 0.4, costComputed: false }];
+    await advance(6_000);
+    expect(charges.get('ch_1')).toEqual({ state: 'settled', cost: 0.4 });
+    expect(pollFn).toHaveBeenCalledTimes(1);
+  });
+  it('a job past its deadline when adopted becomes unconfirmed at the first poll round', async () => {
+    orphans.push({ ...row({ startedAt: t - 2 * 3600_000 }), owner: { instanceId: 'dead', pid: 1, startedAt: 0 } });
+    await jobs.adopt();
+    await advance(6_000);
+    expect(charges.get('ch_1')!.state).toBe('unconfirmed');
+    expect(pollFn).not.toHaveBeenCalled();
+  });
+  it('facts for a chat include a job another live app owns (it is in the ledger, not in memory)', () => {
+    jobsInLedger.set('m_cccccccccccccccc', { id: 'm_cccccccccccccccc' });
+    expect(jobs.factsFor(CHAT)).toEqual([{ mediaId: 'm_cccccccccccccccc', state: 'making' }]);
+  });
+});
+
+describe('a changed list is published, an unchanged one is not', () => {
+  it('does not repeat itself while nothing changed', async () => {
+    polls = [{ state: 'queued' }, { state: 'queued' }, { state: 'queued' }];
+    await jobs.start(row());
+    await advance(5_100);
+    const n = published.length;
+    await advance(11_000);
+    expect(published.length).toBe(n);
+  });
+});
+
+describe('with the real ledger (real timers)', () => {
+  let home: string;
+  beforeEach(async () => { vi.useRealTimers(); home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-jobs-ledger-')); });
+  afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
+
+  it('a crash between the paid request and the job record leaves "may have been charged" (the sent charge of a dead app)', async () => {
+    const a = new MediaLedger({ homeRoot: home, instanceId: 'A', pid: 111, startedAt: 1, pidStartTime: async () => null, isPidAlive: () => true });
+    await a.init();
+    const r = await a.reserve('c', 0.8, 'acct'); if (!r.ok) throw new Error();
+    await a.markSent('c', r.chargeId); // the request left... and the app died before putJob
+    const b = new MediaLedger({ homeRoot: home, instanceId: 'B', pid: 222, startedAt: 2, pidStartTime: async () => null, isPidAlive: (pid) => pid === 222 });
+    await b.init();
+    expect(b.view('c').charges[0].state).toBe('unconfirmed');
+    expect(b.view('c').spentUsd).toBeCloseTo(0.8);
+  });
+  it('a job whose owner died is adopted by the next app and finished there; settle happens once', async () => {
+    const a = new MediaLedger({ homeRoot: home, instanceId: 'A', pid: 111, startedAt: 1, pidStartTime: async () => null });
+    await a.init();
+    const r = await a.reserve('c', 0.8, 'acct'); if (!r.ok) throw new Error();
+    await a.markSent('c', r.chargeId);
+    await a.putJob('c', { ...(row({ chargeId: r.chargeId, chatKey: 'c' }) as any) });
+    const b = new MediaLedger({ homeRoot: home, instanceId: 'B', pid: 222, startedAt: 2, pidStartTime: async () => null, isPidAlive: (pid) => pid === 222 });
+    await b.init();
+    expect(b.view('c').charges[0].state).toBe('sent'); // init does not guess at a charge that has a job
+    const polled = vi.fn(async () => ({ state: 'completed' as const, costUsd: 0.4, costComputed: false }));
+    const mj = new MediaJobs(makeDeps({
+      ledger: b as any, video: { pollVideo: polled as any, downloadVideo: downloadFn as any }, baseDelayMs: 5,
+    }));
+    expect(await mj.adopt()).toBe(1);
+    await vi.waitFor(() => expect(b.view('c').charges[0].state).toBe('settled'), { timeout: 5000, interval: 10 });
+    expect(b.view('c').spentUsd).toBeCloseTo(0.4);
+    expect(b.view('c').jobs).toEqual([]);
+    expect(b.fileInfo('m_0123456789abcdef')).toMatchObject({ kind: 'video', name: '2026-12-13 ocean loop.mp4' });
+    mj.dispose();
+  });
+});
+
+void ledgerSnapshot;

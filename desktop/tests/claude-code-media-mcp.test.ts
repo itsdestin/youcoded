@@ -80,11 +80,11 @@ describe('media relay for Claude Code: round trip', () => {
     expect(init.result.instructions).toBe(MEDIA_DOCTRINE);
     r.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const list = (await r.next(2)).result.tools;
-    // Only make_picture: the runner has no sound or video yet.
-    expect(list.map((t: any) => t.name)).toEqual(['make_picture']);
+    // make_picture and make_video; make_sound joins with task 8.
+    expect(list.map((t: any) => t.name)).toEqual(['make_picture', 'make_video']);
     expect(list).toEqual(mediaToolsAsMcp());
     expect(list[0].description).toBe(MAKE_PICTURE_DESCRIPTION);
-    expect(mediaTools().map((t) => t.name)).toEqual(['make_picture']);
+    expect(mediaTools().map((t) => t.name)).toEqual(['make_picture', 'make_video']);
     expect(list[0].inputSchema.required).toEqual(['prompt']);
     expect(list[0].inputSchema.additionalProperties).toBe(false);
     r.child.kill();
@@ -123,9 +123,9 @@ describe('media relay for Claude Code: round trip', () => {
     r.child.kill();
   });
 
-  it('unknown tools are protocol errors (sound and video are not registered yet)', async () => {
+  it('unknown tools are protocol errors (sound is not registered yet)', async () => {
     const r = startRelay({ CLAUDE_DESKTOP_SESSION_ID: 'cc-1' });
-    r.send(call(6, { prompt: 'x' }, 'toolu_9', 'make_video'));
+    r.send(call(6, { prompt: 'x' }, 'toolu_9', 'make_sound'));
     expect((await r.next(6)).error.code).toBe(-32602);
     r.child.kill();
   });
@@ -271,9 +271,9 @@ describe('media relay: which tool call, and only once', () => {
     r.child.kill();
   });
 
-  it('the media tool names stay exactly [make_picture] for now', () => {
-    // Tasks 7 and 8 add make_video / make_sound: when they do, update this list DELIBERATELY with them.
-    expect(mediaToolsAsMcp().map((t) => t.name)).toEqual(['make_picture']);
+  it('the media tool names are exactly picture and video for now', () => {
+    // Task 8 adds make_sound: when it does, update this list DELIBERATELY with it.
+    expect(mediaToolsAsMcp().map((t) => t.name)).toEqual(['make_picture', 'make_video']);
   });
 });
 
@@ -312,7 +312,7 @@ describe('media relay: timeout and registration', () => {
     expect(serverId).toMatch(/^youcoded-media-[0-9a-f]{8}$/);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-md-'));
     const dep = await deployMediaRelay(dir, process.execPath, '/tmp/x.sock', 'tok');
-    expect(dep.allowedTools).toEqual([`mcp__${dep.serverId}__make_picture`]);
+    expect(dep.allowedTools).toEqual([`mcp__${dep.serverId}__make_picture`, `mcp__${dep.serverId}__make_video`]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

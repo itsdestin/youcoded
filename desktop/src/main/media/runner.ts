@@ -18,11 +18,12 @@ import type { MediaAskMaker, MediaOutcomeLine } from '../../shared/media-types';
 import { formatMediaLine } from '../../shared/media-outcome';
 import { shortMakerName } from '../../shared/media-names';
 import { MediaAbortError, MediaProviderError } from './errors';
-import { DEFAULT_MAKER_ID, estimate, getMaker, listMakers, makerIds, type Maker, type OrModel } from './catalog';
+import { DEFAULT_MAKER_ID, clampDuration, estimate, estimateVideo, getMaker, getVideoMaker, listMakers, listVideoMakers, makerIds, videoMakerIds, type Maker, type OrModel, type VideoMaker } from './catalog';
 import { choosePayingRow } from './account';
 import { formatUsd } from './format';
 import { readImageInfo } from './image-size';
-import type { PictureAspect, PictureRequest, PictureResult } from './types';
+import type { PictureAspect, PictureRequest, PictureResult, VideoJob, VideoProvider, VideoStartRequest } from './types';
+import type { MediaJobs } from './jobs';
 import type { MediaAsks, AskOutcome } from './ask';
 import type { MediaLedger } from './ledger';
 import type { MediaPrefsStore } from './prefs';
@@ -77,6 +78,9 @@ export interface MediaRunnerDeps {
   session: { fullAutoInput(sessionId: string): FullAutoInput; humanUserUuid(sessionId: string): string | undefined };
   providers: Record<'google' | 'openai' | 'openrouter', PictureProvider>;
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
+  /** Video (task 7): the one paid POST, and the poller that finishes the job afterwards. Absent = make_video says it is not available. */
+  video?: { startVideo(req: VideoStartRequest & { provider: VideoProvider }): Promise<VideoJob> };
+  jobs?: Pick<MediaJobs, 'start'>;
   homeDir: string;
   now?: () => Date;
   fetch?: typeof fetch;
@@ -84,7 +88,7 @@ export interface MediaRunnerDeps {
 }
 
 interface HeldCharge { chatKey: string | null; chargeId: string | null }
-interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string }
+interface Offer { maker: Maker; row: ProviderConfig; est: ReturnType<typeof estimate>; accountLabel?: string; /** Video: the length THIS maker will make (it rounds the request to what it allows). */ durationSec?: number }
 // WHY a default outcome of kind `other`: a result with nothing for the chat to draw (a bad argument, a timeout, the limit not raised) still ends
 // with its line, so the chat never has to guess from the sentence; `other` means "leave the ordinary tool card".
 const OTHER: MediaOutcomeLine = { kind: 'other', charged: 'none' };
@@ -120,8 +124,9 @@ export class MediaRunner {
 
   private async runInner(req: MediaRunRequest, held: HeldCharge): Promise<MediaRunResult> {
     const { sessionId, signal } = req;
-    if (req.tool !== 'make_picture') return err(`${req.tool} is not available yet.`);
-    const args = parseArgs(req.args);
+    if (req.tool === 'make_sound') return err(`${req.tool} is not available yet.`);
+    // WHY parsed after the chat key and the Full Auto gate for video (and before them for pictures, as it always was): the video path parses its own arguments.
+    const args = req.tool === 'make_video' ? ({ prompt: '', aspect: '1:1' } as ParsedArgs) : parseArgs(req.args);
     if ('error' in args) return err(args.error);
 
     // 0. chat key
@@ -146,6 +151,8 @@ export class MediaRunner {
       if (!human || human === stored) return { text: FULL_AUTO_BOUNCE };
       skipCard = true;
     }
+
+    if (req.tool === 'make_video') return this.runVideo(req, held, chatKey, skipCard);
 
     // 2. makers and prices
     const orModels = await this.d.orModels.get();
@@ -176,43 +183,11 @@ export class MediaRunner {
       } catch (e) { this.log('WARN', 'media: could not index the picture being edited', { error: String(e) }); }
     }
 
-    // 3. RESERVE (limit check + pending charge in one mutation)
-    let charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
-    if ('result' in charge) return charge.result;
-    let chargeId = charge.chargeId;
-    held.chatKey = chatKey; held.chargeId = chargeId;
-
-    // 4. money card
+    // 3 + 4. RESERVE, then the money card (shared with video)
+    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'picture', SHAPE_WORDS[args.aspect], edit);
+    if ('result' in reserved) return reserved.result;
+    offer = reserved.offer; const chargeId = reserved.chargeId;
     const ledger = this.d.ledger;
-    const allowed = () => this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat;
-    if (!skipCard && !allowed()) {
-      const outcome = await this.d.asks.ask(sessionId, {
-        fact: {
-          kind: 'approve', media: 'picture', prompt: args.prompt.slice(0, 300), makerId: offer.maker.id, shape: SHAPE_WORDS[args.aspect],
-          makers: offers.map(toAskMaker), ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}) } } : {}),
-        },
-        makerIds: offers.map((o) => o.maker.id), skip: allowed, signal,
-        onAnswered: (o) => { if (o.choice === 'allow-chat') this.allowNow.add(chatKey); },
-      });
-      const stop = await this.afterCard(outcome, chatKey, chargeId);
-      if (stop) return stop;
-      if (outcome.kind === 'answered') {
-        // WHY finally: onAnswered put the chat in allowNow so a queued call skips its card at once; once the write is done (or failed) the
-        // ledger is the truth, so a FAILED write must not leave later calls skipping their card.
-        if (outcome.choice === 'allow-chat') { try { await ledger.setAllowChat(chatKey, true); } finally { this.allowNow.delete(chatKey); } }
-        const chosen = outcome.maker ? offers.find((o) => o.maker.id === outcome.maker) : undefined;
-        if (chosen && chosen.maker.id !== offer.maker.id) {
-          // WHY release then reserve: the new maker has its own price, and the limit must be checked for THAT price.
-          await ledger.release(chatKey, chargeId);
-          held.chargeId = null; // released: only now is nothing held (a failed release leaves it tracked for the catch)
-          offer = chosen;
-          charge = await this.reserveOrAskLimit(req, chatKey, offer, args.prompt);
-          if ('result' in charge) return charge.result;
-          chargeId = charge.chargeId;
-          held.chargeId = chargeId;
-        }
-      }
-    }
     await this.d.prefs.update({ lastMaker: { picture: offer.maker.id } }).catch(() => {});
 
     // 5. the paid request
@@ -247,6 +222,117 @@ export class MediaRunner {
     return { text: `Saved ${saved.name}; cost ${costKnown ? formatUsd(cost) : 'price unknown'}; media id ${saved.mediaId}.${tail}\nFolder: ${saved.dir}`, mediaId: saved.mediaId, outcome: { kind: 'picture', charged: 'yes', id: saved.mediaId, service: offer.maker.service } };
   }
 
+  /** Steps 3 and 4 for every kind: reserve against the limit, then (unless Allow for this chat / Full Auto passed) the money card. The offer may change if he picks another maker. */
+  private async approveAndReserve(
+    req: MediaRunRequest, chatKey: string, held: HeldCharge, skipCard: boolean, offers: Offer[], first: Offer, prompt: string,
+    media: 'picture' | 'video', shape: string, edit?: { path: string; mediaId?: string } | null,
+  ): Promise<{ offer: Offer; chargeId: string } | { result: MediaRunResult }> {
+    const { sessionId, signal } = req;
+    let offer = first;
+    let charge = await this.reserveOrAskLimit(req, chatKey, offer, prompt, media);
+    if ('result' in charge) return charge;
+    let chargeId = charge.chargeId;
+    held.chatKey = chatKey; held.chargeId = chargeId;
+    const ledger = this.d.ledger;
+    const allowed = () => this.allowNow.has(chatKey) || ledger.view(chatKey).allowChat;
+    if (!skipCard && !allowed()) {
+      const outcome = await this.d.asks.ask(sessionId, {
+        fact: {
+          kind: 'approve', media, prompt: prompt.slice(0, 300), makerId: offer.maker.id, shape,
+          makers: offers.map(toAskMaker), ...(edit ? { edit: { name: path.basename(edit.path), ...(edit.mediaId ? { mediaId: edit.mediaId } : {}) } } : {}),
+        },
+        makerIds: offers.map((o) => o.maker.id), skip: allowed, signal,
+        onAnswered: (o) => { if (o.choice === 'allow-chat') this.allowNow.add(chatKey); },
+      });
+      const stop = await this.afterCard(outcome, chatKey, chargeId);
+      if (stop) return { result: stop };
+      if (outcome.kind === 'answered') {
+        // WHY finally: onAnswered put the chat in allowNow so a queued call skips its card at once; once the write is done (or failed) the
+        // ledger is the truth, so a FAILED write must not leave later calls skipping their card.
+        if (outcome.choice === 'allow-chat') { try { await ledger.setAllowChat(chatKey, true); } finally { this.allowNow.delete(chatKey); } }
+        const chosen = outcome.maker ? offers.find((o) => o.maker.id === outcome.maker) : undefined;
+        if (chosen && chosen.maker.id !== offer.maker.id) {
+          // WHY release then reserve: the new maker has its own price, and the limit must be checked for THAT price.
+          await ledger.release(chatKey, chargeId);
+          held.chargeId = null; // released: only now is nothing held (a failed release leaves it tracked for the catch)
+          offer = chosen;
+          charge = await this.reserveOrAskLimit(req, chatKey, offer, prompt, media);
+          if ('result' in charge) return charge;
+          chargeId = charge.chargeId;
+          held.chargeId = chargeId;
+        }
+      }
+    }
+    return { offer, chargeId };
+  }
+
+  // ---- video (task 7): the same steps up to the paid POST, then a job the poller finishes ----
+  private async runVideo(req: MediaRunRequest, held: HeldCharge, chatKey: string, skipCard: boolean): Promise<MediaRunResult> {
+    const { signal } = req;
+    if (!this.d.video || !this.d.jobs) return err('make_video is not available yet.');
+    const args = parseVideoArgs(req.args);
+    if ('error' in args) return err(args.error);
+    const offers = await this.videoOffers(args, req.chatRowId);
+    if (offers.length === 0) return this.noProvider(req, args, 'video');
+    const prefs = await this.d.prefs.get();
+    let offer: Offer | undefined;
+    if (args.maker) {
+      offer = offers.find((o) => o.maker.id === args.maker);
+      if (!offer) return err(`Maker "${args.maker}" is not available here. Pick from: ${offers.map((o) => o.maker.id).join(', ')}.`);
+    } else offer = offers.find((o) => o.maker.id === prefs.lastMaker.video) ?? offers[0];
+
+    const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'video', `${args.aspect === '9:16' ? 'tall' : 'wide'}, ${offer.durationSec} seconds`);
+    if ('result' in reserved) return reserved.result;
+    offer = reserved.offer; const chargeId = reserved.chargeId;
+    await this.d.prefs.update({ lastMaker: { video: offer.maker.id } }).catch(() => {});
+
+    const key = await this.d.registry.keyForRow(offer.row.id);
+    if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
+    if (signal?.aborted) { await this.safeRelease(chatKey, chargeId); return err('Canceled: the user stopped this before anything was sent. Nothing was charged.', { kind: 'stopped', charged: 'none' }); }
+    // WHY before the POST, as for pictures: a crash after this point is "may have been charged" (the dead app's `sent` charge), never a lost charge.
+    await this.d.ledger.markSent(chatKey, chargeId);
+    held.chargeId = null;
+    const svc = offer.maker.service;
+    let job: VideoJob;
+    try {
+      // The ONE paid request, never retried (providers/video.ts).
+      job = await this.d.video.startVideo({ provider: svc === 'google' ? 'google' : 'openrouter', key, model: offer.maker.model, prompt: args.prompt, aspect: args.aspect, durationSec: offer.durationSec!, signal, fetch: this.d.fetch });
+    } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
+
+    // The job is now the service's; record it so the poller (and, if we die, the next app) finishes it.
+    const now = (this.d.now ?? (() => new Date()))();
+    const home = path.resolve(this.d.homeDir);
+    const dir = path.resolve(req.cwd) === home ? path.join(home, 'Pictures', 'YouCoded') : path.join(path.resolve(req.cwd), 'Generated Media');
+    const mediaId = 'm_' + randomUUID().replace(/-/g, '').slice(0, 16);
+    try {
+      await this.d.jobs.start({
+        id: mediaId, chargeId, account: offer.row.id, estimate: offer.est.usd, chatKey, provider: job.provider, jobId: job.jobId, model: job.model,
+        durationSec: job.durationSec, ...(job.videoUri ? { videoUri: job.videoUri } : {}), dir, stem: `${now.toISOString().slice(0, 10)} ${shortWords(args.prompt, 'video')}`,
+        maker: offer.maker.label, service: svc, startedAt: now.getTime(),
+      });
+    } catch (e) {
+      // The service has the job but we could not record it: nothing can finish it, so the honest state is "may have been charged".
+      await this.safeUnconfirmed(chatKey, chargeId);
+      return err(`The video was started but this app could not keep track of it (${(e as Error)?.message ?? String(e)}). It may have been charged — check your ${SERVICE_WORDS[svc]} account. Do not start another unless the user asks.`, { kind: 'unknown', charged: 'maybe', service: svc, charge: chargeId });
+    }
+    return {
+      text: `Started making the video (${offer.durationSec} seconds, about ${offer.est.known ? formatUsd(offer.est.usd) : 'an unknown price'}); media id ${mediaId}. It is made in the background and appears in the chat by itself in a few minutes. Do not wait for it or start another.`,
+      mediaId, outcome: { kind: 'video', charged: 'yes', id: mediaId, service: svc },
+    };
+  }
+  private async videoOffers(args: ParsedVideoArgs, chatRowId?: string | null): Promise<Offer[]> {
+    const out: Offer[] = [];
+    for (const maker of listVideoMakers()) {
+      const rows = this.d.registry.rowsOfType(SERVICE_TYPE[maker.service]);
+      const row = choosePayingRow(chatRowId, rows);
+      if (!row || !(await this.d.registry.keyForRow(row.id))) continue;
+      const enabled = rows.filter((r) => r.enabled).length;
+      const durationSec = clampDuration(maker as VideoMaker, args.durationSec);
+      out.push({ maker, row, durationSec, est: estimateVideo(maker as VideoMaker, durationSec), ...(enabled > 1 ? { accountLabel: row.label } : {}) });
+    }
+    return out;
+  }
+
   // ---- account and maker lookup ----
   private async offers(args: ParsedArgs, orModels: OrModel[] | null, chatRowId?: string | null): Promise<Offer[]> {
     const out: Offer[] = [];
@@ -261,10 +347,11 @@ export class MediaRunner {
     }
     return out;
   }
-  private noProvider(req: MediaRunRequest, args: ParsedArgs): MediaRunResult {
+  private noProvider(req: MediaRunRequest, args: { prompt: string }, media: 'picture' | 'video' = 'picture'): MediaRunResult {
     const chatType = req.chatRowId ? this.chatRowType(req.chatRowId) : undefined;
     const chatgpt = chatType === 'chatgpt';
-    this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media: 'picture', prompt: args.prompt.slice(0, 300) });
+    this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media, prompt: args.prompt.slice(0, 300) });
+    if (media === 'video') return notDone('Not done: no paid video provider is connected (an OpenRouter or Google key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the video.');
     return notDone(chatgpt
       ? 'Not done: this chat runs on a ChatGPT plan, which only includes image generation on chatgpt.com, and no paid image provider is connected. Tell the user, and offer free ways to get the picture.'
       : 'Not done: no paid image provider is connected. Tell the user they need to connect one in Cloud providers, and offer free ways to get the picture.');
@@ -277,14 +364,14 @@ export class MediaRunner {
   }
 
   // ---- reserve + limit card ----
-  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string): Promise<{ chargeId: string } | { result: MediaRunResult }> {
+  private async reserveOrAskLimit(req: MediaRunRequest, chatKey: string, offer: Offer, prompt: string, media: 'picture' | 'video' = 'picture'): Promise<{ chargeId: string } | { result: MediaRunResult }> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await this.d.ledger.reserve(chatKey, offer.est.usd, offer.row.id);
       if (r.ok) return { chargeId: r.chargeId };
       if (attempt === 1) break;
       const options = this.d.ledger.limitOptions(chatKey);
       const outcome = await this.d.asks.ask(req.sessionId, {
-        fact: { kind: 'limit', media: 'picture', prompt: prompt.slice(0, 300), limit: { spentUsd: r.spentUsd, limitUsd: r.limitUsd, options } },
+        fact: { kind: 'limit', media, prompt: prompt.slice(0, 300), limit: { spentUsd: r.spentUsd, limitUsd: r.limitUsd, options } },
         limitOptions: options, signal: req.signal,
       });
       if (outcome.kind === 'answered' && outcome.choice === 'approve' && outcome.newLimit !== undefined) {
@@ -392,9 +479,9 @@ function withLine(r: MediaRunResult): MediaRunResult {
 }
 
 /** `<yyyy-mm-dd> <short words>`: the first few plain words of the request. */
-function shortWords(prompt: string): string {
+function shortWords(prompt: string, fallback = 'picture'): string {
   const words = prompt.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 5).join(' ').slice(0, 40).trim();
-  return words || 'picture';
+  return words || fallback;
 }
 
 interface ParsedArgs { prompt: string; maker?: string; aspect: PictureAspect; editImage?: string }
@@ -408,6 +495,18 @@ function parseArgs(a: Record<string, unknown>): ParsedArgs | { error: string } {
   if (typeof a.maker === 'string' && !getMaker(a.maker)) return { error: `Maker "${a.maker}" is not available here. Pick from: ${makerIds().join(', ')}.` };
   if (a.edit_image !== undefined && (typeof a.edit_image !== 'string' || !a.edit_image)) return { error: 'edit_image must be a file path.' };
   return { prompt, aspect, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.edit_image === 'string' ? { editImage: a.edit_image } : {}) };
+}
+
+interface ParsedVideoArgs { prompt: string; maker?: string; aspect: '16:9' | '9:16'; durationSec?: number }
+function parseVideoArgs(a: Record<string, unknown>): ParsedVideoArgs | { error: string } {
+  const prompt = typeof a.prompt === 'string' ? a.prompt.trim() : '';
+  if (!prompt) return { error: 'prompt is required: say what the video should show.' };
+  if (prompt.length > 8000) return { error: 'prompt is too long (8000 characters at most).' };
+  const aspect = (a.aspect ?? '16:9') as string;
+  if (aspect !== '16:9' && aspect !== '9:16') return { error: 'aspect must be 16:9 or 9:16.' };
+  if (a.maker !== undefined && (typeof a.maker !== 'string' || !getVideoMaker(a.maker))) return { error: `Maker "${String(a.maker)}" is not available here. Pick from: ${videoMakerIds().join(', ')}.` };
+  if (a.duration_sec !== undefined && (typeof a.duration_sec !== 'number' || !Number.isFinite(a.duration_sec) || a.duration_sec <= 0 || a.duration_sec > 120)) return { error: 'duration_sec must be a number of seconds, up to 120.' };
+  return { prompt, aspect, ...(typeof a.maker === 'string' ? { maker: a.maker } : {}), ...(typeof a.duration_sec === 'number' ? { durationSec: a.duration_sec } : {}) };
 }
 
 async function readEditImage(p: string, cwd: string): Promise<{ bytes: Uint8Array; mime: string; path: string } | { error: string }> {

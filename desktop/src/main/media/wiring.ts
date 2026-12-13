@@ -4,7 +4,7 @@
 import { promises as fs, constants as fsConstants } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaFileActionResult, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
+import type { MediaJobFact, MediaAnswerRequest, MediaAnswerResult, MediaAskFact, MediaFileActionResult, MediaInfoResult, MediaReadResult } from '../../shared/media-types';
 import { MediaAsks } from './ask';
 import { ChatKeys } from './chat-keys';
 import { OpenRouterImageModels } from './catalog';
@@ -12,6 +12,8 @@ import { MediaLedger, type FileRecord } from './ledger';
 import { writeLabel } from './label';
 import { MediaPrefsStore } from './prefs';
 import { MediaRunner, type FullAutoInput } from './runner';
+import { MediaJobs, type VideoFileExtras } from './jobs';
+import { downloadVideo, pollVideo, startVideo } from './providers/video';
 import * as google from './providers/google';
 import * as openai from './providers/openai';
 import * as openrouter from './providers/openrouter';
@@ -25,6 +27,8 @@ export interface MediaSupportDeps {
   records: { facts(id: string): { permissionMode: string | null; humanUserUuid?: string } | null; hookPermissionModeOf(id: string): string | null };
   /** Publishes the media-ask fact (SessionLiveFacts.mediaAsk). */
   publishAsk: (sessionId: string, ask: MediaAskFact | null) => void;
+  /** Publishes the media-jobs fact (SessionLiveFacts.mediaJobs): the videos this chat is making. */
+  publishJobs: (sessionId: string, jobs: MediaJobFact[]) => void;
   isNative: (sessionId: string) => boolean;
   isClaude: (sessionId: string) => boolean;
   log: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
@@ -46,6 +50,10 @@ export interface MediaSupport {
   asks: MediaAsks;
   ledger: MediaLedger;
   chatKeys: ChatKeys;
+  jobs: MediaJobs;
+  /** A chat was just opened or resumed: tell its windows about any video still being made. */
+  republishJobs(sessionId: string): void;
+  stopVideo(sessionId: string, mediaId: string): Promise<MediaFileActionResult>;
   answer(req: MediaAnswerRequest): MediaAnswerResult;
   info(sessionId: string, mediaId: string): Promise<MediaInfoResult>;
   read(sessionId: string, mediaId: string, opts?: { remote?: boolean }): Promise<MediaReadResult>;
@@ -59,8 +67,14 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   const ledger = d.ledger ?? new MediaLedger();
   // WHY started now and not at the first call: the spending record loads off the main thread once; a corrupt file is logged at startup,
   // and every call still refuses (runner.ensureReady) until it has loaded.
-  void ledger.init().catch((e) => d.log('WARN', 'media: spending record not loaded', { error: String(e) }));
+  // WHY the poller starts only after the record loaded: it adopts the videos of an app that died, which lives in that record.
+  const jobs: MediaJobs = new MediaJobs({
+    ledger, keyForRow: (id) => d.registry.keyForRow(id), video: { pollVideo, downloadVideo }, writeLabel, log: d.log,
+    publish: (chatKey, facts) => { for (const sid of chatKeys.sessionsOf(chatKey)) d.publishJobs(sid, facts); },
+  });
+  void ledger.init().then(() => jobs.adopt()).catch((e) => d.log('WARN', 'media: spending record not loaded', { error: String(e) }));
   const asks = new MediaAsks({ publish: d.publishAsk });
+  // chatKeys is declared below; the publisher above only runs later, from the poller.
   const chatKeys = new ChatKeys({ ledger, isNative: d.isNative, warn: (m, data) => d.log('WARN', m, data) });
   const runner = new MediaRunner({
     ledger, asks, prefs: new MediaPrefsStore(), chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,
@@ -69,7 +83,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
       fullAutoInput: (id): FullAutoInput => ({ isClaude: d.isClaude(id), mode: d.records.facts(id)?.permissionMode ?? null, hookMode: d.records.hookPermissionModeOf(id) }),
       humanUserUuid: (id) => d.records.facts(id)?.humanUserUuid,
     },
-    providers: { google, openai, openrouter }, writeLabel, homeDir: d.homeDir ?? os.homedir(), log: d.log,
+    providers: { google, openai, openrouter }, writeLabel, video: { startVideo }, jobs, homeDir: d.homeDir ?? os.homedir(), log: d.log,
   });
 
   /** A made file this chat owns, or why not. The chat key is resolved HERE from the session id: a screen never names a path or a chat. */
@@ -99,14 +113,27 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   }
 
   return {
-    runner, asks, ledger, chatKeys,
+    runner, asks, ledger, chatKeys, jobs,
+    republishJobs(sessionId) { const k = chatKeys.keyOf(sessionId); if (k) jobs.republish(k); },
+    async stopVideo(sessionId, mediaId) {
+      const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
+      // WHY the chat key comes from the session id: a screen can only stop a video of the chat it is showing.
+      return key && typeof mediaId === 'string' && (await jobs.stop(key, mediaId)) ? { ok: true } : { ok: false, error: 'no such video' };
+    },
     answer: (req) => asks.answer(req),
     async info(sessionId, mediaId) {
+      // A video still being made is in no file index yet: the job list answers for it (a job another running app owns is in the ledger).
+      const key = typeof sessionId === 'string' ? chatKeys.keyOf(sessionId) : null;
+      if (key && jobs.factsFor(key).some((f) => f.mediaId === mediaId && f.state === 'making')) return { ok: true, info: { mediaId, kind: 'video', name: '', jobState: 'making', onThisComputer: false } };
       const r = recordFor(sessionId, mediaId);
       if ('error' in r) return { ok: false, error: r.error };
       const f = await resolve(r.rec);
       const { rec } = r;
+      const v = rec as FileRecord & VideoFileExtras;
+      // A video that never arrived is a file-index row with no path: it says what became of it.
+      if (v.jobState) return { ok: true, info: { mediaId, kind: 'video', name: rec.name ?? '', maker: rec.maker, jobState: v.jobState, jobReason: v.jobReason, chargeId: v.chargeId, service: v.service, jobDetail: v.jobDetail, onThisComputer: false } };
       return { ok: true, info: {
+        ...(v.durationSec !== undefined ? { durationSec: v.durationSec } : {}),
         mediaId, kind: rec.kind, name: rec.name ?? path.basename(rec.path), maker: rec.maker, costUsd: rec.costUsd, costComputed: rec.costComputed,
         madeAt: rec.madeAt, width: rec.width, height: rec.height, mime: rec.mime, onThisComputer: !!f, ...(f ? { sizeBytes: f.size } : {}),
       } };

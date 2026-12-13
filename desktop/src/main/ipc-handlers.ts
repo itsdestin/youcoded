@@ -449,6 +449,7 @@ export function registerIpcHandlers(
     registry: runtime.providerRegistry,
     records: runtime.records,
     publishAsk: (id, ask) => liveFacts.mediaAsk(id, ask),
+    publishJobs: (id, jobs) => liveFacts.mediaJobs(id, jobs),
     isNative: (id) => sessionManager.getSession(id)?.provider === 'native',
     isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
     log: (level, msg, data) => log(level, 'Media', msg, data as Record<string, unknown> | undefined),
@@ -668,7 +669,7 @@ export function registerIpcHandlers(
       if (info.provider === 'claude') {
         awaitingFirstResumeHook.add(info.id);
         // Media chat key for a resumed conversation: aliases[id] ?? id (card 267 §5). Runs synchronously inside; the promise only carries the type.
-        void mediaSupport.chatKeys.onSpawn(info.id, opts.resumeSessionId).catch((e) => log('WARN', 'Media', 'chat key at spawn failed', { error: String(e) }));
+        void mediaSupport.chatKeys.onSpawn(info.id, opts.resumeSessionId).then(() => mediaSupport.republishJobs(info.id)).catch((e) => log('WARN', 'Media', 'chat key at spawn failed', { error: String(e) }));
       }
       // Welcome back (design §2): a resumed conversation already has messages
       // (S-sent), so it's remembered as "open" from the moment it's created —
@@ -2114,7 +2115,7 @@ export function registerIpcHandlers(
         void mediaSupport.chatKeys.onSessionStart(desktopId, claudeId, source, async () => {
           if (!tp) return true;
           try { return (await fs.promises.stat(tp)).size === 0; } catch { return true; }
-        }).catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
+        }).then(() => mediaSupport.republishJobs(desktopId)).catch((e) => log('WARN', 'Media', 'chat key at SessionStart failed', { error: String(e) }));
       }
 
       // Start watching the transcript file for this session

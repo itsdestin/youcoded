@@ -70,11 +70,45 @@ interface MediaInfo {
   /** false = made on another computer or deleted since: the screen shows the "not on this computer" box. */
   onThisComputer: boolean;
   sizeBytes?: number;
+  /** Video only: the length, and what became of its job when the file is not (yet) here. See MediaJobFact. */
+  durationSec?: number;
+  jobState?: MediaJobState;
+  jobReason?: MediaJobReason;
+  /** Video only, unconfirmed: the ledger charge Clear removes from the total. */
+  chargeId?: string;
+  service?: MediaServiceKey;
+  /** Video only, failed: what the service said, redacted. */
+  jobDetail?: string;
 }
 export type MediaInfoResult = { ok: true; info: MediaInfo } | { ok: false; error: string };
 export type MediaReadResult = { ok: true; mime: string; base64: string; sizeBytes: number } | { ok: false; error: string };
 
 export type MediaFileActionResult = { ok: true; canceled?: boolean } | { ok: false; error: string };
+
+// ---- Video jobs (card 267 task 7, design §6, §8) ------------------------------------------------------------------------
+// A video takes minutes. The tool call returns at once with a media id; the job then lives in main's poller (main/media/jobs.ts) and is told to the
+// chat as the `media-jobs` session fact (one list per chat), so every window and a phone draw the same job card.
+//   making       the service is still working (the approved "Making your video" line with Stop)
+//   done         the file is saved: the chat then asks media:info for the small finished card
+//   failed       the service said it failed, was cancelled or expired (the charge stays counted as "may have been charged", design §6)
+//   unconfirmed  no verdict came (the wait ran out, the service stopped answering, or Stop was pressed): "may have been charged"
+export type MediaJobState = 'making' | 'done' | 'failed' | 'unconfirmed';
+/** Why a job ended without a video. The words for each live in the renderer. */
+export type MediaJobReason = 'failed' | 'cancelled' | 'expired' | 'timed-out' | 'lost' | 'stopped' | 'download';
+export interface MediaJobFact {
+  mediaId: string;
+  state: MediaJobState;
+  /** 0 to 1, when the service reports it. */
+  progress?: number;
+  /** Seconds left, worked out from the progress so far. Absent = say nothing about time. */
+  etaSec?: number;
+  reason?: MediaJobReason;
+  /** What the service said (failed/cancelled/expired), redacted; goes under Details, never in the headline. */
+  detail?: string;
+  /** unconfirmed/failed: the ledger charge Clear removes from the total. */
+  chargeId?: string;
+  service?: MediaServiceKey;
+}
 
 // ---- The outcome line (card 267, G4) -------------------------------------------------------------------------------------
 // EVERY media tool result ends with one machine line, after the human sentence the model reads (the Full Auto sentence alone is exempt: it is
@@ -85,13 +119,13 @@ export type MediaFileActionResult = { ok: true; canceled?: boolean } | { ok: fal
 // Keys are space separated key=value with values of [A-Za-z0-9_-]; `kind` and `charged` are always there, the rest only when they apply.
 //   kind     picture | refused | busy | out-of-credit | not-set-up | unknown | declined | stopped | other   (other = nothing for the chat to draw)
 //   charged  none = certainly no money moved; maybe = the request left and the service did not say; yes = a picture was made and paid for
-//   id       the made picture's media id (kind=picture)
+//   id       the made picture's media id (kind=picture), or the video job's media id (kind=video: the job card, then the finished card, is drawn from it)
 //   service  the paying service (for "check your <service> account")
 //   charge   the ledger charge id (when charged=maybe), so Clear can remove it from the total
 //   billing  out-of-credit: whose billing page the chat may offer (the renderer owns the allow-listed address)
 //   verify   not-set-up: whose verification page the chat may offer (same rule)
 // It is always the LAST line, and only a last line is read, so a sentence a service sends back cannot forge one. Format/parse: shared/media-outcome.ts.
-export const MEDIA_OUTCOME_KINDS = ['picture', 'refused', 'busy', 'out-of-credit', 'not-set-up', 'unknown', 'declined', 'stopped', 'other'] as const;
+export const MEDIA_OUTCOME_KINDS = ['picture', 'video', 'refused', 'busy', 'out-of-credit', 'not-set-up', 'unknown', 'declined', 'stopped', 'other'] as const;
 export type MediaOutcomeKind = (typeof MEDIA_OUTCOME_KINDS)[number];
 export const MEDIA_SERVICES = ['google', 'openai', 'openrouter'] as const;
 export type MediaServiceKey = (typeof MEDIA_SERVICES)[number];
@@ -114,6 +148,8 @@ export interface MediaChannelTypes {
   'media:reveal-file': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
   /** Opens the computer's save dialog and copies the made file there; `canceled` = the person closed the dialog. */
   'media:save-as': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
+  /** Stop on a video being made: the chat stops watching it; the charge becomes "may have been charged" (nothing can be recalled from the service). */
+  'media:stop-video': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
   /** Removes a "may have been charged" charge from this chat's total. */
   'media:clear-unconfirmed': { request: { sessionId: string; chargeId: string }; response: MediaFileActionResult };
 }
@@ -127,4 +163,5 @@ export interface MediaBridge {
   revealFile: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   saveAs: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   clearUnconfirmed: (sessionId: string, chargeId: string) => Promise<MediaFileActionResult>;
+  stopVideo: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
 }

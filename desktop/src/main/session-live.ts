@@ -58,7 +58,7 @@ const COMPACT_CHECK_MS = 30_000;
 
 export interface SessionLiveDeps {
   publish: Publish;
-  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf' | 'mediaAskOf'>;
+  records: Pick<SessionRecords, 'facts' | 'hasPrompt' | 'isCompacting' | 'openPrompts' | 'epochOf' | 'browserAskOf' | 'mediaAskOf' | 'mediaJobsOf'>;
   /** Called once a Stop is confirmed for the session (the media ask book withdraws its open card). */
   onStopConfirmed?: (sessionId: string) => void;
   /** Is this a Claude Code session? (A native session's host says these things itself; a shell has none.) */
@@ -435,6 +435,13 @@ export class SessionLiveFacts {
     const shown = this.deps.records.mediaAskOf(sessionId);
     if ((shown?.id ?? null) === (ask?.id ?? null)) return;
     this.live(sessionId, { kind: 'media-ask', ask });
+  }
+
+  /** The videos this conversation is making changed (main/media/jobs.ts). Published only when the list itself changed, so an unchanged 10-second poll is no event. */
+  mediaJobs(sessionId: string, jobs: import('../shared/media-types').MediaJobFact[]): void {
+    const shown = this.deps.records.mediaJobsOf(sessionId);
+    if (JSON.stringify(shown) === JSON.stringify(jobs)) return;
+    this.live(sessionId, { kind: 'media-jobs', jobs });
   }
 
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */

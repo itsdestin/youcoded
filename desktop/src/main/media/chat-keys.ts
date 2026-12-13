@@ -52,5 +52,13 @@ export class ChatKeys {
     return next;
   }
 
+  /** Every session showing this chat (a native chat is its own key). WHY: the poller publishes a job's progress to each window's session. */
+  sessionsOf(chatKey: string): string[] {
+    const out = new Set<string>();
+    for (const [sid, k] of this.keys) if (k === chatKey) out.add(sid);
+    if (this.deps.isNative(chatKey)) out.add(chatKey);
+    return [...out];
+  }
+
   forget(sessionId: string): void { this.keys.delete(sessionId); }
 }

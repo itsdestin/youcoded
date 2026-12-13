@@ -6,10 +6,10 @@
 // model's simplified presentation. `permissionSubject: () => undefined` and the always-allowed set: the media card is the ONLY ask
 // (a second permission card would double-ask; same precedent as the Browser).
 //
-// TASK-4 STUB: make_sound and make_video are not registered yet; their tasks (8 and 7) add them next to make_picture.
+// make_sound is not registered yet (task 8 adds it next to these).
 import { z } from 'zod';
-import { makerIds } from '../../media/catalog';
-import { MAKE_PICTURE_DESCRIPTION, MAKE_PICTURE_SHORT } from '../../media/instructions';
+import { makerIds, videoMakerIds } from '../../media/catalog';
+import { MAKE_PICTURE_DESCRIPTION, MAKE_PICTURE_SHORT, MAKE_VIDEO_DESCRIPTION, MAKE_VIDEO_SHORT } from '../../media/instructions';
 import { defineTool } from './registry';
 import type { NativeTool } from './types';
 
@@ -37,8 +37,32 @@ const MakePicture = defineTool({
   },
 });
 
+const videoIds = videoMakerIds() as [string, ...string[]];
+const MakeVideo = defineTool({
+  name: 'make_video',
+  description: MAKE_VIDEO_DESCRIPTION,
+  shortDescription: MAKE_VIDEO_SHORT,
+  inputSchema: z.object({
+    prompt: z.string().describe('What the video should show and how it moves.'),
+    maker: z.enum(videoIds).optional().describe('Which maker. Leave out for the user\'s last choice.'),
+    aspect: z.enum(['16:9', '9:16']).optional().describe('The shape. Default 16:9.'),
+    duration_sec: z.number().optional().describe('Length in seconds; rounded to what the maker allows. Default 8.'),
+  }).strict(),
+  permissionSubject: () => undefined,
+  async execute(args, ctx) {
+    const media = ctx.services?.media;
+    if (!media) return { text: 'Making videos is not available in this session.', isError: true };
+    // WHY it returns at once: the runner records the job and the app's poller finishes it minutes later, so the chat is never held up.
+    const r = await media.run({
+      sessionId: ctx.sessionId, tool: 'make_video', args: args as Record<string, unknown>, cwd: ctx.cwd,
+      chatRowId: ctx.binding?.providerId ?? null, signal: ctx.signal,
+    });
+    return { text: r.text, ...(r.isError ? { isError: true } : {}) };
+  },
+});
+
 let built: NativeTool[] | null = null;
-export function mediaTools(): NativeTool[] { return (built ??= [MakePicture as NativeTool]); }
+export function mediaTools(): NativeTool[] { return (built ??= [MakePicture as NativeTool, MakeVideo as NativeTool]); }
 
 /** Attach or remove the media tools on a session's tool map (idempotent both ways, run per buildAiTools like syncBrowserTools). */
 export function syncMediaTools(toolByName: Map<string, NativeTool>, wanted: boolean): void {

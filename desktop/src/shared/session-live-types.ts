@@ -9,7 +9,7 @@
 import type { InputBlock } from './cc-input-focus';
 import type { NativeStartupState } from './native-startup';
 import type { BrowserPrompt } from './browser-types';
-import type { MediaAskFact } from './media-types';
+import type { MediaAskFact, MediaJobFact } from './media-types';
 
 // Types only: nothing here runs. In shared/ because the renderer reads them and renderer code does not import from main/.
 
@@ -62,7 +62,12 @@ export type SessionLiveBody =
    * The media money card (picture, sound or video) this conversation waits on, or `null` once answered, withdrawn or timed out (card 267 §4).
    * WHY a session fact like browser-ask: the card is asked from inside the runner for BOTH chat kinds, and a late window or a phone must draw it too.
    */
-  | { kind: 'media-ask'; ask: MediaAskFact | null };
+  | { kind: 'media-ask'; ask: MediaAskFact | null }
+  /**
+   * The videos this conversation is making (or just finished or lost), card 267 task 7. WHY a session fact: the poller lives in main and runs minutes after
+   * the tool call returned; every window and a phone draw the job card from this list, and a window that opens later gets it replayed.
+   */
+  | { kind: 'media-jobs'; jobs: MediaJobFact[] };
 
 export type SessionLive = { sessionId: string } & SessionLiveBody;
 

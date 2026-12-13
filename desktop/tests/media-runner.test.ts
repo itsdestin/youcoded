@@ -514,3 +514,81 @@ describe('G4: every result ends with one machine line', () => {
     expect((await call()).text).toBe(FULL_AUTO_BOUNCE);
   });
 });
+
+describe('making a video', () => {
+  let startVideo: ReturnType<typeof vi.fn>; let started: any[];
+  const callVideo = (args: Record<string, unknown> = { prompt: 'waves on a beach' }) => runner.run({ sessionId: S, tool: 'make_video', args, cwd } as any);
+  beforeEach(() => {
+    started = [];
+    startVideo = vi.fn(async () => ({ provider: 'google', jobId: 'int_1', model: 'gemini-omni-1.2-flash', durationSec: 8 }));
+    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async (row: any) => { started.push(row); } } as any });
+  });
+
+  it('asks first, then sends the one paid request, records the job with its owner data and returns at once without settling', async () => {
+    const p = callVideo({ prompt: 'Waves on a Beach', aspect: '9:16', duration_sec: 10 });
+    await waitCard();
+    expect(open()).toMatchObject({ kind: 'approve', media: 'video', makerId: 'gemini-omni', shape: 'tall, 10 seconds' });
+    expect(startVideo).not.toHaveBeenCalled(); // nothing is paid before Approve
+    await answer('approve');
+    const r = await p;
+    expect(r.isError).toBeFalsy();
+    expect(startVideo).toHaveBeenCalledTimes(1);
+    expect(startVideo.mock.calls[0][0]).toMatchObject({ provider: 'google', key: 'key-g1', model: 'gemini-omni-1.2-flash', aspect: '9:16', durationSec: 10 });
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({ chatKey: S, account: 'g1', provider: 'google', jobId: 'int_1', service: 'google', stem: '2026-12-13 waves on a beach' });
+    expect(started[0].estimate).toBeCloseTo(0.7);
+    expect(started[0].dir).toBe(path.join(cwd, 'Generated Media'));
+    expect(started[0].chargeId).toBe(spent().charges[0].id);
+    expect(spent().charges.map((c) => c.state)).toEqual(['sent']); // the poller settles it, not the runner
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'video', id: started[0].id, service: 'google' });
+    expect(r.mediaId).toBe(started[0].id);
+  });
+  it('a decline releases the reservation and sends nothing', async () => {
+    const p = callVideo(); await answer('decline');
+    expect((await p).text).toMatch(/declined/);
+    expect(startVideo).not.toHaveBeenCalled();
+    expect(spent().charges).toEqual([]);
+  });
+  it('a refusal by the service releases; a dropped connection leaves "may have been charged"; neither is retried', async () => {
+    startVideo.mockRejectedValueOnce(new MediaProviderError('refused', 'The service refused.', 'HTTP 400'));
+    let p = callVideo(); await answer('approve');
+    expect(parseMediaLine((await p).text)).toMatchObject({ kind: 'refused', charged: 'none' });
+    expect(spent().charges).toEqual([]);
+    startVideo.mockRejectedValueOnce(new Error('socket hang up'));
+    p = callVideo(); await answer('approve');
+    const r = await p;
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'unknown', charged: 'maybe' });
+    expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
+    expect(startVideo).toHaveBeenCalledTimes(2);
+  });
+  it('a job that cannot be recorded becomes "may have been charged"', async () => {
+    runner = makeRunner({ video: { startVideo } as any, jobs: { start: async () => { throw new Error('lock busy'); } } as any });
+    const p = callVideo(); await answer('approve');
+    expect(parseMediaLine((await p).text)).toMatchObject({ charged: 'maybe' });
+    expect(spent().charges.map((c) => c.state)).toEqual(['unconfirmed']);
+  });
+  it('a duration the maker does not allow is rounded to one it does, and the card prices that length', async () => {
+    rows.openrouter = [row('o1', 'openrouter')];
+    const p = callVideo({ prompt: 'x', maker: 'veo-lite', duration_sec: 10 });
+    await waitCard();
+    expect(open().shape).toBe('wide, 8 seconds');
+    expect(open().makers!.find((m) => m.id === 'veo-lite')!.priceUsd).toBeCloseTo(0.4);
+    await answer('decline'); await p;
+  });
+  it('bad arguments are refused before any card', async () => {
+    expect((await callVideo({ prompt: '' })).isError).toBe(true);
+    expect((await callVideo({ prompt: 'x', aspect: '1:1' })).isError).toBe(true);
+    expect((await callVideo({ prompt: 'x', maker: 'nope' })).isError).toBe(true);
+    expect(open()).toBeFalsy();
+  });
+  it('with no video account it says so and shows the notice', async () => {
+    rows.google = [];
+    const r = await callVideo();
+    expect(r.text).toMatch(/no paid video provider/);
+    expect(facts.filter(Boolean).at(-1)).toMatchObject({ kind: 'no-provider', media: 'video' });
+  });
+  it('is not available when the poller is not installed', async () => {
+    runner = makeRunner();
+    expect((await callVideo()).text).toMatch(/not available/);
+  });
+});

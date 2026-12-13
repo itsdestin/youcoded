@@ -506,6 +506,7 @@ export const IPC = {
   MEDIA_REVEAL_FILE: 'media:reveal-file',
   MEDIA_SAVE_AS: 'media:save-as',
   MEDIA_CLEAR_UNCONFIRMED: 'media:clear-unconfirmed',
+  MEDIA_STOP_VIDEO: 'media:stop-video',
   // System namespace — hardware back button bridge (Android only)
   SYSTEM_NOTIFY_STACK_STATE: 'system:notify-stack-state',
   SYSTEM_BACK: 'system:back',
