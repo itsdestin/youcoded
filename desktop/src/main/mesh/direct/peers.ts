@@ -182,6 +182,13 @@ export class DirectCarrier implements Carrier {
   }
   #hostsSeen = '';
   readonly #heard = new Set<string>();
+  readonly #said = new Set<string>();
+  /** One log line per (address, event, reason): the same decision is not repeated every five seconds. */
+  private once(ep: string, event: string, why: string): void {
+    const k = `${ep}|${event}|${why}`; if (this.#said.has(k)) return;
+    if (this.#said.size >= 256) this.#said.clear();
+    this.#said.add(k); this.log(`direct-${event}`, { at: ep, why });
+  }
   #retryAt = 0; #retryWait = 0;
   private async refreshIfAddressesChanged(): Promise<void> {
     const sig = [...this.hostsQuiet()].sort().join(',');
@@ -330,13 +337,17 @@ export class DirectCarrier implements Carrier {
     if (port === this.#port && this.hostsQuiet().includes(host)) return;
     // WHY logged once per address (so a rig can see discovery working): "heard <address>" is the first sign of another device; the id is only known after the handshake ("direct-connected").
     if (!this.#heard.has(ep)) { if (this.#heard.size >= 64) this.#heard.clear(); this.#heard.add(ep); this.log('direct-heard', { at: ep }); }
-    for (const p of this.#peers.values()) if (p.endpoint === ep) return;
+    // WHY every reason for NOT dialling is said once (two-computer run 8c): after "heard" nothing more was logged, so a rig could not tell "decided not to" from "tried and the network ate it". There is no "dial only when needed" rule:
+    // an address that is heard is dialled unless one of these holds.
+    for (const p of this.#peers.values()) if (p.endpoint === ep) { this.once(ep, 'not-dialling', 'already-connected'); return; }
     const r = this.#retry.get(ep);
-    if (r && this.now() < r.until) return;
-    if (this.#dialing.size >= 8) return;
+    if (r && this.now() < r.until) { this.once(ep, 'not-dialling', 'waiting-after-failure'); return; }
+    if (this.#dialing.size >= 8) { this.once(ep, 'not-dialling', 'too-many-dials-at-once'); return; }
     this.#dialing.add(ep);
     const newest = this.newestSecret()[0];
-    if (!newest) { this.#dialing.delete(ep); return; }
+    if (!newest) { this.#dialing.delete(ep); this.once(ep, 'not-dialling', 'no-set-secret-yet'); return; }
+    let why = 'no-answer';   // the reason this try ends with, if it fails: the socket's own error code, or what the handshake refused
+    this.once(ep, 'dialling', 'started');
     const ini = new Initiator(this.deps(), newest, this.now());
     const sock = net.connect({ host, port });
     this.track(sock);
@@ -345,13 +356,15 @@ export class DirectCarrier implements Carrier {
     let finished = false;
     const end = (ok: boolean): void => {
       if (finished) return; finished = true; clearTimeout(deadline); this.#dialing.delete(ep);
-      if (ok) { this.#retry.delete(ep); return; }
+      if (ok) { this.#retry.delete(ep); this.once(ep, 'dial-succeeded', 'link'); return; }
+      this.once(ep, 'dial-failed', why);   // (the firewall case shows here: a dropped connection attempt ends as `no-answer`, a refused one as ECONNREFUSED)
       const wait = Math.min(60_000, (r?.wait ?? this.#lim.dialRetryMs / 2) * 2);
       this.#retry.set(ep, { until: this.now() + wait, wait });
       sock.destroy();
     };
     const deadline = setTimeout(() => end(false), this.#lim.handshakeMs);
     deadline.unref?.();
+    sock.on('error', (e) => { why = (e as NodeJS.ErrnoException).code ?? 'error'; });
     sock.on('connect', () => { try { sock.write(ini.m1()); } catch { end(false); } });
     const onData = (d: Buffer): void => {
       buf = Buffer.concat([buf, d]);
@@ -362,7 +375,7 @@ export class DirectCarrier implements Carrier {
         const chan = ini.channel(m3);
         end(true);
         this.adopt(sock, chan, true, ep, rest);
-      } catch (e) { this.log('direct-outbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' }); end(false); }
+      } catch (e) { why = e instanceof HandshakeRefused ? e.code : 'error'; this.log('direct-outbound-refused', { why }); end(false); }
     };
     sock.on('data', onData);
     sock.on('close', () => end(false));
