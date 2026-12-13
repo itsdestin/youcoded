@@ -81,6 +81,7 @@ const IPC = {
   TERMINAL_REPAINT: 'session:terminal-repaint',
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
+  SESSION_HANDED_OVER: 'session:handed-over',
   SESSION_MOVED: 'session:moved',
   PTY_OUTPUT: 'pty:output',
   HOOK_EVENT: 'hook:event',
@@ -1253,6 +1254,11 @@ contextBridge.exposeInMainWorld('claude', {
       // exit vs. 'session-died'. Default to 0 when absent (older bridges).
       const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, focusSessionId?: string | null) => cb(id, exitCode, focusSessionId);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
+      return handler;
+    },
+    sessionHandedOver: (cb: (oldId: string, newId: string) => void) => {
+      const handler = (_e: IpcRendererEvent, oldId: string, newId: string) => cb(oldId, newId);
+      ipcRenderer.on(IPC.SESSION_HANDED_OVER, handler);
       return handler;
     },
     ptyOutput: (cb: (sessionId: string, data: string) => void) => {

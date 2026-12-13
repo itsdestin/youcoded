@@ -2636,7 +2636,7 @@ export function registerIpcHandlers(
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => remote.endedInto(w, ended, focus) });
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances), endedInto: (w, ended, focus) => { remote.endedInto(w, ended, focus); remoteServer?.broadcast({ type: 'session:handed-over', payload: { oldId: ended, newId: focus } }); } });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

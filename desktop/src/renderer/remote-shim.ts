@@ -1228,6 +1228,10 @@ function routePush(type: string, payload: any): void {
         typeof payload?.focus?.sessionId === 'string' ? payload.focus.sessionId : null,
       );
       break;
+    case 'session:handed-over':
+      // a chat was taken to another device: the tab that ended and the one that shows it now (never the desktop's focus, which session:destroyed's third value means here)
+      if (typeof payload?.oldId === 'string' && typeof payload?.newId === 'string') dispatchEvent('session:handed-over', payload.oldId, payload.newId);
+      break;
     case 'session:renamed':
       dispatchEvent('session:renamed', payload.sessionId, payload.name);
       break;
@@ -2410,6 +2414,7 @@ export function installShim(): void {
     on: {
       sessionCreated: (cb: Callback) => addListener('session:created', cb),
       sessionDestroyed: (cb: Callback) => addListener('session:destroyed', cb),
+      sessionHandedOver: (cb: Callback) => addListener('session:handed-over', cb),
       ptyOutput: (cb: Callback) => addListener('pty:output', cb),
       ptyOutputForSession: (sessionId: string, cb: (data: string) => void) => {
         const channel = `pty:output:${sessionId}`;

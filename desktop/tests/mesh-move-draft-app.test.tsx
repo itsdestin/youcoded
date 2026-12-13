@@ -2,7 +2,7 @@
 // Two-computer runs 11-13, through the REAL App: the window that LOST a chat to a move. The engine's events on that device, in the order the run logs show:
 //   1. session:destroyed [old, 0]          (the chat's own tab ends)
 //   2. session:created   {new watch tab}   (the window selects every new tab)
-//   3. session:destroyed [old, 0, new]     (the engine names the new tab)
+//   3. session:handed-over [old, new]      (the engine names the new tab; its own event, so a phone gets it unambiguously)
 // The person was looking at a DIFFERENT chat and had typed text in the old tab: they must stay where they are, and the text must be waiting in the new tab. Nothing is sent.
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
@@ -38,7 +38,7 @@ describe('a chat taken to another device, seen by the window that lost it (whole
       await act(async () => {
         if (step === 'end') fireBridge('sessionDestroyed', old, 0);
         else if (step === 'create') fireBridge('sessionCreated', WATCH);
-        else fireBridge('sessionDestroyed', old, 0, WATCH.id);
+        else fireBridge('sessionHandedOver', old, WATCH.id);
       });
       if (step === 'create') await act(async () => { fireBridge('hookEvent', { type: 'SessionStart', sessionId: WATCH.id, payload: {} }); });
       await app.wait(100);

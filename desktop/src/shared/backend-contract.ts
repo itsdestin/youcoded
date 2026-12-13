@@ -130,6 +130,8 @@ export const IPC = {
   // Main -> Renderer
   SESSION_CREATED: 'session:created',
   SESSION_DESTROYED: 'session:destroyed',
+  // A chat was taken to another device: the old tab ended and the new (watch) tab is named. WHY its own channel and not a third argument of session:destroyed: there that argument means the DESKTOP's focused tab for a remote client.
+  SESSION_HANDED_OVER: 'session:handed-over',
   // Plan 2b Task 8: pushed to the renderer + remote when another device took over
   // a conversation this device held — the holder-side takeover ends the local
   // session and the UI shows a "moved to <device>" banner.
@@ -1198,6 +1200,8 @@ interface SessionBridge {
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
   sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null) => void): BridgeHandler;
+  /** A chat was taken to another device: `oldId` ended, `newId` is the tab that shows it now. */
+  sessionHandedOver(cb: (oldId: string, newId: string) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyRawBytesForSession(sessionId: string, cb: (data: string) => void): () => void;
