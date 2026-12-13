@@ -468,4 +468,37 @@ describe('direct path: the wifi changes (review N1)', () => {
     expect(await tryConnect('127.0.0.1')).toBe(false);
     await c.stop();
   });
+  const carrierOn = (hosts: () => string[]) => new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: hosts, allowLoopback: true, limits: { recheckMs: 50 } });
+  const reachable = (host: string, port: number): Promise<boolean> => new Promise((r) => { const s = net.connect({ host, port }); s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
+  it.runIf(process.platform === 'linux')('N1 (review): an address that could not be bound is tried again, with a pause, until it works', async () => {
+    let hosts = ['127.0.0.1'];
+    const c = carrierOn(() => hosts);
+    const port = await c.start();
+    const squatter = net.createServer(); await new Promise<void>((r) => squatter.listen(port, '127.0.0.2', () => r()));   // another program holds this port on the new address
+    hosts = ['127.0.0.1', '127.0.0.2'];
+    await new Promise((r) => setTimeout(r, 300));                                  // settle: the first tries must fail (nothing to assert yet but that nothing broke)
+    await new Promise<void>((r) => squatter.close(() => r()));
+    await vi.waitFor(async () => { expect(await reachable('127.0.0.2', port)).toBe(true); }, { timeout: 8_000, interval: 100 });
+    await c.stop();
+  }, 20_000);
+  it.runIf(process.platform === 'linux')('review: with no listener left and the old port taken, it falls back to a fresh port instead of staying deaf', async () => {
+    let hosts = ['127.0.0.1'];
+    const c = carrierOn(() => hosts);
+    const port = await c.start();
+    const squatter = net.createServer(); await new Promise<void>((r) => squatter.listen(port, '127.0.0.2', () => r()));
+    hosts = ['127.0.0.2'];
+    await vi.waitFor(() => expect(c.port).not.toBe(port), { timeout: 5_000, interval: 50 });
+    expect(await reachable('127.0.0.2', c.port)).toBe(true);
+    squatter.close(); await c.stop();
+  }, 20_000);
+  it.runIf(process.platform === 'linux')('review: a re-listen still in flight when stop() runs leaves no listener behind', async () => {
+    let hosts = ['127.0.0.1'];
+    const c = carrierOn(() => hosts);
+    const port = await c.start();
+    hosts = ['127.0.0.1', '127.0.0.2'];
+    const r = c.refreshInterfaces();
+    await c.stop(); await r;
+    expect(await reachable('127.0.0.2', port)).toBe(false);
+    expect(await reachable('127.0.0.1', port)).toBe(false);
+  });
 });
