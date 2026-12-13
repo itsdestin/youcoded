@@ -42,7 +42,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
@@ -2101,6 +2101,8 @@ export function registerIpcHandlers(
       if (hookEventName === 'SessionStart' && current && current !== claudeId && sessionManager.isTalkOnly(desktopId)) { sessionManager.endTalkOnlyDiverged(desktopId); return; }
       // A resumed CC identity is registered before spawn. Its matching first
       // SessionStart still must install transcript watchers, but not reacquire.
+      // WHY captured here: the first-start mark is cleared further down; only a session's FIRST start can be the one that resumed the file the mesh placed (an in-session /resume or /clear is another conversation)
+      const firstStartOfSession = awaitingFirstResumeHook.has(desktopId) || !current;
       const firstAdmittedStart = awaitingFirstResumeHook.has(desktopId) && current === claudeId
         && hookEventName === 'SessionStart';
       if (!firstAdmittedStart && resolveMappingAction(current, claudeId, hookEventName, source) !== 'adopt') {
@@ -2193,7 +2195,7 @@ export function registerIpcHandlers(
         const watched = transcriptWatcher.pageSourceFor(desktopId);
         if (watched) pageSources.remember(desktopId, watched);
         // WHY (Mesh, run 12): a resumed session writes into a NEW file; the mesh binds the chat to it so a move names the chat's real newest copy. Desktop and Android both run this handler.
-        if (hookEventName === 'SessionStart' && watched && startedOn) notifyMeshTranscriptStart({ desktopId, claudeId, file: watched.jsonlPath, startedOn });
+        if (shouldReportTranscriptStart({ hook: hookEventName, source, firstStart: firstStartOfSession, startedOn: startedOn ?? null }) && watched) notifyMeshTranscriptStart({ desktopId, claudeId, file: watched.jsonlPath, startedOn: startedOn as string });
         // Conversation Store (Phase 2a): tell the store this claude session's cwd
         // so its activity upserts carry projectName/originalPath (local truth).
         noteSessionStarted(claudeId, ccCwd, 'claude');

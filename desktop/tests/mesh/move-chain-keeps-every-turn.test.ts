@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc, nl } from '../../src/main/mesh/store/fixtures';
-import { bindMeshHost, bindMeshWatcher, notifyTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyTranscriptStart, shouldReportTranscriptStart } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
@@ -123,5 +123,68 @@ describe('a chat moved back and forth keeps every turn', () => {
     await saveAdoption(realFs, dir, { v: 1, chat: CHAT, file: '/x/one.jsonl', at: 1 });
     await saveAdoption(realFs, dir, { v: 1, chat: CHAT, file: '/x/two.jsonl', at: 2 });
     expect(await loadAdoptions(realFs, dir)).toEqual([{ v: 1, chat: CHAT, file: '/x/two.jsonl', at: 2 }]);
+  });
+
+});
+
+describe('the report of the file a resumed session writes is checked before the chat is bound to it', () => {
+  // B takes the chat over and has the placed file; each case then reports a file the way the SessionStart hook would
+  async function movedToB() {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([prompt(SESSION, 'Write a note about tides.'), reply(SESSION, 'tides'), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.hostDeviceName === 'A', 'B lists the chat', 30_000);
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
+    const placed = (B.svc.hostStatus(CHAT) as { file: string }).file;
+    const fork = (body: Buffer, where = path.dirname(placed)): string => { const f = path.join(where, `${randomUUID()}.jsonl`); fs.mkdirSync(where, { recursive: true }); fs.writeFileSync(f, body); return f; };
+    return { A, B, placed, fork, extra: (): Buffer => Buffer.concat([prompt('x', 'more'), reply('x', 'more')]) };
+  }
+  const boundTo = (B: Dev): string | null => B.svc.placedSessionOf(CHAT);
+
+  it('a real fork of the placed file is bound', async () => {
+    const { B, placed, fork, extra } = await movedToB();
+    const f = fork(Buffer.concat([fs.readFileSync(placed), extra()]));
+    await B.svc.adoptSessionFile(placed, f);
+    expect(boundTo(B)).toBe(path.basename(f, '.jsonl'));
+  });
+  it('a path outside the Claude chat folders is not bound', async () => {
+    const { B, placed, fork, extra } = await movedToB();
+    const f = fork(Buffer.concat([fs.readFileSync(placed), extra()]), path.join(B.dir, 'elsewhere'));
+    await B.svc.adoptSessionFile(placed, f);
+    expect(boundTo(B)).not.toBe(path.basename(f, '.jsonl'));
+  });
+  it('a file in another project folder is not bound', async () => {
+    const { B, placed, fork, extra } = await movedToB();
+    const f = fork(Buffer.concat([fs.readFileSync(placed), extra()]), path.join(B.claudeDir, '-another-project'));
+    await B.svc.adoptSessionFile(placed, f);
+    expect(boundTo(B)).not.toBe(path.basename(f, '.jsonl'));
+  });
+  it('another conversation of the same project (an in-session /resume, a second chat) is not bound and its own chat is left alone', async () => {
+    const { B, placed, fork } = await movedToB();
+    const other = fork(Buffer.concat([prompt('other', 'a different conversation'), reply('other', 'other')]));
+    await B.svc.chatFeedPoke();
+    await B.svc.adoptSessionFile(placed, other);
+    expect(boundTo(B)).not.toBe(path.basename(other, '.jsonl'));
+    expect((await B.svc.chats()).some((r) => r.chatId === `claude-code:${path.basename(other, '.jsonl')}`)).toBe(true);
+  });
+  it('a report that names a file the chat is not on is ignored', async () => {
+    const { B, fork, extra } = await movedToB();
+    const unrelated = fork(extra()); const f = fork(Buffer.concat([fs.readFileSync(unrelated), extra()]));
+    await B.svc.adoptSessionFile(unrelated, f);
+    expect(boundTo(B)).not.toBe(path.basename(f, '.jsonl'));
+  });
+  it('only a session\'s first start as a resume is reported: an in-session resume or /clear never is', () => {
+    const base = { hook: 'SessionStart', source: 'resume', firstStart: true, startedOn: '/p/a.jsonl' };
+    expect(shouldReportTranscriptStart(base)).toBe(true);
+    expect(shouldReportTranscriptStart({ ...base, firstStart: false })).toBe(false);   // Claude Code's own Resume list inside the terminal
+    expect(shouldReportTranscriptStart({ ...base, source: 'clear' })).toBe(false);
+    expect(shouldReportTranscriptStart({ ...base, source: 'startup' })).toBe(false);
+    expect(shouldReportTranscriptStart({ ...base, startedOn: null })).toBe(false);
+    expect(shouldReportTranscriptStart({ ...base, hook: 'Stop' })).toBe(false);
   });
 });

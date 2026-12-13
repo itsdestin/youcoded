@@ -973,7 +973,7 @@ export class MeshService {
       for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
       // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
       const placedAt = new Map<string, number>(); for (const a of await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) placedAt.set(a.chat, Math.max(placedAt.get(a.chat) ?? 0, a.at));
-      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file);
+      for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file); this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
       for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
       this.#unregAliases?.(); this.#unregAliases = registerChatAliases({
         // WHY only while the control log says the chat runs HERE (review): a placed-beside file of a chat that now runs on another device must not pass for that chat on this one, or its rows, pins and renames would be
@@ -2089,18 +2089,27 @@ export class MeshService {
    *  WHY: without this the new file was read as a chat of its own, the chat's version stayed at the placed lines, and the next move resumed from those (every turn since was lost). Only while the chat runs here.
    *  `startedOn` is the file the session was started on: it names which chat this is (the chat's bound file, else the file the feed follows for it). */
   async adoptSessionFile(startedOn: string, file: string): Promise<void> {
-    if (startedOn === file) return;
-    let chat: string | null = null;
-    for (const [c, f] of this.#boundFile) if (f === startedOn) chat = c;
-    if (!chat) for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn) chat = c;
-    // WHY the file's own name last: a transcript placed over the chat's own file (not beside it) leaves the older binding pointing elsewhere, so the session was started on the file the chat's id names
-    if (!chat) for (const c of this.#hostEntries.keys()) if (c.slice(c.indexOf(':') + 1) === path.basename(startedOn, '.jsonl')) chat = c;
-    if (!chat || !this.runsHere(chat) || this.#boundFile.get(chat) === file) return;
+    if (!startedOn || startedOn === file) return;
+    // WHY the hook's report is checked, never trusted: the new file must sit in the SAME project folder as the file the session was started on, under one of this device's Claude chat folders (a forged or stray path binds nothing) ...
+    const root = (this.o.chatRoots ?? []).find((r) => r.runtime === 'claude-code' && path.resolve(file).startsWith(path.resolve(r.dir) + path.sep));
+    if (!root || path.dirname(path.resolve(file)) !== path.dirname(path.resolve(startedOn)) || !file.endsWith('.jsonl')) return;
+    // ... and must really descend from it: a resume copies the started-on file whole, so its bytes are the start of the new file. Another conversation (an in-session /resume, a second chat of the project) fails this and stays its own chat.
+    if (!(await descendsFrom(startedOn, file))) return;
+    // WHY exact matches only: the chat whose bound file, followed file, or own id-named file IS the started-on file (no prefix-stripped ids, so two kinds of chat can never collide)
+    const hits = new Set<string>();
+    for (const [c, f] of this.#boundFile) if (f === startedOn) hits.add(c);
+    for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn) hits.add(c);
+    for (const c of this.#hostEntries.keys()) if (c === `claude-code:${path.basename(startedOn, '.jsonl')}`) hits.add(c);
+    if (hits.size !== 1) return;
+    const chat = [...hits][0];
+    if (!this.runsHere(chat) || this.#boundFile.get(chat) === file) return;
     await this.bindChatFile(chat, file);
   }
   /** Make `file` the file the feed follows for `chat` and remember it across a restart, then point the feed at it. */
   // WHY one at a time: two re-points of the feed at once (a placement and the session start that follows it) forgot and re-found the chat's file over each other and left the chat with no followed file.
   #bindChain: Promise<unknown> = Promise.resolve();
+  /** Chat ids that are only a followed fork of another chat's file (see adoptSessionFile): kept in the store, left out of the chat list. */
+  readonly #foldedStrays = new Set<string>();
   private bindChatFile(chat: string, file: string): Promise<void> {
     const p = this.#bindChain.then(() => this.bindChatFileNow(chat, file), () => this.bindChatFileNow(chat, file));
     this.#bindChain = p.catch(() => undefined /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */);
@@ -2112,6 +2121,7 @@ export class MeshService {
     // ... and the maps change and the feed forgets the chat's old file in one step with no wait between: a look at the new file in between would find the chat still followed at its old file and read the new one as a second copy of it
     const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
     this.#boundFile.set(chat, file); this.#boundChat.set(file, chat);
+    this.#foldedStrays.add(`claude-code:${path.basename(file, '.jsonl')}`);   // (its copy of the same file, if the feed made one before the report, is hidden from the chat list; nothing is deleted)
     await this.#feed?.rebind(chat);
   }
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
@@ -2195,7 +2205,7 @@ export class MeshService {
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
   /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
   chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
-  async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined }); }
+  async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return (await listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined })).filter((r) => !this.#foldedStrays.has(r.chatId) || this.#boundFile.has(r.chatId)); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');
@@ -3083,4 +3093,16 @@ export class MeshService {
       removalNotBelieved: this.#removalRefused,
     };
   }
+}
+
+/** True when `a` is non-empty and its bytes are the start of `b` (compared up to the first MiB: a resume copies the whole file, so any mismatch shows at once). */
+async function descendsFrom(a: string, b: string): Promise<boolean> {
+  const ha = await fs.promises.open(a, 'r').catch(() => null /* benign: a file that cannot be opened is not a parent of anything; nothing is bound */); if (!ha) return false;
+  const hb = await fs.promises.open(b, 'r').catch(() => null /* benign: same as above, nothing is bound */); if (!hb) { await ha.close(); return false; }
+  try {
+    const size = Math.min((await ha.stat()).size, 1 << 20); if (size === 0) return false;
+    const x = Buffer.alloc(size); const y = Buffer.alloc(size);
+    const [rx, ry] = [(await ha.read(x, 0, size, 0)).bytesRead, (await hb.read(y, 0, size, 0)).bytesRead];
+    return rx === size && ry === size && x.equals(y);
+  } finally { await ha.close(); await hb.close(); }
 }

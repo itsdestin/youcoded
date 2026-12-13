@@ -90,6 +90,10 @@ export function meshWatcher(): MeshWatcherApp | null { return watcherApp; }
 // the mesh service makes that new file the chat's file, so the chat's newest copy holds the new turns. `startedOn` = the file the session was started on (null when not a resume), `file` = where it writes now.
 export interface TranscriptStart { desktopId: string; claudeId: string; file: string; startedOn: string | null }
 const transcriptListeners = new Set<(t: TranscriptStart) => void>();
+/** WHY (review of run 12's fix): only a session's FIRST start, as a resume, with a known start file, can be the one that resumed the file the mesh placed. A later SessionStart (Claude Code's own Resume list used inside the terminal, /clear) names another conversation and must bind nothing. */
+export function shouldReportTranscriptStart(a: { hook: string | undefined; source: string | undefined; firstStart: boolean; startedOn: string | null }): boolean {
+  return a.hook === 'SessionStart' && a.source === 'resume' && a.firstStart && !!a.startedOn;
+}
 export function onTranscriptStart(cb: (t: TranscriptStart) => void): () => void { transcriptListeners.add(cb); return () => { transcriptListeners.delete(cb); }; }
 export function notifyTranscriptStart(t: TranscriptStart): void { for (const cb of [...transcriptListeners]) cb(t); }
 
