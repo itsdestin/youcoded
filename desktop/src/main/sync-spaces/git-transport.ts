@@ -236,6 +236,8 @@ export class GitTransport implements SyncTransport {
   private unsafeRepoForTests = false;
   /** The hidden repository's folder name inside `.youcoded`. `sync.git` for two-way sync; the GitHub BACKUP uses `backup.git` so it never writes the repository the Mesh's project files keep their own history in. */
   private readonly gitDirName: string;
+  /** The Mesh's history never leaves the device through git: a push (or a remote at all) is impossible whatever the repository's settings say. */
+  private readonly neverPush: boolean;
   private readonly isSecret: (rel: string) => boolean;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
@@ -245,7 +247,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
@@ -253,6 +255,7 @@ export class GitTransport implements SyncTransport {
     this.holdBack = opts.holdBack;
     this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.gitDirName = opts.gitDirName ?? 'sync.git';
+    this.neverPush = opts.neverPush === true;
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
     // Injectable so tests can prove the quiet-fetch stop and the partial-pack
     // sweep without waiting minutes.
@@ -534,6 +537,7 @@ export class GitTransport implements SyncTransport {
   }
 
   async setRemote(space: SyncSpace, url: string): Promise<void> {
+    if (this.neverPush) throw new Error('the Mesh history never has a remote');
     const existing = await this.git(space, ['remote', 'get-url', 'origin']);
     if (existing.code === 0) await this.git(space, ['remote', 'set-url', 'origin', url]);
     else await this.git(space, ['remote', 'add', 'origin', url]);
@@ -589,7 +593,8 @@ export class GitTransport implements SyncTransport {
       this.assertLocalOk(space, 'rev-parse', head);
       commit = head.stdout.trim();
     }
-    if (!(await this.hasRemote(space))) return { pushed: false, contacted: false, commit, oversize };
+    // WHY neverPush (switch-over, old and new never mix on GitHub): a Mesh history that somehow carries an `origin` (the older sync's repository) must still never be pushed to it
+    if (this.neverPush || !(await this.hasRemote(space))) return { pushed: false, contacted: false, commit, oversize };
     // WHY the tip differs in backup mode: the commits already sent are those on the backup branch (or, before its first push, on `main` as of the last two-way sync); folding or counting against
     // `origin/main` would re-send, or worse rewrite, what the branch already holds and make GitHub reject the next push.
     const tip = po ? await this.backupTip(space, po.branch) : 'origin/main';

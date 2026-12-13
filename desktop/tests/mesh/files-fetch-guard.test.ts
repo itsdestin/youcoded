@@ -179,6 +179,30 @@ describe('what a holder will never share on another device\'s say-so', () => {
     expect((await (A.svc as unknown as { oldSyncClaims(r: string): Promise<boolean> }).oldSyncClaims(backedUp)), 'a two-way history').toBe(true);
   });
 
+  // WHY (review must-fix): after the switch a GitHub user's project has .youcoded/sync.git with an `origin` and no mesh mark. Every way of registering a project must start the new system's OWN history, and the new
+  // system must never push: GitHub's main stays exactly as the older sync left it.
+  it('a GitHub user\'s project after the switch: the old history is moved aside (kept), the new system never pushes, GitHub main is unchanged', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const proj = path.join(homeA, 'ghuser'); mkproj(proj);
+    const bare = path.join(tmp('bare-'), 'remote.git'); fs.mkdirSync(bare, { recursive: true }); execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', bare]);
+    // the older sync's own work, as the real engine does it
+    const { GitTransport } = await import('../../src/main/sync-spaces/git-transport');
+    const old = new GitTransport({ deviceName: 'Old' }); const space = { id: 'project:ghuser', kind: 'project' as const, root: proj };
+    await old.init(space); await old.setRemote(space, bare); await old.push(space, 'two-way');
+    const mainBefore = execFileSync('git', ['--git-dir', bare, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    expect(fs.readFileSync(path.join(proj, '.youcoded', 'sync.git', 'config'), 'utf8')).toContain('origin');
+    const { A } = await setup();
+    (A.svc as unknown as { o: { oldSyncTwoWay?: () => boolean } }).o.oldSyncTwoWay = () => false;   // after the switch: the old engine is only a backup
+    const id = await A.svc.shareFolder(proj); expect(id).toBeTruthy();
+    fs.writeFileSync(path.join(proj, 'new.txt'), 'after the switch\n');
+    await A.svc.sharedProject(proj)!.pump(); await W.quiet(); await A.svc.sharedProject(proj)!.pump();
+    const dir = path.join(proj, '.youcoded');
+    expect(fs.readdirSync(dir).some((n) => /^sync\.old-\d+\.git$/.test(n))).toBe(true);                 // kept, not deleted
+    expect(fs.readFileSync(path.join(dir, 'sync.git', 'config'), 'utf8')).not.toContain('origin');         // the new history has no remote
+    expect(execFileSync('git', ['--git-dir', bare, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()).toBe(mainBefore);
+    expect(execFileSync('git', ['--git-dir', bare, 'for-each-ref'], { encoding: 'utf8' }).split('\n').filter(Boolean)).toHaveLength(1);
+  });
+
   it('names that differ only by case are the same place on a disk that folds case (home, shared projects)', async () => {
     const base = fs.realpathSync(tmp('fold-')); const home = path.join(base, 'Home'); const lower = path.join(base, 'home'); fs.mkdirSync(home); fs.mkdirSync(lower);
     const other = path.join(base, 'Shared'); const otherLower = path.join(base, 'shared'); fs.mkdirSync(path.join(otherLower, 'inner'), { recursive: true }); fs.mkdirSync(other);
