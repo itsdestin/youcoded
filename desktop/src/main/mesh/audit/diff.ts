@@ -54,7 +54,7 @@ export function diffAudits(a: Audit, b: Audit): AuditDiff {
   for (const id of pb.keys()) if (!pa.has(id)) d.push({ kind: 'project-only-b', id, detail: 'project is only on B' });
   for (const [side, au] of [['A', a], ['B', b]] as const) {
     // WHY: equal stores can still hide a device whose own transcript file is behind the store (run 10)
-    for (const c of au.chats) if (c.disk && c.disk.lines < c.disk.mainLines) d.push({ kind: 'disk-behind', id: c.chat, detail: `on ${side} the app's transcript file has ${c.disk.lines} lines but the chat's newest version has ${c.disk.mainLines} (${c.disk.mainLines - c.disk.lines} missing from the file)` });
+    for (const c of au.chats) if (c.disk && c.disk.messages < c.disk.mainMessages) d.push({ kind: 'disk-behind', id: c.chat, detail: `on ${side} the app's transcript file has ${c.disk.messages} messages but the chat's newest version has ${c.disk.mainMessages} (${c.disk.mainMessages - c.disk.messages} missing from the file)` });   // WHY messages only (run 14): a missing bookkeeping line is not a lost turn
     for (const c of au.chats) if (c.unstable) d.push({ kind: 'unstable', id: c.chat, detail: `chat was changing while ${side} was read: run the audit again` });
     for (const p of au.projects) if (p.unstable) d.push({ kind: 'unstable', id: p.project, detail: `project was changing while ${side} was read: run the audit again` });
   }

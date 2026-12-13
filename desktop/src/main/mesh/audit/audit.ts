@@ -23,10 +23,11 @@ import { CarrierGit } from '../files/git-run';
 import { neverSyncRule } from '../files/inbound';
 import { ProjectIds } from '../files/project-ids';
 import { ChatStore } from '../store/store';
+import { messageLinesOf } from '../store/file-messages';
 
 export interface AuditVersion { version: string; lines: number; convLines: number; head: string; convHead: string; parent: string | null; damaged: string | null; unstable?: true }
 /** What the app's own transcript FILES for one chat hold on this device, against the chat's main version in the store. Only present when the audit was given the app's chat folders. */
-interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number }
+interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number; /** messages (people's and Claude's, not bookkeeping lines) in the file with the most */ messages: number; /** messages in the store's version with the most */ mainMessages: number }
 export interface AuditChat { chat: string; runtime: string | null; versions: AuditVersion[]; disk?: AuditDisk; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
 export interface AuditProject {
   project: string;
@@ -130,7 +131,10 @@ async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Pr
     if (files.length === 0) continue;   // this device holds no transcript file for the chat (a device that only watches it): nothing to compare
     let lines = 0; for (const f of files) lines = Math.max(lines, await wholeLines(f));
     let main = c.versions[0]; for (const v of c.versions) if (v.lines > main.lines) main = v;   // versions are sorted by id, so a tie keeps the lowest
-    c.disk = { files: files.length, lines, mainLines: main.lines };
+    // WHY messages, not lines (run 14): one trailing bookkeeping line (cost-state, last-prompt) differed between devices and flipped sides after a restart, though no message was missing
+    let messages = 0; for (const f of files) messages = Math.max(messages, await messageLinesOf(f));
+    let mainMessages = 0; for (const v of c.versions) mainMessages = Math.max(mainMessages, v.convLines);
+    c.disk = { files: files.length, lines, mainLines: main.lines, messages, mainMessages };
   }
 }
 

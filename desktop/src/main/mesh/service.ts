@@ -68,6 +68,7 @@ import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
+import { messageLinesOf } from './store/file-messages';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
@@ -1542,8 +1543,8 @@ export class MeshService {
     const wire = Buffer.from(v, 'hex');
     let local: Buffer; try { local = await rep.localId(wire); } catch { return null; /* benign: no copy set up here: nothing to name */ }
     const h = await store.head(local);
-    // WHY (run 13): when the chat's own file holds more whole lines than this copy, the copy is not the chat's newest and must not be named; the move is refused as "still checking" and nothing is lost
-    const file = this.#feed?.pathOf(chat); if (file && h.lines > 0 && (await countLines(file)) > h.lines) throw new Error('behind');
+    // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named; the move is refused as "still checking" and nothing is lost
+    const file = this.#feed?.pathOf(chat); if (file && h.lines > 0 && (await messageLinesOf(file)) > h.conversationLines) throw new Error('behind');
     return h.lines > 0 ? { v, lines: h.lines, hash: h.hash } : null;
   }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
@@ -3098,10 +3099,3 @@ export class MeshService {
   }
 }
 
-/** Whole lines (newline-terminated) in a file; 0 when it cannot be read (then nothing is judged behind). */
-async function countLines(file: string): Promise<number> {
-  let n = 0;
-  try { for await (const chunk of fs.createReadStream(file)) { const b = chunk as Buffer; for (let i = 0; i < b.length; i++) if (b[i] === 10) n++; } }
-  catch { return 0; /* benign: an unreadable file cannot show the copy is behind; the older rule applies */ }
-  return n;
-}
