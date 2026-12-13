@@ -15,7 +15,7 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 
 async function fresh(opts: Partial<ConstructorParameters<typeof MediaLedger>[0]> = {}) {
-  const l = new MediaLedger({ homeRoot: home, lockWaitMs: 300, ...opts });
+  const l = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null, ...opts });
   await l.init();
   return l;
 }
@@ -33,7 +33,7 @@ describe('persistence', () => {
     const a = await fresh();
     await spend(a, 'c1', 1.25);
     await a.setAllowChat('c1', true);
-    await a.setLimit('c1', 10);
+    await a.setLimit('c1', 10, a.limitOptions('c1'));
     const b = await fresh();
     const v = b.view('c1');
     expect(v.spentUsd).toBeCloseTo(1.25);
@@ -250,15 +250,26 @@ describe('chat keys and aliases', () => {
 });
 
 describe('limits, bounce, files, pruning', () => {
-  it('limit changes only in $5 steps above the spend', async () => {
+  it('limitOptions: the next 10 whole-dollar $5 multiples above max(spent+open, limit)', async () => {
+    const l = await fresh();
+    expect(l.limitOptions('c1')).toEqual([10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
+    await spend(l, 'c1', 4.8);
+    await l.reserve('c1', 0.1, 'a');
+    expect(l.limitOptions('c1')[0]).toBe(10);
+    await l.setLimit('c1', 10, l.limitOptions('c1'));
+    expect(l.limitOptions('c1')[0]).toBe(15);
+  });
+  it('setLimit accepts only a value from the offered list the ask stored', async () => {
     const l = await fresh();
     await spend(l, 'c1', 4.8);
-    await expect(l.setLimit('c1', 7)).rejects.toThrow(/\$5/);
-    await expect(l.setLimit('c1', 4)).rejects.toThrow();
-    await expect(l.setLimit('c1', 5)).rejects.toThrow(); // not above the current limit
-    await l.setLimit('c1', 10);
-    expect(l.view('c1').limitUsd).toBe(10);
-    await expect(l.setLimit('c1', 12.5)).rejects.toThrow();
+    const offered = l.limitOptions('c1');
+    await expect(l.setLimit('c1', 500, offered)).rejects.toThrow(/offered/);
+    await expect(l.setLimit('c1', 7, offered)).rejects.toThrow();
+    await expect(l.setLimit('c1', 12.5, [12.5])).rejects.toThrow(); // whole dollars only
+    await expect(l.setLimit('c1', 5, [5])).rejects.toThrow(); // not above the current limit
+    await expect(l.setLimit('c1', 4, [4])).rejects.toThrow();
+    await l.setLimit('c1', 30, offered); // several steps up is legitimate (dropdown)
+    expect(l.view('c1').limitUsd).toBe(30);
   });
   it('stores the bounce uuid per chat', async () => {
     const l = await fresh();
@@ -293,5 +304,134 @@ describe('limits, bounce, files, pruning', () => {
     await spend(l, 'c1', 1);
     now += 100 * 86_400_000;
     expect((await fresh({ now: () => now })).view('c1').spentUsd).toBe(1);
+  });
+});
+
+describe('money amounts are validated', () => {
+  it.each([NaN, -1, Infinity, -Infinity])('reserve rejects estimate %s before the limit check', async (bad) => {
+    const l = await fresh();
+    await expect(l.reserve('c1', bad, 'a')).rejects.toThrow(/amount/i);
+    expect(l.view('c1').charges).toHaveLength(0);
+  });
+  it.each([NaN, -1, Infinity])('settle rejects cost %s and leaves the charge sent', async (bad) => {
+    const l = await fresh();
+    const r = await l.reserve('c1', 1, 'a'); if (!r.ok) throw new Error();
+    await l.markSent('c1', r.chargeId);
+    await expect(l.settle('c1', r.chargeId, bad)).rejects.toThrow(/amount/i);
+    expect(l.view('c1').charges[0].state).toBe('sent');
+    expect(l.view('c1').spentUsd).toBe(0);
+  });
+  it.each([NaN, -1, Infinity])('putJob rejects estimate %s', async (bad) => {
+    const l = await fresh();
+    const r = await l.reserve('c1', 1, 'a'); if (!r.ok) throw new Error();
+    await expect(l.putJob('c1', { id: 'j', chargeId: r.chargeId, account: 'a', estimate: bad })).rejects.toThrow(/amount/i);
+  });
+});
+
+describe('file versions and recovery', () => {
+  it('a newer-version file is refused and neither file is touched', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const newer = JSON.stringify({ v: 2, chats: {} });
+    await fs.writeFile(file, newer);
+    await fs.writeFile(file + '.bak', '{"v":1,"chats":{}}');
+    await expect(new MediaLedger({ homeRoot: home, lockWaitMs: 300 }).init()).rejects.toThrow(/newer version/);
+    expect(await fs.readFile(file, 'utf8')).toBe(newer);
+    expect(await fs.readFile(file + '.bak', 'utf8')).toBe('{"v":1,"chats":{}}');
+    expect((await fs.readdir(path.dirname(file))).filter((f) => f.includes('.corrupt-'))).toEqual([]);
+  });
+  it('recovering from .bak first saves the corrupt main file as .corrupt-<ts>, leaving .bak alone', async () => {
+    const a = await fresh();
+    await spend(a, 'c1', 0.5); await spend(a, 'c1', 0.5);
+    const bakBefore = await fs.readFile(file + '.bak', 'utf8');
+    await fs.writeFile(file, '{ torn');
+    await fresh();
+    const saved = (await fs.readdir(path.dirname(file))).filter((f) => f.startsWith('media-spend.json.corrupt-'));
+    expect(saved).toHaveLength(1);
+    expect(await fs.readFile(path.join(path.dirname(file), saved[0]), 'utf8')).toBe('{ torn');
+    expect(await fs.readFile(file + '.bak', 'utf8')).toBe(bakBefore);
+  });
+  it('a file whose charges are malformed is treated as corrupt (not trusted)', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const bad = (charge: any) => JSON.stringify({ v: 1, aliases: {}, files: {}, chats: { c1: { spentUsd: 0, limitUsd: 5, allowChat: false, bounceUuid: null, jobs: [], lastActiveAt: 1, charges: [charge] } } });
+    const owner = { instanceId: 'x', pid: 1, startedAt: 1 };
+    for (const c of [
+      { id: 5, estimate: 1, state: 'sent', account: 'a', owner, at: 1 },
+      { id: 'x', estimate: -1, state: 'sent', account: 'a', owner, at: 1 },
+      { id: 'x', estimate: 1, state: 'weird', account: 'a', owner, at: 1 },
+      { id: 'x', estimate: 1, state: 'sent', account: 'a', at: 1 },
+    ]) {
+      await fs.writeFile(file, bad(c));
+      await expect(new MediaLedger({ homeRoot: home, lockWaitMs: 300 }).init()).rejects.toThrow();
+    }
+  });
+  it('a missing lastActiveAt defaults to now, so the entry is not pruned at once', async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ v: 1, aliases: {}, files: {}, chats: { c1: { spentUsd: 2, limitUsd: 5, allowChat: false, bounceUuid: null, charges: [], jobs: [] } } }));
+    expect((await fresh()).view('c1').spentUsd).toBe(2);
+  });
+});
+
+describe('owner liveness', () => {
+  it('a reused pid (same pid, different start time) reads as dead', async () => {
+    const a = await fresh({ instanceId: 'A', pid: 1111, startedAt: 1_000_000 });
+    const r = await a.reserve('c1', 1, 'a'); if (!r.ok) throw new Error();
+    await a.markSent('c1', r.chargeId);
+    const b = await fresh({ instanceId: 'B', pid: 2222, isPidAlive: () => true, pidStartTime: async () => 1_000_000 + 3_600_000 });
+    expect(b.view('c1').charges[0].state).toBe('unconfirmed');
+  });
+  it('the same pid with the same start time is still alive', async () => {
+    const a = await fresh({ instanceId: 'A', pid: 1111, startedAt: 1_000_000 });
+    const r = await a.reserve('c1', 1, 'a'); if (!r.ok) throw new Error();
+    const b = await fresh({ instanceId: 'B', pid: 2222, isPidAlive: () => true, pidStartTime: async () => 1_000_500 });
+    expect(b.view('c1').charges[0].state).toBe('reserved');
+  });
+  it('a reserve refused for the limit re-runs the dead-owner sweep and then succeeds', async () => {
+    let dead = false;
+    const a = await fresh({ instanceId: 'A', pid: 1111 });
+    const r = await a.reserve('c1', 4, 'a'); if (!r.ok) throw new Error();
+    const b = await fresh({ instanceId: 'B', pid: 2222, isPidAlive: (p) => !(dead && p === 1111) });
+    expect((await b.reserve('c1', 3, 'a')).ok).toBe(false); // A is alive: its 4 is open
+    dead = true; // A dies after B's init
+    expect((await b.reserve('c1', 3, 'a')).ok).toBe(true); // reserved charge released by the re-sweep
+  });
+});
+
+describe('entries, backups and stale copies', () => {
+  it('writes .bak through a temp file (no .bak.tmp left behind)', async () => {
+    const l = await fresh();
+    await l.setAllowChat('c1', true); await l.setAllowChat('c1', false);
+    expect((await fs.readdir(path.dirname(file))).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+  it('mutations on an unknown chat do not create an entry', async () => {
+    const l = await fresh();
+    await expect(l.markSent('ghost', 'ch_x')).rejects.toThrow();
+    await expect(l.release('ghost', 'ch_x')).rejects.toThrow();
+    await expect(l.putJob('ghost', { id: 'j', chargeId: 'ch_x', account: 'a', estimate: 1 })).rejects.toThrow();
+    await l.setAllowChat('ghost', false);
+    await l.setBounce('ghost', null);
+    expect(Object.keys(JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"chats":{}}')).chats)).toEqual([]);
+  });
+  it('a refused reserve creates no entry either', async () => {
+    const l = await fresh();
+    expect((await l.reserve('ghost', 6, 'a')).ok).toBe(false);
+    expect(Object.keys(JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"chats":{}}')).chats)).toEqual([]);
+  });
+  it('a sent charge is released only by an explicit call, never by a sweep', async () => {
+    const a = await fresh({ instanceId: 'A', pid: 1111 });
+    const r = await a.reserve('c1', 1, 'a'); if (!r.ok) throw new Error();
+    await a.markSent('c1', r.chargeId);
+    const b = await fresh({ instanceId: 'B', pid: 2222, isPidAlive: () => true });
+    await b.reserve('c1', 1, 'a'); await b.init();
+    expect(b.view('c1').charges.find((c) => c.id === r.chargeId)?.state).toBe('sent');
+    await a.release('c1', r.chargeId); // only the caller who knows nothing was billed
+    expect(a.view('c1').charges.find((c) => c.id === r.chargeId)).toBeUndefined();
+  });
+  it('a stale in-memory copy never decides: A reserve sees B\'s spend', async () => {
+    const a = await fresh({ instanceId: 'A' });
+    const b = await fresh({ instanceId: 'B' });
+    await spend(b, 'c1', 4);
+    expect(a.view('c1').spentUsd).toBe(0); // A's display copy is stale
+    expect((await a.reserve('c1', 3, 'a')).ok).toBe(false);
+    expect(a.view('c1').spentUsd).toBe(4); // and refreshed from the mutation
   });
 });

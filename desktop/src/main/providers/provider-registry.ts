@@ -308,7 +308,9 @@ export class ProviderRegistry {
   }
 
   /** The saved key for a row id (same contract as endpointKey, under the name media uses).
-   *  Never throws: a missing row, no key or an undecryptable store all answer undefined. */
+   *  Never throws: a missing row, no key or an undecryptable store all answer undefined.
+   *  `undefined` NEVER means "free to call": media callers must treat it as "no usable account"
+   *  and show the not-set-up notice, not try the provider without a key. */
   async keyForRow(id: string): Promise<string | undefined> {
     return this.endpointKey(id);
   }
