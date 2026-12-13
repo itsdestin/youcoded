@@ -146,9 +146,16 @@ const results = [];
 let page, browser;
 async function shot(name) { await page?.screenshot({ path: path.join(out, `${String(results.length).padStart(2, '0')}-${name}.png`) }).catch(() => {}); }
 async function snap(label) { await page?.screenshot({ path: path.join(out, `${label}.png`) }).catch(() => {}); }
+// WHY (2026-12-13): with no graphics card the app asks "Reduce visual effects?" at start-up and again after every restart,
+// and it covers the buttons under it. A user would press Dismiss, so every step begins by doing that if it is showing.
+async function dismissSlowWarning() {
+  const slow = page?.getByRole('dialog', { name: WORDS.slowWarning });
+  if (slow && await slow.isVisible().catch(() => false)) { await slow.getByRole('button', { name: WORDS.dismiss, exact: true }).click({ timeout: 5_000 }).catch(() => {}); await sleep(800); }
+}
 async function step(name, what, fn, { critical = true } = {}) {
   const t = Date.now();
   try {
+    await dismissSlowWarning();
     checkCap();   // WHY before each step: no step starts once the run has already spent past its cap
     const detail = await fn();
     results.push({ name, what, ok: true, secs: Math.round((Date.now() - t) / 1000), detail: detail ?? '' });
