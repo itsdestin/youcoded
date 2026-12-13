@@ -68,7 +68,7 @@ import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
-import { messageLinesOf } from './store/file-messages';
+import { messageLinesOf, queuedPromptsInStore } from './store/file-messages';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
@@ -1545,7 +1545,10 @@ export class MeshService {
       const h = await store.head(local);
       // WHY (run 13, run 14): when the chat's own file holds more MESSAGES than this copy (a trailing bookkeeping line alone is not a reason to refuse), the copy is not the chat's newest and must not be named
       const file = this.#feed?.pathOf(chat);
-      return { v, lines: h.lines, hash: h.hash, behind: !!file && h.lines > 0 && (await messageLinesOf(file)) > h.conversationLines };
+      // the file counts a message the person typed while Claude was working; the store's own count does not, so count them in the stored copy too before judging (only when the file looks ahead)
+      let behind = false;
+      if (file && h.lines > 0) { const inFile = await messageLinesOf(file); behind = inFile > h.conversationLines && inFile > h.conversationLines + (await queuedPromptsInStore(store as import('./store').ChatStore, local, h.lines)); }
+      return { v, lines: h.lines, hash: h.hash, behind };
     };
     let r = await look();
     // WHY catching up here instead of only refusing (review): "still checking" is cleared by the store catching up; when the feed was wedged, a note failed to save or the chat was pointed at the wrong file, nothing ever did, and the chat could never move.

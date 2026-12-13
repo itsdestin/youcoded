@@ -23,12 +23,12 @@ import { CarrierGit } from '../files/git-run';
 import { neverSyncRule } from '../files/inbound';
 import { ProjectIds } from '../files/project-ids';
 import { ChatStore } from '../store/store';
-import { messageLinesOf } from '../store/file-messages';
+import { messageLinesOf, queuedPromptsInStore } from '../store/file-messages';
 
 export interface AuditVersion { version: string; lines: number; convLines: number; head: string; convHead: string; parent: string | null; damaged: string | null; unstable?: true }
 /** What the app's own transcript FILES for one chat hold on this device, against the chat's main version in the store. Only present when the audit was given the app's chat folders. */
 interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number; /** messages (people's and Claude's, not bookkeeping lines) in the file with the most */ messages: number; /** messages in the store's version with the most */ mainMessages: number }
-export interface AuditChat { chat: string; runtime: string | null; versions: AuditVersion[]; disk?: AuditDisk; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
+export interface AuditChat { /** messages typed while Claude was working in the chat's fullest version (only when the audit looks at transcript files) */ queued?: number; chat: string; runtime: string | null; versions: AuditVersion[]; disk?: AuditDisk; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
 export interface AuditProject {
   project: string;
   /** The hidden history's current tip (refs/heads/main of .youcoded/sync.git), or null when there is none yet. */
@@ -134,11 +134,12 @@ async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Pr
     // WHY messages, not lines (run 14): one trailing bookkeeping line (cost-state, last-prompt) differed between devices and flipped sides after a restart, though no message was missing
     let messages = 0; for (const f of files) messages = Math.max(messages, await messageLinesOf(f));
     let mainMessages = 0; for (const v of c.versions) mainMessages = Math.max(mainMessages, v.convLines);
+    mainMessages += c.queued ?? 0;
     c.disk = { files: files.length, lines, mainLines: main.lines, messages, mainMessages };
   }
 }
 
-async function auditChats(meshDir: string, tmp: string, attempts: number, notes: string[]): Promise<AuditChat[]> {
+async function auditChats(meshDir: string, tmp: string, attempts: number, notes: string[], withQueued = false): Promise<AuditChat[]> {
   const live = nodePath.join(meshDir, 'store');
   if (!(await lstatOrNull(live))) { notes.push('no chat store in this mesh folder'); return []; }
   const snap = nodePath.join(tmp, 'store');
@@ -169,6 +170,8 @@ async function auditChats(meshDir: string, tmp: string, attempts: number, notes:
       c.versions.push(row);
     }
     const out = [...byChat.values()].sort((a, b) => (a.chat < b.chat ? -1 : a.chat > b.chat ? 1 : 0));
+    // WHY (review of run 14): a message typed while Claude was working is stored as an attachment line the conversation count leaves out; the file side counts it, so the store side must too, or the audit cries wolf the other way
+    if (withQueued) for (const c of out) { let main = c.versions[0]; for (const v of c.versions) if (v.convLines > main.convLines || (v.convLines === main.convLines && v.lines > main.lines)) main = v; if (main && !main.unstable) c.queued = await queuedPromptsInStore(store, Buffer.from(main.version, 'hex'), main.lines).catch(() => 0 /* benign: unreadable lines claim nothing */); }
     for (const c of out) { c.versions.sort((a, b) => (a.version < b.version ? -1 : 1)); c.chain = sha(c.versions.map((v) => `${v.version}:${v.lines}:${v.head}:${v.damaged ?? ''}`).join('\n')); }
     return out;
   } finally { await store.close(); }
@@ -247,7 +250,7 @@ export async function takeAudit(o: AuditOptions): Promise<Audit> {
   const notes: string[] = [];
   const tmp = await fsp.mkdtemp(nodePath.join(o.tmpDir ?? os.tmpdir(), 'mesh-audit-'));
   try {
-    const chats = await auditChats(o.meshDir, tmp, attempts, notes);
+    const chats = await auditChats(o.meshDir, tmp, attempts, notes, !!o.chatRoots?.length);
     if (o.chatRoots?.length) await addDisk(o.meshDir, o.chatRoots, chats);
     const room = await roomFromRoster(o.meshDir);
     if (!room) notes.push('no relay room: the roster is missing or its first record is unreadable');
