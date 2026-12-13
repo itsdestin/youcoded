@@ -107,6 +107,7 @@ import { FoldDemo, SettingErrorDemo, FollowUpDemo, ItemStatusDemo, InboxButtonDe
 import { ProjectPopupTaperDemo } from '../mockups/ProjectPopupTaperDemo';
 import { MarketplaceFileTaperDemo, TagEditorTaperDemo } from '../mockups/CustomPopupTaperDemo';
 import { MarketplaceDetailHeaderDemo } from '../mockups/MarketplaceDetailHeaderDemo';
+import { ReportDialogDesign, HiddenMakersButtonDesign } from '../mockups/ReportDialogDesigns';
 import { ResumeShellDemo } from '../mockups/ResumeShellDemo';
 // The REAL derivation the shipping card will use — a candidate that hardcoded
 // its options would be comparing wording against something that cannot happen.
@@ -4575,6 +4576,37 @@ const ALL_SURFACES: CompareSurface[] = [
       { n: 1, basis: 'Actual ResumeBrowser with Workbench session fixture. Review-only proposed CSS scoped to its own shell; first real row selected to show the transcript pane.', candidates: [
         { id: 'today', label: 'Today', note: '14px bold title, 14% divider taper, painted 36px list-edge fade.', render: () => <ResumeShellDemo treatment="today" /> },
         { id: 'proposed', label: 'Matching', note: '16px medium title, 8% divider taper and conditional unpainted 42px/4%-side list fade.', render: () => <ResumeShellDemo treatment="proposed" /> },
+      ] },
+    ],
+  },
+  {
+    // iPhone round walkthrough (2026-12-13): Destin, on the shipped dialog, "this is super clunky, we can do better".
+    id: 'report-item-dialog',
+    label: 'Marketplace — report an item',
+    question: 'Which Report dialog should a marketplace item open?',
+    frame: 'canvas',
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'App Dialog, SettingRow, Button, Textarea and OverlayPanel; Sign in and Send only move the mockup on.', candidates: [
+        { id: 'choices-out', label: 'Two choices · signed out', note: 'Report or Hide as two rows; Report opens a short page.', render: () => <ReportDialogDesign design="choices" signedIn={false} /> },
+        { id: 'quiet-hide-out', label: 'Report first · signed out', note: 'One Sign in to report button; hiding is a quiet button under it.', render: () => <ReportDialogDesign design="quiet-hide" signedIn={false} /> },
+        { id: 'sheet-out', label: 'Bottom sheet · signed out', note: 'Big stacked choices rising from the bottom of the phone.', render: () => <ReportDialogDesign design="sheet" signedIn={false} /> },
+        { id: 'choices-in', label: 'Two choices · signed in', note: '', render: () => <ReportDialogDesign design="choices" signedIn /> },
+        { id: 'quiet-hide-in', label: 'Report first · signed in', note: '', render: () => <ReportDialogDesign design="quiet-hide" signedIn /> },
+        { id: 'sheet-in', label: 'Bottom sheet · signed in', note: '', render: () => <ReportDialogDesign design="sheet" signedIn /> },
+      ] },
+    ],
+  },
+  {
+    // Destin (2026-12-13): "maybe a separate button all the way at the very bottom of the marketplace page".
+    id: 'hidden-makers-button',
+    label: 'Marketplace — hidden makers button',
+    question: 'A button at the bottom of the marketplace that lists hidden makers?',
+    frame: 'canvas',
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'App Button, Dialog and SettingRow.', candidates: [
+        { id: 'button', label: 'Bottom button', note: 'Hidden makers (2) at the foot of the main page; opens the list with Show again.', render: () => <HiddenMakersButtonDesign /> },
       ] },
     ],
   },
