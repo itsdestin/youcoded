@@ -2606,6 +2606,8 @@ export function installShim(): void {
       // WHY: pass input flat — same rationale as rate above.
       report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:report', input),
+      reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
+        invoke('marketplace:report-item', input),
     },
     // Phase 3: theme namespace (stub + marketplace endpoints) so the unified
     // Marketplace modal can reach theme install/uninstall/update on Android.

@@ -19,6 +19,7 @@ import MarketplaceGrid from "./MarketplaceGrid";
 import MarketplaceDetailOverlay, { type DetailTarget } from "./MarketplaceDetailOverlay";
 import WallpaperBackdrop from "../WallpaperBackdrop";
 import InstallingFooterStrip from "./InstallingFooterStrip";
+import { showMaker, useHiddenMakers } from "../../state/hidden-makers";
 import MarketplaceAuthChip from "./MarketplaceAuthChip";
 import { Button, EmptyState, ErrorState, LoadingState, ScreenError } from "../ui";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
@@ -751,6 +752,7 @@ export default function MarketplaceScreen({
             ))}
           </section>
         )}
+        <HiddenMakersNote />
       </div>
 
       {detail && (
@@ -810,3 +812,23 @@ export default function MarketplaceScreen({
   );
 }
 
+
+/** The undo for "Hide everything from <maker>" (ReportItemButton.tsx): which makers are hidden, each with a way back.
+ *  WHY at the foot of the marketplace: that is where their items are missing from, and it draws nothing until someone
+ *  hides a maker. */
+function HiddenMakersNote() {
+  const hidden = useHiddenMakers();
+  if (hidden.length === 0) return null;
+  return (
+    <section className="mt-8 px-1 pb-4 flex flex-col gap-2" aria-label="Hidden makers">
+      <p className="text-xs text-fg-dim">Items from these makers are hidden on this device:</p>
+      <div className="flex flex-wrap gap-2">
+        {hidden.map((maker) => (
+          <Button key={maker} variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>
+            {maker} · Show again
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}

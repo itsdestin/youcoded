@@ -8,6 +8,7 @@
 // the top card and the labelled sections come from DetailPage.tsx; its header
 // comment says which guide rule each piece follows.
 
+import ReportItemButton from './ReportItemButton';
 import { announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from "react";
 import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
@@ -314,7 +315,11 @@ function SkillDetail({
       quickActions={
         // Favourite drives the command drawer's starred list, and the share sheet needs
         // local files — so both stay gated on installed, as before.
-        <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+        <>
+          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          {/* Report the item or hide its maker (deck iphone-app-store Q-5): only for what the marketplace lists. */}
+          {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} />}
+        </>
       }
       chips={
         <>
@@ -612,6 +617,7 @@ function ThemeDetail({
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (drives the Appearance panel), distinct from the public like. */}
           <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
+          {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} />}
         </>
       }
       quickActionsOnTitle

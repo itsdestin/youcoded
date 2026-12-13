@@ -805,6 +805,9 @@ export const IPC = {
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
   MARKETPLACE_REPORT: 'marketplace:report',
+  // Report a marketplace item itself (a skill, plugin or theme), not a review (deck iphone-app-store Q-5,
+  // Destin 2026-12-12 "with-report"; Apple asks every app with other people's content for one).
+  MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
   REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
   ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
   ANALYTICS_SET_OPT_IN: 'analytics:set-opt-in',
@@ -1341,6 +1344,8 @@ interface ClaudeApi {
       rating_plugin_id: string;
       reason?: string;
     }): Promise<ApiResult<void>>;
+    /** Report a marketplace item itself (POST /reports/item). */
+    reportItem(input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>>;
   };
   buddy: import('./types').BuddyApi;
   attention: import('./types').AttentionApi;
