@@ -133,3 +133,22 @@ export async function sendOnceBytes(
   // The text view is only for error replies; a success body is never decoded.
   return { status: res.status, bytes, text: res.status >= 200 && res.status < 300 ? '' : bytes.toString('utf8') };
 }
+
+/** Reads a WAV's real layout by walking its chunks (a header is not always 44 bytes: LIST etc. may precede
+ *  `data`). Returns null when it is not a PCM-style RIFF/WAVE. A data size of 0 or 0xFFFFFFFF (streamed
+ *  files) or one that overruns the buffer means "to the end". */
+export function parseWav(buf: Buffer): { durationSec: number; dataBytes: number } | null {
+  if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') return null;
+  let pos = 12; let byteRate = 0;
+  while (pos + 8 <= buf.length) {
+    const id = buf.toString('latin1', pos, pos + 4); const size = buf.readUInt32LE(pos + 4); const body = pos + 8;
+    if (id === 'fmt ' && body + 16 <= buf.length) byteRate = buf.readUInt32LE(body + 8);
+    if (id === 'data') {
+      const remaining = buf.length - body;
+      const dataBytes = size === 0 || size === 0xffffffff || size > remaining ? remaining : size;
+      return byteRate > 0 ? { durationSec: dataBytes / byteRate, dataBytes } : null;
+    }
+    pos = body + size + (size % 2);
+  }
+  return null;
+}

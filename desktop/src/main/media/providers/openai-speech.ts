@@ -1,11 +1,12 @@
-// OpenAI speech via POST /v1/audio/speech, mp3 out.
+// OpenAI speech via POST /v1/audio/speech, WAV out.
 // Docs: https://developers.openai.com/api/docs/guides/text-to-speech (gpt-4o-mini-tts, 13 voices, response_format mp3).
-// WHY mp3: the AI label (design §7) can be written into MP3 (ID3 TXXX), and every player opens it.
+// WHY wav, not the design's mp3: a WAV states its own length exactly (an mp3's would need frame decoding), so
+// the cost can be worked out from the real length; the AI label can be written into WAV (RIFF _PMX, design §7).
 // The model shuts down 2027-01-06 per that page; the maker will start failing then (reported to the owner).
 import { MediaProviderError } from '../errors';
-import { computeSpeechCost, MEDIA_PRICE_TABLES } from '../catalog';
+import { computeSpeechCost } from '../catalog';
 import type { SoundRequest, SoundResult } from '../types';
-import { describeFailure, failureStatus, sendOnceBytes, tryJson, unknownError, unreadableReply } from './common';
+import { describeFailure, failureStatus, parseWav, sendOnceBytes, tryJson, unknownError, unreadableReply } from './common';
 
 const OPENAI_SPEECH_URL = 'https://api.openai.com/v1/audio/speech';
 const OPENAI_BILLING_URL = 'https://platform.openai.com/settings/organization/billing/overview';
@@ -14,7 +15,7 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   const { status, bytes, text } = await sendOnceBytes(req.fetch ?? fetch, OPENAI_SPEECH_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${req.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'mp3' }),
+    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'wav' }),
     signal: req.signal,
   }, req.key);
 
@@ -32,16 +33,14 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     if (failed === 429) throw new MediaProviderError('busy', 'OpenAI is busy right now.', detail);
     throw unknownError(failed, text, parsed, req.key);
   }
-  // WHY the sync check: an empty 200, or a JSON error body sent with 200, is not audio, and the money may be spent.
-  if (bytes.length === 0) throw unreadableReply('audio', 'The reply was empty', '', req.key);
-  if (bytes[0] === 0x7b /* '{' */) throw unreadableReply('audio', 'The reply was JSON, not audio', bytes.toString('utf8'), req.key);
-  // WHY computed, not read: this endpoint returns bytes only. Length is unknown without decoding mp3, so
-  // the text-length guess is used (hence approximate in the estimate; the ledger marks it "computed").
-  const secGuess = Math.max(1, req.text.length / MEDIA_PRICE_TABLES.charsPerSecond);
+  // WHY parse: an empty 200, or a JSON/error body sent with 200, is not audio, and the money may be spent.
+  const info = parseWav(bytes);
+  if (!info || info.dataBytes === 0) throw unreadableReply('audio', bytes.length === 0 ? 'The reply was empty' : 'The reply was not a WAV file', bytes[0] === 0x7b ? bytes.toString('utf8') : '', req.key);
   return {
     bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    mime: 'audio/mpeg',
-    costUsd: computeSpeechCost('openai', req.text.length, secGuess),
-    costComputed: true,
+    mime: 'audio/wav', durationSec: info.durationSec,
+    // WHY approximate and NOT computed: the length is exact, but OpenAI publishes no audio-tokens-per-second,
+    // so the price still rests on our guessed rate (catalog MEDIA_PRICE_TABLES.openaiSpeech).
+    costUsd: computeSpeechCost('openai', req.text.length, info.durationSec), costComputed: false, approximate: true,
   };
 }

@@ -42,7 +42,10 @@ export interface SoundResult {
   /** Known exactly only where the audio is raw PCM/WAV (Gemini). */
   durationSec?: number;
   costUsd?: number;
+  /** true = costUsd was worked out from OUR pinned table (exact length x the service's stated rate). */
   costComputed: boolean;
+  /** true = costUsd rests on a guess (e.g. an audio-token rate nobody published), so show it as "about". */
+  approximate: boolean;
 }
 
 // ---- video (card 267 task 4, design §2/§6) ----
@@ -65,12 +68,17 @@ export interface VideoJob {
   jobId: string;
   model: string;
   durationSec: number;
+  /** Google only: the file link the service gave in the creation reply (it is only guaranteed THERE). */
+  videoUri?: string;
 }
 
 export interface VideoPollOptions { key: string; signal?: AbortSignal; fetch?: typeof fetch }
 
-/** 'unknown' = this poll could not be answered (network drop, 5xx, 429, unreadable reply). Polling is free
- *  and the job is still alive, so it is NOT a terminal state: ask again later. */
+/** 'unknown' = this poll could not be answered (network drop, 5xx, 429, unreadable reply, or a refusal such as
+ *  401/404 flagged `permanent`). Polling is free and the job may still be alive, so it is NOT terminal.
+ *  RUNNER CONTRACT: never settle or release a charge on 'unknown' (permanent or not) — a 404/401 says nothing
+ *  about whether money was billed. Keep polling under a deadline; when the deadline passes, mark the charge
+ *  UNCONFIRMED (design §6). Only completed/failed/cancelled/expired are the service's own verdicts. */
 export type VideoState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'expired' | 'unknown';
 
 export interface VideoPollResult {
@@ -78,7 +86,11 @@ export interface VideoPollResult {
   progress?: number;
   /** failed/cancelled/expired: what the service said. unknown: why this poll failed. Redacted. */
   error?: string;
+  /** unknown only: asking again will not help (401, 404, other client errors). Still NOT a verdict on the money. */
+  permanent?: boolean;
   /** completed only. */
   costUsd?: number;
   costComputed?: boolean;
+  /** completed only: the price rests on a rate the service gave as "about". */
+  approximate?: boolean;
 }

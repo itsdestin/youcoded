@@ -12,21 +12,31 @@ async function fails(p: Promise<unknown>): Promise<MediaProviderError> {
   throw new Error('expected a MediaProviderError');
 }
 // An MP3 frame header followed by junk (binary, includes bytes that are not valid UTF-8).
-const mp3 = Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x80, 0xc3, 0xff, 0xfe, 0x00, 0x81]);
+import { pcmToWav } from '../src/main/media/label';
+// 2 s of 24 kHz 16-bit mono silence as a WAV, with a LIST chunk BEFORE `data` (so the header is not a fixed 44 bytes).
+function wavWithExtraChunk(seconds: number): Buffer {
+  const plain = pcmToWav(Buffer.alloc(48000 * seconds));
+  const list = Buffer.concat([Buffer.from('LIST'), Buffer.from([4, 0, 0, 0]), Buffer.from('INFO')]);
+  const out = Buffer.concat([plain.subarray(0, 36), list, plain.subarray(36)]);
+  out.writeUInt32LE(out.length - 8, 4);
+  return out;
+}
 
 describe('openai makeSound', () => {
   const req = { ...base, model: 'gpt-4o-mini-tts', voice: 'marin' };
-  it('returns the mp3 bytes untouched, with a computed cost', async () => {
-    const f = fx(new Response(mp3, { status: 200, headers: { 'content-type': 'audio/mpeg' } }));
+  it('asks for WAV so the length is exact; cost is from that length but flagged approximate (token rate is a guess)', async () => {
+    const wav = wavWithExtraChunk(2);
+    const f = fx(new Response(wav as any, { status: 200, headers: { 'content-type': 'audio/wav' } }));
     const r = await oaiSound({ ...req, fetch: f as any });
-    expect(r.mime).toBe('audio/mpeg');
-    expect(Buffer.from(r.bytes).equals(mp3)).toBe(true);
-    expect(r.costComputed).toBe(true); expect(r.costUsd).toBeGreaterThan(0);
+    expect(r.mime).toBe('audio/wav');
+    expect(Buffer.from(r.bytes).equals(wav)).toBe(true);
+    expect(r.durationSec).toBeCloseTo(2, 5);
+    expect(r.approximate).toBe(true); expect(r.costComputed).toBe(false); expect(r.costUsd).toBeGreaterThan(0);
     const [url, init] = f.mock.calls[0] as any;
     expect(url).toBe('https://api.openai.com/v1/audio/speech');
     expect(init.redirect).toBe('error');
     expect(init.headers.Authorization).toBe('Bearer sk-test-SECRET');
-    expect(JSON.parse(init.body)).toEqual({ model: 'gpt-4o-mini-tts', input: base.text, voice: 'marin', response_format: 'mp3' });
+    expect(JSON.parse(init.body)).toEqual({ model: 'gpt-4o-mini-tts', input: base.text, voice: 'marin', response_format: 'wav' });
     expect(f).toHaveBeenCalledTimes(1);
   });
   it('insufficient_quota -> out-of-credit with a billing link', async () => {
@@ -48,6 +58,10 @@ describe('openai makeSound', () => {
     const f = fx(json(500, { error: { message: 'boom sk-test-SECRET' } }));
     const e = await fails(oaiSound({ ...req, fetch: f as any }));
     expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('boom'); expect(e.serviceDetail).not.toContain('SECRET'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('a 200 that is not a WAV is unknown (the money may be spent)', async () => {
+    const e = await fails(oaiSound({ ...req, fetch: fx(new Response(Buffer.from([0xff, 0xfb, 0x90, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), { status: 200 })) as any }));
+    expect(e.kind).toBe('unknown');
   });
   it('an empty 200 is unknown (the money may be spent)', async () => {
     const e = await fails(oaiSound({ ...req, fetch: fx(new Response('', { status: 200 })) as any }));
@@ -73,7 +87,15 @@ describe('google makeSound', () => {
     id: 'v1_abc', status: 'completed', model: 'gemini-3.8-flash-tts', object: 'interaction',
     steps: [{ type: 'user_input', content: [{ type: 'text', text: 'hi' }] }, { type: 'model_output', content: [{ type: 'audio', mime_type: mime, data: data.toString('base64') }] }],
   });
-  it('wraps raw PCM into a valid WAV and reports its length', async () => {
+  it('asks for WAV, reads the length from the data chunk (not a fixed 44-byte header) and passes it through', async () => {
+    const wav = wavWithExtraChunk(2);
+    const f = fx(json(200, ok(wav, 'audio/wav')));
+    const r = await gSound({ ...req, fetch: f as any });
+    expect(Buffer.from(r.bytes).equals(wav)).toBe(true); expect(r.mime).toBe('audio/wav');
+    expect(r.durationSec).toBeCloseTo(2, 5); expect(r.approximate).toBe(false); expect(r.costComputed).toBe(true);
+    expect(JSON.parse((f.mock.calls[0] as any)[1].body).response_format).toEqual({ type: 'audio', mime_type: 'audio/wav', sample_rate: 24000 });
+  });
+  it('falls back to wrapping raw PCM into a valid WAV and reports its length', async () => {
     const f = fx(json(200, ok(pcm)));
     const r = await gSound({ ...req, fetch: f as any });
     const b = Buffer.from(r.bytes);
@@ -82,16 +104,15 @@ describe('google makeSound', () => {
     expect(b.readUInt32LE(24)).toBe(24000); expect(b.readUInt16LE(34)).toBe(16);
     expect(b.readUInt32LE(40)).toBe(pcm.length); expect(b.length).toBe(44 + pcm.length);
     expect(r.durationSec).toBeCloseTo(1, 5);
-    expect(r.costComputed).toBe(true); expect(r.costUsd).toBeGreaterThan(0);
+    expect(r.costComputed).toBe(true); expect(r.approximate).toBe(false); expect(r.costUsd).toBeGreaterThan(0);
     const [url, init] = f.mock.calls[0] as any;
     expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
     expect(init.redirect).toBe('error'); expect(init.headers['x-goog-api-key']).toBe('sk-test-SECRET');
     const body = JSON.parse(init.body);
-    expect(body).toMatchObject({ model: 'gemini-3.8-flash-tts', input: base.text, generation_config: { speech_config: [{ voice: 'Kore' }] }, response_format: { type: 'audio', mime_type: 'audio/l16', sample_rate: 24000 } });
+    expect(body).toMatchObject({ model: 'gemini-3.8-flash-tts', input: base.text, generation_config: { speech_config: [{ voice: 'Kore' }] }, response_format: { type: 'audio', mime_type: 'audio/wav', sample_rate: 24000 } });
     expect(f).toHaveBeenCalledTimes(1);
   });
   it('a WAV the service already wrapped is passed through, not wrapped twice', async () => {
-    const { pcmToWav } = await import('../src/main/media/label');
     const wav = pcmToWav(pcm);
     const r = await gSound({ ...req, fetch: fx(json(200, ok(wav, 'audio/wav'))) as any });
     expect(Buffer.from(r.bytes).equals(wav)).toBe(true); expect(r.durationSec).toBeCloseTo(1, 5);
@@ -117,5 +138,18 @@ describe('google makeSound', () => {
     const ac2 = new AbortController();
     const g = vi.fn(async () => { ac2.abort(); const e = new Error('x'); e.name = 'AbortError'; throw e; });
     await expect(gSound({ ...req, signal: ac2.signal, fetch: g as any })).rejects.toMatchObject({ sent: true });
+  });
+});
+
+describe('makeSound dispatcher', () => {
+  it('sends openai makers to OpenAI and google makers to Google', async () => {
+    const { makeSound } = await import('../src/main/media/providers/sound');
+    const wav = wavWithExtraChunk(1);
+    const f = vi.fn(async () => new Response(wav as any, { status: 200 }));
+    await makeSound('openai', { ...base, model: 'gpt-4o-mini-tts', voice: 'marin', fetch: f as any });
+    expect((f.mock.calls[0] as any)[0]).toContain('api.openai.com');
+    const g = vi.fn(async () => new Response(JSON.stringify({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'audio', mime_type: 'audio/wav', data: wav.toString('base64') }] }] }), { status: 200 }));
+    await makeSound('google', { ...base, model: 'gemini-3.8-flash-tts', voice: 'Kore', fetch: g as any });
+    expect((g.mock.calls[0] as any)[0]).toContain('generativelanguage');
   });
 });

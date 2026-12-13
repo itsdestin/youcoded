@@ -7,7 +7,7 @@ import { MediaProviderError } from '../errors';
 import { computeVideoCost } from '../catalog';
 import type { VideoJob, VideoPollOptions, VideoPollResult, VideoStartRequest, VideoState } from '../types';
 import { describeFailure, failureStatus, isTransientStatus, mapOpenRouterFailure, redact, sendOnce, tryJson, unreadableReply } from './common';
-import { downloadToFile } from './download';
+import { downloadToFile, OPENROUTER_VIDEO_HOSTS } from './download';
 
 const BASE = 'https://openrouter.ai/api/v1/videos';
 
@@ -47,7 +47,9 @@ export async function pollVideo(job: VideoJob, o: VideoPollOptions): Promise<Vid
   if (status < 200 || status >= 300) {
     const detail = describeFailure(status, text, parsed, o.key);
     if (isTransientStatus(status)) return { state: 'unknown', error: detail };
-    throw new MediaProviderError('unknown', `The service returned an error (HTTP ${status}).`, detail);
+    // WHY not a throw and not 'failed': a 401/404 on a free poll says nothing about whether the job was billed.
+    // The runner keeps the charge pending until its poll deadline, then marks it unconfirmed (types.ts).
+    return { state: 'unknown', permanent: true, error: detail };
   }
   const state = typeof parsed?.status === 'string' ? STATES[parsed.status] : undefined;
   if (!state) return { state: 'unknown', error: redact(`Unrecognised reply: ${text.slice(0, 300)}`, o.key) };
@@ -68,5 +70,5 @@ export async function pollVideo(job: VideoJob, o: VideoPollOptions): Promise<Vid
 }
 
 export function downloadVideo(job: VideoJob, destPath: string, o: VideoPollOptions): Promise<{ bytes: number }> {
-  return downloadToFile(o.fetch ?? fetch, `${jobUrl(job)}/content?index=0`, authHeaders(o.key), destPath, o.key, o.signal);
+  return downloadToFile(o.fetch ?? fetch, `${jobUrl(job)}/content?index=0`, authHeaders(o.key), destPath, o.key, o.signal, OPENROUTER_VIDEO_HOSTS);
 }
