@@ -19,7 +19,12 @@ export interface AwakeDeps {
   now(): number;
   /** Longest one hold may last. The computer passes 2 hours (DECISIONS §2); the phone passes null because its wake lock has its own 4 hour ceiling. */
   maxHoldMs: number | null;
+  /** Take the hold again after this long (the phone: a little under its lock's 4 hour ceiling). */
+  renewAfterMs?: number | null;
+  /** Where a failure is reported (once until a look works again). */
+  log?: (what: string) => void;
 }
+export const PHONE_RENEW_MS = 3.5 * 60 * 60 * 1000;
 export const COMPUTER_MAX_HOLD_MS = 2 * 60 * 60 * 1000;
 
 export class ReplyAwake {
@@ -27,10 +32,20 @@ export class ReplyAwake {
   #since = 0;
   // WHY remembered: after the 2 hour limit let go, the same unbroken reply must not take the hold again on the very next look
   #capped = false;
+  #reported = false;
   constructor(private readonly d: AwakeDeps) {}
   get holding(): boolean { return this.#id !== null; }
-  /** One look: take, keep or let go of the hold. Never throws (a failing look must not stop the next one). */
+  /** One look: take, keep or let go of the hold. Never throws: it runs inside a timer, where a throw would be an uncaught exception in the main process. */
   check(): void {
+    try { this.#look(); this.#reported = false; }
+    catch (cause) {
+      // WHY once: the look repeats every few seconds and a broken bridge would fill the log; it is reported again only after a look that worked
+      if (!this.#reported) { this.#reported = true; this.d.log?.(cause instanceof Error ? cause.message : 'keep-awake failed'); }
+      // WHY the held id is forgotten: a failed stop leaves nothing to stop again, and the next look must be able to take a fresh hold
+      this.#id = null;
+    }
+  }
+  #look(): void {
     let running = false;
     try { running = this.d.anyReplyRunning(); } catch { running = false; /* benign: not knowing is treated as no reply, the hold is let go and the next look asks again */ }
     if (!running) { this.#capped = false; this.release(); return; }
@@ -39,7 +54,10 @@ export class ReplyAwake {
       this.#id = this.d.blocker.start('prevent-app-suspension'); this.#since = this.d.now();
       return;
     }
-    if (this.d.maxHoldMs !== null && this.d.now() - this.#since >= this.d.maxHoldMs) { this.release(); this.#capped = true; }
+    const held = this.d.now() - this.#since;
+    if (this.d.maxHoldMs !== null && held >= this.d.maxHoldMs) { this.release(); this.#capped = true; return; }
+    // WHY taken again before the phone's own lock runs out (BackendService.kt gives it up after 4 h): otherwise a reply longer than that would go on with no hold while our id still said "held"
+    if (this.d.renewAfterMs != null && held >= this.d.renewAfterMs) { this.release(); this.#id = this.d.blocker.start('prevent-app-suspension'); this.#since = this.d.now(); }
   }
   /** Let go now (the reply ended, the Mesh stopped). Harmless when nothing is held. */
   release(): void {

@@ -217,8 +217,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // WHY here (DECISIONS §2): stay awake while a reply runs on this device. The blocker is the app's one keep-awake door (a computer: the real blocker; the phone: its wake lock through the host bridge). Loaded late so Mesh-off pulls in nothing.
     // WHY 2 hours only on a computer: the phone's wake lock has its own 4 hour ceiling in BackendService.kt.
     // WHY a failed load is skipped: the always-on launcher (superhost-main.ts) runs plain Node with no Electron and no replies of its own to keep awake.
-    try { const { startReplyAwake, COMPUTER_MAX_HOLD_MS } = await import('./awake'); const { powerSaveBlocker } = await import('electron');
-      stopAwake = startReplyAwake({ anyReplyRunning: () => moveHost()?.anyReplyRunning?.() ?? false, blocker: powerSaveBlocker, now: Date.now, maxHoldMs: (i.platform ?? process.platform) === 'android' ? null : COMPUTER_MAX_HOLD_MS }); }
+    try { const { startReplyAwake, COMPUTER_MAX_HOLD_MS, PHONE_RENEW_MS } = await import('./awake'); const phone = (i.platform ?? process.platform) === 'android'; const { powerSaveBlocker } = await import('electron');
+      stopAwake = startReplyAwake({ anyReplyRunning: () => moveHost()?.anyReplyRunning?.() ?? false, blocker: powerSaveBlocker, now: Date.now, maxHoldMs: phone ? null : COMPUTER_MAX_HOLD_MS, renewAfterMs: phone ? PHONE_RENEW_MS : null, log: (w) => event('awake-failed', { why: w.slice(0, 80) }) }); }
     catch { /* benign: no Electron here (a plain-Node launcher) means nothing to keep awake */ }
     const handle: MeshHandle = { stop: async () => { if (running === handle) { running = null; runningSvc = null; } await teardown(); } };
     running = handle; runningSvc = svc;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ReplyAwake, COMPUTER_MAX_HOLD_MS, type AwakeBlocker } from './awake';
+import { ReplyAwake, COMPUTER_MAX_HOLD_MS, PHONE_RENEW_MS, type AwakeBlocker } from './awake';
 
 function rig(maxHoldMs: number | null) {
   const log: string[] = []; let next = 0; let t = 1_000; let running = false; let throws = false;
@@ -37,5 +37,21 @@ describe('ReplyAwake', () => {
   });
   it('release is harmless twice', () => {
     const r = rig(null); r.set(true); r.a.check(); r.a.release(); r.a.release(); expect(r.log).toEqual(['start', 'stop1']);
+  });
+  it('a throwing blocker never escapes a look and is logged once', () => {
+    const logs: string[] = []; let n = 0;
+    const a = new ReplyAwake({ anyReplyRunning: () => true, blocker: { start: () => { n++; throw new Error('bridge down'); }, stop: () => undefined }, now: () => 0, maxHoldMs: null, log: (w) => logs.push(w) });
+    expect(() => { a.check(); a.check(); a.check(); }).not.toThrow();
+    expect(n).toBe(3); expect(logs).toEqual(['bridge down']);
+  });
+  it('a throwing stop is contained and the next reply can take a hold again', () => {
+    let fail = true; let starts = 0; let running = true;
+    const a = new ReplyAwake({ anyReplyRunning: () => running, blocker: { start: () => ++starts, stop: () => { if (fail) throw new Error('x'); } }, now: () => 0, maxHoldMs: null });
+    a.check(); running = false; expect(() => a.check()).not.toThrow(); fail = false; running = true; a.check(); expect(starts).toBe(2);
+  });
+  it('phone: takes the hold again before its 4 hour lock runs out', () => {
+    const r = rig(null);
+    let t2 = 0; const b = new ReplyAwake({ anyReplyRunning: () => true, blocker: { start: () => { r.log.push('start'); return 1; }, stop: () => { r.log.push('stop'); } }, now: () => t2, maxHoldMs: null, renewAfterMs: PHONE_RENEW_MS });
+    r.log.length = 0; b.check(); t2 = PHONE_RENEW_MS; b.check(); expect(r.log).toEqual(['start', 'stop', 'start']);
   });
 });
