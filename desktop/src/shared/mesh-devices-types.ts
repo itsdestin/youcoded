@@ -115,6 +115,8 @@ export interface MeshState {
   on: boolean;
   /** The switch is on but the engine could not start (`on` is true, nothing else is filled in). */
   startFailed?: boolean;
+  /** A plain machine name for why the engine refused to start, when it is known (`crypto-unavailable`). Not shown on any screen today. */
+  startFailedReason?: string;
   /** The switch is on but the move from GitHub sync to the Mesh is not happening, by name (`phase-unreadable`: neither runs; `last-sync-failed`: the final GitHub sync did not finish, so it stays on GitHub sync). A code for the screens, not a sentence. */
   switchBlocked?: 'phase-unreadable' | 'last-sync-failed';
   /** The one-way GitHub backup after the switch (absent while the device has no GitHub backup running). `lastOkMs` = the last upload that reached GitHub (null = none yet); `failures` = spaces whose last upload failed, each by a code (`github-auth`, `repository-public`, `backup-push-rejected`, `error`), never a sentence. A code for the screens. */

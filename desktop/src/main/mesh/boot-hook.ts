@@ -32,6 +32,8 @@ export interface MeshBootInput {
   canRunPrograms?: boolean;
   /** Is GitHub cloud sync available on this device? Default true. False: the GitHub backup push never starts and the restore answers `not-available`. */
   cloudSync?: boolean;
+  /** TEST SEAM: replaces the startup check of the curves (a failing crypto). Never set by the app. */
+  curveCheck?: () => boolean;
 }
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
@@ -60,6 +62,8 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
+  // WHY first of all (before the key store, the switch-over phase file, any folder): a runtime whose Ed25519/X25519 do not work cannot pair or talk, so the Mesh does not half-start; the reason is named in mesh:state
+  if (!(i.curveCheck ?? (await import('./crypto/self-check')).curvesWork)()) { log('INFO', 'Mesh', 'refused', { reason: 'crypto-unavailable' }); setMeshStartFailed(true, 'crypto-unavailable'); return null; }
   // WHY before the switch-over runs: the backup push starts inside it, and the restore reads the same answer
   (await import('../sync-spaces/backup-lane')).setCloudSyncAllowed(i.cloudSync !== false);
   // WHY asked before anything is written: a device with no real secret store REFUSES and creates NOTHING (not even the switch-over phase file); the same check runs again inside the start.

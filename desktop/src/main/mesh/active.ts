@@ -12,11 +12,13 @@ export const activeMeshUi = (): MeshDevicesUi | null => current;
 
 // WHY: the switch is on but the engine failed to start. `mesh:state` then says so (`startFailed`) instead of the same plain "off" as a switched-off Mesh; the screens decide how to show it.
 let startFailed = false;
-export const setMeshStartFailed = (v: boolean): void => { startFailed = v; };
+let startFailedReason: string | null = null;
+// WHY an optional reason: a refusal with a known cause (crypto-unavailable) says so in mesh:state; a plain failure keeps today's answer
+export const setMeshStartFailed = (v: boolean, reason?: string): void => { startFailed = v; startFailedReason = v ? reason ?? null : null; };
 /** What `mesh:state` answers while no engine is running. */
 let switchBlocked: NonNullable<MeshState['switchBlocked']> | null = null;
 export const setSwitchBlocked = (v: NonNullable<MeshState['switchBlocked']> | null): void => { switchBlocked = v; };
-export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true } : switchBlocked ? { on: true, switchBlocked } : { on: false });
+export const meshOffState = (): MeshState => (startFailed ? { on: true, startFailed: true, ...(startFailedReason ? { startFailedReason } : {}) } : switchBlocked ? { on: true, switchBlocked } : { on: false });
 /** The GitHub backup's last upload and failures for `mesh:state` (undefined = no GitHub backup on this device, so nothing is added to the answer). */
 export function backupForState(): MeshState['backup'] {
   if (!backupRunning()) return undefined;
