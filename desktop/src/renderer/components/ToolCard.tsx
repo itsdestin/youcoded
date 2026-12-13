@@ -717,11 +717,14 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
 
   // Set when an answer got NO reply (the call rejected); cleared on the next try.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  // WHY a refusal is kept apart: when the host REFUSED an answer (and said why), "couldn't confirm it reached" would be false and unhelpful; the reason is shown instead.
+  const [refusal, setRefusal] = useState<string | null>(null);
   const handleRespond = useCallback(async (decision: object) => {
     // A phone draws the answer at once and the helper sees it through; this component never waits (it is gone the moment the card is answered).
     if (onAnswerNow?.(decision)) return;
     setResponding(true);
     setUnconfirmed(false);
+    setRefusal(null);
     try {
       // A non-tool ask is answered through its own channel, not the session's permission socket.
       const delivered = await (custom ? custom.answer(decision) : (window as any).claude.session.respondToPermission(requestId, decision));
@@ -742,12 +745,16 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
       // onFailed marks the card failed as "expired" and broadcasts that to every
       // device, asserting the answer was lost when it may have arrived. The card
       // stays answerable instead, and says what is actually known.
-      setUnconfirmed(true);
+      const why = (err as { refusal?: unknown } | null)?.refusal;
+      if (typeof why === 'string' && why) setRefusal(why); else setUnconfirmed(true);
     }
   }, [requestId, onResponded, onFailed, onAnswerNow, custom]);
   // Same sentence in every button layout below (and in the question card and the
   // buddy's compact strip): the answer's fate is unknown, so it says only that.
-  const unconfirmedNote = unconfirmed || answerUnconfirmed ? (
+  const unconfirmedNote = refusal ? (
+    // MOCKUP wording: the reason is main's own short sentence.
+    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {refusal}. Pick again and send it again.</p>
+  ) : unconfirmed || answerUnconfirmed ? (
     <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
       YouCoded couldn&apos;t confirm your answer reached the session. If this is still waiting for you, answer again.
     </p>

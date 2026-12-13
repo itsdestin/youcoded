@@ -102,6 +102,31 @@ describe('the picture', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View in folder' }));
     await waitFor(() => { expect(media.openFile).toHaveBeenCalledWith('s1', 'm_a1b2c3d4e5f60718'); expect(media.revealFile).toHaveBeenCalledWith('s1', 'm_a1b2c3d4e5f60718'); });
   });
+  it('Open and View in folder say so when the computer could not do it', async () => {
+    media.openFile.mockResolvedValue({ ok: false, error: 'could not open it' });
+    media.revealFile.mockResolvedValue({ ok: false, error: 'could not show it' });
+    draw(tool({ response: SAVED }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    expect(await screen.findByText('Couldn’t open it.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View in folder' }));
+    expect(await screen.findByText('Couldn’t show the folder.')).toBeInTheDocument();
+    media.openFile.mockResolvedValue({ ok: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(screen.queryByText('Couldn’t open it.')).toBeNull());
+  });
+  it('a tall picture is capped in height, and its loading stand-in has exactly the same shape', async () => {
+    media.info.mockResolvedValue({ ok: true, info: { ...okInfo.info, width: 600, height: 1800 } });
+    let release!: (v: unknown) => void;
+    media.read.mockImplementation(() => new Promise((r) => { release = r; })); // hold the bytes so the stand-in can be looked at
+    draw(tool({ response: SAVED }));
+    const standIn = await waitFor(() => { const e = screen.getByRole('status', { name: 'Loading the picture' }); expect(e.style.aspectRatio).toBe('600 / 1800'); return e; });
+    release({ ok: true, mime: 'image/png', base64: PNG_B64, sizeBytes: 70 });
+    const img = await screen.findByAltText('valley-sunset.png');
+    // 32rem tall at most: the width is the smaller of the column and 32rem * (width / height) = 10.667rem
+    expect(img.style.width).toBe('min(100%, 10.667rem)');
+    expect(img.style.aspectRatio).toBe('600 / 1800');
+    expect(standIn.style.width).toBe(img.style.width);
+  });
   it('a file made on another computer shows a box, not a broken picture', async () => {
     media.info.mockResolvedValue({ ok: true, info: { ...okInfo.info, onThisComputer: false } });
     const { container } = draw(tool({ response: SAVED }));
@@ -267,6 +292,18 @@ describe('failures draw the approved notices', () => {
   });
 });
 
+describe('made but not saved', () => {
+  it('says it was paid for, and shows no Clear (the charge is settled)', () => {
+    draw(tool({ status: 'failed', error: `The picture was made and charged ($0.03) but could not be saved: disk full\n${L({ kind: 'other', charged: 'yes', service: 'google' })}` }));
+    expect(screen.getByText('The picture was made and paid for, but it could not be saved on this computer.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+  });
+  it('with a charge that may not have settled it also shows the maybe line', () => {
+    draw(tool({ status: 'failed', error: `x\n${L({ kind: 'other', charged: 'maybe', service: 'google', charge: CH })}` }));
+    expect(screen.getByText(/May have been charged — check your Google account\./)).toBeInTheDocument();
+  });
+});
+
 describe('the maybe-charged line', () => {
   const unknown502 = `The service returned an error (HTTP 500). It may have been charged — check your Google account.\n${L({ kind: 'unknown', charged: 'maybe', service: 'google', charge: CH })}`;
   it('is a line under the notice, and Clear removes it through main', async () => {
@@ -275,6 +312,20 @@ describe('the maybe-charged line', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(media.clearUnconfirmed).toHaveBeenCalledWith('s1', CH));
     await waitFor(() => expect(screen.queryByText(/May have been charged/)).toBeNull());
+  });
+  it('a charge main no longer knows is already cleared: the line goes away', async () => {
+    media.clearUnconfirmed.mockResolvedValue({ ok: false, error: 'no such charge' });
+    draw(tool({ status: 'failed', error: unknown502 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(screen.queryByText(/May have been charged/)).toBeNull());
+  });
+  it('any other failure to clear keeps the line and says it could not be cleared', async () => {
+    media.clearUnconfirmed.mockResolvedValue({ ok: false, error: 'disk full' });
+    draw(tool({ status: 'failed', error: unknown502 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(await screen.findByText('Couldn’t clear it, try again.')).toBeInTheDocument();
+    expect(screen.getByText(/May have been charged/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear' })).not.toBeDisabled();
   });
   it('a Stop pressed after sending shows only the line (nothing failed)', () => {
     draw(tool({ status: 'failed', error: `Canceled after the request was sent.\n${L({ kind: 'stopped', charged: 'maybe', service: 'openai', charge: CH })}` }));

@@ -338,6 +338,28 @@ describe('editing a picture', () => {
   });
 });
 
+describe('the outcome line is always the last line', () => {
+  it('every result but the Full Auto sentence ends with exactly one outcome line, after the service text', async () => {
+    const results: string[] = [];
+    let p = call(); await answer('approve'); results.push((await p).text); // saved
+    p = call(); await answer('decline'); results.push((await p).text);
+    providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('refused', 'The service said: first line\nsecond line', 'HTTP 400'));
+    p = call(); await answer('approve'); results.push((await p).text);
+    providers.google.makePicture.mockRejectedValueOnce(new MediaProviderError('unknown', 'The service returned an error (HTTP 502).', 'HTTP 502'));
+    p = call(); await answer('approve'); results.push((await p).text);
+    results.push((await call({ prompt: '' })).text);
+    for (const text of results) {
+      const lines = text.split('\n');
+      expect(parseMediaLine(lines.at(-1)!), text).not.toBeNull(); // the last line IS the machine line
+      expect(lines.slice(0, -1).filter((l) => parseMediaLine(l)), text).toEqual([]); // and no other line is
+      expect(lines.length, text).toBeGreaterThan(1); // service text comes first
+    }
+  });
+  it('the Full Auto sentence is the one result with no outcome line', () => {
+    expect(parseMediaLine(FULL_AUTO_BOUNCE)).toBeNull();
+  });
+});
+
 describe('Full Auto', () => {
   it('the first call returns his sentence verbatim and stores the current human message id', async () => {
     auto = { isClaude: false, mode: 'full-auto', hookMode: null }; human = 'h1';

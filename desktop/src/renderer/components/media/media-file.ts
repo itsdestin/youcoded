@@ -79,6 +79,9 @@ function entryFor(sessionId: string, mediaId: string): Entry {
       fresh.resolved = r;
       // A failed load must not be remembered: the next mount asks again.
       if (r.state === 'gone' && cache.get(key) === fresh) cache.delete(key);
+      // WHY not a video still being made: its answer changes the moment it finishes, and a remembered "making" would hold the card on the
+      // progress line after the file exists.
+      if (r.state === 'ready' && r.media.info.jobState === 'making' && cache.get(key) === fresh) cache.delete(key);
       evict(); // its bytes now count toward the limit
       return r;
     });

@@ -52,7 +52,7 @@ export type MediaOutcome =
   | { kind: 'picture'; mediaId: string }
   /** A video job: the card (making, then the finished card, or what became of it) is drawn from the media id. */
   | { kind: 'video'; mediaId: string }
-  | { kind: 'failure'; failure?: MediaFailure; maybeCharged?: MaybeCharged; /** Which kind of making failed, for the words. */ what?: 'picture' | 'video' };
+  | { kind: 'failure'; failure?: MediaFailure; maybeCharged?: MaybeCharged; /** Paid for and made, but it could not be saved here. */ unsaved?: true; /** Which kind of making failed, for the words. */ what?: 'picture' | 'video' };
 
 /** The sentence(s) before "Nothing was charged." / "Billing page:" / "Try again shortly": what the service said, kept whole. */
 function said(text: string): string {
@@ -93,8 +93,11 @@ function classify(tool: Pick<ToolCallState, 'status' | 'response' | 'error'>, vi
   switch (line.kind) {
     case 'stopped': // Stopped before anything left: nothing failed, no notice. After it left: only the maybe-charged line.
       return maybeCharged ? { kind: 'failure', maybeCharged, ...(video ? { what: 'video' as const } : {}) } : null;
-    case 'declined':
     case 'other':
+      // WHY drawn when money moved: a picture made and paid for but not saved must say so (the sentence alone is a plain tool card). Nothing charged = leave it alone.
+      if (line.charged === 'yes') return { kind: 'failure', unsaved: true, what: video ? 'video' : 'picture' };
+      return maybeCharged ? { kind: 'failure', maybeCharged, ...(video ? { what: 'video' as const } : {}) } : null;
+    case 'declined':
       return null;
     default: {
       const failure: MediaFailure = {

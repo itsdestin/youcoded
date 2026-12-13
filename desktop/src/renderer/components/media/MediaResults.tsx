@@ -9,7 +9,6 @@
 import { memo, useMemo, useState } from 'react';
 import type { ToolCallState } from '../../../shared/types';
 import { ChatImage } from '../MarkdownContent';
-import { PanelIconButton } from '../panel-icon-button';
 import { Button, Callout } from '../ui';
 import { ErrorState } from '../ui/states';
 import { BugReportPopup } from '../development/BugReportPopup';
@@ -18,7 +17,7 @@ import { useMediaFile } from './media-file';
 import { mediaOutcome, type MediaFailure, type MaybeCharged } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
-import { canOpenMedia, canRevealMedia, openMedia, revealMedia } from './media-actions';
+import { useOpenButtons } from './MediaOpenButtons';
 import { MaybeChargedLine } from './MaybeChargedLine';
 import { VideoResult } from './MediaVideo';
 
@@ -54,20 +53,26 @@ function FileBox({ name, detail, right }: { name: string; detail?: string; right
   );
 }
 
+/** WHY a height cap (32rem) written as a width limit: a tall picture at the column's full width would fill several screens. The width is the smaller of the
+ *  column and 32rem * (width / height), so the height can never pass 32rem and the picture stays whole. The loading stand-in uses the SAME style, so nothing moves. */
+const MAX_PICTURE_REM = 32;
+const pictureShape = (width: number, height: number): React.CSSProperties =>
+  ({ aspectRatio: `${width} / ${height}`, width: `min(100%, ${((MAX_PICTURE_REM * width) / height).toFixed(3)}rem)` });
+
 function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: string }) {
   const load = useMediaFile(sessionId, mediaId);
   if (load.state === 'loading') {
     // WHY the stand-in takes the picture's own shape as soon as media:info has said it (R4, rule 12): the chat must not jump when the bytes arrive.
     // Until then (the first few milliseconds) it is a fixed-height block.
     return load.size
-      ? <div role="status" aria-label="Loading the picture" style={{ aspectRatio: `${load.size.width} / ${load.size.height}` }} className="my-2 w-full rounded-lg bg-well animate-pulse" />
+      ? <div role="status" aria-label="Loading the picture" style={pictureShape(load.size.width, load.size.height)} className="my-2 rounded-lg bg-well animate-pulse" />
       : <div role="status" aria-label="Loading the picture" className="my-2 h-40 w-full rounded-lg bg-well animate-pulse" />;
   }
   if (load.state === 'gone') return <FileBox name="This picture isn’t on this computer" />;
   const { info, src, missing } = load.media;
   // WHY no company word (as approved: "Nano Banana 2.1 · $0.03"): the service is named on the money card; here it is the maker and the price.
   const meta = [info.maker ? shortMakerName(info.maker) : undefined, info.costUsd === undefined ? 'price unknown' : formatUsd(info.costUsd)].filter(Boolean).join(' · ');
-  const ratio = info.width && info.height ? { aspectRatio: `${info.width} / ${info.height}` } : undefined;
+  const ratio = info.width && info.height ? pictureShape(info.width, info.height) : undefined;
   if (!src) {
     return (
       <div>
@@ -75,15 +80,18 @@ function PictureResult({ sessionId, mediaId }: { sessionId: string; mediaId: str
       </div>
     );
   }
+  return <FinishedPicture sessionId={sessionId} mediaId={mediaId} src={src} info={info} meta={meta} ratio={ratio} />;
+}
+
+function FinishedPicture({ sessionId, mediaId, src, info, meta, ratio }: { sessionId: string; mediaId: string; src: string; info: { name: string }; meta: string; ratio?: React.CSSProperties }) {
+  const open = useOpenButtons(sessionId, mediaId);
   return (
     <div>
       {/* WHY aspect-ratio on the picture itself: the box is the right height from the first paint, before the bytes are decoded. */}
-      <ChatImage src={src} alt={info.name} style={ratio} className="block w-full rounded-lg my-2 object-contain"
+      <ChatImage src={src} alt={info.name} style={ratio} className={ratio ? 'block max-w-full rounded-lg my-2 object-contain' : 'block w-full rounded-lg my-2 object-contain'}
         data-media-id={mediaId} data-media-session={sessionId} data-media-name={info.name} />
-      <FileBox name={info.name} detail={meta} right={<>
-        {canOpenMedia() && <PanelIconButton name="external" title="Open" onClick={() => { void openMedia(sessionId, mediaId); }} />}
-        {canRevealMedia() && <PanelIconButton name="folder" title="View in folder" onClick={() => { void revealMedia(sessionId, mediaId); }} />}
-      </>} />
+      <FileBox name={info.name} detail={meta} right={open.buttons} />
+      {open.note}
     </div>
   );
 }
@@ -132,6 +140,7 @@ const OneResult = memo(function OneResult({ tool, sessionId }: { tool: ToolCallS
   if (outcome.kind === 'video') return <VideoResult sessionId={sessionId} mediaId={outcome.mediaId} />;
   return (
     <div className="mt-2 space-y-1">
+      {outcome.unsaved && <Callout tone="warning" role="status">The {outcome.what ?? 'picture'} was made and paid for, but it could not be saved on this computer.</Callout>}
       {outcome.failure && <FailureNotice failure={outcome.failure} what={outcome.what ?? 'picture'} onReport={() => setReport(true)} />}
       {outcome.maybeCharged && <MaybeChargedLine sessionId={sessionId} mc={outcome.maybeCharged} />}
       {report && outcome.failure && <BugReportPopup open onClose={() => setReport(false)} context={{ surface: outcome.what === 'video' ? 'Making a video' : 'Making a picture', error: outcome.failure.detail }} />}

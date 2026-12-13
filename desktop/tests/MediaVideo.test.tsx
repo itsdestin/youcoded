@@ -81,6 +81,24 @@ describe('while it is being made', () => {
     draw();
     expect(await screen.findByText('Making your video')).toBeInTheDocument();
   });
+  it('a "making" answer from media:info is not remembered: drawn again later it shows the finished video', async () => {
+    media.info.mockResolvedValue({ ok: true, info: { mediaId: MID, kind: 'video', name: '', jobState: 'making', onThisComputer: false } });
+    const first = draw();
+    expect(await screen.findByText('Making your video')).toBeInTheDocument();
+    first.unmount();
+    media.info.mockResolvedValue(doneInfo);
+    draw();
+    expect(await screen.findByText('ocean-loop.mp4')).toBeInTheDocument();
+  });
+  it('turns into the finished card when the host drops the job (its file record is the truth then)', async () => {
+    setMediaJobs('s1', [{ mediaId: MID, state: 'making' }]);
+    media.info.mockResolvedValue({ ok: true, info: { mediaId: MID, kind: 'video', name: '', jobState: 'making', onThisComputer: false } });
+    draw();
+    expect(screen.getByText('Making your video')).toBeInTheDocument();
+    media.info.mockResolvedValue(doneInfo);
+    act(() => setMediaJobs('s1', []));
+    expect(await screen.findByText('ocean-loop.mp4')).toBeInTheDocument();
+  });
   it('turns into the finished card by itself when the host says it is done', async () => {
     setMediaJobs('s1', [{ mediaId: MID, state: 'making' }]);
     draw();

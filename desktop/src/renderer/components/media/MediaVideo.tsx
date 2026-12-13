@@ -9,7 +9,6 @@
 // subscribes to ITS job only, so a progress update redraws this card and nothing else (performance rule 3).
 import { memo, useState } from 'react';
 import type { MediaJobFact, MediaJobReason, MediaJobState } from '../../../shared/media-types';
-import { PanelIconButton } from '../panel-icon-button';
 import { Button, Callout } from '../ui';
 import { ProgressBar } from '../ui/ProgressBar';
 import { ErrorState } from '../ui/states';
@@ -20,7 +19,8 @@ import { useMediaFile } from './media-file';
 import { SERVICE_NAMES } from './media-result';
 import { formatUsd } from './media-copy';
 import { shortMakerName } from '../../../shared/media-names';
-import { canOpenMedia, canRevealMedia, openMedia, revealMedia, stopVideo } from './media-actions';
+import { stopVideo } from './media-actions';
+import { useOpenButtons } from './MediaOpenButtons';
 import { MaybeChargedLine } from './MaybeChargedLine';
 
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
@@ -93,6 +93,7 @@ const NO_VERDICT: Partial<Record<MediaJobReason, string>> = {
 function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }) {
   const load = useMediaFile(sessionId, mediaId);
   const narrow = useNarrowViewport();
+  const open = useOpenButtons(sessionId, mediaId);
   if (load.state === 'loading') return <div role="status" aria-label="Loading the video" className={`${BOX} h-20 animate-pulse`} />;
   if (load.state === 'gone') return <div className={`${BOX} px-3 py-2 text-xs text-fg-muted`}>This video isn’t on this computer</div>;
   const { info, src } = load.media;
@@ -115,11 +116,9 @@ function Finished({ sessionId, mediaId }: { sessionId: string; mediaId: string }
           <span className="text-xs font-medium text-fg-2 truncate">{info.name}</span>
           <span className="text-xs text-fg-muted truncate">{load.media.missing === 'too-large' ? `${meta} · too large to show here` : meta}</span>
         </div>
-        <span className="flex items-center gap-1 shrink-0">
-          {canOpenMedia() && <PanelIconButton name="external" title="Open" onClick={() => { void openMedia(sessionId, mediaId); }} />}
-          {canRevealMedia() && <PanelIconButton name="folder" title="View in folder" onClick={() => { void revealMedia(sessionId, mediaId); }} />}
-        </span>
+        <span className="flex items-center gap-1 shrink-0">{open.buttons}</span>
       </div>
+      {open.note && <div className="px-3 pb-2">{open.note}</div>}
     </div>
   );
 }

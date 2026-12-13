@@ -28,8 +28,10 @@ async function send(req: MediaAnswerRequest): Promise<boolean> {
   // "no such ask" = someone else (another window, the phone) answered first: the card is about to clear, so this is not a failure to report.
   if (r?.ok || r?.error === 'no such ask') return true;
   // WHY throw (R1): a refused answer used to return false, which ToolCard drops silently, so the buttons came back as if nothing happened and the card
-  // looked dead. A throw is what ToolCard already turns into its "couldn't confirm your answer reached the session" note, keeping the card answerable.
-  throw new Error(typeof r?.error === 'string' ? r.error : 'the answer was not accepted');
+  // looked dead. A throw keeps the card answerable; ToolCard shows the reason carried on it.
+  const why = typeof r?.error === 'string' ? r.error : 'the answer was not accepted';
+  // WHY `refusal`: ToolCard shows main's reason instead of "couldn't confirm your answer reached the session" (which would be wrong: it did reach, and was refused).
+  throw Object.assign(new Error(why), { refusal: why });
 }
 
 export const MediaAskCard = memo(function MediaAskCard({ sessionId, ask }: { sessionId: string; ask: MediaAskFact }) {

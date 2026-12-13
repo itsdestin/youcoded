@@ -99,20 +99,22 @@ describe('the money card, drawn from the fact', () => {
 });
 
 describe('R1: an answer that did not take must not look dead', () => {
-  it('a refusal from main is shown (the card says it could not confirm) and the buttons work again', async () => {
+  it('a refusal from main shows main\'s own reason (not "could not confirm") and the buttons work again', async () => {
     answer.mockResolvedValueOnce({ ok: false, error: 'that maker was not offered' });
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
+    const note = await screen.findByRole('alert');
+    expect(note).toHaveTextContent('that maker was not offered');
+    expect(note).not.toHaveTextContent(/couldn.t confirm/i);
     expect(screen.getByRole('button', { name: 'Approve' })).not.toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
   });
-  it('a call that fails outright is shown the same way', async () => {
+  it('a call that fails outright says it could not confirm the answer arrived', async () => {
     answer.mockRejectedValueOnce(new Error('socket closed'));
     draw(approve);
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t confirm your answer/i);
   });
 });
 

@@ -46,8 +46,11 @@ export async function saveMadePicture(sessionId: string, mediaId: string, src: s
     return true;
   } catch { return false; }
 }
-export async function clearUnconfirmedCharge(sessionId: string, chargeId: string): Promise<boolean> {
-  return !!(await bridge().clearUnconfirmed?.(sessionId, chargeId).catch(() => null))?.ok;
+/** 'gone' = main says there is no such charge: it was already cleared (another window, or the phone), which is what the person wanted. */
+export async function clearUnconfirmedCharge(sessionId: string, chargeId: string): Promise<'cleared' | 'gone' | 'failed'> {
+  const r = await bridge().clearUnconfirmed?.(sessionId, chargeId).catch(() => null) as { ok?: boolean; error?: string } | null | undefined;
+  if (r?.ok) return 'cleared';
+  return r?.error === 'no such charge' ? 'gone' : 'failed';
 }
 /** Stop on a video being made: the app stops watching it and the charge becomes "may have been charged". Allowed on a phone too (it only changes what the app does). */
 export async function stopVideo(sessionId: string, mediaId: string): Promise<boolean> {
