@@ -421,6 +421,21 @@ describe('direct path: hostile callers, dropped connections and removed devices'
     await vi.waitFor(() => expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true));
     for (const s of idle) s.destroy();
   });
+  // WHY Linux only: every 127.x.y.z address is this machine there, which gives the test 64 "different callers" for 256 idle sockets.
+  it.runIf(process.platform === 'linux')('F4 (limit): 256 idle strangers are all held without harm, the 257th is refused before any read, and a real device connects once they are gone', async () => {
+    const w = await mk(['A', 'B'], { limits: { firstMs: 60_000, handshakeMs: 60_000 } });   // WHY long: only the limits, not the clocks, may decide this test
+    const idle: net.Socket[] = []; const closedAt = new Set<number>();
+    const open = (host: number, i: number): net.Socket => { const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port, localAddress: `127.0.0.${host}` }); s.on('error', () => undefined); s.on('close', () => closedAt.add(i)); return s; };
+    for (let host = 2; host < 66; host++) for (let k = 0; k < 4; k++) idle.push(open(host, idle.length));
+    await waitUntil(() => idle.every((s) => !s.connecting));
+    // settle: a refused socket is closed by the listener almost at once; give any such close time to show
+    await new Promise((r) => setTimeout(r, 300));
+    expect(closedAt.size).toBe(0);                                // all 256 are held
+    const over = open(100, 999);
+    await vi.waitFor(() => expect(closedAt.has(999)).toBe(true)); // the 257th is turned away
+    for (const s of [...idle, over]) s.destroy();
+    await vi.waitFor(() => { w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port); expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true); }, { timeout: 15_000, interval: 300 });
+  }, 60_000);
   it('F12: an announcement copied and re-sent from another address makes nobody dial; the real sender is dialled', async () => {
     const sent: Buffer[] = [];
     const announcer = new UdpDiscovery({ socket: () => ({ send: (p) => { sent.push(Buffer.from(p)); }, onPacket: () => undefined, close: () => undefined }), interfaces: () => ['127.0.0.1'], everyMs: 1_000_000, allowLoopback: true });

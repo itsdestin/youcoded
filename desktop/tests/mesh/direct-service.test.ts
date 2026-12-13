@@ -75,8 +75,11 @@ describe('same-wifi direct path, through real services', () => {
   it('a device removed from the roster is dropped from the direct path at once', async () => {
     const { A, B } = await pairedDirect();
     const bId = B.svc.status().deviceId;
+    // WHY real time and a limit well under the carrier's own 5 s re-check (review F7): the old wait was exactly that long, so the test passed even when the removal did nothing and the backstop timer did the work.
+    const t0 = Date.now();
     await A.svc.removeDevice(bId);
-    await W.until(() => A.svc.status().directPeers.length === 0, 'A dropped B from the direct path', 5_000);
+    await W.until(() => A.svc.status().directPeers.length === 0, 'A dropped B from the direct path', 1_500);
+    expect(Date.now() - t0).toBeLessThan(3_000);
   }, 60_000);
 
   it('with the fence closed (no env flag) no direct socket exists', async () => {
