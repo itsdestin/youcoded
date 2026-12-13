@@ -14,8 +14,12 @@ import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure 
 import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
 import { copyFacts, earlyRefusal, startCopy, showChatHere } from './project-copy-actions';
-import { abandonCopy, dismissCopy } from '../../state/project-copy';
+import { bindCopySession, dismissCopy, whenCopyEnds } from '../../state/project-copy';
+import { takeOverWhenCopied } from './project-copy-takeover';
 import { SignInHere } from './MoveChat';
+
+/** Told to the watched tab when the chat could not move here after its project copied because this device has no Claude sign-in. WHY an event: the offer's own popup is gone by then; the tab is what stays. */
+export const SIGN_IN_STOP_EVENT = 'youcoded:mesh-sign-in-stop';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -91,9 +95,11 @@ function hintFor(f: MeshFetchFailure, hostName: string | null): string {
  * The offer with its calls. `target` null = closed. On success `onStarted` hears the engine's answer (the chat is running here already, so no resume is needed); a refusal (any reason) closes the popup and goes to
  * `onFailed`, which shows it the way the caller shows every other failure. Cancel does nothing at all. `hostName` = the device that runs the chat (for the hint when the other device is off).
  */
-export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostName = null, startAtConfirm = false }: {
+export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostName = null, startAtConfirm = false, sessionId = null }: {
   /** `startAtConfirm`: open straight on the confirmation card (only the photo-only screens use it; a person always reaches the card through the second button) */
   target: OfferTarget | null; onClose: () => void; startAtConfirm?: boolean;
+  /** The tab that shows the chat another device runs: the copy's strip is drawn there, and the chat moves here once the copy is done (project-copy-takeover.ts). */
+  sessionId?: string | null;
   onStarted: (r: Extract<MeshContinueResult, { ok: true }>) => void; onFailed: (f: MeshFailure) => void; hostName?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
@@ -150,19 +156,29 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     // WHY (live run 9): the holder can refuse right after the engine accepted the job (its refusal can even arrive before the answer to "start"); a refusal already known is shown here, in the card, with its approved sentence, and nothing else is changed (no chat is opened)
     const early = earlyRefusal(chat, started.job);
     if (early) { dismissCopy(chat); if (alive.current) { setBusy(false); setError(early); } return; }
+    // WHY the copy and the takeover are independent (two-computer run 4): a refused takeover (no Claude sign-in) used to cancel the copy 10 ms after it started. The copy now always runs to its end; the chat moves here
+    // only when it is done AND the engine's takeover gate passes, otherwise it stays where it is and the person is told why then.
+    if (sessionId) {
+      bindCopySession(chat, sessionId);
+      if (alive.current) setBusy(false);
+      onClose();
+      void takeOverWhenCopied({
+        chat, copyEnded: () => whenCopyEnds(chat),
+        continueHere: () => window.claude!.mesh!.continueHere({ chatId: chat }),
+        resume: (t, id) => new Promise<boolean>((resolve) => window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
+          claudeSessionId: id, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider, replaceSessionId: sessionId, onResult: resolve } }))),
+        show: () => showChatHere(chat),
+      }).then((o) => { if (o.kind === 'refused') { if (o.failure.reason === 'signed-out') window.dispatchEvent(new CustomEvent(SIGN_IN_STOP_EVENT, { detail: { sessionId } })); else onFailed(o.failure); } });
+      return;
+    }
+    // no tab to show the copy in (the Resume list): the chat is taken over now, as before, but a refusal no longer touches the copy
     const r = await continueChat();
     if (alive.current) setBusy(false);
-    if (!r.ok) {
-      // the chat could not be opened: the copy is not wanted without it (nothing is left half-way: the engine removes what it had)
-      void window.claude?.mesh?.cancelFetchProject?.({ job: started.job });
-      // WHY the strip is withdrawn and the cancel's late event ignored (review S7): there is no tab to show a "stopped" line on
-      abandonCopy(chat, started.job);
-      onClose(); if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure); return;
-    }
+    if (!r.ok) { onClose(); if (r.failure.reason === 'signed-out') setSignInStop(true); else onFailed(r.failure); return; }
     onClose(); onStarted(r);
     // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
     void showChatHere(chat).then((shown) => { if (!shown) onFailed({ reason: 'error' }); });
-  }, [target, facts, continueChat, onClose, onStarted, onFailed]);
+  }, [target, facts, continueChat, onClose, onStarted, onFailed, sessionId]);
 
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
   const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);

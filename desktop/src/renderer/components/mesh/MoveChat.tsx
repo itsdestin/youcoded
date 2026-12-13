@@ -249,7 +249,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const main = toHere ? M.here : M.to(target.name);
   // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
   if (offer) {
-    return <TalkOnlyOfferFlow target={offer} onClose={onClose}
+    return <TalkOnlyOfferFlow target={offer} onClose={onClose} sessionId={sessionId}
       onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
       onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }

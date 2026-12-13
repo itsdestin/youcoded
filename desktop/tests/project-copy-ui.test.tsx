@@ -87,19 +87,6 @@ describe('the offer\'s second button', () => {
     await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT }));
     expect(getCopy(CHAT)?.job).toBe('jv');
   });
-  it('S7: when the chat cannot be opened after the copy started, no stopped strip is left behind', async () => {
-    let fire: (e: MeshFetchEvent) => void = () => {};
-    install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject: async () => ({ ok: true, job: 'j9' }), cancelFetchProject: async () => ({ ok: true }), continueHere: async () => ({ ok: false, failure: { reason: 'error' } }) });
-    render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
-    const b = await screen.findByRole('button', { name: C.second });
-    await waitFor(() => expect(b).toBeEnabled());
-    fireEvent.click(b);
-    fireEvent.click(await screen.findByRole('button', { name: C.go }));
-    await waitFor(() => expect(getCopy(CHAT)).toBeUndefined());
-    fire = (e) => noteCopyEvent(e);
-    fire({ type: 'failed', job: 'j9', chat: CHAT, failure: { reason: 'cancelled' } });
-    expect(getCopy(CHAT)).toBeUndefined();
-  });
   it('is enabled when copying is possible and opens ONE card with the engine\'s facts', async () => {
     install({ fetchProjectFacts: async () => ({ ok: true, facts }), continueHere: vi.fn() });
     render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
@@ -152,7 +139,7 @@ describe('the offer\'s second button', () => {
     expect(await screen.findByText(C.noSpace)).toBeInTheDocument();
     expect(continueHere).not.toHaveBeenCalled();
   });
-  it('if the chat cannot be opened after the copy started, the copy is cancelled', async () => {
+  it('a refused takeover NEVER cancels the copy (two-computer run 4): the copy keeps going and its strip stays', async () => {
     const cancel = vi.fn(async () => ({ ok: true }));
     install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject: async () => ({ ok: true, job: 'j9' }), cancelFetchProject: cancel, continueHere: async () => ({ ok: false, failure: { reason: 'error' } }) });
     const onFailed = vi.fn();
@@ -162,7 +149,26 @@ describe('the offer\'s second button', () => {
     fireEvent.click(b);
     fireEvent.click(await screen.findByRole('button', { name: C.go }));
     await waitFor(() => expect(onFailed).toHaveBeenCalled());
-    expect(cancel).toHaveBeenCalledWith({ job: 'j9' });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(getCopy(CHAT)).toBeDefined();
+  });
+  it('from a watched chat the takeover waits for the copy: nothing is asked of the engine until the copy is done, and a refusal then shows the sign-in stop', async () => {
+    const continueHere = vi.fn(async () => ({ ok: false, failure: { reason: 'signed-out' } }));
+    install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject: async () => ({ ok: true, job: 'j8' }), cancelFetchProject: vi.fn(), continueHere });
+    const onFailed = vi.fn();
+    const heard = vi.fn(); const listen = (e: Event) => heard((e as CustomEvent<{ sessionId: string }>).detail.sessionId); window.addEventListener('youcoded:mesh-sign-in-stop', listen);
+    render(<TalkOnlyOfferFlow target={{ version: 'abcd' }} sessionId="watch-1" onClose={() => {}} onStarted={() => {}} onFailed={onFailed} />);
+    const b = await screen.findByRole('button', { name: C.second });
+    await waitFor(() => expect(b).toBeEnabled());
+    fireEvent.click(b);
+    fireEvent.click(await screen.findByRole('button', { name: C.go }));
+    await waitFor(() => expect(getCopy(facts.chat)).toBeDefined());
+    expect(continueHere).not.toHaveBeenCalled();
+    noteCopyEvent({ type: 'done', job: 'j8', chat: facts.chat, folder: '/x/p' } as MeshFetchEvent);
+    // the sign-in sentence is drawn by the watched tab (WatchChat), told by this event
+    await waitFor(() => expect(heard).toHaveBeenCalledWith('watch-1'));
+    expect(onFailed).not.toHaveBeenCalled();
+    window.removeEventListener('youcoded:mesh-sign-in-stop', listen);
   });
 });
 

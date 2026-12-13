@@ -11,8 +11,8 @@ import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
 import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
 import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
-import { MoveDialog } from './MoveChat';
-import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
+import { MoveDialog, SignInHere } from './MoveChat';
+import { SIGN_IN_STOP_EVENT, TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
@@ -131,10 +131,17 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   // WHY every refusal goes to the app's own notice, signed-out with its Sign in again action (U6): the engine's sentence for it is about the OTHER device, and here it is this one
   const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'), []);
   const closeOffer = useCallback(() => setOffer(null), []);
+  // WHY (two-computer run 4): the copy finished but this device has no Claude sign-in, so the chat stayed where it was; the sign-in sentence is shown here, in the tab that stayed
+  const [signInStop, setSignInStop] = useState(false);
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<{ sessionId?: string }>).detail?.sessionId === sessionId) setSignInStop(true); };
+    window.addEventListener(SIGN_IN_STOP_EVENT, on);
+    return () => window.removeEventListener(SIGN_IN_STOP_EVENT, on);
+  }, [sessionId]);
   // photo-only: the offer, opened by its name
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
   useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
-  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
+  const wrap = (node: React.ReactNode) => <>{signInStop && <SignInHere onClose={() => setSignInStop(false)} />}<div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} />{moving && thisDevice && rows && <MoveDialog sessionId={sessionId} watch={watch} devices={rows} target={thisDevice} onClose={() => setMoving(false)} />}</>;
   const button = <Button variant="primary" size="sm" className="shrink-0" disabled={!thisDevice} onClick={() => setMoving(true)}>{T.continueHere}</Button>;
 
   const s = watch.state;
@@ -152,5 +159,5 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle" action={button}>{T.closed(host)}</StatusStrip>);
   if (s === 'connecting' && connectingShown) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
   // WHY the offer is kept even when the strip itself draws nothing: it is open only because the person asked, and it must not vanish with the strip (the state can settle to 'live' while it is up)
-  return offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} /> : null;
+  return <>{signInStop && <SignInHere onClose={() => setSignInStop(false)} />}{offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} sessionId={sessionId} /> : null}</>;
 }

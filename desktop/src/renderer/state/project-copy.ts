@@ -72,6 +72,24 @@ export function beginCopy(chat: string, job: string, bytesTotal: number): void {
   views.set(chat, { chat, job, phase: 'preparing', bytesDone: 0, bytesTotal, holderName: meta.get(chat)?.holderName ?? null, name: meta.get(chat)?.name ?? null, held: [] });
   emit();
 }
+/** Resolves when this chat's copy has ended: 'done' (every file is here) or 'ended' (stopped or failed). WHY a store subscription: the person may leave the chat and come back; the answer must not depend on a component staying mounted. */
+export function whenCopyEnds(chat: string): Promise<'done' | 'ended'> {
+  return new Promise((resolve) => {
+    const look = (): boolean => {
+      const v = views.get(chat);
+      if (!v) { resolve('ended'); return true; }
+      if (v.phase === 'done') { resolve('done'); return true; }
+      if (v.phase === 'stopped' || v.phase === 'failed') { resolve('ended'); return true; }
+      return false;
+    };
+    if (look()) return;
+    const off = subscribe(() => { if (look()) off(); });
+  });
+}
+/** A chat shown by a tab that carries no conversation id (a chat another device runs): the copy's strip is drawn in THAT tab. */
+const sessionOfChat = new Map<string, string>();
+export function bindCopySession(chat: string, sessionId: string): void { sessionOfChat.set(sessionId, chat); emit(); }
+export const boundChat = (sessionId: string): string | null => sessionOfChat.get(sessionId) ?? null;
 /** Take the strip away (after the finished line has been shown, or a stop / failure was read). */
 export function dismissCopy(chat: string): void { if (views.delete(chat)) emit(); }
 export function setSwitching(chat: string, s: CopyView['switching'] | undefined): void {

@@ -58,6 +58,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return { windowId };
     },
     async canStart(a) {
+      // WHY the sign-in question comes FIRST (two-computer run 4: with the app's hook relay missing, a device with no sign-in was told "cannot start this kind of chat" and never the real reason): an unsigned device always gets the sign-in answer.
+      { const signed = await signInRefusal(a.runtime); if (signed) return signed; }
       // WHY a talk-only start skips this: it is the one start that is MEANT to run without the project folder (in a scratch folder, no tools).
       // WHY a talk-only check includes the scratch folder: it must be creatable BEFORE the chat is taken over, or the start would fail afterwards.
       if (a.talkOnly) { try { if (!d.talkOnlyDir) return 'cannot-start'; await d.talkOnlyDir(a.chat); } catch { return 'cannot-start'; /* benign: no scratch folder = this device cannot start it; named, nothing changed */ } }
@@ -66,7 +68,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
       if (!resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider).ok) return 'model-missing';
-      return signInRefusal(a.runtime);
+      return null;
     },
     signInRefusal,
     async startSession(a) {

@@ -28,9 +28,6 @@
     "walk": 1,
     "discoverProjectFiles": 1
   },
-  "main/artifacts/project-manager.ts": {
-    "applyGitTreatment": 1
-  },
   "main/artifacts/project-watcher.ts": {
     "pumpRepoProbes": 1,
     "done": 1,

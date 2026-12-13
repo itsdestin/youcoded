@@ -93,3 +93,21 @@ describe('the move target checks, then starts, a chat', () => {
     expect((created[0] as { binding?: unknown }).binding).toBeUndefined();
   });
 });
+
+describe('the order of the start checks', () => {
+  const A = { chat: 'claude-code:c2', cwd: null, runtime: 'claude-code', model: null, provider: null };
+  it('a device with no Claude sign-in is told so even when it also cannot make the talk-only folder (the missing hook relay case), and even when the model is unknown', async () => {
+    const { app } = host({ claudeSignIn: async () => 'signed-out', talkOnlyDir: async () => { throw new Error('talk-only-relay-missing'); }, modelsFor: async () => noModels() });
+    expect(await app.canStart({ ...A, talkOnly: true })).toBe('signed-out');
+    expect(await app.canStart({ ...A, cwd: '/nowhere/at/all' })).toBe('signed-out');
+  });
+  it('a signed-in device still gets the other answers in their old order', async () => {
+    const { app } = host({ talkOnlyDir: async () => { throw new Error('talk-only-relay-missing'); } });
+    expect(await app.canStart({ ...A, talkOnly: true })).toBe('cannot-start');
+  });
+  it('an assistant chat is never asked about the Claude sign-in', async () => {
+    const { app } = host({ claudeSignIn: async () => 'signed-out' });
+    expect(await app.signInRefusal!('native')).toBeNull();
+  });
+});
+

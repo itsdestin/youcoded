@@ -1,6 +1,7 @@
 // session-chat.ts — which chat a tab shows, for the screens that belong to a CHAT (the project-copy strip, and its switch).
 // WHY asked of the session list and not stored in the shell: the strip only needs it while a copy exists, and the list already carries `resumeSessionId` (the conversation the tab resumed) and `projectNotHere`.
 import { useEffect, useState } from 'react';
+import { boundChat, useCopyVersion } from '../../state/project-copy';
 
 export interface SessionChatInfo { id: string; provider?: string; resumeSessionId?: string; projectNotHere?: string; cwd?: string; awaitingStart?: boolean; status?: string }
 /** The Mesh's chat id for a tab (`claude-code:<id>` or `native:<id>`), or null for a tab that is no resumed chat. */
@@ -35,4 +36,9 @@ export function useSessionTab(sessionId: string): SessionChatInfo | null {
   return tab;
 }
 /** The chat the tab shows (null until known, and for a tab that shows none). */
-export function useSessionChat(sessionId: string): string | null { return chatIdOf(useSessionTab(sessionId) ?? undefined); }
+export function useSessionChat(sessionId: string): string | null {
+  const own = chatIdOf(useSessionTab(sessionId) ?? undefined);
+  useCopyVersion();
+  // WHY the fallback (two-computer run 4: no strip for a copy started from a watched chat): a tab that shows a chat another device runs has no conversation id of its own; the copy was bound to it when it started
+  return own ?? boundChat(sessionId);
+}
