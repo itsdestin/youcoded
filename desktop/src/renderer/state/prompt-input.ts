@@ -18,8 +18,9 @@ import { nextTerminalUpdate } from '../hooks/usePlanMenu';
 //    `pick`, and is answered by state/ink-menu-driver.ts: one arrow per write,
 //    each confirmed on screen, then Enter alone. The result says whether
 //    Claude Code took it, so the card can say so if it did not;
-//  • `submitInput` — a second write after a gap — only arrives from Android's
-//    native detector or an older build's serialized state.
+//  • `submitInput` — a second write after a gap — only arrives in an older
+//    build's saved or sent state; nothing in this build creates it (the Android
+//    native detector that did went with the 2026-10-14 rebuild).
 
 /** Gap between the navigation write and the submit write. Verified at this value
  *  against CC 2.1.220 on 2026-07-26: `UP×5 + DOWN×N` as one write, then `\r` 150ms

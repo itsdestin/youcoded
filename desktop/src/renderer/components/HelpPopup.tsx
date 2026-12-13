@@ -21,7 +21,10 @@ interface Props {
 
 const COMMUNITY_URL = 'https://www.reddit.com/r/youcoded/';
 const KNOWN_ISSUES_URL = 'https://github.com/itsdestin/youcoded/issues';
-const ROADMAP_URL = 'https://github.com/itsdestin/youcoded-dev/blob/master/ROADMAP.md';
+// WHY: the old target (youcoded-dev's ROADMAP.md) was deleted 2026-10-15 and 404'd.
+// youcoded.ai/roadmap is generated from the app repo's ROADMAP.md ("coming soon"
+// until the public roadmap, card #174, is built — Destin, 2026-12-09).
+const ROADMAP_URL = 'https://youcoded.ai/roadmap';
 
 // The switch that arms the new-user tips (design §4). '1' is on; anything else,
 // or no key, is off. The wizard hand-off writes it; this row sets and clears it.

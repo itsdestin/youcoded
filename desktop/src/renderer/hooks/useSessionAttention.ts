@@ -28,7 +28,7 @@ export function attentionDotColor(state: AttentionState): 'red' | 'amber' | null
  * not hold. The summary carries exactly the inputs the derivation in `useSessionAttention` reads (an ask waiting, the attention state,
  * a turn in flight, any history), and this applies the SAME priority: red (needs a decision) -> amber (may be wrong) -> green
  * (working) -> blue (unseen activity) -> gray. Only blue is not in the summary: it depends on what THIS screen has looked at, so the
- * caller says `unseen`. tests/session-summary-dots.test.ts drives every state through the real chat reducer and through this and
+ * caller says `unseen`. tests/session-summary-dots.test.tsx drives every state through the real chat reducer and through this and
  * requires the same colour.
  */
 export function statusFromSummary(summary: SessionSummary, unseen: boolean): SessionStatusColor {

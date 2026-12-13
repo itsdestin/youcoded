@@ -452,6 +452,8 @@ describe('accepted history checkpoint', () => {
       const failing = new AcceptedHistoryStore(dir, { beforeRename: () => { if (++writes > 1) throw new Error('disk'); } });
       const third = await failing.invalidate(sessionId, 'history-mutation');
       expect(await failing.publish({ ...proposal(), revision: third })).toEqual({ ok: false, reason: 'write-failed' });
+      // WHY: a failed write/rename used to leave a full-size .tmp copy behind every turn.
+      expect(fs.readdirSync(path.dirname(failing.manifestPath(sessionId))).filter((n) => n.endsWith('.tmp'))).toEqual([]);
       expect(await failing.restore({ sessionId, transcriptPath: transcript, binding, assemblyDigest })).toEqual({ ok: false, reason: 'ineligible' });
 
       const stuck = new AcceptedHistoryStore(dir, { unlink: () => { throw new Error('busy'); } });

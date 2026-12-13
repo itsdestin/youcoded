@@ -62,16 +62,27 @@ export function parseFrontmatter(
     // Collect any following indented lines — these are either a block list
     // (`- item`), a nested map, or the body of a folded/literal scalar.
     const indentedLines: string[] = [];
-    while (i < fmLines.length && fmLines[i].trim() !== '' && indentOf(fmLines[i]) > 0) {
+    // WHY: blank lines inside the block (paragraph breaks, gaps between list
+    // items) belong to it; only an unindented line ends it. Previously the
+    // first blank line ended collection and the rest was silently dropped.
+    while (i < fmLines.length && (fmLines[i].trim() === '' || indentOf(fmLines[i]) > 0)) {
       indentedLines.push(fmLines[i]);
       i++;
     }
+    // Trailing blanks just separate this key from the next one.
+    while (indentedLines.length > 0 && indentedLines[indentedLines.length - 1].trim() === '') {
+      indentedLines.pop();
+    }
+    // WHY: YAML comments inside a block list must not make it look like a map.
+    const contentLines = indentedLines.filter(
+      (l) => l.trim() !== '' && !l.trim().startsWith('#'),
+    );
 
     if (rest === '') {
-      if (indentedLines.length === 0) {
+      if (contentLines.length === 0) {
         data[key] = '';
-      } else if (indentedLines.every((l) => /^\s*-\s/.test(l))) {
-        data[key] = indentedLines.map((l) => stripQuotes(l.replace(/^\s*-\s*/, '').trim()));
+      } else if (contentLines.every((l) => /^\s*-\s/.test(l))) {
+        data[key] = contentLines.map((l) => stripQuotes(l.replace(/^\s*-\s*/, '').trim()));
       } else {
         // We only need to KNOW a nested map is present (e.g. hooks:/skills:)
         // so the loaders can warn — not represent its contents.
@@ -79,16 +90,41 @@ export function parseFrontmatter(
       }
     } else if (rest === '>' || rest === '>-' || rest === '|' || rest === '|-') {
       const joiner = rest.startsWith('|') ? '\n' : ' ';
-      data[key] = indentedLines.map((l) => l.trim()).join(joiner);
+      if (joiner === '\n') {
+        data[key] = indentedLines.map((l) => l.trim()).join('\n');
+      } else {
+        // WHY: in a folded scalar a blank line is a paragraph break, not a space.
+        data[key] = foldParagraphs(indentedLines);
+      }
     } else if (rest.startsWith('[') && rest.endsWith(']')) {
       const inner = rest.slice(1, -1).trim();
       data[key] = inner === '' ? [] : inner.split(',').map((s) => stripQuotes(s.trim()));
+    } else if (contentLines.length > 0 && !rest.startsWith('"') && !rest.startsWith("'")) {
+      // WHY: a plain value wrapped onto indented lines is one folded string;
+      // before, only the first line was kept and the rest silently dropped.
+      data[key] = foldParagraphs([rest, ...indentedLines.filter((l) => !l.trim().startsWith('#'))]);
     } else {
       data[key] = stripQuotes(rest);
     }
   }
 
   return { data, body };
+}
+
+// Joins lines with spaces; a blank line becomes a single newline paragraph break.
+function foldParagraphs(lines: string[]): string {
+  let out = '';
+  let pendingBreak = false;
+  for (const l of lines) {
+    const t = l.trim();
+    if (t === '') {
+      pendingBreak = true;
+      continue;
+    }
+    out += out === '' ? t : pendingBreak ? '\n' + t : ' ' + t;
+    pendingBreak = false;
+  }
+  return out;
 }
 
 function indentOf(line: string): number {

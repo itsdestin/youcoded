@@ -1,5 +1,5 @@
 // Golden-fixture generator for T16/T21 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2a, T16, T21).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2a, T16, T21).
 //
 // WHY this exists: T16 ports `readDocxComments` (desktop/src/main/doc-comments/
 // docx-comments.ts) to Kotlin for Android. The design's own instruction is

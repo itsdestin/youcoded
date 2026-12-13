@@ -246,4 +246,22 @@ describe('sync health check', () => {
     expect(fs.existsSync(path.join(home, '.claude', 'backup-meta.json'))).toBe(false);
     expect(fs.existsSync(path.join(toolkitState, '.sync-marker'))).toBe(false);
   });
+
+  // WHY: a failing Drive/iCloud cycle must not refresh the global marker, or the "Extra backups are stale" warning
+  // (which reads the marker's age) could never fire.
+  it('the sync marker only moves on a successful backup: a cycle that reports errors or throws leaves it alone', async () => {
+    const marker = path.join(toolkitState, '.sync-marker');
+    const run = async (driveResult: () => Promise<number>) => {
+      const svc = new SyncService(home);
+      vi.spyOn(svc as any, 'getBackendInstances').mockReturnValue([{ id: 'd-1', type: 'drive', syncEnabled: true, label: 'Drive', config: {} }]);
+      vi.spyOn(svc as any, 'pushDrive').mockImplementation(driveResult);
+      await svc.push({ force: true });
+    };
+    await run(async () => 1);
+    expect(fs.existsSync(marker)).toBe(false);
+    await run(async () => { throw new Error('token expired'); });
+    expect(fs.existsSync(marker)).toBe(false);
+    await run(async () => 0);
+    expect(fs.existsSync(marker)).toBe(true);
+  });
 });

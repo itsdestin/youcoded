@@ -17,7 +17,7 @@ import DOMPurify from 'dompurify';
  *     `<FOREIGNOBJECT>` walked past a lowercase match), and the attribute scrub.
  *  3. DOMPurify over the serialized result. It parses with the same HTML parser
  *     the page uses, so whatever survives it is exactly what the page will build.
- * wecoded-themes CI (scripts/audit-svg-safety.mjs) rejects the same tricks at
+ * wecoded-themes CI (wecoded-themes/scripts/audit-svg-safety.mjs) rejects the same tricks at
  * submission, but a hand-installed theme never passes through it.
  *
  * Returns the sanitized SVG markup, or null when the input isn't a parseable SVG.

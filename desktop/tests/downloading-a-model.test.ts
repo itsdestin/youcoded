@@ -7,6 +7,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ModelDownloader } from '../src/main/models/model-downloader';
 import type { DownloadProgress, QuantOption } from '../src/shared/model-manager-types';
+import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dl-')); });
@@ -110,6 +111,34 @@ describe('downloading a split model', () => {
     expect(fs.readFileSync(path.join(dir, FLAT1))).toEqual(PART1);
     const first = fetchImpl.mock.calls.find((c) => String(c[0]).includes('00001'))!;
     expect((first[1] as any).headers.Range).toBe('bytes=5-');
+  });
+
+  it('keeps a complete half-file when the server answers "range not satisfiable", instead of starting over', async () => {
+    const q: QuantOption = {
+      quant: 'Q4', description: 'x', files: ['S-Q4.gguf'], totalSizeBytes: PART1.length,
+      sha256ByFile: { 'S-Q4.gguf': sha(PART1) },
+    };
+    fs.writeFileSync(path.join(dir, 'S-Q4.gguf.partial'), PART1);
+    const asked: any[] = [];
+    const f = (async (_u: any, init?: any) => {
+      asked.push(init?.headers?.Range);
+      return init?.headers?.Range ? new Response(null, { status: 416 }) : new Response(new Blob([new Uint8Array(PART1)]).stream(), { status: 200 });
+    }) as typeof fetch;
+    expect(await (await go(f, 'o/S-GGUF', q)).finish()).toBeNull();
+    expect(asked).toEqual([`bytes=${PART1.length}-`]); // no restart from zero
+    expect(fs.readFileSync(path.join(dir, 'S-Q4.gguf'))).toEqual(PART1);
+  });
+
+  // WHY: model files are the largest downloads in the app. A write error raised outside a write callback must end
+  // the download as a normal failure, never crash the app, and must never publish a half file.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the download with the system message and publishes nothing', async (mode) => {
+    const rig = diskFullRig(mode);
+    const dl = new ModelDownloader(dir, (async () => rig.response()) as unknown as typeof fetch, rig.openWrite);
+    const events: DownloadProgress[] = [];
+    const id = await dl.start('unsloth/M-GGUF', quant(false), (p) => events.push(p));
+    await expect(dl.wait(id)).rejects.toThrow(ENOSPC_TEXT);
+    expect(events[events.length - 1]).toMatchObject({ state: 'error', message: ENOSPC_TEXT });
+    expect(fs.existsSync(path.join(dir, FLAT1))).toBe(false);
   });
 
   it('a wrong checksum fails the download, deletes the bad file and publishes nothing', async () => {

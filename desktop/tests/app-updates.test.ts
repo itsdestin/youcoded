@@ -200,6 +200,30 @@ describe('app updates', () => {
     });
   });
 
+  describe('launching after the signed-file check could not complete', () => {
+    // Runs one launch of a real file with the signed-file fetch answering `status` (or the hash check failing) and says whether the file survived.
+    async function run(status: number, hashMismatch = false) {
+      if (hashMismatch) mocks.verify.mockRejectedValue(await installError('verify-failed', 'sha256 mismatch'));
+      const file = inCache('package.deb');
+      fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(file, 'x');
+      const s = await load();
+      await s.fetchLatestRelease();
+      mocks.httpStatus = status;
+      const result = await s.launch({ jobId: 'one', filePath: file });
+      return { result, kept: fs.existsSync(file) };
+    }
+
+    it('keeps the downloaded installer when the signed file could not be fetched, but deletes it on a real hash mismatch', async () => {
+      const transient = await run(500);
+      expect(transient.result).toMatchObject({ success: false, error: 'verify-failed' });
+      expect(transient.kept).toBe(true); // a flaky network must not cost the person a finished download
+      reboot();
+      const mismatch = await run(200, true);
+      expect(mismatch.result).toMatchObject({ success: false, error: 'verify-failed' });
+      expect(mismatch.kept).toBe(false);
+    });
+  });
+
   describe('the "install updates automatically" switch', () => {
     it('answers on by default, reads at startup, applies saves in order, and re-reads only when asked', async () => {
       const s = await load();
@@ -569,7 +593,8 @@ describe('app updates', () => {
       fs.writeFileSync(inCache('YouCoded-1.0.0.exe'), 'x');
       const s = await load(); await s.fetchLatestRelease();
       await vi.waitFor(() => expect(fs.existsSync(attemptFile())).toBe(false));
-      expect(fs.existsSync(inCache('YouCoded-1.0.0.exe'))).toBe(false);
+      // WHY waitFor: the leftover installer is deleted just after the record; on a busy machine that second step can lag.
+      await vi.waitFor(() => expect(fs.existsSync(inCache('YouCoded-1.0.0.exe'))).toBe(false));
 
       reboot(); fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(attemptFile(), JSON.stringify({ version: '2.0.0', at: 1, failures: 0 }));

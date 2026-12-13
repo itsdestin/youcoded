@@ -96,7 +96,8 @@ describe('messages sent before the page is signed in', () => {
     ws.open();
     ws.receive({ type: 'auth:ok', token: 't', platform: 'browser' });
     await vi.waitFor(() => expect(ws.sentOf('skills:list')).toHaveLength(256));
-    const n = (m: any) => Number(String(m.id).split(':').pop());
+    // The counter is the third part of the id; a random per-page tag follows it, so the last part is not the counter.
+    const n = (m: any) => Number(String(m.id).split(':')[2]);
     const ids = ws.sentOf('skills:list').map(n);
     expect(ids.every((id, i) => i === 0 || id === ids[i - 1] + 1)).toBe(true);   // in order, none skipped
     expect(ids.at(-1)).toBe(n(ws.sentOf('session:list').at(-1)) - 1);             // the newest survived (ids are handed out in call order)

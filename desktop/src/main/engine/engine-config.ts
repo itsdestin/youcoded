@@ -63,12 +63,18 @@ const MAX_SEEN_PER_FOLDER = 500;
 // follow-up. User-tunable in the Local Models panel, engine-wide and per model.
 export const DEFAULT_CONTEXT_SIZE = 65536;
 
-// Both speed features are ON by default (contract R4: "visible switches under
-// Advanced on the engine card, both on by default"). A machine that cannot use
-// one of them is not harmed by the flag — llama-server ignores a speculative
-// draft it has no model for, and a quantised K cache is supported everywhere
-// the app installs an engine.
-export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: true };
+// Speculative decoding is ON by default: llama-server ignores a draft it has no
+// model for, so no machine is harmed by the flag.
+//
+// Cache compression is OFF by default since the b13146 engine (2026-12-10,
+// Destin). WHY: on b10665 an 8-bit K cache made long chats faster, but on b13146
+// it made them slower on every GPU build measured. The CUDA/HIP build has no
+// flash-attention kernel for q8_0-K with f16-V and converts the whole K cache to
+// f16 on every step (it logs "converting K and V to f16 instead (slow)"; ROCm
+// writing -11% on a 0.6B model at depth 0, ~2x at 52k in the local-ai-lab runs).
+// Vulkan at 16k: prompt reading 10-40% slower (9B and 0.6B), writing equal to
+// -42%. The switch stays, for machines that need the memory more than the speed.
+export const DEFAULT_ENGINE_SPEED: EngineSpeedSettings = { speculative: true, compressCache: false };
 
 // One untouched model. Every field is a "use the engine's own default" value, so
 // a model with no entry at all and a model whose entry is this object behave
@@ -99,8 +105,8 @@ const BACKENDS: ReadonlySet<string> = new Set(['vulkan', 'cpu', 'metal', 'cuda',
 
 /** The speed switches as stored, with every missing or malformed key replaced by
  *  its default. A half-written `{ speculative: false }` therefore keeps cache
- *  compression on rather than turning BOTH features off — a missing key means
- *  "never chosen", not "off". */
+ *  compression at its default rather than turning BOTH features off — a missing
+ *  key means "never chosen", not "off". */
 function readSpeed(raw: unknown): EngineSpeedSettings {
   const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
   return {
@@ -354,7 +360,15 @@ export async function updateEngineSpeed(
     const file = (cur && typeof cur === 'object' ? cur : { v: 1 }) as any;
     if (typeof file.v !== 'number') file.v = 1;
     const engine = (file.engine ?? {}) as any;
-    file.engine = { ...engine, speed: { ...readSpeed(engine.speed), ...patch } };
+    // WHY only the keys already stored, not readSpeed()'s filled-in object: filling
+    // in the defaults froze them into the file, so a switch the user never touched
+    // could never follow a later change of default (compressCache did, b13146).
+    // A missing key keeps meaning "never chosen".
+    const stored: Partial<EngineSpeedSettings> = {};
+    const s = engine.speed && typeof engine.speed === 'object' ? engine.speed : {};
+    if (typeof s.speculative === 'boolean') stored.speculative = s.speculative;
+    if (typeof s.compressCache === 'boolean') stored.compressCache = s.compressCache;
+    file.engine = { ...engine, speed: { ...stored, ...patch } };
     return file;
   });
 }

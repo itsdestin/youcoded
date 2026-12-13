@@ -4,7 +4,7 @@
 // the pane silently showed stale content after any outside edit and the conflict
 // banner in ActiveArtifactView was unreachable dead code (spec 2026-07-20 §2.1).
 //
-// Ownership model (spec §8.5): watchers live HERE in main, in a Map keyed by
+// Ownership model: watchers live HERE in main, in a Map keyed by
 // canonical projectRoot, REFCOUNTED by subscriber (webContents id). There is no
 // per-window "active project" — N windows × M projects is the normal state — so
 // per-window or leader-owned watchers would either duplicate events or tear down
@@ -12,7 +12,7 @@
 // PARKED for WATCH_GRACE_MS and only then closed, because rebuilding one costs
 // a full tree walk on the main thread (see WATCH_GRACE_MS).
 //
-// Provenance (spec §8.2): a filesystem watcher CANNOT know who wrote a file, so
+// Provenance: a filesystem watcher CANNOT know who wrote a file, so
 // events carry by:'external' ("changed on disk by something other than this app").
 // Never 'agent' — labeling a git checkout as "Claude edited this" would be a
 // guessed cause in a user-facing string. 'agent' stays reserved for a future
@@ -50,14 +50,14 @@ const WATCH_DEPTH = 6;
 // The Home folder itself (the project a fresh install seeds when nothing is
 // saved) gets a much shallower watch. WHY (2026-09-16 smoothness sweep, C9):
 // six levels under $HOME — Documents, Downloads, Pictures, every non-repo code
-// tree — is the ~250,000 inotify watches docs/roadmap/files.md could not
+// tree — is the ~250,000 inotify watches docs/archive/design/2026-10-05-roadmap-triage/ledger/files.md could not
 // attribute, plus a multi-hundred-millisecond main-process freeze each time
 // the watcher started. Two levels keeps live refresh for files sitting in Home
 // and one folder down; deeper files still LIST and OPEN (discovery has its
 // own caps), they just do not live-refresh while Home is the project — an
 // assistant edit to ~/A/B/C/file neither joins the list nor refreshes an open
 // preview until the tab is reopened (the harness's writes reach the UI only
-// through this watcher). The trade is recorded in docs/roadmap/files.md.
+// through this watcher). The trade is recorded in docs/archive/design/2026-10-05-roadmap-triage/ledger/files.md.
 const HOME_WATCH_DEPTH = 2;
 
 /** chokidar `depth` for a project root — see HOME_WATCH_DEPTH. Exported for tests. */
@@ -302,7 +302,7 @@ export function initProjectWatchers(onChange: (evt: ExternalChangeEvent, subscri
 
 /**
  * Record that the app itself just wrote `absPath`, so the watcher's echo of that
- * write is not re-broadcast as an external change (spec §8.4).
+ * write is not re-broadcast as an external change.
  */
 export function noteOwnWrite(absPath: string): void {
   if (ownWrites.size >= OWN_WRITES_SWEEP_AT) {

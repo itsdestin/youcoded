@@ -14,6 +14,7 @@ import { CardKeysLiveContext } from '../src/renderer/state/card-keys-context';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { Dialog } from '../src/renderer/components/ui/Dialog';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
+import { PEER_DELIVERY_WORDS } from '../src/shared/peer-delivery';
 import { floorAskNote, fullAutoStopCopy } from '../src/renderer/components/permissions/deny-list-copy';
 import { bashNoGrantNote } from '../src/shared/bash-grant-shapes';
 import { COPY, type ResolvedConversation } from '../src/shared/chatsearch-refs';
@@ -763,6 +764,50 @@ describe('the opened body of a card', () => {
     if (survives) expect(container.textContent).toContain(survives);
   });
 
+  // Real shapes (Claude Code 2.1.336): the launch receipt is a note to the model; the result is the script's return
+  // value, JSON-encoded, from the workflow's task notification. The raw script and receipt must never be the card.
+  describe('a Claude Code Workflow card', () => {
+    const SCRIPT = "export const meta = { name: 'demo-wf', description: 'Two quick checks', phases: [{ title: 'Check' }] }\nreturn { ok: true }";
+    const RECEIPT = 'Workflow launched in background. Task ID: w0jp1p0s1\nTranscript dir: /tmp/x\nRun ID: wf_b5cf32f6-95c';
+    const wf = (ccBackground?: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      T2('Workflow', { script: SCRIPT }, { response: RECEIPT, ...(ccBackground ? { ccBackground } : {}), ...extra });
+
+    it('shows its result when it ends and, for a list of short named answers, reads it as a list rather than code', () => {
+      const c = body(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"checks":["a passed","b passed"]}' }));
+      expect(c.textContent).toContain('Two quick checks');
+      expect(c.textContent).toContain('a passed');
+      expect(c.textContent).not.toContain('Workflow launched in background');
+      expect(c.textContent).not.toContain('export const meta');
+      cleanup();
+      const list = body(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"build":"Installer built","tests":"5,216 passed"}' }));
+      expect(list.textContent).toContain('build');
+      expect(list.textContent).toContain('Installer built');
+      expect(list.textContent).not.toContain('{');
+    });
+
+    it('while it runs, shows its steps and a way to stop it, with the script one click away', () => {
+      const c = body(wf({ taskId: 'w0jp1p0s1', status: 'running' }, { status: 'running' }));
+      expect(c.textContent).toContain('Check');
+      expect(screen.getByRole('button', { name: /stop/i })).toBeTruthy();
+      expect(c.textContent).not.toContain('export const meta');
+      fireEvent.click(screen.getByRole('button', { name: /script/i }));
+      expect(c.textContent).toContain('export const meta');
+    });
+
+    it('while it waits for your OK, the card arrives open with every step it would run', () => {
+      mount(wf(undefined, { status: 'awaiting-approval' }));
+      // No expand click: the steps are what the user is agreeing to, not a folded Yes/No.
+      expect(screen.getByTestId('tool-card-body').textContent).toContain('Check');
+    });
+
+    it('a stopped workflow with no result gives its own ending, not Claude Code\'s summary line', () => {
+      const summary = 'Task "Two quick checks" was stopped by the user';
+      const c = body(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary }));
+      expect(c.textContent).not.toContain(summary);
+      expect(c.textContent).not.toContain('Workflow launched in background');
+    });
+  });
+
   it('a legitimate offset of 0 still shows the range of a read (no falsy-zero trap)', () => {
     expect(openText(T2('Read', { file_path: '/a/b.ts', offset: 0, limit: 5 }))).toContain('0–5');
   });
@@ -838,6 +883,44 @@ describe('the one-line summary of a card', () => {
       expect(unknown).not.toMatch(/undefined/);
     });
 
+    // A message to another of Claude's own sessions is told apart by Claude Code's result (or a socket address),
+    // never by the name alone: a named helper must keep reading as a helper.
+    it('SendMessage to another session names that session (your title when you have one) and is never counted as a sub-agent note; a named helper stays a helper', () => {
+      const result = '{"success":true,"message":"summary -> youcoded-dev-5f (another Claude session on this machine; in that session\'s inbox, not yet read by its Claude)"}';
+      const sent = card('SendMessage', { to: 'youcoded-dev-5f', summary: 'Agree the boundary', message: 'long text' }, { response: result });
+      const helper = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
+      const toSession = friendlyToolDisplay(sent);
+      expect(toSession.label).toContain('youcoded-dev-5f');
+      expect(toSession.detail).toContain('Agree the boundary');
+      expect(toSession.label).not.toBe(friendlyToolDisplay(helper).label);
+      expect(friendlyToolDisplay(helper).label).not.toContain('session');
+      // Your own title wins, and what became of the message shows once it is known.
+      const titled = friendlyToolDisplay(sent, { peer: { title: 'Mesh build' } });
+      expect(titled.label).toContain('Mesh build');
+      expect(titled.label).not.toContain('youcoded-dev-5f');
+      const held = friendlyToolDisplay(sent, { peer: { title: 'Mesh build', delivery: 'held' } }).detail;
+      const declined = friendlyToolDisplay(sent, { peer: { delivery: 'declined' } }).detail;
+      expect(held).toContain(PEER_DELIVERY_WORDS.held);
+      expect(declined).toContain(PEER_DELIVERY_WORDS.declined);
+      expect(held).not.toBe(declined);
+      // An untitled socket address never shows the path.
+      const byAddress = card('SendMessage', { to: 'uds:/run/user/1000/cc-socks/5198.sock', message: 'hi' }, { response: result });
+      expect(friendlyToolDisplay(byAddress).label).not.toContain('cc-socks');
+      expect(friendlyToolDisplay(byAddress, { peer: { delivery: 'delivered' } }).label).not.toContain('cc-socks');
+      // The collapsed group says so too, and never calls it a sub-agent.
+      const group = buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })]);
+      expect(group).not.toMatch(/sub-agent|helper|note/i);
+      expect(group).not.toBe(buildToolGroupHeadline([helper, card('Read', { file_path: '/a.ts' })]));
+    });
+
+    it('ListAgents reads as looking up your other sessions, not a bare tool name, and differs while it runs', () => {
+      const done = friendlyToolDisplay(card('ListAgents', {})).label;
+      const running = friendlyToolDisplay(card('ListAgents', {}, { status: 'running' })).label;
+      expect(done).not.toContain('ListAgents');
+      expect(running).not.toContain('ListAgents');
+      expect(running).not.toBe(done);
+    });
+
     it('TaskStop / TaskOutput / BashOutput / KillShell name what they act on; a failed stop does not claim it stopped', () => {
       expect(friendlyToolDisplay(card('TaskStop', { task_id: 'b1' }), { targetLabel: 'Start the dev server' }).label).toContain('Start the dev server');
       const stopped = friendlyToolDisplay(card('TaskStop', { task_id: 'b1' }, { response: '{"message":"Successfully stopped task: b1 (Fetch the ROM seed)","task_id":"b1"}' })).label;
@@ -856,6 +939,8 @@ describe('the one-line summary of a card', () => {
       expect(friendlyToolDisplay(card('ScheduleWakeup', { delaySeconds: 180, reason: 'waiting on CI' })).label).toMatch(/\b3\b/); // bucketed into minutes
       expect(friendlyToolDisplay(card('ScheduleWakeup', { stop: true })).label).not.toBe(friendlyToolDisplay(card('ScheduleWakeup', { delaySeconds: 180, reason: 'x' })).label);
       expect(friendlyToolDisplay(card('Workflow', { script: "export const meta = {\n  name: 'deep-research'," })).detail).toContain('deep-research');
+      // A script without an exported meta block still shows its name.
+      expect(friendlyToolDisplay(card('Workflow', { script: "const meta = { name: 'quick-check' }" })).detail).toContain('quick-check');
     });
 
     it('the collapsed group sentence agrees: only a real hire is "brought in"; an in-flight follow-up is neither a note nor a resume yet; stops are counted', () => {

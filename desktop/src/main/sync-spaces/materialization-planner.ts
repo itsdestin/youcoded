@@ -46,7 +46,7 @@ export function planReconcile(
 /** The spaces the engine should run: everything EXCEPT project spaces whose
  *  registry record is `stopped`. Personal and unregistered project folders pass
  *  through. This is the single enforcement point for "stopped stays stopped" —
- *  route every raw `roots.spaces()` add/sync/backup loop through it (spec §7). */
+ *  route every raw `roots.spaces()` add/sync/backup loop through it. */
 export function activeManagedSpaces(
   registry: ProjectRegistryEntry[],
   spaces: SyncSpace[],

@@ -82,6 +82,8 @@ import {
   type PermissionModeDef,
 } from './permission-modes';
 import type { CompareSurface } from './types';
+// Context popup redesign (card #342): three arrangements of the popup body.
+import { CONTEXT_POPUP_CANDIDATES, CONTEXT_POPUP_R2, CONTEXT_POPUP_R3, CONTEXT_POPUP_R4, CONTEXT_POPUP_R5, CONTEXT_POPUP_R6, CONTEXT_POPUP_R7 } from './context-popup';
 // session-strip-motion / session-switch-arrival: the REAL SessionStrip in a
 // demo host, so its motion is felt rather than watched. Every round has been
 // picked (2026-09-02) and each candidate now renders what shipped; they once
@@ -1582,7 +1584,7 @@ function ModeRow({ m, value, onChange }: { m: PermissionModeDef } & ModeControlP
 }
 
 // ── Round 1: the three controls that already exist ───────────────────────────
-// Verbatim in behaviour and copy from VariantC.tsx's `?mc=1|2|3` scaffold, so
+// Verbatim in behaviour and copy from the old VariantC candidate's `?mc=1|2|3` scaffold (a file that no longer exists), so
 // the lineage starts from something real rather than from a blank page. The one
 // change is the prop names — `value`/`onChange` instead of `mode`/`onChange` —
 // because a control that owns a value is what the next round is arguing about.
@@ -7074,6 +7076,23 @@ function VoiceNoticeDemo({ notice }: { notice: VoiceNotice }) {
 }
 
 export const COMPARE_SURFACES: CompareSurface[] = [
+  {
+    id: 'context-popup',
+    label: 'Context popup',
+    question: 'How should the Context popup be arranged, now that it holds this chat\'s size?',
+    frame: 'panel',
+    // WHY 340: the popup's real width today (Dialog size "prompt"); the layout must hold there.
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'Today\'s popup plus a per-chat size control (deck context-popup, ground rules).', candidates: CONTEXT_POPUP_CANDIDATES },
+      { n: 2, basis: 'R1 rejected as too much dead space; denser rows, controls at the right of their rows.', candidates: CONTEXT_POPUP_R2 },
+      { n: 3, basis: 'R2 judged worse; R1 again with only the reading tightened to one line.', candidates: CONTEXT_POPUP_R3 },
+      { n: 4, basis: 'R3 B+C: one top card (used → size strip → Clear | Compact); three ways to draw what is used.', candidates: CONTEXT_POPUP_R4 },
+      { n: 5, basis: 'R4 ring liked but busy/repetitive: each fact said once.', candidates: CONTEXT_POPUP_R5 },
+      { n: 6, basis: 'Picked ring-row; bigger ring with used/size, smaller strip and buttons, header; boxed vs bare status bar.', candidates: CONTEXT_POPUP_R6 },
+      { n: 7, basis: 'Ring = switcher height; ring shows % or stacked count per the status bar choice.', candidates: CONTEXT_POPUP_R7 },
+    ],
+  },
   {
     id: 'stop-button-alive',
     label: 'Message box — stop button while replying',

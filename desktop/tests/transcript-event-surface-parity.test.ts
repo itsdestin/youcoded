@@ -30,7 +30,7 @@ const ALL_TYPES: Record<TranscriptEventType, true> = {
   'user-message': true, 'user-interrupt': true, 'assistant-text': true, 'tool-use': true,
   'tool-result': true, 'replay-complete': true, 'turn-complete': true, 'assistant-thinking': true,
   'session-error': true, 'skill-invoked': true, 'context-clear': true, 'model-switch': true, 'compact-summary': true,
-  'subagent-usage': true, 'background-task': true,
+  'subagent-usage': true, 'background-task': true, 'peer-delivery': true,
 };
 
 // The options each window passes (App.tsx, useBuddyFeed.ts). Same compaction flag so

@@ -127,7 +127,7 @@ type ErrorStateAction =
  * union — `recoverable` carried message+onRetry, `general` carried title+explainer+
  * onReportBug+onDiagnose — so the two could not combine. An app-side fault that is
  * BOTH worth retrying and worth reporting could not be expressed at all, which is
- * the gap `docs/active/investigations/2026-09-08-error-states-development-audit.md`
+ * the gap `docs/archive/investigations/2026-09-08-error-states-development-audit.md`
  * records as E-10.
  *
  * Recoverability and reportability are independent, so they are independent props.

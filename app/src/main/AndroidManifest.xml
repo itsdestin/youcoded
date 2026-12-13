@@ -43,10 +43,9 @@
         <!-- configChanges: keep this list maximal. Without it, every soft-keyboard
              show/hide, rotation, dark-mode toggle, or multi-window resize destroys
              MainActivity, which destroys the WebView (wiping React chat state and
-             active-session tracking) and re-runs initBootstrap (which re-installs
-             bundled plugins → /reload-plugins gets typed into the live session).
-             Process death from memory reclaim still recreates the Activity and is
-             handled separately by a state-rehydration path. -->
+             active-session tracking) and drops its connection to the backend.
+             Process death from memory reclaim still recreates the Activity; the
+             page reconnects to the backend service when it does. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

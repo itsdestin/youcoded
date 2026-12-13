@@ -43,8 +43,11 @@ interface TerminalSurface {
  *  that asks for less (0.4) would defeat the point and is raised to 0.8. Pack
  *  authors keep full control on flat themes, where readability was never the
  *  problem. */
-export function computeTerminalSurface(bg: ThemeBackground | undefined): TerminalSurface {
+export function computeTerminalSurface(bg: ThemeBackground | undefined, reducedEffects = false): TerminalSurface {
   const declared = bg?.['terminal-opacity'] ?? TERMINAL_DEFAULT_OPACITY;
+  // WHY (Destin, 2026-12-12, lighter-effects deck: "enabling reduce effects should just make everything fully
+  // opaque"): Reduced effects makes every surface solid, the terminal included; the backing token is unchanged.
+  if (reducedEffects) return { backing: hasBackgroundLayer(bg) ? 'panel' : 'canvas', opacity: 1 };
   if (!hasBackgroundLayer(bg)) return { backing: 'canvas', opacity: declared };
   return { backing: 'panel', opacity: Math.max(declared, TERMINAL_WALLPAPER_OPACITY_FLOOR) };
 }
@@ -560,8 +563,7 @@ export function computeOverlayTokens(
 }
 
 /** Implicit opacity fallback when a theme declares blur without opacity.
- *  Preserves translucent feel for themes written before the fields were decoupled.
- *  See GLASSMORPHISM-REFACTOR-PLAN.md § "Implicit opacity fallback". */
+ *  Preserves translucent feel for themes written before the fields were decoupled. */
 const IMPLICIT_GLASS_OPACITY = 0.77;
 
 const LAYOUT_ATTRS = ['data-chrome-style', 'data-input-style', 'data-bubble-style', 'data-header-style', 'data-statusbar-style'] as const;
@@ -685,6 +687,11 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   }
 
   // 3. Shape radius overrides
+  // WHY: clear every corner radius first so a theme (or the roundness override)
+  // that sets none doesn't inherit the previous theme's rounded corners.
+  for (const key of ['radius', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl', 'radius-2xl', 'radius-full']) {
+    root.style.removeProperty(`--${key}`);
+  }
   for (const [prop, value] of Object.entries(buildShapeCSS(theme.shape))) {
     root.style.setProperty(prop, value);
   }
@@ -700,9 +707,13 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   const rawBubbleBlur = theme.background?.['bubble-blur'] ?? 0;
   const panelsBlur = reducedEffects ? 0 : rawPanelsBlur;
   const bubbleBlur = reducedEffects ? 0 : rawBubbleBlur;
-  const panelsOpacity = theme.background?.['panels-opacity']
+  // WHY Reduced effects makes panels and bubbles fully solid (Destin, lighter-effects deck 2026-12-12: "enabling reduce effects
+  // should just make everything fully opaque"): it used to remove only the blur, leaving see-through panels with the wallpaper
+  // sharp behind text. Solid surfaces read better and need no frosting at all, which is what makes the app light on a
+  // computer drawing without its graphics chip (card #351: the frosting was ~90% of the drawing cost there).
+  const panelsOpacity = reducedEffects ? 1 : theme.background?.['panels-opacity']
     ?? (rawPanelsBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
-  const bubbleOpacity = theme.background?.['bubble-opacity']
+  const bubbleOpacity = reducedEffects ? 1 : theme.background?.['bubble-opacity']
     ?? (rawBubbleBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
 
   root.style.setProperty('--panels-blur', `${panelsBlur}px`);
@@ -722,9 +733,8 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   // (computeTerminalSurface) so TerminalView can never disagree with the vars.
   // `--terminal-backing` is consumed by the `.xterm-viewport` rule in
   // globals.css (the strip below the last cell row must match the grid).
-  // Reduced-effects does not lift the floor: the wallpaper is still there,
-  // only sharper, so the text needs the backing at least as much.
-  const terminalSurface = computeTerminalSurface(theme.background);
+  // Reduced effects makes the terminal fully solid (computeTerminalSurface).
+  const terminalSurface = computeTerminalSurface(theme.background, reducedEffects);
   const terminalBrightness = theme.background?.['terminal-brightness'] ?? 0.86;
   root.style.setProperty('--terminal-xterm-opacity', String(terminalSurface.opacity));
   root.style.setProperty('--terminal-backing', `var(--${terminalSurface.backing})`);
@@ -856,7 +866,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   //     LITERAL in the rule declaration forces the declaration itself to
   //     change on each apply → Chrome reruns the filter pipeline. Gated on
   //     [data-wallpaper] so solid themes never pay the stacking-context +
-  //     GPU cost for zero visual benefit. See GLASSMORPHISM-BLUR-FIX-PLAN.md.
+  //     GPU cost for zero visual benefit.
   //     Gradient backgrounds also qualify — they composite a real layer behind
   //     the chrome, so blurring it produces a visible effect just like an image.
   const glassCSSId = 'theme-glass';
@@ -968,6 +978,15 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     .layer-scrim[data-blur-background="true"] {
       backdrop-filter: blur(${scrimBlur}px);
       -webkit-backdrop-filter: blur(${scrimBlur}px);
+    }
+    /* WHY (Destin, 2026-12-07, N-4: the phone menu's search box should have "the glassmorphism effect we use
+       everywhere else"): the cards scrolling behind it are frosted, not readable through it. The popups'
+       blur, at least 12px so a solid theme (panels blur 0) still frosts; phone-density.css keeps it opaque
+       under Reduced effects. Literal px: Chromium does not repaint a blur written through a variable. */
+    .session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
+      background-color: color-mix(in srgb, var(--panel) 72%, transparent) !important;
+      backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
+      -webkit-backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
     }`;
 
   // 8. Theme font — inject Google Font <link> and set --font-sans/--font-mono

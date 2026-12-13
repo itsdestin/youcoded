@@ -152,6 +152,12 @@ export function __resetTagRegistryForTests() {
   snap = { tags: [], byId: new Map(), loading: true, error: null };
 }
 
+// WHY: a dropped or timed-out request (phone over remote access) makes the call REJECT instead of answering ok:false. Without this the
+// rejection skipped the re-read and the "Couldn't ..." notice. Turning it into the same ok:false answer reuses both existing paths.
+async function settle(call: () => Promise<any>): Promise<any> {
+  try { return await call(); } catch (error) { return { ok: false, error }; } // benign: becomes an ok:false answer, announced by the caller
+}
+
 export function useTagRegistry(opts?: { refreshOnMount?: boolean }): TagRegistryApi {
   const s = useSyncExternalStore(subscribe, () => snap);
   const refreshOnMount = !!opts?.refreshOnMount;
@@ -160,19 +166,19 @@ export function useTagRegistry(opts?: { refreshOnMount?: boolean }): TagRegistry
   // only if a tag actually changed.
   useEffect(() => { if (refreshOnMount) refreshTagRegistry(); }, [refreshOnMount]);
   const create = useCallback(async (label: string, color: TagColor) => {
-    const res: any = await (window as any).claude.tags.create(label, color);
+    const res: any = await settle(() => (window as any).claude.tags.create(label, color));
     load();
     // Card #134 round 4: a refused create used to just return null and the form did nothing. The registry re-read above shows truth.
     if (!res?.ok) announceFailed('create the tag', res?.error);
     return res?.ok ? (res.tag as TagRecord) : null;
   }, []);
   const update = useCallback(async (id: string, patch: { label?: string; color?: TagColor; archived?: boolean }) => {
-    const res: any = await (window as any).claude.tags.update(id, patch); load();
+    const res: any = await settle(() => (window as any).claude.tags.update(id, patch)); load();
     // Said only when the host answered "no" (ok:false); the re-read above puts the true name/colour back on screen.
     if (res && res.ok === false) announceFailed('save the tag', res.error);
   }, []);
   const remove = useCallback(async (id: string) => {
-    const res: any = await (window as any).claude.tags.delete(id); load();
+    const res: any = await settle(() => (window as any).claude.tags.delete(id)); load();
     if (res && res.ok === false) announceFailed('delete the tag', res.error);
   }, []);
   return useMemo(() => ({ ...s, reload: load, create, update, remove }), [s, create, update, remove]);

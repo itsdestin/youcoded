@@ -103,10 +103,14 @@ export class DailyBackup {
         // Backups scrub exactly what sync scrubs (DEFAULT_IGNORES) — secrets
         // like *.pem / id_rsa* must not land in iCloud any more than in a repo.
         filter: async (src, dst) => {
-          if (isIgnoredPath(path.relative(space.root, src))) return false;
+          // WHY: folder-only patterns ('build/') must not drop a plain file of
+          // that name, so look at what src is before matching.
+          let srcStat: fs.Stats | null = null;
+          try { srcStat = await fs.promises.stat(src); } catch { /* benign: unreadable entry is treated as a folder, as before */ }
+          if (isIgnoredPath(path.relative(space.root, src), srcStat ? srcStat.isDirectory() : true)) return false;
           // Same rule as Drive's --update: devices share today's folder.
           try {
-            const [from, to] = await Promise.all([fs.promises.stat(src), fs.promises.stat(dst)]);
+            const [from, to] = await Promise.all([srcStat ?? fs.promises.stat(src), fs.promises.stat(dst)]);
             return !(from.isFile() && to.isFile() && to.mtimeMs > from.mtimeMs);
           } catch { return true; }
         },

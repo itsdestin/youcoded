@@ -9,8 +9,8 @@
 //   grade must carry a quote from the answer it is grading, and a grade whose
 //   quote is not actually in that answer is DISCARDED, not warned about. The
 //   prompt asks for quotes too, but asking is not enforcement — the same
-//   falsifiability discipline test-engine/conversation-triage.mjs applies to
-//   its incident taxonomy, moved from the prompt into the checker.
+//   falsifiability discipline the (since-deleted, 2026-08-22) conversation-triage
+//   script applied to its incident taxonomy, moved from the prompt into the checker.
 //
 // WHY a contradiction only WARNS:
 //   When the judge asserts something the event stream can settle ("it never
@@ -346,7 +346,7 @@ function contradictionWarnings(grades: RawGrade[], checks: CheckResult[]): strin
 
 // --- prompt ------------------------------------------------------------------
 
-/** `Read {"file_path":"config.ts"}`, one per line — enough for the judge to see
+/** `Read {"file_path":"<file>"}`, one per line — enough for the judge to see
  *  whether the answer's claims about its own process line up. */
 function toolCallList(run: CaseRun): string {
   const calls = run.events

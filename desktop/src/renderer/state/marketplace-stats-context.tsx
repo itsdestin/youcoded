@@ -59,13 +59,12 @@ let cachedStats: { fetchedAt: number; value: StatsResponse } | null = null;
 
 // ── Provider ──────────────────────────────────────────────────────────────────
 
+// WHY (2026-12 hygiene): the onNetworkResult prop and the WorkerHealthProvider it fed were removed;
+// the "Marketplace unreachable" red dot they were meant to drive was never drawn anywhere.
 export function MarketplaceStatsProvider({
   children,
-  onNetworkResult,
 }: {
   children: React.ReactNode;
-  /** Optional callback fired after each /stats fetch attempt. Used by WorkerHealthProvider. */
-  onNetworkResult?: (ok: boolean) => void;
 }) {
   const [loading, setLoading] = useState(
     // If we have a fresh cache entry, we can start idle; otherwise show loading.
@@ -114,13 +113,18 @@ export function MarketplaceStatsProvider({
 
     try {
       const stats = await client.getStats();
+      // WHY: a proxy or captive portal can answer 200 with a non-JSON page, which the client
+      // turns into {}. Reject it here so it is not cached or stored as undefined totals;
+      // the existing error path keeps the totals already on screen.
+      if (!stats || typeof stats.plugins !== "object" || !stats.plugins ||
+          typeof stats.themes !== "object" || !stats.themes) {
+        throw new Error("the community totals did not answer");
+      }
       cachedStats = { fetchedAt: Date.now(), value: stats };
       if (cancelledRef.current) return;
       setPlugins(stats.plugins);
       setThemes(stats.themes);
       setError(null);
-      // Report success to the worker health indicator (if wired)
-      onNetworkResult?.(true);
     } catch (err) {
       // Log once and fall back to empty aggregates — never block the UI.
       console.warn(
@@ -130,12 +134,10 @@ export function MarketplaceStatsProvider({
       if (cancelledRef.current) return;
       // Totals already on screen stay (they are real); the failure is reported through `error`.
       setError(err instanceof Error && err.message ? err.message : 'the community totals did not answer');
-      // Report failure to the worker health indicator (if wired)
-      onNetworkResult?.(false);
     } finally {
       if (!cancelledRef.current) setLoading(false);
     }
-  }, [onNetworkResult]);
+  }, []);
 
   // Fetch (or serve from cache if fresh) on the first consumer, not on mount.
   const demanded = useRef(false);

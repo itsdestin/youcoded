@@ -195,6 +195,10 @@ export type DialogProps = {
   /** While true the dialog cannot be dismissed: the ✕ is disabled, and Escape and outside
    *  clicks do nothing. For work that must finish with the dialog on screen (a restore). */
   busy?: boolean;
+  /** The screen behind is dimmed but never blurred, whatever the theme. For a dialog shown when blurring is
+   *  exactly what is slow: the offer to reduce visual effects appears on computers drawing without a graphics
+   *  chip, where a whole-window blur is redone every frame anything behind it moves. */
+  dimOnly?: boolean;
   /**
    * The popup's own buttons, pinned under the scrolling body — they never scroll away, and the
    * body fades see-through where it meets them (guide: the content fades at the hidden edge).
@@ -214,6 +218,26 @@ export type DialogProps = {
   children: React.ReactNode;
 };
 
+/** The back chevron of a popup's header — the app's ONE back button (ast-grep no-hand-rolled-dialog-back-chevron).
+ *  `page`: the larger size a phone's full-screen page uses (Settings pushed from the phone menu, 2026-12-09), with the
+ *  44px touch target and a press fill. */
+export function DialogBackButton({ onClick, page = false }: { onClick: () => void; page?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label="Back"
+      className={page
+        ? 'coarse-hit w-9 h-9 flex items-center justify-center rounded-md text-fg-2 hover:text-fg hover:bg-inset transition-colors shrink-0'
+        : 'text-fg-muted hover:text-fg transition-colors w-7 h-7 flex items-center justify-center rounded-sm hover:bg-inset shrink-0'}
+    >
+      <svg className={page ? 'w-5 h-5' : 'w-4 h-4'} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+      </svg>
+    </button>
+  );
+}
+
 export function Dialog({
   open,
   onClose,
@@ -230,6 +254,7 @@ export function Dialog({
   scrollBody = true,
   screen,
   busy = false,
+  dimOnly = false,
   footer,
   onEnter,
   children,
@@ -270,7 +295,7 @@ export function Dialog({
 
   return createPortal(
     <>
-      <Scrim layer={layer} depth={depth} onClick={close} />
+      <Scrim layer={layer} depth={depth} onClick={close} className={dimOnly ? 'layer-scrim--dim-only' : ''} />
       {/* Outer wrapper centers and carries the stacking; the panel then runs at
           position:relative / z-index:auto. pointer-events-none lets clicks fall
           through to the Scrim beneath, which is what closes on outside-click. */}
@@ -307,17 +332,7 @@ export function Dialog({
             // than its children.
             <div className={`dialog-header flex items-center justify-between shrink-0 ${narrow ? 'min-h-12 px-3 py-2' : 'min-h-14 px-4 py-3'}`}>
               <div className="flex items-center gap-2 min-w-0">
-                {onBack && (
-                  <button
-                    onClick={onBack}
-                    aria-label="Back"
-                    className="text-fg-muted hover:text-fg transition-colors w-7 h-7 flex items-center justify-center rounded-sm hover:bg-inset shrink-0"
-                  >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-                    </svg>
-                  </button>
-                )}
+                {onBack && <DialogBackButton onClick={onBack} />}
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold text-fg truncate">{title}</h2>
                   {subtitle && <p className="text-3xs text-fg-muted mt-0.5">{subtitle}</p>}

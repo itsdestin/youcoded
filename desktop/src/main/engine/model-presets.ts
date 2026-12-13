@@ -114,7 +114,7 @@ const RESERVED: ReadonlyMap<string, ReservedReason> = new Map<string, ReservedRe
   // --- Sends this model's work to another computer ---------------------------
   // `--rpc host:port` offloads the model's WEIGHTS AND ITS COMPUTATION to an
   // llama.cpp RPC server over TCP — measured reaching the child at b10665, and
-  // not stripped. llama.cpp's own tools/rpc/README.md: the backend "is fragile
+  // not stripped. llama.cpp's own RPC-server README says the backend "is fragile
   // and insecure. Never run the RPC server on an open network or in a sensitive
   // environment!" A line pasted from a forum thread would send every prompt and
   // the model itself to an unauthenticated machine, with nothing in YouCoded

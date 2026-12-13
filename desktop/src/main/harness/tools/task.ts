@@ -1,6 +1,6 @@
 // Task — delegate one focused piece of work to a specialist subagent, which
 // works independently and reports back once (spec §1/§5, plan 1a). This is
-// the MODEL-FACING half of NativeSessionHost.createChild (Task 5): it
+// the MODEL-FACING half of NativeSessionHost.createChild: it
 // resolves the requested specialist, enforces the weak-model prompt floor,
 // checks the per-parent slot + single-writer invariants, and only THEN hands
 // the spawn to the host via ToolServices.specialists (native-session-host.ts's
@@ -23,13 +23,13 @@ import {
 } from '../specialists/delegated-models';
 import type { CatalogModel, ModelBinding } from '../../../shared/provider-types';
 
-// Minimal weak-model hardening (plan 1a): a specialist has NO access to the
+// Minimal weak-model hardening: a specialist has NO access to the
 // parent conversation, so a one-line prompt like "do the thing" leaves it to
-// guess the entire brief. This is a floor, not a quality bar — the full pass
-// (rubric-checked briefs) is plan 1b.
+// guess the entire brief. This length floor is not a quality bar; the
+// placeholder-prompt check below goes further.
 const MIN_PROMPT_LENGTH = 40;
 
-// Task 12, item 2 (plan 1b, spec §3): reject placeholder prompts — TODO, "task
+// Task 12, item 2: reject placeholder prompts — TODO, "task
 // 1", unexpanded template markers. This is layered ON TOP of the 40-char floor
 // above, not instead of it: a bare "todo"/"tbd"/"fixme" is already caught by
 // the floor, but a PADDED marker like "{{TASK_DESCRIPTION_GOES_HERE_PLEASE_FILL}}"
@@ -66,7 +66,7 @@ function reservationRefusalText(reservation: { reason: 'writer-busy' } | { reaso
     + 'Wait for one of the running specialists to finish before starting another.';
 }
 
-// Task 4 (plan 1c): the schema used to be built ONCE at module load, with the
+// Task 4: the schema used to be built ONCE at module load, with the
 // `agent` field's enum text baked from the (then-only) built-in roster. The
 // roster is now per project folder (SpecialistCatalog) — a module-level
 // schema would show every session on the machine the exact same specialist
@@ -97,10 +97,10 @@ function buildSchema(roster: SpecialistRoster) {
       + 'Passing a subdirectory narrows what the specialist can read (and, for a read-write specialist, edit). '
       + 'Required when starting a new specialist; omit when managing one by task_id.',
     ),
-    // Task 4 (plan 1b) — background execution. Optional so every existing 1a
+    // Task 4 — background execution. Optional so every existing 1a
     // call (which always blocks until the report comes back) keeps working
     // unchanged; only setting this true opts into the detached-run path. Also
-    // read on a task_id RESUME (Task 6): same meaning, applied to the resumed
+    // read on a task_id RESUME: same meaning, applied to the resumed
     // run instead of a new one.
     background: z.boolean().optional().describe(
       'Set true only when you have other useful, non-overlapping work to do while the specialist runs; the report is '
@@ -223,7 +223,7 @@ const TASK_ID_DOCTRINE =
   + "- A task_id that isn't one of THIS conversation's own specialists is refused the same way whether it "
   + 'belongs to another conversation or never existed — you can only manage specialists you yourself started.';
 
-// Task 4 (plan 1c): `roster` defaults to BUILTIN_ROSTER so every pre-existing
+// Task 4: `roster` defaults to BUILTIN_ROSTER so every pre-existing
 // caller (and every test that constructs this tool with no argument) keeps
 // seeing exactly the four built-ins, unchanged. The REAL caller
 // (harness-session.ts's syncTaskTool) now passes the session's own per-cwd
@@ -282,7 +282,7 @@ export function createTaskTool(
     // this the subject was the bare work_dir, so a remembered "Always allow" for
     // a read-only explorer at a path silently pre-approved a future read-write
     // worker at the SAME path too — the charter is the unit of envelope consent
-    // (spec §5), so a standing grant must never cross charters. Unknown agent
+    //, so a standing grant must never cross charters. Unknown agent
     // name falls back to the bare work_dir: execute() above already refuses an
     // unknown specialist before ever spawning, so this text is only ever shown
     // on an ask that is about to be declined anyway, never a real standing grant.
@@ -314,7 +314,7 @@ export function createTaskTool(
     // means tool-name-only matching (NativeTool.permissionSubject's own
     // documented contract), never a crash on a path that was never given.
     //
-    // Task 4 (plan 1c) — the subject now also carries the specialist's OWN id
+    // Task 4 — the subject now also carries the specialist's OWN id
     // when it isn't a built-in: `${charter}:${workDir}:file:${id}`, never the
     // bare `${charter}:${workDir}` a built-in still gets. WHY: a grant
     // remembered for the built-in Worker must never auto-hire a helper some
@@ -536,7 +536,7 @@ export function createTaskTool(
       // `parent` request bypasses catalog resolution.
       const requestedModel = resolveRequestedModel(args.model, specialist.modelPreference);
       let resolvedBinding: ModelBinding | undefined;
-      // Hoisted out of the `if` below (Task 5, plan 1c) so the model-record
+      // Hoisted out of the `if` below so the model-record
       // computation after it can read `resolution?.fellBack` — undefined
       // (never entered the block) reads the same as "no fallback happened",
       // which is correct: the 'parent' path never falls back to anything.
@@ -573,7 +573,7 @@ export function createTaskTool(
         resolvedBinding = resolution.binding;
       }
 
-      // Task 5 (plan 1c) — the model actually used, recorded onto the ledger
+      // Task 5 — the model actually used, recorded onto the ledger
       // row/run view alongside the delegation itself. `label` is the RAW
       // model id, deliberately not a pretty display name: it is the only
       // honest label available at this point in the pipeline — Settings
@@ -592,7 +592,7 @@ export function createTaskTool(
           }
         : undefined;
 
-      // Task 1 (plan 1b): ONE synchronous reserve-or-refuse call, folding the
+      // Task 1: ONE synchronous reserve-or-refuse call, folding the
       // single-writer check and the slot check into the same step (host-side:
       // reserveSpecialist). 1a's split — check isWriterBusy() here, then set
       // the lock after an await deep inside spawnSpecialist — was safe only
@@ -603,7 +603,7 @@ export function createTaskTool(
       const reservation = services.reserve(parentId, { writer: specialist.charter === 'read-write' });
       if (!reservation.ok) return { text: reservationRefusalText(reservation), isError: true };
 
-      // Per-conversation spawn budget (Task 12, item 3): a LIFETIME cap,
+      // Per-conversation spawn budget: a LIFETIME cap,
       // distinct from the concurrency slot above. WHY it is spent AFTER the slot
       // is reserved (2026-12-07 harness review): spent first, every "a writer is
       // busy" / "at capacity" refusal burned one launch that never ran, so a model
@@ -620,7 +620,7 @@ export function createTaskTool(
         };
       }
 
-      // Task 4 (plan 1b) — background: the reservation's release ownership
+      // Task 4 — background: the reservation's release ownership
       // moves off THIS call site the moment spawnBackground actually returns:
       // the detached delivery chain (native-session-host.ts's
       // spawnSpecialistBackground) releases it once the run settles, however

@@ -78,6 +78,14 @@ describe('finding a browser, and what the person may type', () => {
     expect(hostPortKey('https://router.lan/')).toBe('router.lan:443');
     expect(normaliseAddress('example.com/path')).toBe('https://example.com/path');
     for (const bad of ['file:///etc/passwd', 'javascript:alert(1)']) expect(() => normaliseAddress(bad)).toThrow(/Only http and https/);
+    // WHY: a typed host:port was once mistaken for a "scheme:" and refused. Addresses on this computer open over plain http, everything else https.
+    for (const [typed, opened] of [
+      ['localhost:3000', 'http://localhost:3000/'], ['localhost', 'http://localhost/'], ['app.localhost:3000', 'http://app.localhost:3000/'],
+      ['127.0.0.1:8080', 'http://127.0.0.1:8080/'], ['127.5.5.5', 'http://127.5.5.5/'], ['[::1]:5173', 'http://[::1]:5173/'], ['0.0.0.0:80/x', 'http://0.0.0.0/x'],
+      ['example.com:8080', 'https://example.com:8080/'], ['example.com:8080/x', 'https://example.com:8080/x'], ['example.com', 'https://example.com/'],
+      ['localhost.evil.com', 'https://localhost.evil.com/'], ['192.168.1.5:3000', 'https://192.168.1.5:3000/'], ['printer.local', 'https://printer.local/'],
+      ['https://localhost:3000', 'https://localhost:3000/'], ['http://example.com', 'http://example.com/'], ['http://localhost:3000', 'http://localhost:3000/'],
+    ]) expect(normaliseAddress(typed), typed).toBe(opened);
   });
 });
 

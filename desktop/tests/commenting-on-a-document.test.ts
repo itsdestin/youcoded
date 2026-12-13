@@ -54,15 +54,16 @@ describe('comments over the document-comments channels', () => {
   let done: () => Promise<void>;
   let sent: Array<{ channel: string; payload: any }>;
   let ipcMain: ReturnType<typeof fakeIpcMain>;
+  let known: string[]; // the folders the app currently recognises; a test can empty it to play "the project is no longer known"
   const call = (channel: string, payload: any, e?: any) => ipcMain.call(channel, payload, e);
 
   beforeEach(async () => {
     ({ root, done } = await makeRoot('ycd-doc-comments-ipc-'));
-    sent = [];
+    sent = []; known = [root];
     const deps = {
       getAllWebContents: () => [{ isDestroyed: () => false, send: (channel: string, payload: any) => sent.push({ channel, payload }) }],
       // A bare temp folder is only "known" because a live chat runs there, as a real window supplies it.
-      sessionRoots: () => [root],
+      sessionRoots: () => known,
     };
     ipcMain = fakeIpcMain();
     wireDocCommentsPush(deps);
@@ -289,6 +290,21 @@ describe('comments over the document-comments channels', () => {
     sent.length = 0;
     await addComment({ path: 'docs/gone.md', projectRoot: root, selector: CELL_A1, text: 'x', author: 'user' });
     // settle (negative assertion): the dropped window's watch must produce no push for its own file.
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(sent.filter((s) => s.channel === IPC.CHANGED)).toHaveLength(0);
+  });
+
+  // WHY: unwatch used to re-run the project-root gate / target resolution; once the root was no longer recognised the
+  // refusal skipped the release and the watcher leaked. It must release the target that watch registered.
+  it('unwatch still releases the watch after the project root stops being recognised', async () => {
+    const e = fakeEvent(9);
+    await call(IPC.WATCH, { path: 'docs/live2.md', projectRoot: root }, e);
+    known = [];
+    await call(IPC.UNWATCH, { path: 'docs/live2.md', projectRoot: root }, e);
+    known = [root];
+    sent.length = 0;
+    await addComment({ path: 'docs/live2.md', projectRoot: root, selector: CELL_A1, text: 'x', author: 'user' });
+    // settle (negative assertion): nothing may be pushed to a window that unwatched the file.
     await new Promise((r) => setTimeout(r, 1200));
     expect(sent.filter((s) => s.channel === IPC.CHANGED)).toHaveLength(0);
   });

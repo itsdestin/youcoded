@@ -1,4 +1,4 @@
-// browser.ts — the Browser's channels (spec docs/active/specs/2026-10-13-assistant-browser-design.md).
+// browser.ts — the Browser's channels (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
 //
 // Every entry is desktopOnly: the browser runs on this computer, and its live
 // picture and controls are not sent to phones in this release (a phone's
@@ -21,6 +21,9 @@ const watchers = new Map<string, Map<number, Sender>>();
 /** Conversations whose picture the WORKER is streaming. A window may start
  *  watching before the browser runs; the stream starts when it does. */
 const streaming = new Set<string>();
+/** Windows that already have our one 'destroyed' listener. WHY: the listener used to be added on every
+ *  watch, and unwatching never removed it, so reopening the panel piled them up on the same window. */
+const destroyHooked = new Set<number>();
 let wired = false;
 /** Hears each conversation's open Browser card (or null). Set once by ipc-handlers.ts, which turns it into a session fact every screen
  *  gets (session-live.ts browserAsk), so a phone can draw the card (card #205). */
@@ -130,7 +133,14 @@ export const browserChannels: MainChannelDef[] = [
       if (!ws) { ws = new Map(); watchers.set(sessionId, ws); }
       if (!ws.has(sender.id)) {
         ws.set(sender.id, sender);
-        sender.once?.('destroyed', () => unwatchSender(sessionId, sender.id));
+      }
+      // WHY: one listener per window (not per watch); when the window dies it stops watching every conversation.
+      if (!destroyHooked.has(sender.id) && sender.once) {
+        destroyHooked.add(sender.id);
+        sender.once('destroyed', () => {
+          destroyHooked.delete(sender.id);
+          for (const sid of [...watchers.keys()]) unwatchSender(sid, sender.id);
+        });
       }
       // Only start a picture for a browser that's already running — watching
       // must never launch a browser by itself.

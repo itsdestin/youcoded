@@ -1,4 +1,4 @@
-// GGUF filename → quant metadata (spec §4.2). PURE — no fs/network — so the
+// GGUF filename → quant metadata. PURE — no fs/network — so the
 // unsloth fixture tests pin every naming family we claim to support:
 //   standard  …-Q4_K_M.gguf / …-Q8_0.gguf / …-IQ2_XXS.gguf / …-F16.gguf
 //   unsloth   …-UD-Q4_K_XL.gguf (dynamic quants, often in a subfolder)
@@ -109,7 +109,7 @@ export function parseGgufName(fileName: string): ParsedGgufName | null {
   };
 }
 
-/** Plain-language quality/size description per quant family (spec §4.2). */
+/** Plain-language quality/size description per quant family. */
 export function quantDescription(quant: string): string {
   // Case-folded and stripped of a double quant's leading float type, so
   // `f16-q8_0` reads as the Q8_0 it mostly is and `q4_k_m` as Q4_K_M.
@@ -119,9 +119,15 @@ export function quantDescription(quant: string): string {
   if (/^Q8/.test(q)) return 'Highest quality quantization — near-original output';
   if (/^Q6/.test(q)) return 'Very high quality — slightly smaller than Q8';
   if (/^Q5/.test(q)) return 'High quality — a good step down in size';
-  if (/^Q4/.test(q)) return quant.startsWith('UD-')
+  // WHY /^UD-/i and not startsWith('UD-'): the parser keeps a publisher's
+  // casing, so a lowercase `ud-q4_k_xl` lost its "unsloth dynamic" line.
+  if (/^Q4/.test(q)) return /^UD-/i.test(quant)
     ? 'Recommended — unsloth dynamic quant, best quality for the size'
     : 'Recommended balance of quality and size';
+  // WHY its own line (2026-12-10, Destin): IQ4_XS / IQ4_NL start with "I", so
+  // they missed the Q4 test above and fell to "Smallest — significant quality
+  // loss" even though they are a 4-bit quant, larger and better than any Q3.
+  if (/^IQ4/.test(q)) return 'Good quality — tightly packed 4-bit, a little smaller than Q4';
   if (/^(I?Q3)/.test(q)) return 'Compact — noticeable quality loss on hard tasks';
   return 'Smallest — significant quality loss, fits tight machines';
 }

@@ -353,12 +353,14 @@ describe('eight tabs open: global listeners', () => {
 // Controls: each proves a probe the budgets above rely on can see a render at
 // all, so a zero above cannot be "passing" because the probe went blind.
 describe('the probes see real work', () => {
-  it('a reply streaming into the visible tab redraws that tab per word', async () => {
+  // One word arrives per 16 ms frame; streamed text redraws at most 30 times a second (transcript-batch.ts
+  // STREAM_REDRAW_TARGET_HZ), so once the frame rate is learned the tab redraws on every 2nd frame.
+  it('a reply streaming into the visible tab redraws that tab at least every other word', async () => {
     const visible = app.visibleId();
     const reply = await app.beginReply(visible);
     await reply.words(WORDS);
     await reply.end();
-    expect(app.chatRenders(visible)).toBeGreaterThanOrEqual(WORDS);
+    expect(app.chatRenders(visible)).toBeGreaterThanOrEqual(WORDS / 2);
   });
 
   it('the visible thinking tab ticks its own timer', async () => {

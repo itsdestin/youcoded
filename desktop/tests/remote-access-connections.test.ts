@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { authOkMessage, choosePhonePageSource } from '../src/main/remote-server';
-import { FakeSocket, addPhone, handshake, newServer, settleTick } from './helpers/remote-rig';
+import { FakeSocket, addPhone, flushServers, handshake, newServer, settleTick } from './helpers/remote-rig';
 
 vi.mock('ws', async () => {
   const { EventEmitter: EE } = await import('events');
@@ -28,9 +28,10 @@ beforeEach(() => {
     return { ...actual, remoteDeviceStorePath: () => join(dir, '.remote-devices.json') };
   });
 });
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  await flushServers();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   vi.resetModules(); vi.doUnmock('../src/main/remote-paths'); vi.restoreAllMocks();
 });
 
@@ -236,6 +237,30 @@ describe('a phone pairs and signs in', () => {
     expect(ws.last().payload).toEqual({ ok: true });
     const { failedMessageAnswer } = await import('../src/main/remote-failed-answer');
     expect(failedMessageAnswer('not json', new Error('x'))).toBeNull();
+  });
+
+  // A malformed frame from a not-yet-signed-in peer makes the socket emit 'error'; unhandled, that crashes the app.
+  it('a socket error before sign-in does not throw', async () => {
+    const { server } = await newServer();
+    const ws = new FakeSocket();
+    server.handleConnection(ws, { socket: { remoteAddress: '127.0.0.1' } });
+    expect(() => ws.emit('error', new Error('Max payload size exceeded'))).not.toThrow();
+  });
+
+  // WHY: a phone that hangs up while its password is being checked must not leave a paired-device row or a ghost client.
+  it('a phone that hangs up during the password check is not paired or added', async () => {
+    let finish!: (ok: boolean) => void;
+    const { server } = await newServer({ config: { verifyPassword: () => new Promise<boolean>((r) => { finish = r; }) } });
+    const ws = new FakeSocket();
+    server.handleConnection(ws, { socket: { remoteAddress: '127.0.0.1' } });
+    ws.emit('message', JSON.stringify({ type: 'auth', ...PW }));
+    await settleTick();
+    ws.readyState = 3; ws.emit('close');
+    finish(true);
+    await settleTick();
+    expect(server.clients.size).toBe(0);
+    expect(server.devices.list()).toHaveLength(0);
+    expect(ws.frames).toEqual([]);
   });
 });
 

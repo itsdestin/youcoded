@@ -14,6 +14,8 @@
 // exactly like the main window, so its golden `[]` for those three is replaced by the main window's own actions. Both are asserted below.
 // ONE MORE (Destin 2026-10-21, a reply shows when it was last updated): TRANSCRIPT_TOOL_RESULT now carries the event's
 // `timestamp`, which moves the reply's shown time forward (`withToolResultTime` below).
+// NEW (deck cc-workflows-messaging, 2026-12-09): `peer-delivery` had no old translator; its entries were written from the
+// one translation every screen shares (a sent message's delivery state, replayed from a page too).
 import { describe, it, expect } from 'vitest';
 import golden from './fixtures/transcript-event-actions.golden.json';
 import { MATRIX } from './helpers/transcript-event-matrix';

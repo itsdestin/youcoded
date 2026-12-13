@@ -262,6 +262,12 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         parentAgentToolUseId: ev.data.parentAgentToolUseId,
       } as ChatAction];
 
+    case 'peer-delivery':
+      // Claude Code's hidden notice of what became of a message Claude sent to another session: it only
+      // changes the sender's card (state/peer-delivery-fact.ts), so it replays from a page too.
+      if (!ev.data?.msgId || !ev.data.state) return [];
+      return [{ type: 'PEER_DELIVERY', sessionId, msgId: ev.data.msgId, state: ev.data.state } as ChatAction];
+
     case 'replay-complete':
       // End of a transcript replay: reap cards the history left 'running'.
       // Synthesized by the replay handler in main, never parsed from a transcript,

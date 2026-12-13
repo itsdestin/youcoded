@@ -11,6 +11,7 @@ import { SessionStore, type NativeSessionHeader } from '../src/main/harness/sess
 import { readTranscriptPage } from '../src/main/transcript-page';
 import { parseTranscriptLine } from '../src/main/transcript-watcher';
 import { chatReducer, markOrphanedShellRuns } from '../src/renderer/state/chat-reducer';
+import { applyOpenReply, holdHistoryUntilPage } from '../src/renderer/state/session-fill';
 import { projectTimeline } from '../src/renderer/state/timeline-presentation';
 import { serializeChatState, deserializeChatState, createSessionChatState } from '../src/renderer/state/chat-types';
 import type { ChatState, ChatAction } from '../src/renderer/state/chat-types';
@@ -1230,6 +1231,39 @@ describe('opening a saved conversation page by page', () => {
   });
 });
 
+// WHY (a past chat continued on the phone should feel seamless): the restarted session takes the past tab's
+// timeline over, and its refill must not empty the screen while the page that replaces it is not ready yet.
+describe('a past chat taken over by its restarted session', () => {
+  const PAST = 'past:c1';
+  const pastWith = (...actions: ChatAction[]) => feed(chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: PAST }), ...actions.map((a) => ({ ...a, sessionId: PAST }) as ChatAction));
+
+  it('moves the timeline to the new session as it stands', () => {
+    const st = feed(pastWith(heard('o1', 'old')), act('SESSION_STATE_MOVE', { from: PAST, to: S, sessionId: undefined }));
+    expect(st.has(PAST)).toBe(false);
+    expect(userTexts(st)).toEqual(['old']);
+  });
+
+  it('keeps the history on screen until a page arrives to replace it', () => {
+    let st = from(heard('o1', 'old'));
+    const deps = { dispatch: (a: ChatAction) => { st = chatReducer(st, a); }, flush: () => {}, play: () => {} };
+    const reply = (page: unknown) => ({ ok: true, resume: 'page', before: [], after: [], page, facts: { working: false } }) as any;
+    holdHistoryUntilPage(S);
+    applyOpenReply(deps, S, reply(null), { acceptPage: false });
+    expect(userTexts(st)).toEqual(['old']);
+    applyOpenReply(deps, S, reply({ events: [mkEv('user-message', { text: 'fresh' }, { uuid: 'f1', sessionId: S, timestamp: 2 })], cursor: null, hasMore: false }), { acceptPage: true });
+    expect(userTexts(st)).toEqual(['fresh']);
+  });
+
+  it('draws the first message without thinking dots while the chat is not running, and starts them when the restarted chat sends it', () => {
+    let st = pastWith(send('go on', 1, { sendId: 's1', noTurn: true }));
+    expect(st.get(PAST)!.isThinking).toBe(false);
+    expect(st.get(PAST)!.timeline.filter((e) => e.kind === 'user')).toHaveLength(1);
+    st = feed(st, act('SESSION_STATE_MOVE', { from: PAST, to: S, sessionId: undefined }), send('go on', 2, { sendId: 's1' }));
+    expect(ss(st).isThinking).toBe(true);
+    expect(users(st)).toHaveLength(1); // the same send, not a second bubble
+  });
+});
+
 describe('a retry that discarded part of a reply, when the chat is reopened', () => {
   const drop = (uuid: string, partIds: string[]) => ev('assistant-thinking', uuid, { dropPart: { partIds } }, 3);
   const load = (events: TranscriptEvent[], base: ChatState = start()) => feed(base, page(events));
@@ -1292,6 +1326,19 @@ describe("Claude Code's resume placeholder after a crash", () => {
     st = live(st, [hiddenContinue, placeholder]);
     expect(firstReply(st).stopReason).toBe('interrupted');
     expect(ss(st).timeline.filter((e) => e.kind === 'assistant-turn')).toHaveLength(1);
+  });
+
+  // WHY: after a background helper reports back, Claude Code records the same words tagged with the real model. Its terminal
+  // shows nothing; the chat must show nothing too: no bubble, no "Interrupted." on the earlier finished reply, and no turn
+  // left thinking.
+  it('draws nothing for a real-model "No response requested." reply, live or from history', () => {
+    const modelTagged = { type: 'assistant', uuid: 'nr', timestamp: '2026-11-23T19:50:00.000Z', message: { model: 'claude-opus-5-5', role: 'assistant', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 7 }, content: [{ type: 'text', text: 'No response requested.' }] } };
+    for (const st of [live(start(), [...finished, modelTagged]), reopened([...finished, modelTagged])]) {
+      expect(ss(st).timeline.filter((e) => e.kind === 'assistant-turn')).toHaveLength(1);
+      expect(firstReply(st).stopReason).toBe('end_turn');
+      expect(texts(st)).toEqual(['All done.']);
+      expect(ss(st).isThinking).toBe(false);
+    }
   });
 
   it('marks it too when the new message was typed first, leaves finished replies alone, and ignores a Stop before the next reply', () => {

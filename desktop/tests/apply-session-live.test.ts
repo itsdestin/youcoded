@@ -29,6 +29,11 @@ describe('applySessionLive', () => {
     expect(x.chip).toHaveBeenCalledWith('s', 'sonnet');
     expect(x.sess).toHaveBeenCalledWith('s', 'sonnet');
   });
+  it('a Claude Code model id in different letter case still finds its alias', () => {
+    const x = make();
+    applySessionLive({ sessionId: 's', kind: 'model', model: 'Claude-Opus-4-7' }, x.d);
+    expect(x.chip).toHaveBeenCalledWith('s', 'opus[1m]');
+  });
   it('a native model id is kept as it is and never touches the Claude chip', () => {
     const x = make(true);
     applySessionLive({ sessionId: 's', kind: 'model', model: 'gpt-5.5' }, x.d);

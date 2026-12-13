@@ -69,7 +69,33 @@ export interface FitEstimate {
      *  does not handle). The bubble then says "up to N GB", because printing an
      *  estimate as an exact figure is the fake precision R1-25 forbids. */
     contextBytesIsUpperBound?: boolean;
+    /** 2026-12-10 (Destin: "each of the tags should have a hover tooltip that explains
+     *  estimated/calculated system ram/vram, model memory needed"): the machine-side
+     *  numbers the verdict was reached from, so the fit pill can show its working.
+     *  Absent from an older main → the pill has no bubble. */
+    memory?: FitMemory;
   };
+}
+
+/** What the fit verdict compared, all in bytes. Every field is what estimateFit used. */
+export interface FitMemory {
+  /** Model + vision file + context memory + working headroom. */
+  needBytes: number;
+  /** The graphics chip's memory (or its share of system memory); absent when no GPU was found. */
+  gpuBytes?: number;
+  /** True when gpuBytes is a share of the same memory everything else uses. */
+  gpuIsShared?: boolean;
+  /** Memory the computer reports free right now. */
+  freeNowBytes: number;
+  /** Held by local models already loaded. */
+  loadedBytes: number;
+  /** The most this model can have before it spills over (the "fits" line is 90% of it). */
+  roomBytes: number;
+  /** All the memory this computer has. */
+  totalBytes?: number;
+  /** One plain sentence: why the verdict came out as it did. Written in main so the
+   *  bubble and the verdict can never disagree. */
+  why: string;
 }
 
 /** Which company made the graphics chip. Only the first two have a faster
@@ -123,7 +149,7 @@ export interface DownloadProgress {
 }
 
 /** What state a download on disk is in. A model is only usable when every
- *  declared part is published — see docs/active/specs/2026-08-26-model-download-resume-design.md.
+ *  declared part is published — see docs/archive/specs/2026-08-26-model-download-resume-design.md.
  *    complete    — every part present; the ordinary case
  *    unfinished  — short of parts (a .partial, or nothing but a manifest yet),
  *                  WITH an UNSTAMPED manifest → resumable

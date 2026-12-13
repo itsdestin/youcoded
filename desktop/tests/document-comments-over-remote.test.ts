@@ -130,4 +130,15 @@ describe('docComments over remote access', () => {
     );
     expect(sent.find((s) => s.type === 'docComments:changed').payload).toEqual({ path: 'docs/live.md', projectRoot: root });
   });
+
+  // A phone's socket closing must also clear the main-process watch bookkeeping, not just the watcher refcount.
+  it('forgets a phone\'s watches when its socket closes', async () => {
+    const { __watchedTargetKeyCountForTest } = await import('../src/main/ipc/doc-comments');
+    const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) });
+    expect((await ask('docComments:watch', { path: 'docs/live.md', projectRoot: root }, { id: 'phone-close', ws })).ok).toBe(true);
+    expect(__watchedTargetKeyCountForTest()).toBeGreaterThan(0);
+    ws.emit('close');
+    // Ids restart per server, so earlier tests' stale keys may share this id; all must be gone either way.
+    expect(__watchedTargetKeyCountForTest()).toBe(0);
+  });
 });

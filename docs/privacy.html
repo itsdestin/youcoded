@@ -17,7 +17,8 @@
   <div class="policy-nav"><a href="privacy.html" aria-current="page">Privacy</a>
 <a href="terms.html">Terms</a>
 <a href="security.html">Security</a>
-<a href="changelog.html">Changelog</a></div>
+<a href="changelog.html">Changelog</a>
+<a href="roadmap.html">Roadmap</a></div>
 </nav>
 <main>
   <div class="document-layout">
@@ -35,7 +36,7 @@
         <p class="eyebrow">Legal</p>
         <h1 id="youcoded-privacy-policy" tabindex="-1">YouCoded Privacy Policy</h1>
         <div class="policy-meta">
-          <div class="effective-date"><p><strong>Effective date:</strong> November 5, 2026</p></div>
+          <div class="effective-date"><p><strong>Effective date:</strong> November 19, 2026</p></div>
           <a class="source-link" href="https://github.com/itsdestin/youcoded/blob/master/PRIVACY.md">View source ↗</a>
         </div>
       </header>
@@ -87,7 +88,7 @@
 </ul>
 <p><strong>Two one-time messages:</strong></p>
 <ul>
-<li><strong>Setup progress, on a new install only.</strong> Once each, with the same code, version and platform: that the app was opened for the first time, that setup finished, that a first message was sent, and, if a setup step failed, that step&#x27;s name (for example <code>node</code>). Never the error text, file paths or anything you typed. Installs from before this was added never send them.</li>
+<li><strong>Setup progress, on a new install only.</strong> Once each, with the same code, version and platform: that the app was opened for the first time, that setup finished, that a first message was sent, and, if a setup step failed or was cancelled, a one-word name for it (for example <code>node</code>, <code>key</code> or <code>cancelled</code>). Never the error text, file paths or anything you typed. Installs from before this was added never send them.</li>
 <li><strong>Turning the count off.</strong> When you switch it off, the app sends one last notice saying so, with the version and platform but <strong>without</strong> the device code, and then nothing more.</li>
 </ul>
 <p><strong>What our server adds:</strong> Your country and region (for example, US state), worked out by Cloudflare from your internet address.</p>
@@ -103,7 +104,7 @@
 <ul>
 <li>Your GitHub numeric ID and username, your display name and avatar picture link, and the handle you pick for YouCoded.</li>
 <li>When the account was created, and one &quot;last seen&quot; time (see 3.4).</li>
-<li>A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The next app update adds a button to sign out of every device at once.</li>
+<li>A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The Sign out everywhere button in your account settings signs out every device at once.</li>
 <li>While you are in the middle of signing in (about 15 minutes), a scrambled, time-limited marker of your internet address, used only to limit sign-in attempts. It is deleted when the sign-in attempt expires.</li>
 </ul>
 <p><strong>How long:</strong> Until you delete your account. In the app: Settings → Account → Delete account. It removes your account and everything listed in 3.2 to 3.6 straight away. You can download a copy first with Settings → Account → Download my data.</p>
@@ -140,7 +141,7 @@
 <p>Cross-device sync is optional and has to be switched on. It needs a YouCoded account and a GitHub connection. It keeps your conversations, notes and chosen project folders the same on all of your computers.</p>
 <p><strong>What the YouCoded server receives for this (a &quot;live signal&quot; connection, only while sync is on and you are signed in):</strong></p>
 <ul>
-<li><strong>Your computer&#x27;s name</strong> (the name your operating system gives it, such as &quot;Destin&#x27;s Z13&quot; or &quot;Sam&#x27;s MacBook&quot;). <em>This often contains a person&#x27;s real name.</em> It is shown on your other devices in &quot;Your devices&quot;.</li>
+<li><strong>Your computer&#x27;s name</strong> (the name your operating system gives it, such as &quot;Alex&#x27;s laptop&quot; or &quot;Sam&#x27;s MacBook&quot;). <em>This often contains a person&#x27;s real name.</em> It is shown on your other devices in &quot;Your devices&quot;.</li>
 <li><strong>A device ID</strong> (a random ID the app creates for that computer).</li>
 <li><strong>Which sessions are open and which computer is holding each</strong> (session IDs, the holding computer&#x27;s name and ID, and a five-minute timer). This prevents two computers from continuing the same conversation at once and corrupting it.</li>
 <li><strong>A &quot;something changed here&quot; signal.</strong> It carries the name of the sync repository that changed. For a project folder, that name is built from the <strong>project&#x27;s folder name</strong> (lowercased and tidied) plus a short code, so a project called &quot;Tax Return 2026&quot; shows as &quot;tax-return-2026&quot; plus a code. For your Personal sync, it is a fixed name.</li>
@@ -167,7 +168,7 @@
 <li><strong>Announcements and changelog.</strong> An announcement file is fetched from GitHub at launch and hourly while the app runs, and the changelog when you open it.</li>
 <li><strong>Marketplace, themes, integrations, model lists, search settings.</strong> Public lists and files from <code>raw.githubusercontent.com</code> and <code>api.youcoded.ai</code> (marketplace), plus public model lists from <code>models.dev</code> and OpenRouter.</li>
 <li><strong>Theme fonts.</strong> If a theme uses a Google web font in the document editors, the app downloads the font from Google Fonts.</li>
-<li><strong>Setup downloads.</strong> First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), the GitHub command line tool and Git for Windows (from GitHub), and on Android runtime packages (Termux mirrors). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.</li>
+<li><strong>Setup downloads.</strong> First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.</li>
 </ul>
 <h3 id="310-features-you-choose-that-talk-to-other-companies" tabindex="-1">3.10 Features you choose that talk to other companies</h3>
 <p>Whatever you connect sends data to that company, under that company&#x27;s policy:</p>
@@ -194,7 +195,7 @@
 <li><strong>GitHub</strong> hosts the app&#x27;s source code and releases, the marketplace and theme lists, and the sign-in; and it holds your private sync repositories and any bug report you send. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub&#x27;s privacy statement</a>.</li>
 <li><strong>Anthropic</strong>, <strong>OpenAI</strong>, <strong>Google</strong>, <strong>OpenRouter</strong> (and the models behind it) and other AI providers you choose receive your prompts. <a href="https://www.anthropic.com/privacy">Anthropic</a>, <a href="https://openai.com/consumer-privacy/">OpenAI</a>, <a href="https://openrouter.ai/docs/guides/privacy/data-collection">OpenRouter data collection</a>.</li>
 <li><strong>Google (Drive, Fonts)</strong>, <strong>Apple (iCloud)</strong> if you choose them.</li>
-<li><strong>Hugging Face, npm, Node.js, Termux</strong>: download sources for optional components.</li>
+<li><strong>Hugging Face, npm, Node.js</strong>: download sources for optional components.</li>
 <li><strong>Exa, Tavily, DuckDuckGo, Plaid</strong> and any MCP servers or integrations you connect.</li>
 </ul>
 <p>YouCoded does not sell data, run ads, or have commercial data partners. Within YouCoded, only the project owner can read the server&#x27;s data.</p>
@@ -251,7 +252,8 @@
   <nav class="policy-nav" aria-label="Site pages"><a href="privacy.html" aria-current="page">Privacy</a>
 <a href="terms.html">Terms</a>
 <a href="security.html">Security</a>
-<a href="changelog.html">Changelog</a></nav>
+<a href="changelog.html">Changelog</a>
+<a href="roadmap.html">Roadmap</a></nav>
   <a href="https://github.com/itsdestin/youcoded/blob/master/PRIVACY.md">Source Markdown ↗</a>
 </footer>
 </body>

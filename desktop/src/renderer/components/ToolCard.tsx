@@ -27,6 +27,7 @@ import { AskQuestionCompact } from './AskQuestionCompact';
 import { asString } from '../utils/tool-input';
 import { managementTargetId, useBackgroundTarget } from '../hooks/useBackgroundTarget';
 import { managementDisplay } from './management-labels';
+import { usePeerMessage } from '../hooks/usePeerMessage';
 import { normalizeQuestions, isValidQuestions, OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder } from './ask-question-normalize';
 // Full-auto safety stop (spec 2026-08-12, M5 2b): per-family copy + the
 // status-bar chip colors, so the footer band can never drift from the chip.
@@ -164,7 +165,7 @@ export function StackedSkillsCard({ skills }: { skills: ToolCallState[] }) {
 
 export function friendlyToolDisplay(
   tool: ToolCallState,
-  ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string },
+  ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../shared/peer-delivery').PeerDeliveryState } },
 ): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument
@@ -355,6 +356,7 @@ export function friendlyToolDisplay(
     // Claude Code's helper and background-task management, and the native command checks
     // (2026-10-22): their wording lives in management-labels.ts.
     case 'SendMessage':
+    case 'ListAgents':
     case 'TaskOutput':
     case 'TaskStop':
     case 'BashOutput':
@@ -362,7 +364,7 @@ export function friendlyToolDisplay(
     case 'Monitor':
     case 'ScheduleWakeup':
     case 'Workflow':
-      return managementDisplay(tool, active, ctx?.targetLabel);
+      return managementDisplay(tool, active, ctx?.targetLabel, ctx?.peer);
 
     case 'Agent': {
       // Fix: a non-string description rendered "Agent: [object Object]".
@@ -1411,10 +1413,13 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A helper's ask is the ONE thing that still force-opens a card, and it
   // applies to a chatsearch card too: its buttons are useless behind a
   // collapsed header (Specialists 1c).
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool));
+  // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
+  // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
+  const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
+  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || workflowAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk) setExpanded(true); }, [nestedAsk]);
+  useEffect(() => { if (nestedAsk || workflowAsk) setExpanded(true); }, [nestedAsk, workflowAsk]);
   useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
@@ -1448,10 +1453,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
   const targetLabel = useBackgroundTarget(sessionId, managementTargetId(tool.toolName, tool.input));
+  // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
+  // Subscribes to nothing on any other card.
+  const peer = usePeerMessage(sessionId, tool);
   const display = ask ? { label: ask.label, detail: ask.detail ?? '' } : friendlyToolDisplay(tool, {
     taskTargetTitle: taskTarget?.title,
     taskTargetRunning: taskTarget ? taskTarget.status === 'running' : undefined,
     targetLabel,
+    peer,
   });
   // Specialists 1c: the REAL status of a Task card is its run record, not its
   // tool result — a background hire's result is only the launch ack (Destin's

@@ -4,7 +4,7 @@
 // rewritten, genuine Notes never surfaced or touched). Recorded workbooks and hand-built ones come from
 // tests/helpers/spreadsheet-comments-rig.ts. No renderer or DOM is involved.
 import { describe, it, expect } from 'vitest';
-import { readFile } from 'fs/promises';
+import { readFile, writeFile } from 'fs/promises';
 import JSZip from 'jszip';
 import {
   readXlsxComments, replyToXlsxComment, resolveXlsxComment, reopenXlsxComment, moveXlsxComment, editXlsxComment,
@@ -337,6 +337,26 @@ describe('editing and deleting', () => {
       await assertStructurallyOpenable(finalBytes);
       await assertOpensInLibreOffice(finalBytes);
       expect(await readXlsxComments(finalBytes, 'fresh.xlsx')).toEqual({ ok: true, comments: [] });
+    });
+  });
+
+  // A picture in the page header/footer is drawn through a second link of the same kind as the comments drawing; removing the
+  // comments' own link must not take the picture's with it.
+  it("deleting a sheet's last comment keeps a header or footer picture drawing", async () => {
+    await withXlsx(await emptyWorkbook(), async (target) => {
+      const added = await add(target, 'A1', 'only', 'user', 'hf.xlsx');
+      if (!added.ok) throw new Error('add failed');
+      const relsPart = 'xl/worksheets/_rels/sheet1.xml.rels';
+      await rewritePart(target, relsPart, (x) => x.replace('</Relationships>', '<Relationship Id="rIdHF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawingHF1.vml"/></Relationships>'));
+      const zip = await JSZip.loadAsync(await readFile(target));
+      zip.file('xl/drawings/vmlDrawingHF1.vml', '<xml/>');
+      await writeFile(target, await zip.generateAsync({ type: 'nodebuffer' }));
+      await rewritePart(target, 'xl/worksheets/sheet1.xml', (x) => x.replace(/(<legacyDrawing [^>]*\/>)/, '$1<legacyDrawingHF r:id="rIdHF"/>'));
+      expect(await partOf(target, 'xl/worksheets/sheet1.xml')).toContain('legacyDrawingHF'); // the setup took hold
+
+      expect(await deleteXlsxComment({ ...on(target, 'hf.xlsx'), id: added.id })).toEqual({ ok: true });
+      expect(await partOf(target, relsPart)).toContain('rIdHF');
+      expect(await partOf(target, 'xl/worksheets/sheet1.xml')).toContain('legacyDrawingHF');
     });
   });
 

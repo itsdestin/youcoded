@@ -240,6 +240,21 @@ describe('McpRegistry', () => {
     expect(listed[0].label).toBe('First');
   });
 
+  it('drops an entry with a missing/malformed transport but keeps valid ones', () => {
+    // WHY: one transport-less hand-edited entry must not poison every server.
+    const home = fakeHome(); const secrets = fakeSecrets();
+    home.files.set('mcp.json', {
+      servers: [
+        { id: 'gmail', enabled: true, transport: { type: 'stdio', command: 'a' } },
+        { id: 'broken', enabled: true },
+        { id: 'nul', enabled: true, transport: null },
+        { id: 'nocmd', enabled: true, transport: { type: 'stdio' } },
+        { id: 'web', enabled: true, transport: { type: 'http', url: 'https://x' } },
+      ],
+    });
+    expect(new McpRegistry(home, secrets).list().map(e => e.id)).toEqual(['gmail', 'web']);
+  });
+
   it('is a no-op (not a throw) when removing a nonexistent id', async () => {
     // WHY: remove() is invoked from UI flows where the id may already be
     // gone (double-click, stale list refresh) — throwing here would surface

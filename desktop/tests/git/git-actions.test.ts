@@ -147,6 +147,33 @@ describe.skipIf(!hasGit)('git actions on real repositories', () => {
     expect(git(root, 'status', '--porcelain').trim()).toBe('?? junk.txt\n?? staged-new.txt');
   });
 
+  it('discarding a staged rename brings back the old file and trashes the new one', async () => {
+    const root = await newRepo();
+    git(root, 'mv', 'a.txt', 'moved.txt');
+    expect((await gitDiscard(root, 'moved.txt')).ok).toBe(true);
+    expect(shell.trashItem).toHaveBeenCalledWith(path.join(root, 'moved.txt'));
+    expect(fs.readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+    expect(git(root, 'status', '--porcelain').trim()).toBe('?? moved.txt');
+  });
+
+  // WHY: a project can contain an independent nested repo (e.g. a worktree folder). Staging goes to the file's own repo,
+  // so the commit must too.
+  it('committing a file inside a nested repository commits there, not in the outer one', async () => {
+    const root = await newRepo();
+    const nested = path.join(root, 'inner');
+    fs.mkdirSync(nested);
+    git(nested, 'init', '-b', 'main');
+    git(nested, 'config', 'core.autocrlf', 'false');
+    put(nested, 'n.txt', 'x\n');
+    commitAll(nested, 'nested initial');
+    put(nested, 'n.txt', 'y\n');
+    invalidateRepoRootCache();
+    expect((await gitStage(root, 'inner/n.txt')).ok).toBe(true);
+    expect(await gitCommit(root, 'nested change', 'inner/n.txt')).toEqual({ ok: true });
+    expect(git(nested, 'log', '-1', '--format=%s').trim()).toBe('nested change');
+    expect(git(root, 'log', '-1', '--format=%s').trim()).toBe('initial');
+  });
+
   it('a repository with no commits yet can be reviewed, unstaged and discarded', async () => {
     const review = await newRepo(false);
     const r = await gitFileReview(review, 'f.txt');
@@ -271,7 +298,7 @@ describe.skipIf(!hasGit)('git actions on real repositories', () => {
       git(root, 'mv', '--', name, dest);
       const raw = await execGit(root, ['status', '--porcelain=v2', '-z', '--branch']);
       expect(raw.stdout.endsWith('\0')).toBe(true);
-      expect(parsePorcelainV2(raw.stdout).files).toEqual([{ path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false }]);
+      expect(parsePorcelainV2(raw.stdout).files).toEqual([{ path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false, origPath: name }]);
       const num = await execGit(root, ['diff', '--cached', '--numstat', '-z']);
       expect([...parseNumstat(num.stdout)]).toEqual([[dest, { added: 0, removed: 0, binary: false }]]);
       git(root, 'commit', '-m', 'rename');

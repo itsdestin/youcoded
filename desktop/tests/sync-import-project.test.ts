@@ -177,6 +177,8 @@ describe('importing a folder', () => {
 
   it('across drives the folder is copied then the original deleted (still a move); a destination claimed meanwhile is never merged into or deleted', async () => {
     const s = await setup();
+    // A relative link inside the folder must stay relative after the copy, not point back at the deleted source.
+    fs.symlinkSync(path.join('..', 'docs', 'plan.md'), path.join(s.source, 'docs', 'link.md'));
     const realRename = fs.promises.rename;
     const spy = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
       if (String(from) === s.source) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
@@ -184,6 +186,7 @@ describe('importing a folder', () => {
     });
     expect((await s.run()).ok).toBe(true);
     expect(fs.readFileSync(path.join(s.dest, 'docs', 'plan.md'), 'utf8')).toBe('the plan');
+    expect(fs.readlinkSync(path.join(s.dest, 'docs', 'link.md'))).toBe(path.join('..', 'docs', 'plan.md'));
     expect(fs.existsSync(s.source)).toBe(false);
 
     // Second import, same shape, but another device's copy of the project appears between the check and the move.
@@ -199,6 +202,30 @@ describe('importing a folder', () => {
     expect(cp).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(t.dest2, 'theirs'))).toBe(true);
     expect(fs.existsSync(path.join(t.source2, 'a.md'))).toBe(true);
+  });
+
+  // Claude names its history folder after the folder's REAL path, so a source reached through a symlinked parent must
+  // still have its history found and moved.
+  it.skipIf(process.platform === 'win32')('conversation history follows a folder that was reached through a symlinked parent', async () => {
+    const claudeDir = path.join(tmp, '.claude');
+    const projectsRoot = path.join(tmp, 'YouCoded', 'Projects');
+    fs.mkdirSync(projectsRoot, { recursive: true });
+    const realParent = path.join(tmp, 'realdocs');
+    fs.mkdirSync(path.join(realParent, 'proj'), { recursive: true });
+    fs.writeFileSync(path.join(realParent, 'proj', 'a.txt'), 'x');
+    const linkParent = path.join(tmp, 'linkdocs');
+    fs.symlinkSync(realParent, linkParent);
+    const slugDir = path.join(claudeDir, 'projects', ccProjectSlug(path.join(realParent, 'proj')));
+    fs.mkdirSync(slugDir, { recursive: true });
+    fs.writeFileSync(path.join(slugDir, 's.jsonl'), '{}');
+    const result = await importProjectFolder({
+      sourcePath: path.join(linkParent, 'proj'), name: 'proj',
+      projectsRoot, youcodedRoot: path.join(tmp, 'YouCoded'), liveCwds: [], claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    const dest = path.join(projectsRoot, 'proj');
+    expect(fs.existsSync(slugDir)).toBe(false);
+    expect(fs.readFileSync(path.join(claudeDir, 'projects', ccProjectSlug(fs.realpathSync.native(dest)), 's.jsonl'), 'utf8')).toBe('{}');
   });
 
   it('two overlapping imports to the same name: exactly one moves and the other is refused untouched', async () => {

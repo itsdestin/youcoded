@@ -304,6 +304,13 @@ describe('keeping a model loaded, deleting, loading and load errors', () => {
     failing = false; await m.loadModel('alpha'); // a plain chat send would not clear it; an explicit load does
     await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); }, { timeout: 10_000 }); // WHY 10 s: the default 1 s ran out on a loaded Linux runner
 
+    // WHY: explaining a failure can wait ~250 ms for the engine's own words. A successful reload that lands in that gap
+    // must win; the late failure note used to overwrite it, leaving a red "failed to load" on a model that loads fine.
+    const explaining = m.explainLoadFailure('alpha', 500, '{"error":{"message":"failed to load model: unable to allocate buffer"}}');
+    await (m as any).noteLoadError('alpha', null); // the reload's clear arrives first
+    await explaining; await (m as any).loadNoteChain.get('alpha');
+    expect(storedFor('alpha')?.lastLoadError).toBeUndefined();
+
     await m.stopAll(); rig.cleanup(); rig = makeRig('engine-route-'); fs.writeFileSync(path.join(rig.cacheDir, 'alpha.gguf'), 'x');
     await bootAfterCrash({ alpha: { extraFlags: '--not-a-real-flag 7' } },
       "0.00.050.247 E srv    llama_server: failed to initialize router models: option 'not-a-real-flag' not recognized in preset 'alpha'");
@@ -320,14 +327,14 @@ describe('engine-wide settings: speed switches wait, context changes reload', ()
   it('a speed switch does not kill a streaming reply; toggled twice it still costs ONE restart; the engine comes back running', async () => {
     const { reply } = await bootStream(); const first = children[0];
     await m!.setConfig({ speed: { speculative: false } });
-    expect(engineCfg().speed).toEqual({ speculative: false, compressCache: true }); // saved at once
-    expect([m!.status().configApplyPending, m!.status().speed]).toEqual([true, { speculative: false, compressCache: true }]);
+    expect(engineCfg().speed).toEqual({ speculative: false }); // saved at once (cache compression is off unless asked for)
+    expect([m!.status().configApplyPending, m!.status().speed]).toEqual([true, { speculative: false, compressCache: false }]);
     await m!.setConfig({ speed: { speculative: true } });
     await settled(); expect(first.kill).not.toHaveBeenCalled();
     await reply.finish(); expect(reply.received()).toBe('the first half and the second.');
     await settle();
     expect([mockSpawn.mock.calls.length, first.kill.mock.calls.length, m!.status().state, m!.status().configApplyError]).toEqual([2, 1, 'running', null]);
-    expect(engineCfg().speed).toEqual({ speculative: true, compressCache: true });
+    expect(engineCfg().speed).toEqual({ speculative: true });
   });
 
   it('changes made while the wait runs join it (one deadline), apply after the bound if the stream never ends, and a context+switch patch costs one restart and no reload', async () => {
@@ -335,19 +342,33 @@ describe('engine-wide settings: speed switches wait, context changes reload', ()
     const { f } = await bootStream({ configApplyMaxWaitMs: 1_000 }); f.urls.length = 0; // the stream never finishes
     await m!.setConfig({ speed: { speculative: false } });
     await new Promise((r) => setTimeout(r, 20));
-    await m!.setConfig({ contextSize: 8_192, speed: { compressCache: false } });
+    await m!.setConfig({ contextSize: 8_192, speed: { compressCache: true } });
     await settle();
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(readPreset()).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
     expect(f.reloads()).toEqual([]); // the fresh process reads it on the way up; reloading the one being torn down is wasted work
-    expect(engineCfg()).toMatchObject({ contextSize: 8_192, speed: { compressCache: false, speculative: false } });
+    expect(engineCfg()).toMatchObject({ contextSize: 8_192, speed: { compressCache: true, speculative: false } });
+  });
+
+  it('a context length changed WHILE a restart is running still gets applied afterwards', async () => {
+    const { reply } = await bootStream();
+    const inner = m as any; const realApplySpeed = inner.applySpeed.bind(inner); let injected = false;
+    inner.applySpeed = async () => {
+      // The user changes the context length mid-restart.
+      if (!injected) { injected = true; await m!.setConfig({ contextSize: 8_192 }); }
+      return realApplySpeed();
+    };
+    await m!.setConfig({ speed: { speculative: false } });
+    await reply.finish(); await settle();
+    expect(inner.needsReload).toBe(false);
+    expect(readPreset()).toBe('[*]\nctx-size = 8192\nsleep-idle-seconds = 900\n');
   });
 
   it('an engine that was NOT running is left stopped: a setting does not boot one', async () => {
     plant(); await plantConfig(); m = routerManager(rig, routerFetch());
     await m.setConfig({ speed: { speculative: false } }); await pendingFalse();
     expect(mockSpawn).not.toHaveBeenCalled();
-    expect(engineCfg().speed).toEqual({ speculative: false, compressCache: true });
+    expect(engineCfg().speed).toEqual({ speculative: false });
   });
 
   it('a context change (via setConfig or the older setContext) rewrites [*] and asks the router to re-read it, with no new process', async () => {

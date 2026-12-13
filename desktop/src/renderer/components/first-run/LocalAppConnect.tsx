@@ -82,8 +82,7 @@ export function LocalAppConnect({ onBack }: { onBack: () => void }) {
         <LoadingState what="model apps on this computer" verb="Looking for" />
       ) : hits.length === 0 ? null : (
         <div className="flex flex-col items-stretch gap-3 w-full">
-          {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-              guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+          {/* SectionLabel: the design guide's section heading. */}
           <SectionLabel className="text-center">Found on this computer</SectionLabel>
           {hits.map((hit) => (
             <Button key={hit.baseUrl} variant="secondary" className={PILL} onClick={() => void connect(hit.baseUrl, APP_NAME[hit.kind])}>

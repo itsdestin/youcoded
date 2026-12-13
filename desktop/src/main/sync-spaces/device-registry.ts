@@ -1,6 +1,6 @@
 // desktop/src/main/sync-spaces/device-registry.ts
 // Per-device registry that stores a friendly, editable name for each device
-// (Plan 2b Task 4, spec §10a). One JSON file per device, synced INSIDE the
+//. One JSON file per device, synced INSIDE the
 // always-present Personal space so every device sees the same "Your devices"
 // list (surfaced in Task 12).
 //

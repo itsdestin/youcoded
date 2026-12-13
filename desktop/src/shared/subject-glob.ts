@@ -25,6 +25,22 @@ export function subjectMatches(subject: string, pattern?: string): boolean {
   return rx.test(subject);
 }
 
+/** The command as the shell would run it, with the two spellings that hide a program from a plain-text pattern removed:
+ *  a directory in front of the program ('/usr/bin/git', '/bin/rm') and git's own options before its subcommand
+ *  ('git -C /repo push', 'git --no-pager push'). Only a word in COMMAND position (start of the line or right after
+ *  ; & | ( ` $( or a new line) is touched, so 'git commit -m "fix push bug"', 'git log -- push-notes' and
+ *  'cat docs/rm x' come out unchanged. */
+const GIT_OPTION = String.raw`(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)|--[A-Za-z][\w-]*(?:=(?:"[^"]*"|'[^']*'|[^\s;&|]*))?|-[pP]`;
+const COMMAND_HEAD = new RegExp(
+  String.raw`(^|[;&|\n(\`]|\$\()(\s*)(?:[^\s;&|()\`]*[\\/])?(git|rm|rmdir|sudo)((?:\s+(?:${GIT_OPTION}))*)(?=\s|$)`,
+  'gi',
+);
+function normalizeCommandForDenyList(command: string): string {
+  return command.replace(COMMAND_HEAD, (_m, lead: string, ws: string, prog: string, opts: string) =>
+    // Git's leading options are dropped; for any other program there are none to drop (the group only captures after git).
+    lead + ws + prog + (prog.toLowerCase() === 'git' ? '' : opts));
+}
+
 /** Each one starts a SECOND command, or redirects the first one's output.
  *  subjectMatches compiles '*' to [\s\S]* on purpose — that is what lets the
  *  deny-list's '* rm *' catch 'cd repo && rm -rf x' — which means a trailing '*'
@@ -115,7 +131,12 @@ export function ruleMatches(rule: PermissionRule, subject: string, context: Matc
     if (rule.action !== 'allow' || (rule.tool !== 'Edit' && rule.tool !== 'Write')) return false;
     return folderRuleCovers(rule.pattern, subject, context.cwd);
   }
-  if (!subjectMatches(subject, rule.pattern)) return false;
+  // WHY: the always-ask list is plain text, so 'git -C /repo push --force' or '/bin/rm -rf x' slipped past it and ran
+  // unasked in Full-auto. Ask rules (never allow rules, which must not widen) also try the command with the program's
+  // path and git's leading options removed.
+  const isAskBash = rule.tool === 'Bash' && rule.action === 'ask' && rule.pattern !== undefined;
+  if (!subjectMatches(subject, rule.pattern)
+    && !(isAskBash && subjectMatches(normalizeCommandForDenyList(subject), rule.pattern))) return false;
 
   const pattern = rule.pattern;
   // The safety rules narrow WILDCARD BASH GRANTS only:
@@ -168,9 +189,12 @@ export function wildcardGrantCovers(pattern: string, subject: string, context: M
   // in its wildcard ('npm run*') is honestly open-ended and is exempt.
   const bounded = !/[*?]$/.test(pattern);
   if (bounded) {
+    const patternWords = pattern.split(/\s+/);
     for (const raw of subject.split(/\s+/)) {
       const token = raw.split('=')[0]; // --force-with-lease=origin/x
-      if (BOUNDED_RUNG_VETO.includes(token) && !pattern.includes(token)) return false;
+      // WHY: compare whole words. A plain substring test let a branch name like
+      // "add-feature" (contains "-f") switch off the force-push veto.
+      if (BOUNDED_RUNG_VETO.includes(token) && !patternWords.includes(token)) return false;
     }
   }
 

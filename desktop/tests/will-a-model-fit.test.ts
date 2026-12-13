@@ -515,6 +515,44 @@ describe('the verdict for one model on one machine (estimateFit)', () => {
     expect(advice({ modelBytes: 7 * GB })).toBeTruthy();
     expect(advice({ modelBytes: 60 * GB })).toBe(advice({ modelBytes: 7 * GB }));
   });
+
+  describe('the one-sentence reason beside the verdict', () => {
+    // Shared-memory laptop (Strix Halo class): an 84 GB chip share inside 121.5 GB of memory.
+    const sharedBox = { poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: 121.5 * GB, availableBytes: 106 * GB };
+    const why = (o: Partial<MemoryCheckInputs>) => estimateFit(inputs({ ...sharedBox, ...o })).breakdown!.memory!.why;
+
+    it('carries the numbers it compared, and names free memory when that is the limit', () => {
+      const r = estimateFit(inputs({ ...sharedBox, modelBytes: 30 * GB, kvBytes: 2 * GB, availableBytes: 20 * GB }));
+      const m = r.breakdown!.memory!;
+      expect(m).toMatchObject({ gpuBytes: 84 * GB, gpuIsShared: true, freeNowBytes: 20 * GB, roomBytes: 20 * GB, totalBytes: 121.5 * GB });
+      expect(m.needBytes).toBeGreaterThan(32 * GB);
+      expect(m.why).toMatch(/free right now/);
+    });
+
+    it('a fit, a split and a too-large each get their own reason', () => {
+      const fits = why({ modelBytes: 2 * GB });
+      const split = why({ modelBytes: 100 * GB });
+      const big = why({ modelBytes: 125 * GB });
+      expect(split).toMatch(/main processor/);
+      expect(new Set([fits, split, big]).size).toBe(3);
+      expect(estimateFit(inputs({ ...sharedBox, modelBytes: 125 * GB })).fit).toBe('too-large');
+    });
+
+    it('hedges with "up to" exactly when the context share is a ceiling', () => {
+      expect(why({ modelBytes: 2 * GB, kvIsUpperBound: true })).toMatch(/up to /);
+      expect(why({ modelBytes: 2 * GB })).not.toMatch(/up to /);
+    });
+
+    it('a machine with no graphics chip never calls total memory "free" or names a chip', () => {
+      const ramOnly = (o: Partial<MemoryCheckInputs>) => estimateFit(inputs({
+        poolBytes: 32 * GB, poolIsGpu: false, totalMemBytes: 32 * GB, availableBytes: 6 * GB, ...o,
+      })).breakdown!.memory!.why;
+      expect(ramOnly({ modelBytes: 4 * GB, kvBytes: GB })).not.toMatch(/free/);
+      // A model already loaded leaves less than the whole pool: the estimator treats that as a split, but
+      // there is no graphics chip to blame.
+      expect(ramOnly({ modelBytes: 20 * GB, kvBytes: GB, loadedBytes: 14 * GB })).not.toMatch(/graphics chip/);
+    });
+  });
 });
 
 describe('the pool a model is scored against, and the memory free right now', () => {

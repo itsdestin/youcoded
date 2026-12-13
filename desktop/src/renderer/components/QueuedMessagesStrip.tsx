@@ -162,7 +162,7 @@ const QueuedMessagesStrip = React.forwardRef<HTMLDivElement, Props>(function Que
           key={q.queueId}
           className="layer-surface flex items-center gap-2 rounded-xl px-3 py-2 shadow-lg"
         >
-          {/* WHY: drop the spaced-caps eyebrow (labels batch, guide: no spaced
+          {/* WHY: sentence case, no spaced capitals (design guide).
               capitals); bumped 4xs(10px)→3xs(11px) too since this is text a
               user reads and the guide floors readable text at 11px. */}
           <div className="text-3xs text-fg-muted select-none shrink-0">

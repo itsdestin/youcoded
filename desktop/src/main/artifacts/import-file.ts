@@ -176,7 +176,11 @@ export async function importFile(args: {
   // temp dir) so the rename can't cross a filesystem boundary and silently
   // degrade back into a copy. It needs no separate authorization — destDir's
   // containment was proven above and this name is a direct child we construct.
-  const tmpPath = path.join(destDir, `.youcoded-import-${process.pid}-${Date.now()}-${name}.part`);
+  // WHY: the temp name must NOT embed the destination name. A legal name of
+  // ~215-255 bytes plus the prefix/suffix overflowed the 255-byte filename
+  // limit, so copyFile failed with ENAMETOOLONG for a perfectly valid file.
+  // A random suffix keeps it short and unique.
+  const tmpPath = path.join(destDir, `.youcoded-import-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.part`);
   const dropTmp = async () => { await fs.promises.unlink(tmpPath).catch(() => {}); };
 
   try {

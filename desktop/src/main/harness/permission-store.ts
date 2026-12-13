@@ -104,7 +104,7 @@ export class PermissionStore {
       // Spread the existing entry, don't rebuild it: rebuilding as { rules }
       // silently drops the recorded cwd on the SECOND write to a project, and
       // the cwd is NOT recoverable from the slug. `v: 2` unconditionally: this
-      // file's first-ever version branch (Task 11) — every write moves a v1
+      // file's first-ever version branch — every write moves a v1
       // file forward, never backward.
       // The bucket is NOT a folder, so it never records a cwd — writing the
       // folder that happened to be open when the grant was given would make

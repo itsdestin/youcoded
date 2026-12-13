@@ -39,6 +39,8 @@ beforeAll(async () => {
         return { text: 'cancelled', isError: true };
       }
       if (tool === 'BrowserAct') return { text: 'blocked by the page', isError: true };
+      // WHY: lets the multi-byte check send a big non-English text and get it back.
+      if (tool === 'BrowserSnapshot' && (args as any)?.echoText) return { text: String((args as any).echoText) };
       return { text: `ran ${tool}` };
     },
   });
@@ -284,6 +286,11 @@ describe('the assistant driving the Browser from Claude Code', () => {
     expect((await c.request('tools/call', { name: 'BrowserSnapshot' })).result.content[0].text).toBe('ran BrowserSnapshot');
     expect(calls.at(-1)?.args).toEqual({});
     expect(validateBrowserRequest('BrowserSnapshot', calls.at(-1)?.args)).not.toHaveProperty('error');
+    // WHY: a character split between two socket chunks used to come out as garbage on both the request and reply side.
+    const big = 'あ😀é'.repeat(20000);
+    const echoed = await c.callTool('BrowserSnapshot', { echoText: big }, 20_000);
+    expect((calls.at(-1)?.args as any).echoText).toBe(big);
+    expect(echoed.result.content[0].text).toBe(big);
   });
 
   it('refuses another chat and a wrong token, differently, without running anything', async () => {

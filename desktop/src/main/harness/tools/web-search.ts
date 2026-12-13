@@ -1,8 +1,9 @@
-// WebSearch (spec §3.2): thin over the injected SearchService — ONE stable tool
+// WebSearch: thin over the injected SearchService — ONE stable tool
 // interface regardless of which backend answered. Result is a markdown string
 // (the WebSearchView + collapsed header read input.query / a text response).
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { sliceHead } from './truncate';
 import { SearchUnavailableError } from '../search/search-service';
 
 const inputSchema = z.object({ query: z.string().min(1).describe('The search query') }).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
@@ -14,7 +15,7 @@ export const WebSearchTool = defineTool<z.infer<typeof inputSchema>>({
   // Compact form for small local models (simplified presentation).
   shortDescription: 'Search the web and return titles, URLs, and snippets for a query.',
   inputSchema,
-  // Static fallback for composeNotice's no-bounds branch (Task 19): `bounds`
+  // Static fallback for composeNotice's no-bounds branch: `bounds`
   // below is undefined whenever `unique.length <= 8` (nothing was withheld at
   // the RESULT-COUNT level), but an untrimmed title/URL in one of those <= 8
   // results could still push the joined text past the pipeline's default
@@ -42,7 +43,7 @@ export const WebSearchTool = defineTool<z.infer<typeof inputSchema>>({
       // the same type-support table three times. Deep results are the point; 25k of
       // one page is not.
       const SNIPPET_CHARS = 500;
-      const trim = (s: string) => (s.length > SNIPPET_CHARS ? `${s.slice(0, SNIPPET_CHARS)}…` : s);
+      const trim = (s: string) => (s.length > SNIPPET_CHARS ? `${sliceHead(s, SNIPPET_CHARS)}…` : s);
       // Dedup by normalized URL — backends routinely return the same page twice
       // under a trailing-slash or scheme variant. Only the scheme+host are
       // lowercased; hostnames are case-insensitive but paths often aren't

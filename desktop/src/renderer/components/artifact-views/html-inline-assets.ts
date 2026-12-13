@@ -51,7 +51,10 @@ function isRelativeRef(ref: string | null): ref is string {
 export function resolveRelativeRef(htmlAbsPath: string, ref: string): string {
   const fwd = htmlAbsPath.replace(/\\/g, '/');
   const baseDir = fwd.slice(0, fwd.lastIndexOf('/') + 1);
-  const clean = ref.split(/[?#]/)[0]; // strip query/fragment for the disk path
+  let clean = ref.split(/[?#]/)[0]; // strip query/fragment for the disk path
+  // WHY: HTML writes spaces/non-ASCII names percent-encoded (hero%20image.png) but the
+  // file on disk has the real name; a browser decodes before loading, so we must too.
+  try { clean = decodeURIComponent(clean); } catch { /* benign: a malformed escape is kept literally, exactly as before this fix */ }
   const parts = (baseDir + clean).split('/');
   const out: string[] = [];
   for (const p of parts) {
@@ -109,7 +112,9 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string): Prom
       jobs.push(fetchBytes(resolveRelativeRef(htmlAbsPath, ref)).then((bytes) => {
         if (!bytes) return;
         script.removeAttribute('src');
-        script.textContent = decodeText(bytes);
+        // WHY: script text is serialized raw; a literal "</script" inside the JS would end
+        // the inline script early. "<\/script" means the same thing inside JS strings/regexes.
+        script.textContent = decodeText(bytes).replace(/<\/(script)/gi, '<\\/$1');
       }));
     }
     // <img src> / <source src|srcset(single)> / <link rel=icon> → data: URIs

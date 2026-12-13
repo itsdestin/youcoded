@@ -37,6 +37,19 @@ describe('startup facts for late screens', () => {
   });
 });
 
+describe('workflow progress for late screens', () => {
+  it("hands a screen that opens mid-run each workflow's latest progress, keeping at most eight", () => {
+    const r = new SessionRecords(); r.begin(S);
+    const progress = (n: number) => ({ runId: `wf_${n}`, helpers: [{ agentId: 'a', label: 'build', state: 'working' }] });
+    r.note(S, 'session:live', { sessionId: S, kind: 'workflow', toolUseId: 't1', progress: progress(1) });
+    r.note(S, 'session:live', { sessionId: S, kind: 'workflow', toolUseId: 't1', progress: progress(2) });
+    for (let i = 3; i <= 12; i++) r.note(S, 'session:live', { sessionId: S, kind: 'workflow', toolUseId: `t${i}`, progress: progress(i) });
+    fill(r, RING_MAX_EVENTS + 10);
+    const shown = r.liveFill(S).filter((p: any) => p.payload.kind === 'workflow').map((p: any) => p.payload.toolUseId);
+    expect(shown).toEqual(['t5', 't6', 't7', 't8', 't9', 't10', 't11', 't12']);
+  });
+});
+
 describe('the ring', () => {
   it('numbers events from 1 without gaps', () => {
     const r = new SessionRecords();

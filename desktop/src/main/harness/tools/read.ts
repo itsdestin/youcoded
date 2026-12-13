@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { sliceHead } from './truncate';
 import { canonicalize, resolveP, shellCwdMissHint, lunaPathRefused } from './guards';
 import { deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, MAX_ATTACHMENT_BYTES } from '../image-support';
 import { readPdfAsToolResult } from '../pdf-text';
@@ -97,7 +98,7 @@ export const ReadTool = defineTool({
     pages: z.string().optional().describe('PDF only: page or range to return, e.g. "3" or "1-5" (max 20 per call)'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
   caps: { maxChars: 100_000 },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): `bounds`
+  // Static fallback for composeNotice's no-bounds branch: `bounds`
   // below is only set when the requested slice stops before EOF (`more`).
   // A full-length read (offset 1, default limit, file exactly 2000 lines) sets
   // `more: false` — but MAX_LINE (2000 chars/line) means the numbered text can
@@ -280,7 +281,7 @@ export const ReadTool = defineTool({
     let charCapped = false;
     for (let i = 0; i < slice.length; i++) {
       const l = slice[i];
-      const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '…[line truncated]' : l}`;
+      const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? sliceHead(l, MAX_LINE) + '…[line truncated]' : l}`;
       const cost = line.length + (i > 0 ? 1 : 0); // +1 for the '\n' joining it on
       if (i > 0 && chars + cost > MAX_CHARS) { charCapped = true; break; }
       numberedLines.push(line);

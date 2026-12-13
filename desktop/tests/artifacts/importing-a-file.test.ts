@@ -53,6 +53,13 @@ describe('bringing a file into the project', () => {
     expect(await imp(s, { onCollision: 'replace' })).toMatchObject({ ok: true, relPath: 'notes.md' });
     expect(read('notes.md')).toBe('NEW');
   });
+
+  // WHY: the temporary copy used to embed the full name and overflowed the 255-byte file-name limit.
+  it('a file whose name is near the file-name limit still imports', async () => {
+    const name = 'a'.repeat(230) + '.pdf';
+    expect(await imp(src(name))).toMatchObject({ ok: true });
+    expect(fs.existsSync(path.join(root, name))).toBe(true);
+  });
 });
 
 describe('what an import refuses', () => {

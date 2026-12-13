@@ -44,6 +44,8 @@ describe('reading one line of the chat log', () => {
     const summary = 'Summary:\n1. Primary Request: do the thing';
     const placeholder = (content: unknown = text('No response requested.'), extra: Record<string, unknown> = {}, model = '<synthetic>') =>
       assistant(content, { uuid: 'ph', ...extra }, { model, stop_reason: null });
+    const modelTagged = (content: unknown) =>
+      assistant(content, { uuid: 'mt' }, { model: 'claude-opus-5-5', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 7 } });
     // [what the line is, the line, the events it must give (data compared exactly where given)]
     const rows: Array<[string, object | string, object[]]> = [
       ['assistant text', assistant(text('Hello')), [{ type: 'assistant-text', sessionId: SID, uuid: 'a1', data: { text: 'Hello' } }]],
@@ -92,7 +94,16 @@ describe('reading one line of the chat log', () => {
       ['placeholder words plus more stay visible', placeholder(text('No response requested. More to say.')), [{ type: 'assistant-text' }]],
       ['another synthetic reply stays visible', placeholder(text('Rebooting now')), [{ type: 'assistant-text' }]],
       ['an API error with the placeholder words stays visible', placeholder(text('No response requested.'), { isApiErrorMessage: true, error: 'server_error' }), [{ type: 'assistant-text' }]],
-      ['a real model saying the placeholder words stays visible', placeholder(text('No response requested.'), {}, 'claude-opus-5-5'), [{ type: 'assistant-text' }]],
+      // WHY: after a background helper reports back, Claude Code writes the same words tagged with the REAL model. Its
+      // terminal shows nothing, so the chat shows nothing too, but the turn must still end and count its tokens
+      // (and nothing was cut off, so no interrupt). One extra word, or a tool call, keeps the reply visible.
+      ['a real model saying only the placeholder words is hidden, yet still ends the turn with its usage', modelTagged(text('No response requested.')),
+        [{ type: 'turn-complete', data: { stopReason: 'end_turn', usage: { outputTokens: 7 } } }]],
+      ['a real model saying more than the placeholder words stays visible', modelTagged(text('No response requested. But the build failed.')),
+        [{ type: 'assistant-text' }, { type: 'turn-complete' }]],
+      ['a real model saying the placeholder words and calling a tool stays visible',
+        modelTagged([...text('No response requested.'), { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }]),
+        [{ type: 'assistant-text' }, { type: 'tool-use' }, { type: 'turn-complete' }]],
       // The app's own control bridge types commands for the person; only its extra rows are hidden.
       ['bridge /model command draws nothing', prompted(cmd('/model', 'sonnet'), { origin: bridge, promptId: undefined }), []],
       ['bridge extra /compact row is hidden', prompted('/compact keep details', { origin: bridge }), []],
@@ -178,6 +189,27 @@ describe('reading one line of the chat log', () => {
     };
     expect(shown([typed('a', 'root'), typed('b', 'root')])).toBe(1);
     expect(shown([typed('a', 'root'), typed('b', 'a')])).toBe(2);
+  });
+
+  // WHY: Claude Code precomputes a compaction summary in the background, so the summary line carries a time minutes
+  // BEFORE the compaction. The boundary line written just ahead of it holds the real time; without it the summary looked
+  // older than the /compact itself and the app later reported a compaction that "may have failed".
+  it('dates a compaction summary by the boundary line before it when that is later, and uses each boundary only once', () => {
+    const at = (iso: string) => Date.parse(iso);
+    const boundary = (iso: string) => json({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: iso });
+    const summary = (uuid: string, iso: string) => json(user('S', { isCompactSummary: true, uuid, timestamp: iso }));
+    const tally = emptyTurnUsageTally();
+    expect(parseTranscriptLine(boundary('2026-12-11T10:12:54.000Z'), SID, tally)).toEqual([]); // the boundary itself draws nothing
+    const [first] = parseTranscriptLine(summary('s1', '2026-12-11T10:06:32.000Z'), SID, tally);
+    expect(first).toMatchObject({ timestamp: at('2026-12-11T10:12:54.000Z'), data: { sourceTimestamp: at('2026-12-11T10:12:54.000Z') } });
+    // The boundary belonged to one summary: a later one with no boundary of its own keeps its own time.
+    const [second] = parseTranscriptLine(summary('s2', '2026-12-11T09:00:00.000Z'), SID, tally);
+    expect(second).toMatchObject({ data: { sourceTimestamp: at('2026-12-11T09:00:00.000Z') } });
+    // A summary written after its boundary keeps its own (later) time.
+    const t2 = emptyTurnUsageTally();
+    parseTranscriptLine(boundary('2026-12-11T10:00:00.000Z'), SID, t2);
+    const [late] = parseTranscriptLine(summary('s3', '2026-12-11T10:01:30.000Z'), SID, t2);
+    expect(late).toMatchObject({ data: { sourceTimestamp: at('2026-12-11T10:01:30.000Z') } });
   });
 });
 

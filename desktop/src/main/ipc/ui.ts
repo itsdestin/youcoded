@@ -44,7 +44,7 @@ export const uiChannels: MainChannelDef[] = [
     handler: (action, ctx) => ctx.desktop?.sendToPhones({ type: 'ui:action', payload: action }),
   }),
 
-  // No-op: Electron has no hardware back button. Kept for shape parity with SessionService.kt's handleBridgeMessage().
+  // No-op: Electron has no hardware back button. Kept so the channel exists on every surface.
   defineChannel({ name: IPC.SYSTEM_NOTIFY_STACK_STATE, kind: 'on', desktopOnly: true, handler: () => {} }),
 
   // window.claude.terminal.getScreenText — reads the visible xterm buffer for the given session. The read happens in the

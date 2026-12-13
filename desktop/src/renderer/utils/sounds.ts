@@ -221,11 +221,13 @@ function isAiffPath(filePath: string): boolean {
  * characters don't produce a malformed URL that fetch rejects. Windows
  * backslashes are normalized to forward slashes first.
  */
-function fileUrlFromPath(filePath: string): string {
+export function fileUrlFromPath(filePath: string): string {
   if (filePath.startsWith('file://')) return filePath;
   const normalized = filePath.replace(/\\/g, '/');
   // encodeURI preserves / and : but encodes spaces/unicode/etc.
-  const encoded = encodeURI(normalized);
+  // WHY: encodeURI leaves '#' and '?' alone, so the URL parser treated them as
+  // fragment/query and dropped the rest of the file name (sound never played).
+  const encoded = encodeURI(normalized).replace(/#/g, '%23').replace(/\?/g, '%3F');
   return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
 }
 
@@ -368,6 +370,9 @@ async function playCustomFile(filePath: string, volume: number) {
     gain.connect(ctx.destination);
     source.start();
     wake(ctx);
+    // WHY register a deadline at start: a stock chime starting mid-file asks for sleep after 1.5 s; without a deadline
+    // covering this file's full length that request would suspend the shared context and freeze the file part-way.
+    sleepSoon(buffer.duration * 1000 + 300);
     // WHY sleep after the file ends, not close: the context is shared with the stock chimes (see sharedContext).
     source.onended = () => sleepSoon(300);
   } catch (e) {

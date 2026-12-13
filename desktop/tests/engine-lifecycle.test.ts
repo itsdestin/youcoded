@@ -7,7 +7,7 @@ import {
   EngineManager, selectInstallAsset, backendDeviceRefusal, isDeviceClassLoadError,
   smallestCompleteModel, routerErrorText, clampContextWindow, resolveEffectiveContext,
 } from '../src/main/engine/engine-manager';
-import { EngineAcquisition } from '../src/main/engine/engine-acquisition';
+import { EngineAcquisition, EngineInstallDeferred } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import { updateEngineConfig, readEngineConfig, updateModelSettings } from '../src/main/engine/engine-config';
 import { presetFilePath } from '../src/main/engine/model-presets';
@@ -198,7 +198,7 @@ describe('the chip probe and the "runs on" line', () => {
 describe('MTP drafting is turned on per model, from the model file', () => {
   // WHY from the file: `--spec-type draft-mtp` makes a model WITHOUT the heads refuse to load, and one family ships both.
   it.each([
-    ['dense model with heads: MTP written; plain and mixture-of-experts: not', async (_m: EngineManager) => {}, true],
+    ['every model with heads, mixture-of-experts included, gets MTP; a plain model does not', async (_m: EngineManager) => {}, true],
     ['a model remembered as "stop MTP on this computer": none, and the memory never reaches the engine file', async () => { await updateModelSettings(rig.home, 'qwen-heads-Q8_0', { noMtp: true }); }, false],
     ['Speculative decoding switched off: none', async (m: EngineManager) => { await m.setConfig({ speed: { speculative: false } }); }, false],
   ])('%s', async (_n, setup, on) => {
@@ -212,8 +212,15 @@ describe('MTP drafting is turned on per model, from the model file', () => {
     const file = preset();
     if (on) {
       expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
-      expect(file).not.toMatch(/\[gemma-plain-Q8_0\]|\[qwen-moe-heads-Q6_K\]/);
-      expect(priv(m).spawnConfig().mtpModelIds).toEqual(['qwen-heads-Q8_0']);
+      expect(file).not.toMatch(/\[gemma-plain-Q8_0\]/);
+      // Mixture-of-experts models measured a large writing gain too (Qwen 35B-A3B), so they are not excluded.
+      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect([...priv(m).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
+    } else if (_n.startsWith('a model remembered')) {
+      // The memory is per model: only the remembered one loses MTP, and the memory never reaches the engine file.
+      expect(file).not.toMatch(/\[qwen-heads-Q8_0\]/);
+      expect(priv(m).spawnConfig().mtpModelIds).toEqual(['qwen-moe-heads-Q6_K']);
+      expect(file).not.toMatch(/noMtp|no-mtp/i);
     } else {
       expect(file).not.toMatch(/spec-type|noMtp|no-mtp/i);
     }
@@ -238,6 +245,15 @@ describe('models on disk: catalog, rows, delete', () => {
     });
     await mgr().deleteModel('M-UD-Q4_K_XL-00001-of-00002'); // every part goes
     expect(fs.readdirSync(rig.cacheDir)).toEqual(['tiny-Q4_K_M.gguf']);
+  });
+
+  it('delete refuses ids that are not plain file names, so it can never wipe the models folder or its parent', async () => {
+    plant();
+    write(cache('keep.gguf'), 1); await setCache();
+    const m = mgr();
+    for (const bad of ['', '.', '..', '../cache', '../x', 'a/b', 'a\\b']) await expect(m.deleteModel(bad)).rejects.toThrow(/Invalid model id/);
+    expect(fs.readdirSync(rig.cacheDir)).toEqual(['keep.gguf']);
+    expect(fs.existsSync(rig.root)).toBe(true);
   });
 
   it('delete waits for the engine to release a loaded model before removing its file', async () => {
@@ -374,6 +390,24 @@ describe('switching to a faster engine build', () => {
       expect(cfgBackend()).toBe('rocm');
     }
     if (router?.calls?.length) expect(router.calls).toEqual(['http://127.0.0.1:9999/v1/chat/completions']);
+  });
+
+  it('refuses a second install or switch while a switch is running, and frees the lock afterwards', async () => {
+    plant('vulkan'); const m = mgr();
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    const install = vi.spyOn(priv(m).acquisition, 'install').mockImplementation(async () => { await gate; throw new Error('download failed'); });
+    const first = m.setBackend('rocm');
+    // setBackend writes config before it downloads; wait until it is mid-download.
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+    // WHY: two installs share scratch files and would clobber each other.
+    expect(await refusalOf(m.setBackend('rocm'))).toMatch(/already running/);
+    expect(await refusalOf(m.install())).toMatch(/already running/);
+    expect(install).toHaveBeenCalledTimes(1);
+    release();
+    expect(await refusalOf(first)).toBe('download failed');
+    // Lock released even though the switch failed.
+    install.mockRejectedValue(new Error('again'));
+    expect(await refusalOf(m.setBackend('rocm'))).toBe('again');
   });
 
   it('never deletes an install that was ALREADY on disk, even when the directory cannot be deleted; pins the old engine BEFORE downloading', async () => {
@@ -720,6 +754,116 @@ describe('launch auto-update', () => {
     const install = spyInstall(m);
     await m.autoUpdateOnLaunch();
     expect(install).toHaveBeenCalledTimes(installs);
+  });
+
+  describe('the swap itself', () => {
+    type Inner = {
+      acquisition: EngineAcquisition; supervisor: unknown; supervisorBinary: string | null; swapGate: Promise<void> | null;
+      startsPending: number; verifyBoot: (i: unknown) => Promise<void>; rebuildSupervisor: (i: unknown) => Promise<void>;
+      currentInstall: () => { version: string };
+    };
+    const inner = (m: EngineManager) => m as unknown as Inner;
+    /** Stand-in for acquisition.install that follows its real protocol: ask beforeReveal at the last moment, then make the new install visible. */
+    function fakeAcquisitionInstall(m: EngineManager, onBeforeReveal?: () => void) {
+      return vi.spyOn(inner(m).acquisition, 'install').mockImplementation(async (asset, _onP, opts = {}) => {
+        onBeforeReveal?.();
+        if (opts.beforeReveal && !opts.beforeReveal()) throw new EngineInstallDeferred();
+        const dir = plant(asset.backend);
+        return { version: ENGINE_VERSION, backend: asset.backend, binaryPath: path.join(dir, 'llama-server.exe'), dir };
+      });
+    }
+
+    // WHY skipped on macOS: there is no Vulkan build for the Mac (engine-pin.ts lists only Metal there), so nothing is attempted.
+    it.skipIf(process.platform === 'darwin')('a graphics build that will not start keeps the old engine and never falls back to the CPU build, while a user-pressed install does fall back', async () => {
+      const oldDir = plant('vulkan', { version: OLD });
+      await updateEngineConfig(rig.home, { backend: 'vulkan' });
+      const m = mgr();
+      const acqInstall = fakeAcquisitionInstall(m);
+      const boot = vi.spyOn(inner(m), 'verifyBoot').mockRejectedValue(new Error('no Vulkan driver'));
+      await m.autoUpdateOnLaunch();
+      // One attempt, at the user's own backend: no second, CPU, attempt.
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
+      expect(readEngineConfig(rig.home).backend).toBe('vulkan');
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect(m.status().installedVersion).toBe(OLD);
+      // A person pressing Install gets the CPU build as the fallback.
+      acqInstall.mockClear();
+      boot.mockImplementation(async (i: any) => { if (i.backend === 'vulkan') throw new Error('no Vulkan driver'); });
+      await m.install();
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan', 'cpu']);
+    });
+
+    it('a chat started during the download postpones the swap to the next launch', async () => {
+      const oldDir = plant('cpu', { version: OLD });
+      const m = mgr();
+      const verify = vi.spyOn(inner(m), 'verifyBoot').mockResolvedValue(undefined);
+      const progress = vi.fn(); m.on('install-progress', progress);
+      // The engine is started (by a chat) while the archive downloads.
+      fakeAcquisitionInstall(m, () => { inner(m).supervisor = { status: () => 'running', stop: vi.fn(async () => {}) }; });
+      await expect(m.autoUpdateOnLaunch()).resolves.toBeUndefined();
+      expect(verify).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect(inner(m).currentInstall().version).toBe(OLD);
+      // Postponing is not a failure: nothing tells the user something went wrong.
+      expect(progress.mock.calls.some(([p]) => p.kind === 'error')).toBe(false);
+      expect(inner(m).swapGate).toBeNull();
+    });
+
+    it('an engine start already on its way when the swap is decided postpones the swap too', async () => {
+      plant('cpu', { version: OLD });
+      const m = mgr();
+      const verify = vi.spyOn(inner(m), 'verifyBoot').mockResolvedValue(undefined);
+      // A chat has entered rebuildSupervisor but not yet reached ensureRunning, so the supervisor still reads 'stopped'.
+      fakeAcquisitionInstall(m, () => { inner(m).startsPending = 1; });
+      await m.autoUpdateOnLaunch();
+      expect(verify).not.toHaveBeenCalled();
+      expect(inner(m).currentInstall().version).toBe(OLD);
+    });
+
+    it('a build that will not start is tried twice in the background, then left for the Update button', async () => {
+      plant('cpu', { version: OLD });
+      const m = mgr();
+      const acqInstall = fakeAcquisitionInstall(m);
+      vi.spyOn(inner(m), 'verifyBoot').mockRejectedValue(new Error('will not start'));
+      for (let i = 0; i < 4; i++) await m.autoUpdateOnLaunch();
+      expect(acqInstall).toHaveBeenCalledTimes(2);
+      // A user-pressed install is never capped.
+      await expect(m.install()).rejects.toThrow();
+      expect(acqInstall.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    it('being offline never counts toward that cap', async () => {
+      plant('cpu', { version: OLD });
+      const m = mgr();
+      const download = vi.spyOn(inner(m).acquisition, 'install').mockRejectedValue(new Error('offline'));
+      for (let i = 0; i < 4; i++) await m.autoUpdateOnLaunch();
+      expect(download).toHaveBeenCalledTimes(4);
+    });
+
+    it('an engine start asked for during the swap waits for it, then runs the NEW engine', async () => {
+      plant('cpu', { version: OLD });
+      const m = mgr();
+      fakeAcquisitionInstall(m);
+      let finishBoot!: () => void;
+      let chatStart: Promise<void> | null = null;
+      let startedDuringSwap = false;
+      vi.spyOn(inner(m), 'verifyBoot').mockImplementation(() => new Promise<void>((resolve) => {
+        // A chat asks for the engine while the new build's test boot is running, holding the install it read before the swap.
+        const oldInstall = { version: OLD, backend: 'cpu', binaryPath: path.join(engineRoot(), `${OLD}-cpu`, 'llama-server.exe') };
+        chatStart = inner(m).rebuildSupervisor(oldInstall).then(() => { startedDuringSwap = inner(m).swapGate !== null; });
+        finishBoot = resolve;
+      }));
+      const update = m.autoUpdateOnLaunch();
+      await vi.waitFor(() => expect(finishBoot).toBeTypeOf('function'));
+      expect(inner(m).supervisor).toBeNull();      // the chat is waiting, not starting
+      finishBoot();
+      await update;
+      await chatStart;
+      expect(startedDuringSwap).toBe(false);
+      // Re-read after the wait: the old binary it was holding has been pruned.
+      expect(inner(m).supervisorBinary).toContain(`${ENGINE_VERSION}-`);
+      expect(fs.existsSync(inner(m).supervisorBinary!)).toBe(true);
+    });
   });
 
   it('leaves the engine STOPPED afterwards, and never throws (keeping the working engine) when the update fails', async () => {

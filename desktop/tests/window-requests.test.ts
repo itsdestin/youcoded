@@ -495,6 +495,9 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     // WHY pinned: a real update check landing mid-test changed the payload between two ticks.
     const { getUpdateService } = await import('../src/main/update-service');
+    // WHY muted: a status change the shared update service announces pushes at once, audience or not (a "ready to restart"
+    // must show right away). An earlier registration's check settling mid-test on a loaded machine was one push too many.
+    // No test here is about that push.
     usageJson = null;
     const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
     restores = [
@@ -504,6 +507,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
         throw enoent();
       }),
       vi.spyOn(fs.promises, 'stat').mockRejectedValue(enoent()),
+      vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {}),
     ];
   });
   afterEach(() => { restores.forEach((r) => r.mockRestore()); vi.useRealTimers(); });

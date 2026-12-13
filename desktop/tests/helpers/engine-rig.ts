@@ -23,7 +23,8 @@ export function makeRig(prefix: string): Rig {
   return {
     root, cacheDir, userData: path.join(root, 'userData'), home: new NativeHome(root),
     presetPath: path.join(root, '.youcoded', 'engine', 'models.ini'),
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    // WHY retries: a background write the manager started (drive scans, status files) can land after the test ends; a bare rmSync then throws ENOTEMPTY into a passing test under load.
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }),
   };
 }
 

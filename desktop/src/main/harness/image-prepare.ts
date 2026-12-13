@@ -94,7 +94,20 @@ export function prepareTarget(width: number, height: number, limits: ImageLimits
  *  is still called contact.png on the wire, on reopen and in the checkpoint. */
 export function derivativeName(absPath: string, size: number, mtimeMs: number, target: { width: number; height: number }, ext: 'png' | 'jpg'): string {
   const key = createHash('sha1').update(`${absPath}|${size}|${Math.floor(mtimeMs)}|${target.width}x${target.height}`).digest('hex').slice(0, 16);
-  return `${key}-${path.basename(absPath, path.extname(absPath))}.${ext}`;
+  // WHY: file systems cap a name at 255 bytes; a very long (or CJK, 3 bytes per
+  // character) original name plus the hash, extension and '.<pid>.tmp' would
+  // overflow it and the picture would be refused. The name is only a hint for a
+  // human, so cut it to 100 bytes, never splitting a multi-byte character.
+  let base = path.basename(absPath, path.extname(absPath));
+  let bytes = 0;
+  let kept = '';
+  for (const ch of base) {
+    bytes += Buffer.byteLength(ch);
+    if (bytes > 100) break;
+    kept += ch;
+  }
+  base = kept;
+  return `${key}-${base}.${ext}`;
 }
 
 async function readHeader(absPath: string): Promise<Buffer> {

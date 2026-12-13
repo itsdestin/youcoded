@@ -220,3 +220,32 @@ describe('who retries a failed request', () => {
     expect(await attempt('openrouter')).toBeGreaterThan(1);
   });
 });
+
+// A step's abort listener on the turn's shared AbortSignal must be removed when the step ends, otherwise a long tool
+// loop piles up listeners (Node warns after 10).
+describe('per-step abort listener cleanup', () => {
+  it('leaves no abort listeners behind on the turn signal after stall-retry steps', async () => {
+    const live = new Map<AbortSignal, Set<unknown>>();
+    const add = AbortSignal.prototype.addEventListener;
+    const remove = AbortSignal.prototype.removeEventListener;
+    AbortSignal.prototype.addEventListener = function (this: AbortSignal, type: string, l: any, o?: any) {
+      if (type === 'abort') (live.get(this) ?? live.set(this, new Set()).get(this)!).add(l);
+      return (add as any).call(this, type, l, o);
+    } as any;
+    AbortSignal.prototype.removeEventListener = function (this: AbortSignal, type: string, l: any, o?: any) {
+      if (type === 'abort') live.get(this)?.delete(l);
+      return (remove as any).call(this, type, l, o);
+    } as any;
+    try {
+      const { session } = newSession([() => hangingStream(), () => completingStream(...textChunks('a', 'recovered'), finishChunk('stop'))]);
+      await drive(session.send('go'));
+      // The AI SDK keeps its own step-timeout listener on a stream it never got to finish; that is not ours, so only
+      // count listeners that are not the SDK's.
+      const leftover = [...live.values()].flatMap((set) => [...set]).filter((l) => !String(l).includes('cleanupStepTimeouts')).length;
+      expect(leftover).toBe(0);
+    } finally {
+      AbortSignal.prototype.addEventListener = add;
+      AbortSignal.prototype.removeEventListener = remove;
+    }
+  });
+});

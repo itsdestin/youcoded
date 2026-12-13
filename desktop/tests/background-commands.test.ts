@@ -215,6 +215,29 @@ describe.skipIf(!posix)('running commands', () => {
     }
   });
 
+  it('output split between two chunks stays whole: a multi-byte character, a colour code, a line break, and a replayed head ending in a return', async () => {
+    // WHY: the euro sign is 3 bytes (e2 82 ac); the shell emits one byte, pauses so it arrives as its own chunk, then the
+    // rest. Per-chunk decoding gave replacement marks.
+    const euro = startOk(reg, startSpec("printf '\\xe2'; sleep 0.3; printf '\\x82\\xac\\n'", dir, 'tu-euro'));
+    await euro.run.exited;
+    await reg.read(euro.run.shellId);   // flushes the log
+    expect(fs.readFileSync(euro.run.logPath, 'utf8')).toBe('\u20ac\n');
+    expect(reg.tailText(euro.run, 5)).toBe('\u20ac');
+    // WHY: a colour code (ESC[3 then 1m) and a CRLF (\r then \n) arrive as separate chunks. Per-chunk cleaning left "[3"/"1m"
+    // junk and doubled the line break.
+    const split = startOk(reg, startSpec("printf 'a\\033[3'; sleep 0.3; printf '1mred\\033[0m\\r'; sleep 0.3; printf '\\nb\\n'", dir, 'tu-split'));
+    await split.run.exited;
+    await reg.read(split.run.shellId);
+    expect(fs.readFileSync(split.run.logPath, 'utf8')).toBe('ared\nb\n');
+    expect(reg.tailText(split.run, 5)).toBe('ared\nb');
+    // WHY: seedLog already covered `recent`; its held-back \r must not reach the live log as a stray blank line at the seam.
+    const child = spawnDetached('/bin/bash', ['-c', 'echo live'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const replayed = reg.adopt(adoptSpec({ toolUseId: 'tu-cr', cwd: dir, child, seedLog: 'head\r', recent: 'head\r' }));
+    await replayed.exited;
+    // The log stream finishes writing after the process exits; under load that comes later, so wait on the file.
+    await vi.waitFor(() => expect(fs.readFileSync(replayed.logPath, 'utf8')).toBe('head\nlive\n'));
+  });
+
   it('a chunk delivered AFTER the exit event still lands in the tail, and a grandchild holding stdout cannot hold the run open', async () => {
     // WHY a staged child: the real race needs a slow runner. Node's documented order is exit → last data → close.
     const child: any = new EventEmitter();

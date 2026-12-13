@@ -76,6 +76,9 @@ const UNRESOLVED_RETRY_LIMIT = 8;
 
 interface Props {
   sessionId: string;
+  /** Older history for a chat that is not running (a past chat opened on the phone, state/past-chat-reader.ts):
+   *  main cannot locate a transcript for its placeholder id, so the caller reads the pages itself. */
+  olderPage?: (cursor: unknown) => Promise<{ events: any[]; cursor: any; hasMore: boolean } | null>;
   visible: boolean;
   /** True when this is the ACTIVE session, regardless of whether the user is
    *  currently on its chat or terminal tab. Distinct from `visible`, which is
@@ -144,7 +147,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -507,7 +510,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // hit in the same frame must already see it set.
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
     const stillHere = () => liveSessionRef.current === sessionId;    try {
-      const page = await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
+      const page = olderPage ? await olderPage(cursor) : await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
       // Main could not LOCATE the transcript — NOT "this is the beginning of the
       // conversation". Recording it as a page would write hasMore:false and a
       // null cursor into the reducer, which removes the sentinel for good and
@@ -547,7 +550,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
       if (stillHere()) { console.warn('[chat] older history request failed:', e); setOlderFailed(true); }
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId });
     }
-  }, [dispatch, sessionId, history.cursor, history.loading, captureScrollAnchor, setOlderFailed]);
+  }, [dispatch, sessionId, olderPage, history.cursor, history.loading, captureScrollAnchor, setOlderFailed]);
 
   useEffect(() => { loadOlderPageRef.current = loadOlderPage; });
   useEffect(() => { setOlderFailed(false); }, [history.cursor, history.hasMore]); // refilled by something else: the old failure is moot
@@ -860,6 +863,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // jumping around strangely"): a short conversation does not scroll at all, so moving it by the keyboard's full
     // height lifted it, then dropped it back when the glide settled.
     let start: { contentHeight: number; visibleHeight: number; scrollTop: number } | null = null;
+    // How far the browser itself already scrolled when a closing glide grew the scroller at its start (below).
+    let grown = 0;
     const onKeyboard = (e: Event) => {
       const content = contentRef.current;
       const scroller = scrollContainerRef.current;
@@ -871,17 +876,35 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           const cs = getComputedStyle(scroller);
           const contentHeight = content.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
           start = { contentHeight, visibleHeight: scroller.clientHeight, scrollTop: scroller.scrollTop };
+          // WHY the scroller grows at the START of a closing glide (Destin, 2026-12-10, screen recording: as the keyboard
+          // goes down "the message like partially disappears and flickers back in"): the scroller stayed shortened by the
+          // keyboard's height until the glide ended, while the messages slid down inside it, so their lower part was cut
+          // off at its old bottom edge for the whole slide and popped back at the end. Now it takes its full height at
+          // once (the keyboard still covers that strip, so nothing new shows), once per glide; the browser's own clamp of
+          // the scroll position is measured and taken back out of the slide, so nothing jumps.
+          if (lift < 0) {
+            scroller.style.marginBottom = '0px';
+            grown = start.scrollTop - scroller.scrollTop;
+          }
         }
         const willScroll = keyboardContentLift(start, lift);
-        content.style.transform = willScroll ? `translateY(${-willScroll}px)` : '';
+        const y = -willScroll - grown;
+        content.style.transform = y ? `translateY(${y}px)` : '';
         return;
       }
       start = null;
+      grown = 0;
+      // The hand-over: --vvp-offset now says the keyboard's new height, so the stylesheet's margin takes over again.
+      if (scroller) scroller.style.marginBottom = '';
       if (content) content.style.transform = '';
       if (stickRef.current) scrollToBottom();
     };
     window.addEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
-    return () => window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+    return () => {
+      window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+      // A chat hidden mid-glide (a session switch) never hears the hand-over: give its scroller back to the stylesheet.
+      if (scrollContainerRef.current) scrollContainerRef.current.style.marginBottom = '';
+    };
   }, [visible, scrollToBottom, stickRef]);
 
   // The find row changes the scroll container's height (it takes its own row

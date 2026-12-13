@@ -1,5 +1,5 @@
 // The docx/xlsx pending-mutation queue's main-process half (T9b, design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §9.2) — started
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §9.2) — started
 // for every Claude Code session (it's harmless, cheap idle-refcount overhead
 // for a session whose assistant never touches a Word/Excel comment) and
 // stopped when the session ends. WHY wired via listeners rather than inside

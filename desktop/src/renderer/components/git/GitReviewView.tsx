@@ -225,7 +225,7 @@ export function GitReviewView({
       : gitApi().stage(projectRoot, relPath)));
   };
   const commitNow = async () => {
-    const ok = await run('commit', () => gitApi().commit(projectRoot, message));
+    const ok = await run('commit', () => gitApi().commit(projectRoot, message, relPath));
     if (ok) setMessage('');
   };
 

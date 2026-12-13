@@ -2,7 +2,7 @@
    "FLOAT" chrome — every control floats on its own (chrome-style: 'float')
 
    Destin, 2026-07-19 and 2026-09-01; designed over review decks 2026-09-20..23
-   (docs/active/design/2026-09-20-minimalist-chrome/ in the workspace). The ask:
+   (docs/archive/design/2026-09-20-minimalist-chrome/ in the workspace). The ask:
    keep the bare minimum — header controls, session switcher, quick chips,
    message box, status chips — "with no backgrounds and no wrapping chrome",
    each control rising out of the wallpaper on its own.

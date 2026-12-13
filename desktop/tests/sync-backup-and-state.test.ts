@@ -29,6 +29,11 @@ describe('what never leaves a device, and how clashes are named', () => {
     const kept = ['docs/notes.md', 'src/main.ts', '.environment', 'Leases.md', 'docs/Leases-2026.xlsx', 'chapter.part', 'docs/thesis.part', ''];
     for (const p of skipped) expect(isIgnoredPath(p), p).toBe(true);
     for (const p of kept) expect(isIgnoredPath(p), p).toBe(false);
+    // A folder-only pattern ignores a folder of that name (and what is inside it) but not a plain file with the same name.
+    expect(isIgnoredPath('build')).toBe(true);
+    expect(isIgnoredPath('build', false)).toBe(false);
+    expect(isIgnoredPath('deploy/target', false)).toBe(false);
+    expect(isIgnoredPath('build/out.js', false)).toBe(true);
     for (const p of ['node_modules/', '.youcoded/', '.git/', '.env', '*.pem', '.DS_Store']) expect(DEFAULT_IGNORES).toContain(p);
     expect(MAX_SYNC_FILE_BYTES).toBe(50 * 1024 * 1024);
   });
@@ -211,6 +216,22 @@ describe('the sync settings file', () => {
       .toEqual([true, URL1, 1_800_000_000_000, null]);
     m2.recordSyncSuccess('personal', 1_800_000_000_500);
     expect(m2.lastSyncFor('personal')).toBe(1_800_000_000_500);
+  });
+
+  it('a brief read error (file busy) does not overwrite the real settings with defaults, and the change is kept for a retry', async () => {
+    const m = make();
+    m.setEnabled(true);
+    m.recordRemote('personal', URL1);
+    await m.flush();
+    const real = fs.readFileSync(stateFile, 'utf8');
+    const spy = vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    m.recordSyncSuccess('personal', 123);
+    await expect(m.flush()).rejects.toThrow('busy');
+    expect(fs.readFileSync(stateFile, 'utf8')).toBe(real); // untouched
+    spy.mockRestore();
+    await m.flush(); // the retry carries the kept change
+    const m2 = make();
+    expect([m2.isEnabled(), m2.remoteFor('personal'), m2.lastSyncFor('personal')]).toEqual([true, URL1, 123]);
   });
 
   it('a folder\'s GitHub repo is created once and remembered; a failed attempt records nothing and can be retried', async () => {

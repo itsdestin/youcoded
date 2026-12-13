@@ -14,6 +14,7 @@
 // remote caller passes them. Over the ceiling the answer is
 // `{ ok:false, error:'too-large', sizeBytes, limitBytes }` decided from `stat`
 // alone — never a prefix, never a read (§9).
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -33,6 +34,16 @@ import { trackedArtifacts } from './visible-artifacts';
 import { invalidateSidecarIdCache } from './project-watcher';
 import { searchProjectContent } from './content-search';
 import { listFolderPage } from './folder-listing';
+
+/**
+ * String-level "is this path the root or inside it" check (both already resolved).
+ * WHY: a drive root ("/" or "C:\\") already ends in the separator, so appending
+ * another one made the prefix unmatchable and every file in such a project was
+ * refused as not found.
+ */
+export function isWithinRoot(resolved: string, root: string, sep: string = path.sep): boolean {
+  return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -469,7 +480,7 @@ export async function readArtifactText(
     // guard) so this can't be used to read arbitrary files.
     const resolved = path.resolve(projectRoot, artifactId);
     const root = path.resolve(projectRoot);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    if (!isWithinRoot(resolved, root)) {
       return { ok: false, error: 'artifact-not-found' };
     }
     fullPath = resolved;
@@ -541,6 +552,10 @@ export async function readArtifactText(
     // soup — return binary:true + null content so the renderer routes to the
     // binary fallback instead of a garbage text view.
     binary = looksBinary(buf.subarray(0, 8192));
+    // WHY: a file that is not valid UTF-8 (Latin-1 / Windows-1252 text) would decode with
+    // replacement characters, and saving that text would permanently overwrite the original
+    // bytes. Treating it as binary keeps it read-only through the existing fallback.
+    if (!binary && !isUtf8(buf)) binary = true;
     if (!binary) content = buf.toString('utf8');
   } catch (e: any) {
     if (e.code !== 'ENOENT') throw e;

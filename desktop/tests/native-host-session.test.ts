@@ -18,6 +18,8 @@ import { sizesOf, growth } from './helpers/leak-probe';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { textChunks, finishChunk } from './helpers/scripted-model';
 import { PermissionModeStore } from '../src/main/harness/permission-mode-store';
+import { ContextSizeStore } from '../src/main/harness/context-size-store';
+import type { ContextMode } from '../src/shared/context-preferences';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS } from '../src/main/harness/specialists/limits';
 import { ModelCatalog } from '../src/main/providers/model-catalog';
 import { FAKE_SUMMARY } from './helpers/harness-fakes';
@@ -226,7 +228,13 @@ describe('a chat from open to reopen', () => {
       expect(captured?.transcriptPath).toBe(store.transcriptPath('s-1', t.root));
       expect(captured?.persisted()).toBe(false);   // not certifiable while still open
       if (what === 'append') { await talk(h, 's-1', 'hello'); await h.destroy('s-1'); expect(failed).toBe(true); }
-      else await expect(h.destroy('s-1')).rejects.toThrow('dispose failed');
+      else {
+        // A failed stream disposal still removes the live entry and releases the model, so nothing lingers.
+        const release = vi.spyOn(h as any, 'releaseModel');
+        await expect(h.destroy('s-1')).rejects.toThrow('dispose failed');
+        expect((h as any).live.has('s-1')).toBe(false);
+        expect(release).toHaveBeenCalled();
+      }
       expect(captured?.persisted()).toBe(false);
     });
 
@@ -522,30 +530,110 @@ describe('what a turn costs', () => {
   });
 });
 
-describe('the memory-window preference for cloud chats', () => {
+describe('the memory-window size of a cloud chat', () => {
   const t = withRig();
-  it('an open chat keeps its window; new and reopened chats take the saved preference; picking a model re-reads it', async () => {
-    const binding = { providerId: 'chatgpt', modelId: 'plan-model' };
-    let prefs: any = { openrouter: 'standard', chatgpt: 'standard' };
-    const provider = { id: 'chatgpt', type: 'chatgpt', label: 'Plan', enabled: true, builtIn: true, hasKey: false, ready: true } as any;
+  const binding = { providerId: 'chatgpt', modelId: 'plan-model' };
+  const provider = { id: 'chatgpt', type: 'chatgpt', label: 'Plan', enabled: true, builtIn: true, hasKey: false, ready: true } as any;
+  /** A host whose size lookup mirrors the real one: the chat's own size when it has one, else the default for new chats,
+   *  reported back so the host saves it. `prefs` is the default and can be changed mid-test. */
+  function cloudHost(providerType = 'chatgpt') {
+    const state = { prefs: { openrouter: 'standard', chatgpt: 'standard' } as any };
     const catalog = new ModelCatalog(t.root, vi.fn(), {
-      contextPreferences: () => prefs,
+      contextPreferences: () => state.prefs,
       chatgptModels: async () => [{ ...binding, id: binding.modelId, label: 'Plan', contextLength: 272000, maxContextLength: 872000 }],
     } as any);
-    const h = t.make({ context: async (b) => ({ contextLength: await catalog.contextLengthFor(b, [provider]), totalSlots: null }), providerType: async () => 'chatgpt' });
+    const h = t.make({
+      home: true, providerType: async () => providerType as any,
+      context: async (b, mode?: ContextMode) => {
+        const contextMode = mode ?? state.prefs.chatgpt;
+        return { contextLength: await catalog.contextLengthFor(b, [provider], { mode: contextMode }), totalSlots: null, contextMode };
+      },
+    });
     const turns = record(h, 'turn-complete');
     const windowAfterTurn = async (id: string) => { await talk(h, id, 'hello'); return (turns.at(-1) as any).data.usage.contextLength; };
+    const sizeOf = (id: string) => new ContextSizeStore(new NativeHome(t.root)).get(id);
+    return { h, state, windowAfterTurn, sizeOf };
+  }
+
+  it('a chat keeps its own size: changing the default moves new chats only, never an open, reopened or model-switched one', async () => {
+    const { h, state, windowAfterTurn } = cloudHost();
     await h.create({ sessionId: 'original', cwd: t.root, binding });
     expect(await windowAfterTurn('original')).toBe(272000);
-    prefs = { ...prefs, chatgpt: 'long' };
+    state.prefs = { ...state.prefs, chatgpt: 'long' };
     expect(await windowAfterTurn('original')).toBe(272000);
     await h.create({ sessionId: 'new', cwd: t.root, binding });
     expect(await windowAfterTurn('new')).toBe(872000);
     await h.destroy('original'); await h.resume('original', t.root);
-    expect(await windowAfterTurn('original')).toBe(872000);
-    prefs = { ...prefs, chatgpt: 'medium' };
+    expect(await windowAfterTurn('original')).toBe(272000);
+    state.prefs = { ...state.prefs, chatgpt: 'medium' };
     expect(await h.setBinding('original', binding)).toBe(true);
-    expect(await windowAfterTurn('original')).toBe(500000);
+    expect(await windowAfterTurn('original')).toBe(272000);
+  });
+
+  it('a chat from before sizes were saved takes the default on its first reopen, then keeps it', async () => {
+    const { h, state, windowAfterTurn, sizeOf } = cloudHost();
+    await h.create({ sessionId: 'old', cwd: t.root, binding });
+    // The save is fire-and-forget: wait for it to land before removing the file.
+    await vi.waitFor(() => expect(sizeOf('old')).toBe('standard'));
+    await h.destroy('old');
+    // As if the chat predated the size file: nothing saved for it.
+    fs.rmSync(path.join(t.root, '.youcoded', 'context-sizes.json'), { force: true });
+    state.prefs = { ...state.prefs, chatgpt: 'medium' };
+    expect(await h.resume('old', t.root)).toBe(true);
+    expect(await windowAfterTurn('old')).toBe(500000);
+    await h.destroy('old');
+    state.prefs = { ...state.prefs, chatgpt: 'long' };
+    expect(await h.resume('old', t.root)).toBe(true);
+    expect(await windowAfterTurn('old')).toBe(500000);
+  });
+
+  it('picking a size changes an open chat at once, tells every screen, survives a reopen, and says when the model holds less', async () => {
+    const { h, windowAfterTurn, sizeOf } = cloudHost();
+    const records: any[] = [];
+    h.on('session-context', (e: any) => records.push(e.context));
+    await h.create({ sessionId: 'live', cwd: t.root, binding });
+    expect(await windowAfterTurn('live')).toBe(272000);
+    expect(await h.setContextSize('live', 'medium')).toEqual({ status: 'changed' });
+    expect(await windowAfterTurn('live')).toBe(500000);
+    expect(records.at(-1)).toMatchObject({ contextWindowTokens: 500000, contextSize: { kind: 'chosen', mode: 'medium', capped: false } });
+    await vi.waitFor(() => expect(sizeOf('live')).toBe('medium'));
+    await h.destroy('live');
+    expect(await h.resume('live', t.root)).toBe(true);
+    expect(await windowAfterTurn('live')).toBe(500000);
+    // A model that holds less than the size picked is reported as capped.
+    expect(await h.setContextSize('live', 'long')).toEqual({ status: 'changed' });
+    expect(records.at(-1)).toMatchObject({ contextWindowTokens: 872000, contextSize: { kind: 'chosen', mode: 'long', capped: true } });
+    // Not open, or not a provider whose size can be picked: refused, nothing changed.
+    expect(await h.setContextSize('nobody', 'medium')).toEqual({ status: 'failed', reason: 'not-live' });
+    const local = cloudHost('local-engine');
+    await local.h.create({ sessionId: 'l', cwd: t.root, binding });
+    expect(await local.h.setContextSize('l', 'medium')).toEqual({ status: 'failed', reason: 'not-adjustable' });
+  });
+
+  it('a chat that holds more than the new size asks first, changes nothing, and only a summary lets it shrink', async () => {
+    // WHY real turns: the summary commit is checked against what was actually saved, so a chat that exists only in memory can never be summarised.
+    const sizes: Record<string, number> = { long: 200_000, standard: 32_768 };
+    const h = t.make({
+      home: true, model: async () => summaryModel(), providerType: async () => 'chatgpt' as any,
+      context: async (_b, mode?: ContextMode) => { const contextMode = mode ?? 'long'; return { contextLength: sizes[contextMode], totalSlots: null, contextMode }; },
+    });
+    await h.create({ sessionId: 's', cwd: t.root, binding });
+    for (let i = 0; i < 10; i++) await talk(h, 's', `question ${i} ${'x'.repeat(16_000)}`);
+    const before = JSON.stringify(sessionOf(h, 's').history);
+    const compact = vi.spyOn(h, 'compact');
+    expect(await h.setContextSize('s', 'standard')).toEqual({ status: 'needs-summary' });
+    expect(compact).not.toHaveBeenCalled();
+    expect(JSON.stringify(sessionOf(h, 's').history)).toBe(before);
+    // A reply still running refuses the summary and keeps the old size.
+    entryOf(h, 's').inFlight = true;
+    expect(await h.setContextSize('s', 'standard', true)).toEqual({ status: 'failed', reason: 'turn-in-flight' });
+    entryOf(h, 's').inFlight = false;
+    expect(await h.setContextSize('s', 'standard', true)).toEqual({ status: 'changed', summarized: true });
+    expect(sessionOf(h, 's').fitForWindow(32_768)).toBe('fits');
+    // The size it already has is not re-applied.
+    compact.mockClear();
+    expect(await h.setContextSize('s', 'standard', true)).toEqual({ status: 'changed' });
+    expect(compact).not.toHaveBeenCalled();
   });
 });
 

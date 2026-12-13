@@ -2,7 +2,7 @@
 // the vision projector), asking whether a model fits in memory (and remembering "don't warn me
 // again"), and giving models downloaded before records existed a known publisher. Real
 // ModelManager / EngineManager / ManifestBackfill over a temp folder; only Hugging Face is faked.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -37,7 +37,8 @@ beforeEach(async () => {
   await updateEngineConfig(home, { cacheDir });
   urls = [];
 });
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+// Retries: a late write from a download still settling throws ENOTEMPTY into a passing test.
+afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 // Records every URL the downloader asks for, then fails — most tests only need to see WHERE a
 // download went, not to move bytes.
@@ -256,12 +257,61 @@ describe('downloading into a folder the person added (an external drive)', () =>
 
   it('a folder cannot be removed while a download is writing into it', async () => {
     let release: () => void = () => {};
-    const slow = (() => new Promise<Response>((r) => { release = () => r(new Response(null, { status: 500 })); })) as typeof fetch;
+    // The download starts fetching a moment AFTER download() returns; releasing before then released
+    // nothing and left the fetch hanging past the test.
+    let fetched: () => void = () => {};
+    const fetchStarted = new Promise<void>((r) => { fetched = r; });
+    const slow = (() => new Promise<Response>((r) => { release = () => r(new Response(null, { status: 500 })); fetched(); })) as typeof fetch;
     const { mm } = rig({ fetchImpl: slow });
     await mm.addFolder(drive); await mm.setDownloadFolder(drive);
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/writing/);
+    // WHY wait for it to stop: ending the test straight after cancel left the download still writing while
+    // the shared teardown deleted the folder (ENOTEMPTY under load). Wait on its own last event.
+    const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
+      if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
+    }));
+    await fetchStarted;
     mm.cancel(downloadId); release();
+    await stopped;
+  });
+});
+
+describe('the memory estimate uses what the engine really gets', () => {
+  // WHY: the fit badge must count the same key cache the engine is started with. Compression is OFF by
+  // default, so an absent switch must read off on BOTH sides, or every model reads as fitting in half
+  // the memory it needs.
+  it.each([undefined, true, false] as const)('the estimate and the engine agree on cache compression when the switch is %s', async (stored) => {
+    if (stored !== undefined) await updateEngineConfig(home, { speed: { compressCache: stored } } as any);
+    const engine = new EngineManager(home, userData, 9999);
+    const mm = new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null });
+    const spawnsCompressed = (engine as any).spawnConfig().speed?.compressCache === true;
+    expect((mm as any).cacheTypes().k).toBe(spawnsCompressed ? 'q8_0' : 'f16');
+    expect(spawnsCompressed).toBe(stored === true);
+  });
+
+  describe('which graphics-memory figure the fit is scored against', () => {
+    const GIB = 1024 ** 3;
+    // The engine's device list as written at install time: 84 GiB, from before a kernel setting raised
+    // the chip's share of a shared-memory laptop.
+    const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
+    function withDevices(opts: Record<string, unknown>) {
+      const engine = new EngineManager(home, userData, 9999);
+      vi.spyOn(engine, 'installedDevices').mockReturnValue(STALE);
+      return new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalMemBytes: 121.5 * GIB, ...opts } as any);
+    }
+
+    it("uses today's shared-memory reading over the engine's install-time record", async () => {
+      const mm = withDevices({ totalVramBytes: 116 * GIB, vramIsShared: true, vramIsLiveReading: true });
+      const pool = await (mm as any).pool();
+      expect(pool.poolBytes).toBe(116 * GIB);
+      expect(pool.isShared).toBe(true);
+    });
+
+    it("keeps the engine's record when the probe's figure is not a live reading (an estimate)", async () => {
+      const mm = withDevices({ totalVramBytes: 85 * GIB, vramIsShared: true });
+      expect((await (mm as any).pool()).poolBytes).toBe(86016 * 1024 * 1024);
+    });
   });
 });
 

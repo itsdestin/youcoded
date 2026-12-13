@@ -41,6 +41,9 @@ export interface OutgoingSend {
   instant?: boolean;
   /** A recoverable old bubble is replaced only once the new request is accepted/uncertain. */
   replaceSendId?: string;
+  /** The id of a bubble already drawn for this message (a past chat continued on the phone draws it on the tap,
+   *  before the chat has started). The send reuses it, so the bubble is not drawn a second time. */
+  sendId?: string;
   /** Claude Code queue: this screen's copy says the conversation is idle (canDrawSendNow), so the bubble goes up at once. */
   drawNow?: boolean;
 }
@@ -63,7 +66,7 @@ export const CC_SEND_CHECK_MS = 6000;
  * file paths follow one paste apart, and the text goes last with the id, so the computer notes it once the write is accepted.
  */
 export function sendToClaudeCode(o: OutgoingSend): string {
-  const sendId = newSendId();
+  const sendId = o.sendId ?? newSendId();
   if (typeof window.claude.session.queue?.action === 'function') {
     void sendViaHostQueue(o,sendId);
     return sendId;
@@ -203,7 +206,7 @@ export type NativeOutcome =
   | { status: 'unsure'; sendId: string };
 
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
-  const sendId = newSendId();
+  const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };

@@ -254,7 +254,7 @@ export default function ConnectGithubModal({ onClose, onConnected }: Props) {
                 </div>
               </div>
             )}
-            {/* WHY FieldError (guide: no red/coloured body text for messages);
+            {/* FieldError: the design guide's error line;
                 it already carries role="alert" itself. */}
             {installNote?.kind === 'error' && (
               <FieldError as="div">{installNote.text}</FieldError>

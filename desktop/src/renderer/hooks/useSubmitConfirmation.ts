@@ -58,7 +58,7 @@ interface UseSubmitConfirmationArgs {
  * the same kernel read, Ink treats `\r` as paste content (literal newline)
  * instead of a submit keystroke, and the message sits in Claude's input bar
  * without submitting. See
- * docs/superpowers/investigations/2026-04-24-chat-to-pty-submit-reliability.md
+ * docs/archive/investigations/2026-04-24-chat-to-pty-submit-reliability.md
  * for the full mechanism + why every worker-side protocol fix was ruled out.
  *
  * Strategy: don't try to prevent the failure (we can't, from the worker side).

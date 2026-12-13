@@ -123,6 +123,9 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
     case 'browser-ask':
       deps.batcher.push({ type: 'BROWSER_ASK_CHANGED', sessionId, prompt: live.prompt });
       return;
+    case 'workflow':
+      deps.batcher.push({ type: 'WORKFLOW_PROGRESS', sessionId, toolUseId: live.toolUseId, progress: live.progress });
+      return;
     case 'native-startup':
     case 'input-block':
       // Not conversation state: the send gates read it from state/screen-input-store.ts, written by applySessionLive.
@@ -152,10 +155,12 @@ let active: TranscriptBatcher | null = null;
  * to 180, though text arrives at ~150 words/s at most and nobody can tell the difference past ~60 text updates a
  * second. Measured on the perf rig with the frame-rate limit lifted (a stand-in for a fast screen): 146 redraws/s
  * and the window's main thread 86% busy, against 60/s and ~45% at 60 Hz.
- * 60 means "no coarser than a 60 Hz screen already shows". Raise it (120) for smoother text on fast screens at
- * proportionally more work; `Infinity` restores one redraw per frame. Screens at or below 75 Hz are never throttled.
+ * 30 since 2026-12-12 (Destin: "i'd much rather the whole app be permanently locked at 30 fps", card #351): on a
+ * weak computer drawing without a graphics chip every redraw is expensive, and text arriving in 30 steps a second
+ * still reads as continuous. A 60 Hz screen redraws on every 2nd frame, 180 Hz on every 6th; a screen at or below
+ * 45 Hz is never throttled. `Infinity` restores one redraw per frame.
  */
-const STREAM_REDRAW_TARGET_HZ = 60;
+const STREAM_REDRAW_TARGET_HZ = 30;
 // Frame-period estimate: from the last FRAME_SAMPLES+1 consecutive frames this batcher saw (a gap of 40 ms or more,
 // a pause between replies, starts the window over). Fewer than MIN_SAMPLES gaps, or any gap far from the median
 // (variable-refresh displays, a rate change, a stalled frame, skipped frames), means "do not throttle".
@@ -186,8 +191,9 @@ export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBat
   }
 
   /**
-   * Flush on every k-th frame, k = floor(frames per target interval): <= 75 Hz -> 1, 90/100 -> 1, 120/144/165 -> 2,
-   * 180 -> 3, 240 -> 4, 360 -> 6, so the step is never above one target interval (16.7 ms at 60) plus jitter.
+   * Flush on every k-th frame, k = floor(frames per target interval): 50 Hz -> 1, 60/72/75 -> 2, 90/100 -> 3,
+   * 120/144 -> 4, 165 -> 5, 180 -> 6, 240 -> 8, 360 -> 12, so the step is never above one target interval
+   * (33.3 ms at 30) plus jitter.
    * Returns null when there is no trustworthy estimate (then every frame flushes).
    */
   function throttle(): { k: number; period: number } | null {

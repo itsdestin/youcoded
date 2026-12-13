@@ -6,7 +6,7 @@
 //
 // NOTE: checkImport() is a UX PRE-FLIGHT, not an authoritative gate. It runs
 // before the move to give a friendly refusal, but the world can change between
-// the check and the move (TOCTOU). The move path (Task 4) must independently
+// the check and the move (TOCTOU). The move path must independently
 // tolerate the source having vanished, the destination name having been claimed,
 // or a session having opened in the folder — it cannot assume checkImport's
 // answer still holds when it runs.
@@ -99,7 +99,7 @@ export async function countFilesBounded(root: string, limit: number): Promise<nu
         if (isIgnoredPath(childRel)) continue;
         if (!(await walk(path.join(dir, e.name), childRel, depth + 1))) return false;
       } else if (e.isFile()) {
-        if (isIgnoredPath(childRel)) continue;
+        if (isIgnoredPath(childRel, false)) continue;
         count++;
         if (count > limit) return false;
       }
@@ -181,7 +181,10 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
         // WHY async: a cross-drive copy is a full-tree copy of however big the
         // folder is — synchronously that froze every window until it finished.
         // Same options as the old cpSync (recursive; symlinks copied as links).
-        await fs.promises.cp(src, dest, { recursive: true });
+        // WHY verbatimSymlinks: without it Node rewrites a relative link target
+        // (../a.txt) into an absolute path inside the SOURCE folder, which is
+        // deleted right after — leaving every relative link dangling.
+        await fs.promises.cp(src, dest, { recursive: true, verbatimSymlinks: true });
       } catch {
         // A half-copied dest would shadow checkImport's name guard ("A project
         // with that name already exists") on EVERY retry, permanently blocking
@@ -243,14 +246,17 @@ async function remapSidecarManualPaths(newRoot: string, oldRoot: string): Promis
  *  (~/.claude/projects/<slug>/), not stored — so a move silently orphans every
  *  past conversation unless the dir is renamed to the new path's slug. When
  *  the new slug dir already exists (rare), merge file-by-file, never clobber. */
-async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: string): Promise<void> {
+async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: string, resolvedOldPath?: string): Promise<void> {
   const projectsDir = path.join(claudeDir, 'projects');
   // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
   // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
   // so a symlinked project folder finds CC's real directory. fs.promises.realpath
   // is the libuv (native) realpath — the async twin of realpathSync.native.
+  // WHY: the old folder is already gone by now, so realpath(oldPath) would always
+  // fail; use the real path the caller resolved BEFORE the move.
   let resolvedOld: string;
-  try { resolvedOld = await fs.promises.realpath(oldPath); } catch { resolvedOld = oldPath; }
+  if (resolvedOldPath) resolvedOld = resolvedOldPath;
+  else { try { resolvedOld = await fs.promises.realpath(oldPath); } catch { resolvedOld = oldPath; } }
   let resolvedNew: string;
   try { resolvedNew = await fs.promises.realpath(newPath); } catch { resolvedNew = newPath; }
   const oldDir = path.join(projectsDir, ccProjectSlug(resolvedOld));
@@ -289,9 +295,13 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   if (inFlightImports.has(claim)) return { ok: false, error: 'A folder is already being imported under that name. Wait for it to finish, then try again.' };
   inFlightImports.add(claim);
   let warnings: string[];
+  // WHY: CC slugged the REAL path of the old folder; it must be resolved before
+  // moveFolder removes it, or a symlinked parent gives a different slug.
+  let resolvedSource: string | undefined;
   try {
     const err = await checkImport(opts);
     if (err) return { ok: false, error: err };
+    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* benign: an unresolvable path falls back to the raw path, as before this fix */ }
     try {
       warnings = await moveFolder(opts.sourcePath, dest);
     } catch (e: any) {
@@ -311,7 +321,7 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   try { await remapSidecarManualPaths(dest, opts.sourcePath); }
   catch { warnings.push('Manually added files in the artifact drawer may need re-adding.'); }
 
-  try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir); }
+  try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir, resolvedSource); }
   catch { warnings.push('Past conversations could not be re-linked to the new location.'); }
 
   return { ok: true, path: dest, warnings };

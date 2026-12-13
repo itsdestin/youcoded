@@ -1,6 +1,6 @@
 // What the person allowed a page to reach, and which saved key it uses.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §3
+// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md §3
 //
 // `<userData>/page-connections.json`, per install and NEVER synced — the same
 // reasoning as providers/secrets-store.ts: a key is machine-bound ciphertext,

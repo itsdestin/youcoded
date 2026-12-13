@@ -45,7 +45,7 @@ interface Props {
   onReply: (text: string) => void;
   onResolve: () => void;
   onReopen: () => void;
-  // Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+  // Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
   // doc-comments.edit-delete.questions.answers.json): "code/xlsx surfaces
   // reuse the same card" — this preview gets the identical icons Comments
   // mode's CommentCard does, not just resolve. Optional so a caller that

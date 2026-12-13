@@ -97,7 +97,7 @@ function GlyphPreview({ path }: { path: string }) {
   return (
     <div className="h-full flex flex-col items-center justify-center gap-0.5 text-fg-muted" data-testid="glyph-preview">
       <FileKindIcon kind={fileKind(path)} size={28} />
-      {/* WHY: drop the spaced-caps eyebrow (labels batch); kept text-3xs — a
+      {/* WHY: sentence case, no spaced capitals (design guide); kept text-3xs — a
           data-label caption under a 28px glyph, no room for 12px. */}
       <span className="text-3xs">{ext || 'file'}</span>
     </div>

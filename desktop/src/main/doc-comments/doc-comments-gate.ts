@@ -53,31 +53,18 @@ export async function refuseUnknownProjectRoot(
 }
 
 // ---------------------------------------------------------------------------
-// docComments:add's `selector` shape — Android/desktop parity (code review
-// 2026-09-27, Android F1).
+// docComments:add's `selector` shape.
 //
-// WHY: Android's `DocCommentsBridge.kt` already does
-// `CommentSelector.fromJson(payload.optJSONObject("selector")) ?:
-// return missingField("selector")` before ever calling `addComment` — a
-// request with a missing or malformed `selector` is refused with
-// `{ok:false, error:"missing-field", field:"selector"}`. Desktop's own
-// `ipc-handlers.ts`/`remote-server.ts` ADD handlers used to cast
-// `payload?.selector as CommentSelector` straight through with NO check at
-// all — a compile-time-only TS assertion that does nothing at runtime — so a
-// caller that omitted `selector` got a silent success on desktop (a
-// persisted comment with no `selector` field) and a refusal on Android for
-// the IDENTICAL request shape on the IDENTICAL channel. `ipc-bridge.md`'s
-// parity rule says every channel must agree; this is the shared check both
-// desktop surfaces now run before dispatching, so they can't drift apart
-// again.
+// WHY: a request with a missing or malformed `selector` is refused with
+// `{ok:false, error:"missing-field", field:"selector"}`. A bare TS cast does
+// nothing at runtime, so without this check a caller that omitted `selector`
+// got a silent success (a persisted comment with no `selector` field). This is
+// the one shared check both entry points (ipc-handlers.ts, remote-server.ts)
+// run before dispatching, so they cannot drift apart.
 //
-// This mirrors Android's OWN leniency, not a stricter desktop-only check:
-// `CommentSelector.fromJson` only validates the OUTER shape (`kind` is
-// literally 'text' or 'cell', and a `selector` sub-object is present) —
-// `TextQuoteSelector.fromJson`/`CellSelector.fromJson` default every MISSING
-// inner field (`exact`, `cell`, ...) to an empty string rather than refuse.
-// Validating inner fields here would make desktop STRICTER than Android for
-// the same channel, which is its own parity gap in the other direction.
+// It validates only the OUTER shape (`kind` is literally 'text' or 'cell' and
+// a `selector` sub-object is present); inner fields are deliberately not
+// checked here.
 export function isValidCommentSelectorShape(v: unknown): boolean {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const rec = v as Record<string, unknown>;

@@ -313,9 +313,9 @@ describe('the last group of channels (document comments .. social): who a phone 
 
   it('the group holds every channel it did', () => {
     // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
-    // terminal + app:restart + 2 performance + 3 attention + 5 shell + 3 dialog + clipboard + 10 window + detach:claim-pending + 8 detach/drag
+    // terminal + app:restart + 3 performance + 3 attention + 5 shell + 3 dialog + clipboard + 10 window + detach:claim-pending + 8 detach/drag
     // + 16 buddy + 6 integrations + 12 remote admin + 9 voice + 14 social
-    expect(entries.length).toBe(130);
+    expect(entries.length).toBe(131);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
@@ -389,12 +389,12 @@ describe('office, dev, update, account, skills, marketplace, first-run, browser:
     const FAMILY = /^(skills|marketplace|theme-marketplace|first-run):/;
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v));
-    expect(names.length).toBe(53); // 23 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(52); // 22 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     expect(openNames((n) => FAMILY.test(n))).toEqual([
       'marketplace:comment', 'marketplace:get-packages', 'marketplace:rate', 'marketplace:rate:delete', 'marketplace:theme:like',
       'marketplace:thumb', 'marketplace:thumb:get', 'marketplace:install', 'marketplace:report',
-      'skills:apply-output-style', 'skills:create-prompt', 'skills:delete-prompt', 'skills:get-chips', 'skills:get-curated-defaults',
+      'skills:create-prompt', 'skills:delete-prompt', 'skills:get-chips', 'skills:get-curated-defaults',
       'skills:get-detail', 'skills:get-favorites', 'skills:get-featured', 'skills:get-integration-info', 'skills:get-override', 'skills:get-share-link',
       'skills:import-from-link', 'skills:install', 'skills:install-many', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:set-override', 'skills:uninstall', 'skills:update',

@@ -97,6 +97,9 @@ const PHONE_SILENT: Record<string, string> = Object.fromEntries([
   'update.launch', 'update.restartToUpdate', 'voiceVocabulary.get', 'voiceVocabulary.save', 'zoom.get', 'zoom.reset',
   'zoom.zoomIn', 'zoom.zoomOut',
 ].map((p) => [p, UNEXAMINED]));
+// WHY on purpose (not unexamined): a phone draws with its own graphics chip, so the host's "drawn without the chip" answer
+// would be about the wrong screen; the phone answers a fixed "no" and the Reduce visual effects offer never shows there.
+PHONE_SILENT['performance.drawing'] = 'the phone answers a fixed "drawing with the chip" instead of asking the host';
 const DIFFERENT_CHANNEL: Record<string, string> = {
   'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
 };
@@ -109,6 +112,8 @@ const PHONE_NOT_PUSHED: Record<string, string> = Object.fromEntries([
   'detach.onCrossWindowCursor', 'detach.onDirectoryUpdated', 'detach.onLeaderChanged', 'detach.onOwnershipAcquired', 'detach.onOwnershipLost',
   'firstRun.onStateChanged', 'pages.onSocketEvent', 'remote.onStatus', 'update.onInstallProgress', 'update.onProgress',
 ].map((p) => [p, UNEXAMINED]));
+// WHY on purpose: same fixed answer as performance.drawing above, so the phone has nothing that could change.
+PHONE_NOT_PUSHED['performance.onDrawingChanged'] = 'the phone never draws without its chip, so nothing is pushed';
 
 describe('window.claude — the computer and the phone are handed the same calls', () => {
   it('builds both for real (so an empty comparison cannot pass by accident)', () => {

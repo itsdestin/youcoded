@@ -58,7 +58,7 @@ const MAX_ROWS = 20;
  *   · The conversation-lease takeover gate never hard-blocks and tells the
  *     truth about which of the three states it is in — see resume-lease-gate.ts.
  *
- * Pinned by tests/buddy-resume-list.test.tsx.
+ * Pinned by tests/BuddyResumeList.test.tsx.
  */
 export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [rows, setRows] = useState<PastSession[] | null>(null);
@@ -198,8 +198,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel>Recent</SectionLabel>
         {/* WHY outlined (guide: secondary actions are outlined, never bare
             text): was a hand-rolled borderless text button. */}

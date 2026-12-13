@@ -74,7 +74,7 @@ export interface EngineSupervisorOpts {
   fetchImpl?: typeof fetch;  // test override
   readyDeadlineMs?: number;  // default 30_000 — first Vulkan init can be slow
   readyPollMs?: number;      // default 250
-  idleMs?: number;           // default 25 min (spec §3.2); raised 10→25 min 2026-09-07
+  idleMs?: number;           // default 25 min; raised 10→25 min 2026-09-07
   idleCheckMs?: number;      // default 60s
   modelPollMs?: number;      // /models state poll cadence when idle; default MODEL_POLL_IDLE_MS
   modelPollLoadingMs?: number; // faster cadence while a model is loading; default MODEL_POLL_LOADING_MS
@@ -207,7 +207,7 @@ const MODELS_MAX = 2;
 // line). One constant, two writers — a second copy would let the command line
 // and the preset disagree about when a model sleeps.
 export const SLEEP_IDLE_SECONDS = 900;
-// Crash strike-out (spec §3.2): 3 crashes within 5 minutes → error state,
+// Crash strike-out: 3 crashes within 5 minutes → error state,
 // stop retrying until the user acts (EngineCard's Restart button).
 const STRIKE_LIMIT = 3;
 const STRIKE_WINDOW_MS = 5 * 60_000;
@@ -461,6 +461,9 @@ export class EngineSupervisor extends EventEmitter {
   private lastActivity = Date.now();
   private idleTimer: NodeJS.Timeout | null = null;
   private intentionalShutdown = false;
+  // WHY: stop() can arrive while a start is still preparing (child not spawned yet).
+  // Without this note the start would carry on and spawn an engine nobody wants.
+  private stopRequestedDuringStart = false;
   private modelPollTimer: NodeJS.Timeout | null = null; // per-model /models state poll
   private modelPollDelayMs = 0; // the cadence the pending timer was armed with (see nudgeModelPoll)
   private lastModelSig = '';                             // last emitted (id→state) signature
@@ -592,6 +595,7 @@ export class EngineSupervisor extends EventEmitter {
       ));
     }
     if (!this.startPromise) {
+      this.stopRequestedDuringStart = false;
       this.startPromise = this.start().finally(() => { this.startPromise = null; });
     }
     return this.startPromise;
@@ -624,6 +628,8 @@ export class EngineSupervisor extends EventEmitter {
     try {
       return await this.attemptStart({});
     } catch (err) {
+      // WHY: a stop during startup is not a bad-preset failure; never retry into a new spawn.
+      if (this.stopRequestedDuringStart) throw err;
       const output = this.lastStartupOutput;
       const rejected = rejectedPresetModel(output);
       if (rejected !== null && this.presetSections.has(rejected)) {
@@ -699,6 +705,14 @@ export class EngineSupervisor extends EventEmitter {
     const presetPath = attempt.withoutPreset ? null : this.preparePreset(cfg, attempt.omitModelId);
     this.presetActive = presetPath !== null;
 
+    // WHY: a stop that arrived while we were preparing (folder refresh, port reaper)
+    // must win — spawning now would leave an engine running after quit/swap.
+    if (this.stopRequestedDuringStart) {
+      this.state = 'stopped';
+      this.emit('status-changed');
+      throw new Error('The local engine was stopped while it was starting.');
+    }
+
     const speed = cfg.speed ?? {};
     const child = spawn(
       this.opts.binaryPath,
@@ -733,16 +747,16 @@ export class EngineSupervisor extends EventEmitter {
         // a 736-token file rewrite went 16 → 104 tok/s; a 700-token essay was
         // unchanged (the drafter never fires on novel prose), so there is no
         // measured penalty. Router children inherit it (probe-speed.mjs pins that).
-        // Both switches default ON, so a config file that has never been touched
-        // spawns exactly the command line that shipped before they existed.
+        // Speculative decoding is on unless switched off; cache compression only
+        // when switched on (off by default since b13146 — engine-config.ts says why).
         ...(speed.speculative !== false ? ['--spec-default'] : []),
-        // 8-bit KEY cache: +40% generation at 16k of context and half the K-cache
-        // memory, quality loss negligible. Deliberately K ONLY — a quantized V
+        // 8-bit KEY cache: half the K-cache memory, but slower on the b13146
+        // engine, so it is opt-in. Deliberately K ONLY — a quantized V
         // cache is a FATAL load error whenever flash attention resolves to off
         // ("quantized V cache requires flash_attn", verified 2026-09-04 with -fa off),
         // and -fa is 'auto', so on a CPU fallback or an unsupported GPU every
         // local send would break. Keys never had that dependency.
-        ...(speed.compressCache !== false ? ['--cache-type-k', 'q8_0'] : []),
+        ...(speed.compressCache === true ? ['--cache-type-k', 'q8_0'] : []),
         // The context length and the auto-sleep are NOT on the command line any
         // more: llama-server merges the router's own arguments OVER every preset,
         // so a `-c` here would outrank — and silently defeat — the per-model
@@ -791,6 +805,17 @@ export class EngineSupervisor extends EventEmitter {
     const startupExitListener = () => { exitedDuringStartup = true; };
     child.once('exit', startupExitListener);
 
+    // WHY: if the program can't be launched at all (file deleted, quarantined by
+    // antivirus, not executable), Node emits 'error' on the child and never
+    // 'exit'. With no listener that error crashes the whole app. Catch it, keep
+    // the real reason, and stop the startup wait right away. Stays attached for
+    // the child's life so a later stray error can't crash the app either.
+    let spawnError = '';
+    child.on('error', (err) => {
+      spawnError = err?.message ?? String(err);
+      exitedDuringStartup = true;
+    });
+
     const deadline = Date.now() + readyDeadlineMs;
     while (Date.now() < deadline && !exitedDuringStartup) {
       try {
@@ -828,6 +853,9 @@ export class EngineSupervisor extends EventEmitter {
       // fall back to a general (non-committal, non-guessing) message when the
       // child died silently. See docs/error-message-standards.md.
       const detail = outputTail.trim();
+      if (spawnError && !detail) {
+        throw new Error(`The local engine could not be launched: ${spawnError}`);
+      }
       throw new Error(
         detail
           ? `The local engine exited during startup. Engine output:\n${detail}`
@@ -978,6 +1006,12 @@ export class EngineSupervisor extends EventEmitter {
     const lastModels = this.lastPolledModels;
     this.stopModelPoll();
     this.emitAllUnloaded(lastModels);
+    if (!this.child && this.startPromise) {
+      // WHY: a start is mid-preparation with no child yet. Tell it to stand down and
+      // wait for it, so "stop() resolved" really means no engine will appear later.
+      this.stopRequestedDuringStart = true;
+      try { await this.startPromise; } catch { /* benign: the start was told to stop, its error is expected */ }
+    }
     if (!this.child) {
       if (this.state !== 'error') this.state = 'stopped';
       return;

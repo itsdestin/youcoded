@@ -121,7 +121,7 @@ function heldChat(gates: Array<() => void>) {
 
 /** The command line a spawn should carry. The preset carries ctx/sleep; without one they come back onto the command line. */
 function expectedArgs(o: { dir?: string; spec?: boolean; comp?: boolean; preset?: boolean; ctx?: number; sleep?: number } = {}) {
-  const { dir = FAKE_CACHE, spec = true, comp = true, preset = true, ctx = 32768, sleep = 900 } = o;
+  const { dir = FAKE_CACHE, spec = true, comp = false, preset = true, ctx = 32768, sleep = 900 } = o;
   return [
     '--host', '127.0.0.1', '--port', '9999', '--no-webui', '--jinja', '--models-dir', dir, '--models-max', '2', '--no-cache-idle-slots',
     ...(spec ? ['--spec-default'] : []), ...(comp ? ['--cache-type-k', 'q8_0'] : []),
@@ -166,7 +166,8 @@ describe('starting the engine', () => {
   });
 
   it.each([
-    ['no speed section: both on, as before the switches existed', undefined, true, true],
+    // Key compression is opt-in (slower on every GPU build measured); speculative decoding is on.
+    ['no speed section: speculative on, cache compression off', undefined, true, false],
     ['both off', { speculative: false, compressCache: false }, false, false],
     ['compress-cache off keeps speculative', { speculative: true, compressCache: false }, true, false],
     ['speculative off keeps compress-cache', { speculative: false, compressCache: true }, false, true],
@@ -179,11 +180,11 @@ describe('starting the engine', () => {
     // A fresh object per call, as the real file read gives: one shared object would look the same to a supervisor that cached it.
     let onDisk = { contextSize: 32768, speed: { speculative: true, compressCache: true } };
     await boot(router(), { readConfig: () => ({ cacheDir: FAKE_CACHE, contextSize: onDisk.contextSize, speed: { ...onDisk.speed } }) });
-    expect(spawnArgs(0)).toEqual(expectedArgs());
+    expect(spawnArgs(0)).toEqual(expectedArgs({ comp: true }));
     await sup.stop();
     onDisk = { contextSize: 8192, speed: { speculative: false, compressCache: true } };
     await sup.ensureRunning();
-    expect(spawnArgs(1)).toEqual(expectedArgs({ spec: false }));
+    expect(spawnArgs(1)).toEqual(expectedArgs({ spec: false, comp: true }));
     expect(presetStore.get(PRESET_PATH)).toContain('ctx-size = 8192');
   });
 
@@ -196,6 +197,34 @@ describe('starting the engine', () => {
     expect(spawnArgs()).toEqual(expectedArgs({ preset: false, ctx: 4096, sleep: 42 }));
     expect(sup.presetInForce()).toBe(false);
     expect(sup.presetProblem()).toBeTruthy();
+  });
+
+  it('a launch failure (binary vanished) is reported with its real reason, not an uncaught crash or a timeout', async () => {
+    // WHY: Node emits 'error' (never 'exit') when the program cannot be launched; unhandled, it kills the app.
+    mockSpawn.mockImplementation(() => {
+      const child = makeFakeChild();
+      setImmediate(() => child.emit('error', Object.assign(new Error('spawn C:/fake/llama-server.exe ENOENT'), { code: 'ENOENT' })));
+      return child;
+    });
+    sup = makeSupervisor(refusing, { readyDeadlineMs: 2000 });
+    const started = Date.now();
+    await expect(sup.ensureRunning()).rejects.toThrow(/ENOENT/);
+    expect(Date.now() - started).toBeLessThan(1500); // did not wait out the ready deadline
+  });
+
+  it('stop() while the engine is still preparing to start means no engine is ever spawned', async () => {
+    let releasePrep!: () => void;
+    sup = makeSupervisor(router(), { beforeSpawn: () => new Promise<void>((r) => { releasePrep = r; }) });
+    const ensureP = sup.ensureRunning();
+    ensureP.catch(() => {});
+    await Promise.resolve();
+    expect(sup.status()).toBe('starting');
+    const stopP = sup.stop();
+    releasePrep();
+    await stopP;
+    await expect(ensureP).rejects.toThrow();
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(sup.status()).toBe('stopped');
   });
 
   it('a folder that cannot be created is reported as that, and nothing is spawned', async () => {

@@ -68,16 +68,22 @@ describe('engine-config', () => {
 // a person edited, and a fresh one must all run the same way.
 // ---------------------------------------------------------------------------
 describe('engine.speed', () => {
-  it('is both switches ON when nothing has ever been saved (contract R4)', () => {
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: true });
+  it('is speculative ON and cache compression OFF when nothing has ever been saved', () => {
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
   });
 
-  it('a saved switch keeps the OTHER one at its default rather than turning it off too', async () => {
+  it('a saved switch keeps the OTHER one at its default rather than changing it too', async () => {
     await updateEngineSpeed(home, { speculative: false });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compressCache: true });
-    // …and the same the other way round, from the file this time.
-    await updateEngineSpeed(home, { compressCache: false });
     expect(readEngineConfig(home).speed).toEqual({ speculative: false, compressCache: false });
+    // …and the same the other way round, from the file this time.
+    await updateEngineSpeed(home, { compressCache: true });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: false, compressCache: true });
+  });
+
+  it('saving one switch does not write the other one\'s default into the file', async () => {
+    // A default frozen into the file could never follow a later change of default.
+    await updateEngineSpeed(home, { speculative: false });
+    expect((home.readJson('config.json') as any).engine.speed).toEqual({ speculative: false });
   });
 
   it('a partial write does not replace the whole object on disk', async () => {
@@ -90,10 +96,10 @@ describe('engine.speed', () => {
   });
 
   it('a switch written as something other than true/false reads as its default', async () => {
-    await home.writeJson('config.json', { v: 1, engine: { speed: { speculative: 'yes', compressCache: 0 } } });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: true });
+    await home.writeJson('config.json', { v: 1, engine: { speed: { speculative: 'yes', compressCache: 1 } } });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
     await home.writeJson('config.json', { v: 1, engine: { speed: 'fast' } });
-    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: true });
+    expect(readEngineConfig(home).speed).toEqual({ speculative: true, compressCache: false });
   });
 
   it('leaves the context length and cache dir alone', async () => {

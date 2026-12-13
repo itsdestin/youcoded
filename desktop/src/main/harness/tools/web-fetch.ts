@@ -1,4 +1,4 @@
-// WebFetch (spec §3.1): guardedFetch → Readability extraction → Markdown →
+// WebFetch: guardedFetch → Readability extraction → Markdown →
 // shared truncation. Input shape {url} — the existing WebFetchView renders the
 // result unchanged (it markdown-renders the result string).
 // DESIGN (plan decision 9): no secondary summarization model — the result IS
@@ -787,7 +787,7 @@ export const WebFetchTool = defineTool<z.infer<typeof inputSchema>>({
   // duplicated by hand, same as Bash's and Read's `moreHint` fields do. This is
   // WebFetch's one genuine widening vocabulary (it has no offset/limit-style
   // parameter to page through) and also composeNotice's no-bounds fallback
-  // (Task 19) for the rare defineTool pipeline-cap-only case.
+  // for the rare defineTool pipeline-cap-only case.
   moreHint: 'fetch a more specific URL, or a narrower section of the page',
   // WHY the site, not the URL (Ask-first website question, 2026-10-31): the person is
   // asked about a WEBSITE, so the thing a remembered "Always allow" stores and the

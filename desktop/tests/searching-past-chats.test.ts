@@ -167,6 +167,16 @@ describe('keeping the index current as transcripts change', () => {
     expect(reported).toBe(readState(dir, 'claude').conversations.big.offset);
   });
 
+  it('skips a single line larger than one read and keeps indexing after it', async () => {
+    const huge = 'x'.repeat(8 * 1024 * 1024 + 1000);
+    const p = write('t/huge.jsonl', cc(huge) + cc('after the huge line'));
+    const conversations = [{ id: 'h', transcriptPath: p }];
+    await refreshTurns({ dir, provider: 'claude', conversations });
+    await refreshTurns({ dir, provider: 'claude', conversations }); // the rest catches up on the next cycle
+    expect(readTurns()).toHaveLength(1);
+    expect(fs.readFileSync(turnsPath(dir, 'claude'), 'utf8')).toContain('after the huge line');
+  });
+
   it('indexes a native session without its header line', async () => {
     const p = write('n/n1.jsonl', nativeHeader + nat('native hello'));
     await refreshTurns({ dir, provider: 'native', lane: 'native', conversations: [{ id: 'n1', transcriptPath: p }] });

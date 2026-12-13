@@ -265,6 +265,52 @@ describe('filtering the list', () => {
     expect(behind).toHaveBeenCalledTimes(1);
     document.body.removeEventListener('click', behind);
   });
+
+  // WHY: a press that closes a menu swallows the click it ends with, but a press may never make a click (right-click,
+  // scroll-bar press). The swallow then stayed armed and ate the user's next real click; and a slow press must still
+  // swallow its own release click. Time is faked so "slow" costs nothing.
+  it('a press that closes a menu eats only its own click: a right-click or an unreleased press never eats the next real one', async () => {
+    mount(rows, { bridge: { tags: TAGS } });
+    await screen.findByText('Alpha');
+    const behind = vi.fn();
+    document.body.addEventListener('click', behind);
+    const openMenu = async () => { fireEvent.click(chip('Tags')); expect((await screen.findAllByRole('option')).length).toBe(2); };
+    try {
+      await openMenu();
+      vi.useFakeTimers();
+      // A right-click outside closes the menu and makes no click; the next real click goes through.
+      fireEvent.mouseDown(document.body, { button: 2 });
+      fireEvent.contextMenu(document.body);
+      fireEvent.mouseUp(document.body, { button: 2 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(screen.queryAllByRole('option')).toHaveLength(0);
+      fireEvent.click(document.body);
+      expect(behind).toHaveBeenCalledTimes(1);
+      vi.useRealTimers();
+
+      // A slow press (held for seconds) still swallows the click its release makes.
+      await openMenu();
+      vi.useFakeTimers();
+      fireEvent.mouseDown(document.body);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      vi.useRealTimers();
+
+      // A press that never reports its release (scroll bar): the NEXT press proves it is over, and that press's click goes through.
+      await openMenu();
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      document.body.removeEventListener('click', behind);
+    }
+  });
 });
 
 describe('previewing a chat before reopening it', () => {

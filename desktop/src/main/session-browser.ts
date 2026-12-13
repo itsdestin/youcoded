@@ -114,7 +114,7 @@ async function withRetry<T>(fn: () => Promise<T>, attempts: number = 3, delayMs:
 
 /**
  * Resolves a project slug back to a real filesystem path via an inversion
- * chain (spec §5.4a), each option evidence-stronger than the naive split:
+ * chain, each option evidence-stronger than the naive split:
  *   1. R1 — the recorded cwd from the slug dir's own transcripts. Exact, not
  *      inferential, and the ONLY option that still works above CC_SLUG_MAX
  *      (a capped slug's suffix is a hash of the ORIGINAL path, not more of
@@ -207,7 +207,7 @@ export async function walkSlugParts(base: string, parts: string[]): Promise<stri
   return path.join(base, parts.join('-'));
 }
 
-/** Option 2 (spec §5.4a): FORWARD re-slug of on-disk candidates. Splitting a
+/** Option 2: FORWARD re-slug of on-disk candidates. Splitting a
  *  slug cannot recover ','/'&'/' ' (all collapse to '-'); slugging real child
  *  dirs forward and prefix-matching can. Longest-encoding-first WITH
  *  BACKTRACKING — a per-level match can dead-end levels down (siblings `a`
@@ -500,7 +500,7 @@ export function __clearTranscriptMetaCacheForTests() {
  * Excludes sessions that are currently active (matching activeSessionIds).
  * Uses async I/O with Promise.all for parallelism.
  *
- * `nativeEntries` (Task 5) is NativeSessionHost.list()'s output — passed in
+ * `nativeEntries` is NativeSessionHost.list()'s output — passed in
  * rather than read from disk here so NativeSessionHost stays the one source of
  * truth for what native sessions exist. Native rows join the SAME store-overlay
  * enrichment pass CC rows get below (title/flags/tags/note/device precedence,
@@ -546,7 +546,7 @@ export async function listPastSessions(
 
   const allSessions: PastSession[] = [];
   // WHY: readSessionTranscriptMetaCached's cache is keyed on absolute path and
-  // never invalidated on its own (Task 3) — a scan must tell it which paths it
+  // never invalidated on its own — a scan must tell it which paths it
   // saw this pass so pruneTranscriptMetaCache can drop entries for transcripts
   // that no longer exist, instead of growing forever.
   const seenPaths = new Set<string>();
@@ -582,7 +582,7 @@ export async function listPastSessions(
         // (sync restores clobber mtimes), and the first user message names
         // sessions the title pipeline missed. readSessionTranscriptMeta returns
         // nulls on any failure, so this can only improve on the defaults.
-        // Cached (Task 3): Project View opens two scans at once and
+        // Cached: Project View opens two scans at once and
         // Resume/buddy scan again — an unchanged transcript's answer is shared
         // instead of re-read every time.
         const full = path.join(slugDir, file);

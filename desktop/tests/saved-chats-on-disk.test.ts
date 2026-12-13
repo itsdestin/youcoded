@@ -207,6 +207,28 @@ describe('markers that let a later turn point at saved text', () => {
     await expect(store.dispose('s-1')).rejects.toThrow('disk failed');
     expect((store as any).references.has('s-1')).toBe(false);
     expect((store as any).failed.has('s-1')).toBe(false);
+    // The closed chat's unsaved part must not linger and break the quit-time save of every chat.
+    expect((store as any).open.has('s-1')).toBe(false);
+    await expect(store.flushAll()).resolves.toBeUndefined();
+  });
+
+  it('keeps a streamed part buffered and flagged when its save fails, so a later check cannot report success for lost text', async () => {
+    await store.create(HEADER);
+    await store.append(CWD, ev('assistant-text', { text: 'kept', partId: 'p1' }, 'a1'));
+    const home = (store as any).home as NativeHome;
+    const append = home.appendSessionLine.bind(home);
+    let broken = true;
+    home.appendSessionLine = async (...args: any[]) => {
+      if (broken) throw new Error('EBUSY');
+      return (append as any)(...args);
+    };
+    // The turn boundary's save fails: the append throws...
+    await expect(store.append(CWD, ev('turn-complete', { stopReason: 'end_turn' }, 't1'))).rejects.toThrow('EBUSY');
+    // ...and a LATER check must not report success for the lost part.
+    broken = false;
+    await expect(store.flushReferences('s-1', ['a1'])).resolves.toEqual({ ok: false, reason: 'persistence-failed' });
+    // The text was retried from the buffer and reached disk.
+    expect(looseData(saved()[0])).toMatchObject({ text: 'kept', partId: 'p1' });
   });
 
   it('after an app restart, saved events can be pointed at again, and a live append still wins', async () => {

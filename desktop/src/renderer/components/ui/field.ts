@@ -14,7 +14,7 @@
  * background than before. The alternative (bg-well inside inset cards) was
  * offered during review and not taken.
  *
- * Spec: docs/active/specs/2026-07-16-ui-consistency-design-spec.md §1.3
+ * Spec: docs/archive/specs/2026-07-16-ui-consistency-design-spec.md §1.3
  */
 
 import { mergeClasses } from './Button';

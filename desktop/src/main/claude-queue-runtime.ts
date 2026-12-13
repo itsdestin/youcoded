@@ -100,7 +100,11 @@ export class ClaudeQueueRuntime {
     onComposerBusy: (id,busy) => { if (busy) this.composerBusy.add(id); else this.composerBusy.delete(id); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); } });
    await queue.restore(); this.options.bridge.attachQueueTransport(transport); return { queue, transport };
   })();
-  return this.service;
+  // WHY: a failed start-up (e.g. a briefly locked journal file) must not be remembered forever. Forget it so the next
+  // chat tries again with a fresh queue, instead of every chat losing its control link until the app restarts.
+  const attempt = this.service;
+  attempt.catch(() => { if (this.service === attempt) this.service = undefined; });
+  return attempt;
  }
  /** Link this chat to its conversation's queue. Runs on the binding's own chain (b.ready), never alongside another step of it. */
  private async link(id: string, b: Binding, conversationId: string): Promise<void> {

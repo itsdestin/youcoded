@@ -95,8 +95,10 @@ function callTool(id, params) {
     // WHY: preserve invalid falsy payloads for shared worker validation; only omission means {}.
     sock.write(JSON.stringify({ token: TOKEN, session: SESSION, tool: name, args: params.arguments === undefined ? {} : params.arguments }) + '\n');
   });
+  // WHY: decode across chunks; per-chunk decoding turned a character split between two chunks into garbage.
+  sock.setEncoding('utf8');
   sock.on('data', function (d) {
-    buf += d.toString('utf8');
+    buf += d;
     var nl = buf.indexOf('\n');
     if (nl < 0) return;
     var line = buf.slice(0, nl);
@@ -246,9 +248,11 @@ export class BrowserRelayServer {
     // exits — abort the step so the worker stops waiting.
     sock.on('close', () => ac.abort());
     sock.on('error', () => ac.abort());
-    sock.on('data', (d) => {
+    // WHY: decode across chunks; per-chunk decoding turned a character split between two chunks into garbage.
+    sock.setEncoding('utf8');
+    sock.on('data', (d: string) => {
       if (handled) return;
-      buf += d.toString('utf8');
+      buf += d;
       if (buf.length > MAX_REQUEST_BYTES) { handled = true; reply({ text: 'Request too large.', isError: true }); return; }
       const nl = buf.indexOf('\n');
       if (nl < 0) return;

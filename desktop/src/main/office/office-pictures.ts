@@ -1,4 +1,4 @@
-// Insert → Picture (finish plan Task 1). The editor's bridge.js turns every picture it is given
+// Insert → Picture. The editor's bridge.js turns every picture it is given
 // — one the person chose in the file dialog, one typed as a web address, one in pasted web
 // content — into a synchronous request on its own origin (a dropped picture: uploadToMedia below):
 //   office://<token>/asc/copy-to-media/<what the dialog answered>
@@ -82,7 +82,7 @@ export async function copyToMedia(s: OfficeSession, requested: string): Promise<
     if (!info?.isFile()) return refuse('copy-to-media', 'chosen file is gone');
     if (info.size > PICTURE_MAX_BYTES) return refuse('copy-to-media', 'over the size cap');
     const data = await fsp.readFile(granted);
-    // WHY again on the bytes read (fix round 1): the file can grow between the stat and the read.
+    // WHY again on the bytes read: the file can grow between the stat and the read.
     if (data.length > PICTURE_MAX_BYTES) return refuse('copy-to-media', 'over the size cap');
     return store(s, ext, data);
   }
@@ -120,7 +120,7 @@ const isWeb = (u: string) => {
 async function refusalFor(url: string, resolve: ResolveHost, signal: AbortSignal): Promise<string | null> {
   if (!isWeb(url)) return 'not an http(s) address';
   const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
-  // WHY raced against the cap (fix round 2): a lookup can hang far past 20 s; the cap must hold
+  // WHY raced against the cap: a lookup can hang far past 20 s; the cap must hold
   // for the whole download, lookups included. An aborted lookup throws (the caller says "timed out").
   const addrs = isIP(host) ? [host] : await untilAborted(resolve(host), signal).catch((e: unknown) => {
     if (signal.aborted) throw e;
@@ -148,7 +148,7 @@ function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** download-to-media: the bare media name, or null (refused; the caller answers 404).
- *  NOTE (fix round 1): the check resolves the host itself, then Electron's network stack resolves
+ *  NOTE: the check resolves the host itself, then Electron's network stack resolves
  *  it again to connect — it cannot be handed the checked address. A name that answers differently
  *  the second time (DNS rebinding) is therefore not fully stopped; see the finish-1 report. */
 export async function downloadToMedia(
@@ -191,6 +191,10 @@ export async function downloadToMedia(
     return refuse('download-to-media', ctl.signal.aborted ? 'timed out' : 'request failed');
   } finally {
     clearTimeout(timer);
+    // WHY: a refused answer (bad status, not a picture, too big) returns without reading its
+    // body, and with the timer stopped nothing would ever end that request, so the server's
+    // bytes kept piling up in memory. Aborting here stops it. After a finished download it does nothing.
+    ctl.abort();
   }
 }
 
@@ -203,7 +207,7 @@ interface NetRequest {
   end(): void;
 }
 
-/** A PictureRequest over Electron's net.request. WHY net.request, not net.fetch (fix round 1):
+/** A PictureRequest over Electron's net.request. WHY net.request, not net.fetch:
  *  net.fetch either follows a redirect unseen or, with redirect 'manual', fails with "Redirect
  *  was cancelled" and never shows where it pointed (measured in Electron 41; its final `url`
  *  reads ''). net.request in manual mode reports each redirect's target — but followRedirect()
@@ -213,14 +217,14 @@ interface NetRequest {
  *  app's own cookies for that site stay home. */
 export function pictureRequestVia(request: (opts: Record<string, unknown>) => NetRequest): PictureRequest {
   const hop = (url: string, signal: AbortSignal) => new Promise<{ redirect: string } | { response: Response }>((resolve, reject) => {
-    // WHY checked first (fix round 2): the cap can fire while a redirect's lookup was awaited; a
+    // WHY checked first: the cap can fire while a redirect's lookup was awaited; a
     // hop started after that would run with no cap at all (an aborted signal never fires again).
     if (signal.aborted) { reject(new Error('aborted')); return; }
     const req = request({ url, method: 'GET', redirect: 'manual', useSessionCookies: false, credentials: 'omit' });
     const abort = () => { try { req.abort(); } catch { /* already done */ } };
     // The answer's body, once it has begun: the cap and Electron's own 'aborted' must end it.
     let bodyCtl: ReadableStreamDefaultController<Uint8Array> | null = null;
-    // WHY detached when the hop is done (fix round 3): one download's signal serves every hop, so a
+    // WHY detached when the hop is done: one download's signal serves every hop, so a
     // finished hop's listener would otherwise stay on it for the rest of the download.
     const onAbort = () => { abort(); failBody(); reject(new Error('aborted')); };
     const detach = () => signal.removeEventListener('abort', onAbort);
@@ -235,7 +239,7 @@ export function pictureRequestVia(request: (opts: Record<string, unknown>) => Ne
           res.on('data', (d) => bodyCtl?.enqueue(new Uint8Array(d as Buffer)));
           res.on('end', () => { bodyCtl?.close(); bodyCtl = null; detach(); });
           res.on('error', () => failBody());
-          // WHY (fix round 2): after req.abort() Electron's answer emits 'aborted' — never 'end' or
+          // WHY: after req.abort() Electron's answer emits 'aborted' — never 'end' or
           // 'error' — so without this a reader waiting on the body would wait forever, and the
           // editor's synchronous request with it.
           res.on('aborted', () => failBody());

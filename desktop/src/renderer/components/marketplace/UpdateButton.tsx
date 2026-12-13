@@ -94,7 +94,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           </button>
         </Tooltip>
       )}
-      {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+      {/* FieldError: the design guide's error line */}
       {error && (
         <FieldError as="span" size="2xs" className={block ? "break-words" : "text-right max-w-[16rem] break-words"}>
           {error}

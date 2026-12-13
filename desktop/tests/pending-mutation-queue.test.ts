@@ -305,6 +305,21 @@ describe('request outcomes', () => {
     expect((await listDocx(realRoot)).ok).toBe(true);
   });
 
+  // WHY: the id names the result file. A "../" id must never make the watcher write outside the queue folder, and a
+  // body that is not an object must be dropped like garbage, leaving no claimed file behind.
+  it('a request whose id climbs out of the queue folder, or whose body is null, writes nothing outside and leaves no claim', async () => {
+    const realRoot = await project('sess-badid');
+    const dir = pendingDirOf(realRoot);
+    const climbing = path.join(dir, `${randomUUID()}.json`);
+    const nothing = path.join(dir, `${randomUUID()}.json`);
+    await fs.promises.writeFile(climbing, JSON.stringify({ id: '../../../victim', token: 'nope' }));
+    await fs.promises.writeFile(nothing, 'null');
+    // The watcher drops both (the signal); only then is "nothing was written" a meaningful thing to check.
+    await vi.waitFor(() => { expect(fs.existsSync(climbing)).toBe(false); expect(fs.existsSync(nothing)).toBe(false); });
+    expect(fs.existsSync(path.join(realRoot, 'victim.result.json'))).toBe(false);
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith('.claimed'))).toEqual([]);
+  });
+
   it('a handled request leaves neither the request nor its claim behind', async () => {
     const realRoot = await project('sess-claim');
     const id = await writeRequest(realRoot, { kind: 'list', format: 'docx', path: DOCX });

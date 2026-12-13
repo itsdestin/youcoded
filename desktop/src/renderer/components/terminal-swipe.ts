@@ -5,7 +5,7 @@
 // draws on the terminal's alternate screen, which has no history of its own: xterm holds only the
 // visible rows, so scrolling xterm (what a swipe always did) moves nothing. Claude Code keeps the
 // conversation itself and scrolls it on mouse-wheel reports, which it asks for by turning mouse
-// tracking on (both seen in docs/active/investigations/2026-11-08-phone-fullscreen-mode.md). So on
+// tracking on (both seen in docs/archive/investigations/2026-11-08-phone-fullscreen-mode.md). So on
 // the alternate screen with mouse tracking on, a swipe becomes wheel reports to the program; in
 // every other case it scrolls xterm's history as before.
 

@@ -84,15 +84,25 @@ export function thumbsLabel(up?: number, down?: number): string | null {
   return d === 0 ? `${people(u)} found this helpful` : `${u} of ${people(total)} found this helpful`;
 }
 
-export type FeedbackPart = 'all' | 'votes' | 'comments';
+type FeedbackPart = 'all' | 'votes' | 'comments';
 
-export default function FeedbackSection({ pluginId, installed, part = 'all' }: {
+type FeedbackProps = {
   pluginId: string;
   installed: boolean;
   /** The detail page draws the votes and the comments as two cards (Destin picked "two
    *  cards", marketplace-detail-2#M2-2): two instances, each one part. */
   part?: FeedbackPart;
-}) {
+};
+
+// WHY keyed by plugin: the detail page can jump pack <-> member without remounting this
+// section, so an unposted comment draft and in-flight vote/post replies from the old plugin
+// leaked onto the new one. A fresh mount per plugin drops all of that; late replies from the
+// old instance land on an unmounted component and do nothing.
+export default function KeyedFeedbackSection(props: FeedbackProps) {
+  return <FeedbackSection key={props.pluginId} {...props} />;
+}
+
+function FeedbackSection({ pluginId, installed, part = 'all' }: FeedbackProps) {
   const stats = useMarketplaceStats();
   const auth = useAccount();
 

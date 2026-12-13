@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { EventEmitter } from 'events';
 
-type Plan = { code?: number; stdout?: string; stderr?: string; error?: Error; hang?: boolean };
+type Plan = { code?: number; stdout?: string; stderr?: string; error?: Error; stdinError?: Error; hang?: boolean };
 const h = vi.hoisted(() => ({
   spawns: [] as Array<{ argv: string[]; cwd?: string; stdin: string }>,
   plan: (_argv: string[]): any => ({}),
@@ -26,11 +26,14 @@ vi.mock('child_process', async (importOriginal) => {
       const child: any = new EventEmitter();
       child.stdout = new EventEmitter();
       child.stderr = new EventEmitter();
-      child.stdin = { write: (s: string) => { rec.stdin += s; }, end: () => {} };
+      // WHY it records 'error' listeners: a real stdin reports a broken pipe (EPIPE) later, as an event, and the app must listen.
+      const stdinHandlers: Record<string, (e: Error) => void> = {};
+      child.stdin = { write: (s: string) => { rec.stdin += s; }, end: () => {}, on: (ev: string, cb: (e: Error) => void) => { stdinHandlers[ev] = cb; } };
       const p: Plan = h.plan(rec.argv);
       if (p.hang) return child;
       setTimeout(() => {
         if (p.error) { child.emit('error', p.error); return; }
+        if (p.stdinError) { stdinHandlers['error']?.(p.stdinError); return; }
         if (p.stdout) child.stdout.emit('data', Buffer.from(p.stdout));
         if (p.stderr) child.stderr.emit('data', Buffer.from(p.stderr));
         // A real clone creates the directory it was told to write.
@@ -146,6 +149,7 @@ describe('reporting a bug or asking for a feature', () => {
 
   it.each([
     ['the assistant program is missing', { error: new Error('spawn claude ENOENT') }],
+    ['the assistant closes its input before reading the report', { stdinError: new Error('write EPIPE') }],
     ['the assistant exits with a failure', { code: 1, stderr: 'not authenticated' }],
     ['the assistant replies with something unreadable', { stdout: 'sorry, no JSON here' }],
   ] as Array<[string, Plan]>)('when %s the person keeps their own words and is told nothing was rewritten', async (_n, plan) => {

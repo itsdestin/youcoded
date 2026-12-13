@@ -44,6 +44,7 @@ import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
+import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
@@ -81,7 +82,7 @@ import type { PermissionRule } from '../shared/permission-types';
 // Task 7b: the MCP registry (WHICH servers ~/.youcoded/mcp.json configures)
 // and the pooled connection manager that acquire()s them per session. See the
 // construction site below for the eager-vs-lazy invariant this must preserve.
-// WebSearch provider stack (Phase 2 Plan B): keyed Tavily/Exa upgrades + the
+// WebSearch provider stack: keyed Tavily/Exa upgrades + the
 // chain-walking SearchService injected into the native tool framework.
 import { SearchService } from './harness/search/search-service';
 import type { NativePermissionMode } from '../shared/permission-types';
@@ -101,7 +102,7 @@ import {
   getManagedRoots, isSyncSpacesEnabled, getLastSyncByDevice,
   getSelfLastSyncEpochMs, isSyncSpacesSyncing,
 } from './sync-spaces/service';
-// Self-row recency derivation (spec §4) — pure fn so the ms→wire-seconds
+// Self-row recency derivation — pure fn so the ms→wire-seconds
 // conversion and the sync-spaces-vs-legacy-marker precedence are unit tested.
 import { deriveSelfLastSyncEpochSec } from './sync-spaces/self-sync-status';
 // Connect-GitHub modal (device-flow auth) — detectGh/installGh are step fns;
@@ -183,7 +184,7 @@ const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 // frozen nativeStoreSlug, NOT ccProjectSlug (see session-store.ts's slug-divergence
 // note). Used by the native RESUME path to validate a cwd BEFORE handing it to
 // nativeHost.resume, so session-manager's silent cwd→$HOME fallback can never
-// send a resume into the wrong (empty) directory (Task 9).
+// send a resume into the wrong (empty) directory.
 function nativeTranscriptExists(cwd: string, sessionId: string): boolean {
   return fs.existsSync(path.join(os.homedir(), '.youcoded', 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`));
 }
@@ -451,6 +452,8 @@ export function registerIpcHandlers(
     onAttention: (id, state) => { onMainAttention?.(id, state); }, // Host readings fill the same tray/badge cache even with no window.
     onQueueInputReady: id => claudeQueues?.wake(id),
     onInputBlocked: (id, blocked) => { sessionManager.setInputBlocked(id, blocked); }, // WHY: main reads the terminal itself now (master's window reported this over a channel)
+    // The held-message card names the sender by your title (deck cc-workflows-messaging A-7).
+    peerTitles: createPeerTitleCache(() => loadPeerTitles(sessionManager.listSessions(), sessionIdMap)),
   });
   claudeQueues = wireClaudeQueues(sessionManager,runtime.records,screens,publish,()=>app.getPath('userData'));
   runtime.records.onScreenNeedChange((id) => screens.refresh(id));
@@ -1111,8 +1114,8 @@ export function registerIpcHandlers(
 
   // .sync-status is no longer read here: the value was threaded all the way to
   // StatusBar and then dropped, so this was a disk read every 10s feeding nothing.
-  // The file itself still exists and is read by statusline.sh and /diagnose.
-  // Legacy .sync-warnings text file is no longer read; typed warnings come from .sync-warnings.json.
+  // Nothing reads or writes ~/.claude/.sync-status or the legacy .sync-warnings text file any
+  // more (statusline.sh's sync line was removed 2026-12); typed warnings come from .sync-warnings.json.
   const syncWarningsJsonPath = path.join(os.homedir(), '.claude', '.sync-warnings.json');
 
   async function readTextFile(filePath: string): Promise<string | null> {
@@ -1285,11 +1288,8 @@ export function registerIpcHandlers(
     });
   }
 
-  // (There is deliberately no usage-cache refresher here any more. It used to
-  // run hook-scripts/usage-fetch.js every 5 minutes, which read the user's
-  // Claude.ai OAuth token from ~/.claude/.credentials.json and called
-  // Anthropic's usage API — Anthropic's Claude Code terms forbid third-party
-  // apps from using that token. ~/.claude/.usage-cache.json is now written by
+  // (There is deliberately no usage-cache refresher here any more; the legal
+  // reason is in tests/statusline-rate-limits.test.ts. ~/.claude/.usage-cache.json is now written by
   // hook-scripts/statusline.sh from the rate_limits object Claude Code itself
   // passes to the status line, so buildStatusData() above keeps reading the
   // same file and the chips only update while a Claude Code session is live.)
@@ -1398,7 +1398,7 @@ export function registerIpcHandlers(
   const handoffExpectedExits = new Set<string>();
   const resumePageBoundaries = new Map<string, { jsonlPath: string; offset: number }>();
 
-  // Holder-side takeover (Plan 2b Task 8): when another device requests this
+  // Holder-side takeover: when another device requests this
   // session, cleanly interrupt, flush the final turn to the space, release the
   // lease, tell the UI it moved, and end the local session. Wired here because
   // the reverse-map (claude id → desktop id) needs sessionIdMap; sendForSession is
@@ -1470,7 +1470,7 @@ export function registerIpcHandlers(
       // Provider of a live desktop id — drives the holder's step-3 branch (native
       // sessions quiesce their HarnessSession; CC sessions get the ESC byte).
       getProvider: (id) => sessionManager.getSession(id)?.provider,
-      // Native takeover quiesce (Task 9): clears the queue, aborts the in-flight
+      // Native takeover quiesce: clears the queue, aborts the in-flight
       // turn, and awaits it settling so no append lands past the flush. A native
       // session has no PTY, so the ESC byte can't interrupt it.
       quiesceNative: (id) => nativeHost.quiesce(id),
@@ -1514,6 +1514,10 @@ export function registerIpcHandlers(
 
   // (lastModelSeen — last model id written per CLAUDE session id — lives in session-state.ts.)
 
+  // A running workflow's progress (deck cc-workflows-messaging A-4): a live fact, so the computer and a phone draw the same steps.
+  transcriptWatcher.on('workflow-progress', (sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress) => {
+    liveFacts.workflow(sessionId, toolUseId, progress);
+  });
   transcriptWatcher.on('transcript-event', (sourceEvent: TranscriptEvent) => {
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.
@@ -1629,7 +1633,7 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.HOOK_EVENT, event);
   });
 
-  // Task 8 (plan 1c) — the ledger's own write is the ONLY thing that fires
+  // Task 8 — the ledger's own write is the ONLY thing that fires
   // this (see the 'specialists-event' emit in NativeSessionHost's
   // constructor, next to DelegationLedger's construction): one mutate, one
   // event, one changed hire. Push-only — there is no specialists:event
@@ -2369,7 +2373,7 @@ export function registerIpcHandlers(
   const sendToWindows = (channel: string, payload: unknown) =>
     webContents.getAllWebContents().forEach((wc) => wc.send(channel, payload));
 
-  // ── External-change watcher (spec §8) ──
+  // ── External-change watcher ──
   // Watchers live in main, refcounted per webContents (project-watcher.ts owns
   // the lifecycle). Events reuse the existing CHANGED broadcast contract with
   // by:'external' — the renderer filters on projectRoot exactly like user events.
@@ -2403,7 +2407,7 @@ export function registerIpcHandlers(
   // ── YouCoded Pages (Phase 1) ──
   // One store over the Personal space's Pages/ and every known project's
   // Pages/; one debounced push with the fresh list to every window and to
-  // remote clients. Design: youcoded-dev docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
+  // remote clients. Design: youcoded-dev docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
   const pagesService = initPagesService({
     personalRoot: () => getManagedRoots()?.personalRoot ?? null,
     listProjects: async () => (await listProjects(CLAUDE_DIR)).map((p) => ({ name: path.basename(p.path), path: p.path })),
@@ -2425,7 +2429,7 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.PAGES_CHANGED, payload: pages });
     },
   });
-  // ── Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5/§1.6) ──
+  // ── Document comments (T3, design docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5/§1.6) ──
   // WHY (2026-10-01 one-core R3-8): the docComments:* request channels are table entries (main/ipc/doc-comments.ts); only
   // the watcher's change push (to every window and every phone) is wired here.
   wireDocCommentsPush({

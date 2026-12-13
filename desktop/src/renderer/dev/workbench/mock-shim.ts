@@ -119,7 +119,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -135,7 +135,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -164,7 +164,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.killShell', 'on.shellEvent',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -1226,6 +1226,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
     control: async () => ({ status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
@@ -1431,11 +1433,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
   const installListeners = new Set<(p: any) => void>();
   let lastInstallFrame: any = null;
-  const claudeCode = { status: async () => claudeCodeStatus,
+  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
+  // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
+  let claudeSignInFailed: string | null = null;
+  const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
     // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
       if (claudeSignInTimer) clearTimeout(claudeSignInTimer);
-      if (signInPin !== 'waiting') {
+      claudeSignInFailed = null;
+      if (signInPin === 'failed') {
+        claudeSignInTimer = setTimeout(() => { claudeSignInFailed = 'Claude Code ended the sign-in before it finished.'; }, 300);
+      } else if (signInPin !== 'waiting') {
         claudeSignInTimer = setTimeout(() => { claudeCodeStatus = { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-12-17T08:29:49.037Z' }; }, 2500);
       }
       return true;
@@ -1505,6 +1513,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       gpuList: twoGpus ? ['AMD Radeon 8060S (built in)', 'NVIDIA GeForce RTX 4070 Laptop GPU'] : ['AMD Radeon 8060S (built in)'],
     }),
     set: async (value: boolean) => { if (store.refuseWrites) throw new Error('refused'); preferPowerSaving = value; return { ok: true as const }; },
+    // `?lighterOffer=1` plays a computer drawing without its graphics chip (the Reduce visual effects offer).
+    drawing: async (opts?: { claim?: boolean }) => {
+      const withoutGpu = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lighterOffer') === '1';
+      return opts?.claim ? { withoutGpu, claimed: withoutGpu } : { withoutGpu };
+    },
+    onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
   };
 
   // A key saved through the fake Connect dialog, so the card re-reads as
@@ -1756,6 +1770,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           // Main attaches this to EVERY non-fits verdict (R8). Without it the
           // fake's "tight" row draws a bubble the real app never draws.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
+          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          memory: {
+            needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
+            gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
+            roomBytes: 8_589_934_592, totalBytes: 34_359_738_368,
+            why: fit === 'fits'
+              ? 'It needs this much and the graphics chip has 8.6 GB to give it, so it runs entirely there.'
+              : fit === 'tight'
+                ? "It needs more than the graphics chip's 8.6 GB, so the rest runs on the main processor, which is slower."
+                : 'It needs more than the 34.4 GB this computer can give it.',
+          },
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');
@@ -1898,7 +1924,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -2248,6 +2274,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };
@@ -4048,7 +4082,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All

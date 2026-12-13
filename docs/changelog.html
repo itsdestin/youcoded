@@ -17,11 +17,13 @@
   <div class="policy-nav"><a href="privacy.html">Privacy</a>
 <a href="terms.html">Terms</a>
 <a href="security.html">Security</a>
-<a href="changelog.html" aria-current="page">Changelog</a></div>
+<a href="changelog.html" aria-current="page">Changelog</a>
+<a href="roadmap.html">Roadmap</a></div>
 </nav>
 <main>
   <div class="document-layout">
-    <aside class="toc-desktop" aria-label="On this page"><div class="toc-panel"><h2>On this page</h2><ol><li><a href="#133-2026-10-23"><span>1.3.3 — 2026-10-23</span></a></li>
+    <aside class="toc-desktop" aria-label="On this page"><div class="toc-panel"><h2>On this page</h2><ol><li><a href="#134-2026-11-19"><span>1.3.4 — 2026-11-19</span></a></li>
+<li><a href="#133-2026-10-23"><span>1.3.3 — 2026-10-23</span></a></li>
 <li><a href="#132-2026-10-21"><span>1.3.2 — 2026-10-21</span></a></li>
 <li><a href="#131-2026-10-18"><span>1.3.1 — 2026-10-18</span></a></li>
 <li><a href="#130-2026-09-20"><span>1.3.0 — 2026-09-20</span></a></li>
@@ -45,7 +47,8 @@
       </header>
       <!-- WHY: native details works with keyboards and with JavaScript disabled;
            a separate desktop TOC avoids forcing the mobile disclosure open. -->
-      <details class="toc-mobile"><summary><span>On this page</span><svg class="toc-chevron" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="Page sections"><ol><li><a href="#133-2026-10-23"><span>1.3.3 — 2026-10-23</span></a></li>
+      <details class="toc-mobile"><summary><span>On this page</span><svg class="toc-chevron" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary><nav aria-label="Page sections"><ol><li><a href="#134-2026-11-19"><span>1.3.4 — 2026-11-19</span></a></li>
+<li><a href="#133-2026-10-23"><span>1.3.3 — 2026-10-23</span></a></li>
 <li><a href="#132-2026-10-21"><span>1.3.2 — 2026-10-21</span></a></li>
 <li><a href="#131-2026-10-18"><span>1.3.1 — 2026-10-18</span></a></li>
 <li><a href="#130-2026-09-20"><span>1.3.0 — 2026-09-20</span></a></li>
@@ -61,6 +64,52 @@
 <li><a href="#100-2026-04-15"><span>1.0.0 — 2026-04-15</span></a></li></ol></nav></details>
       <article class="policy-content" id="policy-content" tabindex="-1" aria-label="Changelog">
 <p>All notable changes to YouCoded are documented in this file.</p>
+<h2 id="134-2026-11-19" tabindex="-1">1.3.4 — 2026-11-19</h2>
+<p><strong>Claude Code CLI baseline:</strong> v2.1.328 (desktop review); Android bundles v2.1.325.</p>
+<p>A rebuilt buddy, a much smoother app, Office Home, faster local models, and a round of phone and safety improvements.</p>
+<h3 id="whatx27s-new" tabindex="-1">What&#x27;s new</h3>
+<h4 id="a-rebuilt-buddy" tabindex="-1">A rebuilt buddy</h4>
+<p>The floating buddy now runs your full chat — the same messages, cards, questions and session list as the main window — instead of a cut-down copy. It comes in two sizes and remembers yours, opens and resizes smoothly, has a redrawn action bar, and keeps the mascot, chat and bar together when your screens change.</p>
+<h4 id="a-smoother-faster-app" tabindex="-1">A smoother, faster app</h4>
+<ul>
+<li>A very long reply no longer freezes the app when it finishes (about 2 minutes before, now under half a second), and typing stays quick while one streams.</li>
+<li>The chat no longer jumps while a page is still drawing.</li>
+<li>Big spreadsheets and Word files open faster without locking the window, and shrinking a very long chat is instant.</li>
+<li>The window no longer freezes when the end-of-reply sound plays.</li>
+</ul>
+<h4 id="office-home" tabindex="-1">Office Home</h4>
+<p>Rename, copy, show in folder, ask the assistant about a file, or remove it from Recent — from a hover button or right-click — plus search and Show all. Save As opens the copy beside the original, and saving is dependable: Save is always available and a failed save retries by itself.</p>
+<h4 id="faster-local-models" tabindex="-1">Faster local models</h4>
+<p>Each chat keeps its place, so replies start sooner; chats hold 64k by default (was 32k); and a chat that grows too long shows one card with Summarise.</p>
+<h4 id="safer-by-default" tabindex="-1">Safer by default</h4>
+<ul>
+<li>Permission cards offer more precise Always-allow choices.</li>
+<li>Plugins found to be unsafe can be switched off, and themes and official plugins are checked against the published copy before they install.</li>
+<li>New &quot;Sign out everywhere&quot;; phones are signed out after 90 days.</li>
+</ul>
+<h4 id="the-phone-app" tabindex="-1">The phone app</h4>
+<ul>
+<li>First-run Claude Code questions appear as cards, and every sign-in returns to the app.</li>
+<li>Answer the assistant&#x27;s browser approvals from your phone.</li>
+<li>The phone connects to your computer only through Tailscale, and checks it is on first. Home-network addresses (like 192.168.x.x) no longer work, because they sent your chats unencrypted. Update the app on your computer and phone together.</li>
+</ul>
+<h3 id="bug-fixes-and-improvements" tabindex="-1">Bug fixes and improvements</h3>
+<ul>
+<li><strong>Messages:</strong> a message the computer never confirms gets a note after 30 seconds with Send again; waiting messages show their files as chips and Send now says why one can&#x27;t go yet; no more &quot;Queue identity is not ready&quot;; long messages (including 10,000+ characters, and the first in a new chat) send; a picture sent with no words no longer gets stuck; queued messages no longer wait on a helper&#x27;s permission question; dragging a file in and pasting a copied web image attach again.</li>
+<li><strong>Sign-in:</strong> an expired sign-in shows a card with a Sign in button; Settings shows when your Claude sign-in expires and lets you sign back in; offline, the app says &quot;No internet connection&quot; right away, without mistaking school or work proxy networks for offline; Windows sign-in retries when Windows refuses a port.</li>
+<li><strong>Chat:</strong> right-click a picture for a menu; a quick chip over typed words asks Replace or Add to end; folders are listed by last use; &quot;What the assistant was given&quot; has Overview, Global and Project tabs; the assistant can comment on files outside your project after asking; hover hints use the app&#x27;s own style; reopening an old chat no longer makes the assistant reply on its own; helper reports arrive without you typing; background commands no longer show Running forever; file names open the right file even from a short path or outside the chat&#x27;s folder; code blocks over 1,500 lines show without colour, to stay fast.</li>
+<li><strong>When things fail:</strong> dozens of places that showed nothing or an empty list now say what went wrong, with Try again; a crashed chat says &quot;Session ended unexpectedly&quot;; a step cut off by a crash says its result is unknown.</li>
+<li><strong>Office:</strong> a failed save says &quot;Not yet saved&quot; after three tries; unsaved typing survives moved files and unplugged drives; Word and Excel previews give up after 60 seconds instead of hanging; deleting Word comments no longer makes Word offer a repair; closing a window with unsaved files asks first.</li>
+<li><strong>Local models and voice:</strong> the engine no longer gets stuck as busy; the app asks before downloading a Gemma model; voice input warns when the microphone hears nothing.</li>
+<li><strong>Phone:</strong> pasting a picture in the phone browser attaches it; file names keep their accents; the lock screen shows only &quot;A session needs you&quot;; the camera turns off when the QR scanner closes; reconnecting to a computer with no chats opens a new one; the voice custom-words setting, which didn&#x27;t work on phones, is hidden there.</li>
+<li><strong>Windows, Mac and Linux:</strong> a folder written in different capitals is saved once; Windows shows folders&#x27; real capitalisation; Linux says what to install when secure password storage is missing; Arch copies from another package point to the package manager for updates.</li>
+<li><strong>Everything else:</strong> a window that reloads reopens your chat; Welcome back keeps Skip permissions as you left it; a plugin install that fails partway cleans up; a theme whose files changed shows Update; you can accept a rematch in online games; terminals keep their graphics past 16 Claude Code chats; the assistant&#x27;s Edit tool copes with curly quotes; shrunk picture copies unused for 90 days are cleaned up; the Office error log no longer contains your document&#x27;s text; anonymous usage counts come only from official builds, new installs send a few one-time setup steps, and the privacy policy says exactly what is recorded.</li>
+</ul>
+<h3 id="known-issues" tabindex="-1">Known issues</h3>
+<ul>
+<li>A custom provider whose models don&#x27;t report their conversation size may show a &quot;conversation too long&quot; error that Summarize and continue can&#x27;t fix. Start a new conversation or pick a model with a known size.</li>
+<li>On Android, Assistant settings shows the Local models page, but local models don&#x27;t run on phones.</li>
+</ul>
 <h2 id="133-2026-10-23" tabindex="-1">1.3.3 — 2026-10-23</h2>
 <p><strong>Claude Code CLI baseline:</strong> v2.1.309 (desktop review); Android bundles v2.1.300.</p>
 <p>Changes since 1.3.2: automatic updates, reliable phone remote access, a status chip for background commands, model switches shown as dividers, and fixes to the message queue and chat.</p>
@@ -106,7 +155,7 @@
 <ul>
 <li>Linux: new Claude Code sessions no longer hang on &quot;Initializing session…&quot; when a temp-file cleaner deletes the app&#x27;s connection file; it now lives in a private folder, and on Linux and macOS the app re-creates it if it disappears.</li>
 </ul>
-<h3 id="known-issues" tabindex="-1">Known issues</h3>
+<h3 id="known-issues-1" tabindex="-1">Known issues</h3>
 <ul>
 <li>A custom provider whose models don&#x27;t report their conversation size may show a &quot;conversation too long&quot; error that Summarize and continue can&#x27;t fix. Start a new conversation or pick a model with a known size.</li>
 <li>On Android, Assistant settings shows the Local models page, but local models don&#x27;t run on phones.</li>
@@ -147,7 +196,7 @@
 <li>Windows: fixed the buddy and chat input.</li>
 <li>Touch scrolling works in the active sessions list; file-comment popups and side panels have cleaner borders; Pages can use purpose-designed icons.</li>
 </ul>
-<h3 id="known-issues-1" tabindex="-1">Known issues</h3>
+<h3 id="known-issues-2" tabindex="-1">Known issues</h3>
 <ul>
 <li>A custom provider whose models don&#x27;t report their conversation size may show a &quot;conversation too long&quot; error that Summarize and continue can&#x27;t fix. Start a new conversation or pick a model with a known size.</li>
 <li>On Android, Assistant settings shows the Local models page, but local models don&#x27;t run on phones.</li>
@@ -638,7 +687,8 @@ messages; Android marketplace and theme installs.</li>
   <nav class="policy-nav" aria-label="Site pages"><a href="privacy.html">Privacy</a>
 <a href="terms.html">Terms</a>
 <a href="security.html">Security</a>
-<a href="changelog.html" aria-current="page">Changelog</a></nav>
+<a href="changelog.html" aria-current="page">Changelog</a>
+<a href="roadmap.html">Roadmap</a></nav>
   <a href="https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md">Source Markdown ↗</a>
 </footer>
 </body>

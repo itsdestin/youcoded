@@ -11,7 +11,7 @@ import { REPO_CORRUPT_ERROR_CODE, REPO_REPAIR_FAILED_ERROR_CODE } from '../sync-
 import { formatBytes, formatMbWhole } from '../../shared/format-bytes';
 
 interface EngineOpts {
-  debounceMs?: number;  // default 15s (spec §8)
+  debounceMs?: number;  // default 15s
   pollMs?: number;      // default 120s (spec §6 degradation path); 0 disables
   sizeWarnBytes?: number; // default 500MB; injectable so tests can use a low threshold
   watchBudget?: number; // default WATCH_BUDGET; injectable so tests can use a low one
@@ -28,7 +28,7 @@ interface EngineOpts {
 }
 
 // Warn once per launch when a space's hidden sync history exceeds this. Remote
-// history compaction stays a MANUAL, deferred procedure (spec §7) — we never
+// history compaction stays a MANUAL, deferred procedure — we never
 // automate a force-push or peer re-clone. TODO: point the notice at the exact
 // manual-compaction doc once that procedure is written up (a later task).
 const SIZE_WARN_BYTES = 500 * 1024 * 1024;
@@ -362,14 +362,14 @@ export class SpaceSyncEngine {
           this.onEvent({ type: 'oversize', spaceId: space.id, files: fresh });
         }
         // `contacted`: did THIS cycle reach GitHub at all? An offline cycle
-        // completes silently (spec §13) and still emits 'synced' so the panel's
+        // completes silently and still emits 'synced' so the panel's
         // state machine sees the cycle end — but the service must not stamp
         // "last synced" from it, or a device offline for days reads "Synced
         // just now" every 120 s poll. A transport that does not report contact
         // is read as contact (the pre-2026-09-16 behaviour).
         const contacted = (pull.contacted ?? true) || (push.contacted ?? true);
         this.onEvent({ type: 'synced', spaceId: space.id, pushed: push.pushed, updated: pull.updated || !!push.updated, contacted });
-        // Post-sync maintenance (spec §7). Wrapped so a repack/probe failure can
+        // Post-sync maintenance. Wrapped so a repack/probe failure can
         // NEVER break a sync — the sync already succeeded above.
         try {
           // LOCAL git gc every Nth sync: repacks THIS device's history only,

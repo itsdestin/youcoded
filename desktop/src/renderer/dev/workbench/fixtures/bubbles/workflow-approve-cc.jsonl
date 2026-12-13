@@ -1,0 +1,4 @@
+{"type": "user_message", "text": "run the release checks"}
+{"type": "assistant_text", "text": "I'll run the release checks as a workflow."}
+{"type": "tool_use", "id": "wf-approve-1", "name": "Workflow", "elapsedMs": 380000, "input": {"script": "export const meta = { name: 'release-checks', description: 'Release checks: build, tests and a review', phases: [{ title: 'Check' }, { title: 'Review' }] }\nconst [build, tests] = await parallel([\n  () => agent('Build the installer', { label: 'build', phase: 'Check' }),\n  () => agent('Run the full test suite', { label: 'tests', phase: 'Check' }),\n])\nconst review = await agent('Review the release notes', { label: 'review', phase: 'Review' })\nreturn { build, tests, review }"}}
+{"type": "permission_request", "tool_use_id": "wf-approve-1", "requestId": "req-wf-1"}

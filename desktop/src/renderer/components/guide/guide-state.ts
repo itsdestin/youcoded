@@ -10,7 +10,7 @@
 // pop the tour over everyone's work on the first launch after this ships.
 // Destin's rollout answer (2026-09-10 deck, Q-11): fresh installs only. The
 // only way to get the pending flag is to finish the wizard after this shipped.
-// Design: docs/active/specs/2026-09-10-first-run-guide-design.md §4.
+// Design: docs/archive/specs/2026-09-10-first-run-guide-design.md §4.
 
 const GUIDE_PENDING = 'youcoded-guide-pending';
 const GUIDE_DONE = 'youcoded-guide-done';

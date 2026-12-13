@@ -174,6 +174,24 @@ describe('writing a new comment', () => {
     expect(result.current.comments[0]).toMatchObject({ id, text: 'hello' });
   });
 
+  // WHY: click-away and unmount both commit the same draft; while the first add is still in flight the second
+  // must not send another add (the comment would be saved twice).
+  it('committing a draft again while its first save is still in flight does not save it twice', async () => {
+    vi.useFakeTimers();
+    const { ipc } = installIpc();
+    const add = pending<{ ok: true; id: string }>();
+    const { result } = renderHook(() => useDocComments('dbl.md', '/proj'));
+    const id = draftWithText(result, 'q', 'dbl.md', 'hello');
+    ipc.add.mockReturnValueOnce(add.p);
+    act(() => { result.current.commitDraft(id); });
+    act(() => { result.current.commitDraft(id); });
+    await tick();
+    expect(ipc.add).toHaveBeenCalledTimes(1);
+    await act(async () => { add.resolve({ ok: true, id }); await Promise.resolve(); });
+    await tick();
+    expect(ipc.add).toHaveBeenCalledTimes(1);
+  });
+
   it('a Word/Excel file that mints its own id replaces the draft id; a refresh landing first never leaves the comment twice', async () => {
     vi.useFakeTimers();
     const { ipc, emitChanged } = installIpc();

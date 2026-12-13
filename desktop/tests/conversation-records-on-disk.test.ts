@@ -493,6 +493,18 @@ describe('reading and merging record data', () => {
     expect(foldConflictCopies(canonical, [])).toEqual(canonical);
   });
 
+  // A real saved model must survive healing when the newest copy has none, and the pick must not depend on listing order.
+  it('folding keeps the latest-active real model in any order, even when the newest copy has none', () => {
+    const model = (id: string) => ({ modelId: id, providerType: 'openrouter', providerLabel: 'OpenRouter' });
+    const canonical = rec({ lastActive: '2026-07-01T00:00:00.000Z', lastUsedModel: undefined });
+    const a = rec({ lastActive: '2026-07-02T00:00:00.000Z', lastUsedModel: model('x') });
+    const b = rec({ lastActive: '2026-07-03T00:00:00.000Z', lastUsedModel: model('y') });
+    const c = rec({ lastActive: '2026-07-04T00:00:00.000Z', lastUsedModel: undefined });
+    for (const order of [[a, b, c], [c, a, b], [b, c, a], [c, b, a]]) {
+      expect(foldConflictCopies(canonical, order).lastUsedModel?.modelId).toBe('y');
+    }
+  });
+
   it('folding heals to the newest REAL title in any order, and picks activity from the original inputs on a three-way tie', () => {
     const canon = rec({ lastActive: '2026-07-05T00:00:00.000Z', title: '' });
     const b = rec({ lastActive: '2026-07-01T00:00:00.000Z', title: 'M-title' });

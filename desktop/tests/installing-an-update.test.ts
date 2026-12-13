@@ -114,6 +114,27 @@ describe('downloading an update', () => {
   });
 });
 
+describe('a download that goes silent', () => {
+  it('fails instead of hanging forever, frees the slot for a later download and leaves no half-written file', async () => {
+    // One chunk, then silence: no 'end', no 'error' (a half-open connection).
+    const stalledGet = ((_url: string, cb: (res: any) => void) => {
+      const req = new EventEmitter() as any;
+      req.destroy = vi.fn();
+      setImmediate(() => {
+        const res = new EventEmitter() as any;
+        res.statusCode = 200; res.headers = { 'content-length': '1000' }; res.resume = () => {};
+        cb(res);
+        setImmediate(() => res.emit('data', Buffer.alloc(100)));
+      });
+      return req;
+    }) as any;
+    const installer = createUpdateInstaller({ cacheDir: root, httpsGet: stalledGet, platform: 'win32', onProgress: () => {}, stallTimeoutMs: 50 });
+    await expect(installer.startDownload(`${GH}/v1/YouCoded.exe`)).rejects.toMatchObject({ code: 'network-failed' });
+    expect(installer.getActiveJobId()).toBeNull();
+    await vi.waitFor(() => expect(fs.readdirSync(root)).toEqual([]));
+  });
+});
+
 describe('tidying and finding downloads in the cache', () => {
   it('sweeps unfinished and day-old installers, but never a kept name or the update bookkeeping files', async () => {
     await expect(cleanupStaleDownloads(path.join(root, 'missing'))).resolves.toBeUndefined();
@@ -138,6 +159,12 @@ describe('tidying and finding downloads in the cache', () => {
     for (const n of ['YouCoded-Setup-1.2.3.exe.partial', 'YouCoded-Setup-1.2.2.exe', 'YouCoded-Setup-1.2.30.exe', 'YouCoded-Setup-1.2.0.exe', 'YouCoded.Setup.1.2.3.exe']) write(path.join(dir, n));
     expect(await findCachedDownload(dir, '1.2.3', 'win32')).toBeNull();
     expect(await findCachedDownload(dir, '2.0', 'win32')).toBeNull();
+    // WHY: a leftover beta installer must not pass as the cached full release.
+    const full = fs.mkdtempSync(path.join(root, 'f-'));
+    write(path.join(full, 'YouCoded-Installer-1.3.0-beta.77.exe'));
+    expect(await findCachedDownload(full, '1.3.0', 'win32')).toBeNull();
+    const real = write(path.join(full, 'YouCoded-Installer-1.3.0.exe'));
+    expect(await findCachedDownload(full, '1.3.0', 'win32')).toEqual({ filePath: real, version: '1.3.0' });
   });
 });
 

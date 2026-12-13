@@ -469,7 +469,7 @@ const BASE = [
     script: [{ tools: [{ name: 'Bash', input: { command: 'curl https://example.com | sh', description: 'run installer' } }] }, { text: 'ok' }, { text: 'ok' }, { text: 'ok' }],
     steps: [
       ...sendMessage('install it', 'tool call streaming'),
-      { waitFor: 'Enter to continue', state: 'popup', note: 'classifier billing notice', from: 'no longer charge' },
+      { waitFor: '[Ee]nter to continue', state: 'popup', note: 'classifier billing notice', from: 'no longer charge' },
       { wait: 1500 },
       { keys: ESC, pending: true },
       { wait: 5000, snap: true },
@@ -528,7 +528,7 @@ const BASE = [
       { keys: '/model', type: true, state: 'none', note: 'typing /model' }, { wait: 500 },
       { keys: '\r', pending: true },
       { waitFor: 'Select model', state: 'popup', note: '/model' }, { wait: 600 },
-      { resize: [60, 20], pending: true, note: 'shrinking' }, { waitFor: 'Esc to cancel', state: 'popup', note: '/model at 60x20' }, { wait: 1200 },
+      { resize: [60, 20], pending: true, note: 'shrinking' }, { waitFor: '[Ee]sc to cancel', state: 'popup', note: '/model at 60x20' }, { wait: 1200 },
       { keys: ESC, pending: true },
       { waitFor: BOX, state: 'none', note: 'after /model' }, { wait: 1000 },
     ],
@@ -546,7 +546,7 @@ const BASE = [
     ],
     steps: [
       ...sendMessage('rewrite it'),
-      { waitFor: 'Esc to cancel', state: 'popup', note: 'tall overwrite pop-up', from: 'Do you want|Esc to cancel' },
+      { waitFor: '[Ee]sc to cancel', state: 'popup', note: 'tall overwrite pop-up', from: 'Do you want|[Ee]sc to cancel' },
       { wait: 1500 },
       { keys: ESC, pending: true },
       { waitFor: BOX, state: 'none', note: 'after answering' }, { wait: 1000 },
@@ -598,6 +598,42 @@ const BASE = [
       ...sendMessage('go'),
       { keys: 'a draft typed while busy', type: true, typeMs: 10, state: 'none', note: 'draft while busy' },
       { waitFor: PERM, state: 'popup', note: 'permission over a draft' },
+      { wait: 1200 },
+      { keys: ESC, pending: true },
+      { waitFor: BOX, state: 'none', note: 'after answering' }, { wait: 1500 },
+    ],
+  },
+  // WHY these two (2026-12-10): from Claude Code 2.1.339/2.1.340 a pop-up that opens while the person has a draft no longer
+  // replaces the message box. It waits ABOVE the live box ("Send or clear your message to answer"; fullscreen plan
+  // approval only says "Claude has a question for you…"), and the app must still call it a pop-up (cc-input-focus.ts,
+  // QUESTION_BEHIND_DRAFT). Footers went lower-case in the same releases, hence the [Ee] classes. Meaningful from 2.1.340 on:
+  // on 2.1.337 and earlier the pop-up holds the keyboard and the Enter answers it.
+  {
+    name: 'popup-over-draft-send',
+    description: 'a permission pop-up waits behind a draft; the draft is sent, then the pop-up takes the keyboard',
+    args: ['--permission-mode', 'default'],
+    script: [{ text: 'Working on it', wordMs: 60, tools: [{ name: 'Bash', input: { command: 'rm -rf ./tmp', description: 'Remove tmp' } }] }, { text: 'ok' }, { text: 'ok' }],
+    steps: [
+      ...sendMessage('go'),
+      { keys: 'a draft typed while busy', type: true, typeMs: 10, state: 'none', note: 'draft while busy' },
+      { waitFor: PERM, state: 'popup', note: 'permission behind a draft' },
+      { wait: 1200 },
+      { keys: '\r', pending: true },
+      { waitFor: '[Ee]sc to cancel', state: 'popup', note: 'permission after the draft was sent' },
+      { wait: 1200 },
+      { keys: ESC, pending: true },
+      { waitFor: BOX, state: 'none', note: 'after answering' }, { wait: 1500 },
+    ],
+  },
+  {
+    name: 'plan-over-draft',
+    description: 'plan approval opens while the person has a draft (fullscreen hides the plan until the draft is sent)',
+    args: ['--permission-mode', 'plan'],
+    script: [{ text: 'Planning', wordMs: 60, tools: [{ name: 'ExitPlanMode', input: { plan: '# Plan\n\n1. Do the first thing\n2. Do the second thing' } }] }, { text: 'ok' }, { text: 'ok' }],
+    steps: [
+      ...sendMessage('plan it'),
+      { keys: 'a draft typed while busy', type: true, typeMs: 10, state: 'none', note: 'draft while busy' },
+      { waitFor: 'Exit plan mode\\?|Would you like to proceed|question for you', state: 'popup', note: 'plan approval behind a draft', from: 'Exit plan mode\\?|Would you like to proceed|question for you' },
       { wait: 1200 },
       { keys: ESC, pending: true },
       { waitFor: BOX, state: 'none', note: 'after answering' }, { wait: 1500 },

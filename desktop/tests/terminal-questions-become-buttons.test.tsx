@@ -14,20 +14,28 @@ const mocks = vi.hoisted(() => ({
   store: { getState: () => mocks.sessions, subscribeAll: () => () => {} },
 }));
 
-vi.mock('../src/renderer/hooks/terminal-registry', () => ({
-  onBufferReady: (cb: (sid: string) => void) => {
-    mocks.callbacks.push(cb);
-    return () => { const i = mocks.callbacks.indexOf(cb); if (i >= 0) mocks.callbacks.splice(i, 1); };
-  },
-  getVisibleScreenText: () => mocks.screen.text,
-}));
+// WHY importActual: replaying a recorded capture (the held-message case) needs the real terminal registry; the
+// detector's own reads of the screen stay faked, and the capture's replay terminals read their real buffer.
+vi.mock('../src/renderer/hooks/terminal-registry', async (importActual) => {
+  const actual = await importActual<typeof import('../src/renderer/hooks/terminal-registry')>();
+  return {
+    ...actual,
+    onBufferReady: (cb: (sid: string) => void) => {
+      mocks.callbacks.push(cb);
+      return () => { const i = mocks.callbacks.indexOf(cb); if (i >= 0) mocks.callbacks.splice(i, 1); };
+    },
+    getVisibleScreenText: (id: string) => (id.startsWith('popup-bench-') ? actual.getVisibleScreenText(id) : mocks.screen.text),
+  };
+});
 vi.mock('../src/renderer/state/chat-context', () => ({
   useChatDispatch: () => mocks.dispatch,
   useChatStore: () => mocks.store,
 }));
 
 import { usePromptDetector, UNSURE_SETTLE_MS } from '../src/renderer/hooks/usePromptDetector';
-import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
+import { parseInkSelect, menuToButtons, HELD_MESSAGE_TITLE } from '../src/shared/ink-select-parser';
+import { cardTitleFor, cardDescriptionFor } from '../src/shared/prompt-card-rules';
+import { replay } from './popup-bench/bench-lib';
 import { getUnreadableStartupDialog, promptShowMeansStarted } from '../src/renderer/state/startup-dialog-store';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 
@@ -155,6 +163,31 @@ describe('reading a question off a recorded terminal screen', () => {
     expect(menu.description).toContain('This session is 17d 19h old and 415.6k tokens.');
     expect(menu.description).toContain('We recommend resuming from a summary.');
     for (const leaked of ['Cooked for', 'artifact-viewer', 'hook error', 'Enter to confirm']) expect(menu.description).not.toContain(leaked);
+  });
+
+  // Claude Code holds a message from a session in another permission mode and asks with an unnumbered, footerless
+  // dialog. Real capture (Claude Code 2.1.336, fake API): tests/fixtures/popup-corpus/held-peer-message.json.
+  it('a message held from another session becomes a mid-session card titled for what it is, names its sender, shows the message, and is not offered while the message box is still on screen', async () => {
+    vi.useRealTimers();   // the capture replays on real time; this file's shared setup fakes the clock
+    const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'popup-corpus', 'held-peer-message.json'), 'utf8'));
+    const seg = (await replay(fx)).find((s) => s.state === 'popup');
+    if (!seg) throw new Error('capture has no popup stretch');
+    const screen = seg.screen;
+    const menu = parseInkSelect(screen)!;
+    expect(menu.title).toBe(HELD_MESSAGE_TITLE);
+    expect(cardTitleFor(menu, false, screen)).toEqual({ title: HELD_MESSAGE_TITLE, generic: false });
+    const buttons = menuToButtons(menu);
+    expect(buttons).toHaveLength(2);
+    expect(buttons.every((b) => b.pick)).toBe(true);   // no printed numbers: verified-arrow navigation, never a blind keystroke
+    // The description names the sender and shows the message, not the socket path or dashed rules.
+    const text = cardDescriptionFor(menu, HELD_MESSAGE_TITLE)!;
+    expect(text).toContain('youcoded-dev-d0');
+    expect(text).toContain('Second line of the test body, so the preview has more than one line.');
+    expect(text).not.toMatch(/uds:|cc-socks|╌/);
+    // A reply quoting the dialog (message box already back on screen) gets no card.
+    const quoted = `${screen}\n${'─'.repeat(60)}\n❯ \n${'─'.repeat(60)}`;
+    const quotedMenu = parseInkSelect(quoted);
+    expect(quotedMenu === null || cardTitleFor(quotedMenu, false, quoted) === null).toBe(true);
   });
 
   // Phone-width terminals: with blank rows a paragraph starts at each one; without them each paragraph keeps its own line.

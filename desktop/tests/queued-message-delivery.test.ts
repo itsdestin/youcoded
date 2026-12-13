@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ClaudeQueue } from '../src/main/claude-queue';
 import { ClaudeQueueTransport } from '../src/main/claude-queue-transport';
 import { wireClaudeQueues } from '../src/main/claude-queue-wiring';
-import type { ClaudeQueueRuntime } from '../src/main/claude-queue-runtime';
+import { ClaudeQueueRuntime } from '../src/main/claude-queue-runtime';
 import type { QueueInputBlock } from '../src/main/session-screens';
 import { IPC } from '../src/shared/backend-contract';
 import { noteMilestone } from '../src/main/analytics-service';
@@ -360,6 +360,20 @@ describe('a chat\'s queue as the screens see it (wired the way the app wires it)
       expect(await runtime.action('s', { kind: 'enqueue', queueId: id.identity.queueId, payload: { sendEpoch: id.identity.sendEpoch, sendId: 'first', originalText: 'hi', attachments: [], displayContent: 'hi' } })).toMatchObject({ status: 'queued' });
       expect(bind.mock.calls.length).toBe(2);
     } finally { bind.mockRestore(); await runtime.close(); }
+  });
+
+  it('retries queue start-up after a failed first attempt instead of failing every later chat', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
+    const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn() });
+    const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: {} as any, inputSafe: () => false, working: () => false, publish: vi.fn(), noteSend: vi.fn() });
+    const init = bridge.setQueueInitializer.mock.calls[0][0] as () => Promise<void>;
+    const restore = vi.spyOn(ClaudeQueue.prototype, 'restore').mockRejectedValueOnce(new Error('EBUSY'));
+    try {
+      await expect(init()).rejects.toThrow('EBUSY');
+      await expect(init()).resolves.toBeUndefined();
+      expect(bridge.attachQueueTransport).toHaveBeenCalledTimes(1);
+    } finally { restore.mockRestore(); }
+    await runtime.close();
   });
 
   it('rolls a full, drained history to a fresh epoch only when asked for identity, and rejects the old epoch', async () => {

@@ -179,6 +179,15 @@ describe('Write and Edit, and the read-before-change gate', () => {
     }
   });
 
+  it('refuses to edit a file that is not UTF-8 text and leaves its bytes untouched', async () => {
+    const bytes = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9]), Buffer.from('\nhello\n')]);
+    const p = put('latin1.txt', bytes);
+    await read('latin1.txt');
+    const r = await edit('latin1.txt', 'hello', 'bye');
+    expect(r.isError).toBe(true);
+    expect(fs.readFileSync(p).equals(bytes)).toBe(true);
+  });
+
   it('Write creates new files and folders without a prior read, and what it writes counts as read for the next Edit', async () => {
     const r = await WriteTool.execute({ file_path: 'deep/nested/x.txt', content: 'line1\nline2\n' }, box.ctx);
     expect(r.isError).toBeFalsy();

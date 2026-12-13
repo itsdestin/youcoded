@@ -420,6 +420,20 @@ describe('saving', () => {
     expect(utils.queryByText(CONFLICT)).toBeNull();
   });
 
+  // WHY: a failed re-read after a conflict used to reject the save call itself (the Keep-mine path never catches it);
+  // it must come back as a plain "not saved" with a visible reason, and no half-built conflict banner.
+  it('a conflicting save whose re-read of the file fails is refused with a message, not thrown', async () => {
+    bridge.save.mockResolvedValue({ ok: false, error: 'conflict' });
+    const { ref, utils } = mountDirect();
+    await flush(() => ref.current!.startEdit());
+    bridge.get.mockReset().mockRejectedValue(new Error('bridge dropped'));
+    let ok: boolean | undefined;
+    await flush(async () => { ok = await ref.current!.saveEdit(); });
+    expect(ok).toBe(false);
+    expect(utils.getByText(/re-read/i)).toBeTruthy();
+    expect(utils.queryByRole('button', { name: /keep mine/i })).toBeNull();
+  });
+
   it('typing never re-subscribes the on-disk watcher, and a change that lands afterwards is compared with the LATEST draft', async () => {
     const { ref, utils, id } = mountDirect();
     await flush(() => ref.current!.startEdit());

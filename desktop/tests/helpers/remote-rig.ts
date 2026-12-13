@@ -35,7 +35,17 @@ export async function newServer(over: { config?: Record<string, unknown>; sessio
     verifyPassword: async (p: string) => p === 'correct-horse', ...over.config,
   };
   const server: any = new RemoteServer(sessionManager as never, hookRelay as never, config as never, undefined, over.opts as never);
+  made.push(server);
   return { server, sessionManager, hookRelay, config };
+}
+
+const made: any[] = [];
+/**
+ * WHY: the device store saves in the background (temp file + rename), so a sign-in near the end of a test can still be
+ * writing when the test's folder is removed (ENOTEMPTY on CI). Await this in afterEach, before removing the folder.
+ */
+export async function flushServers(): Promise<void> {
+  for (const s of made.splice(0)) await s.flushPairedDevices().catch(() => {}); // benign: a failed final save is not what these tests check
 }
 
 /** Hand the server a (partial) YouCoded-runtime fake, the way main.ts's accessor does. */

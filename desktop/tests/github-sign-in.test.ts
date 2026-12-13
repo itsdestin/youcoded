@@ -42,7 +42,8 @@ function makeChild(exitCode: number) {
   const state = { ended: false };
   const listeners: Record<string, (arg: any) => void> = {};
   const child: SpawnedProcess = {
-    stdin: { write: (c: string) => (writes.push(c), true), end: () => { state.ended = true; setTimeout(() => listeners.close?.(exitCode), 0); } },
+    // WHY stdin has `on`: a real pipe reports a broken connection (EPIPE) later, as an event the app must listen for.
+    stdin: { write: (c: string) => (writes.push(c), true), end: () => { state.ended = true; setTimeout(() => listeners.close?.(exitCode), 0); }, on: () => {} },
     on: (event: string, cb: (arg: any) => void) => { listeners[event] = cb; },
   };
   const spawnFn: SpawnFn = () => child;
@@ -112,6 +113,17 @@ describe('signing in with a code', () => {
     await expect(pollForToken('DC', { intervalMs: 1, expiresAt: Date.now() + 900_000, fetchFn, sleepFn: async () => {} })).rejects.toThrow(reason);
   });
 
+  test('a cancel while a request is in flight or while waiting between checks ends the sign-in as cancelled', async () => {
+    const midRequest = new AbortController();
+    const fetchFn: any = () => { midRequest.abort(); return Promise.reject(new Error('aborted')); };
+    await expect(pollForToken('d', { intervalMs: 0, expiresAt: Date.now() + 1e6, fetchFn, sleepFn: async () => {}, signal: midRequest.signal })).rejects.toThrow('cancelled');
+    const midSleep = new AbortController();
+    const neverWakes = () => new Promise<void>(() => {});
+    const waiting = pollForToken('d', { intervalMs: 5000, expiresAt: Date.now() + 1e6, sleepFn: neverWakes, signal: midSleep.signal });
+    midSleep.abort();
+    await expect(waiting).rejects.toThrow('cancelled'); // immediately, not after the wait
+  });
+
   test('a code that already ran out, or a cancel, never touches the network', async () => {
     const controller = new AbortController();
     controller.abort();
@@ -126,6 +138,16 @@ describe('signing in with a code', () => {
 
   test('a failure to even get a code is reported as a network problem', async () => {
     await expect(startDeviceFlow(async () => { throw new Error('ECONNREFUSED'); })).rejects.toThrow('network');
+  });
+
+  // A broken pipe arrives later as an event on the tool's input; unlistened, it would crash the app instead of failing the sign-in.
+  test('a broken pipe to the tool fails the sign-in instead of going unhandled', async () => {
+    const stdinListeners: Record<string, (e: Error) => void> = {};
+    const child: SpawnedProcess = {
+      stdin: { write: () => true, end: () => { setTimeout(() => stdinListeners['error']?.(new Error('EPIPE')), 0); }, on: (ev: string, cb: (e: Error) => void) => { stdinListeners[ev] = cb; } },
+      on: () => {},
+    };
+    await expect(completeLogin(TOKEN, () => child)).rejects.toThrow();
   });
 
   test('a tool that refuses the token, or cannot start, fails without the token appearing anywhere in the error', async () => {

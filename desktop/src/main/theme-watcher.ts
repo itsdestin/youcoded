@@ -86,16 +86,23 @@ export function startThemeWatcher(): () => void {
 
 /** Returns list of user theme slugs (directories with manifest.json). */
 export function listUserThemes(): string[] {
+  let entries: string[];
   try {
-    return fs.readdirSync(THEMES_DIR)
-      .filter(entry => {
-        const entryPath = path.join(THEMES_DIR, entry);
-        return fs.statSync(entryPath).isDirectory()
-          && fs.existsSync(path.join(entryPath, 'manifest.json'));
-      });
+    entries = fs.readdirSync(THEMES_DIR);
   } catch {
     return [];
   }
+  // WHY: check each entry on its own, so one dangling symlink, permission
+  // error or just-deleted theme only hides itself, not every theme.
+  return entries.filter(entry => {
+    try {
+      const entryPath = path.join(THEMES_DIR, entry);
+      return fs.statSync(entryPath).isDirectory()
+        && fs.existsSync(path.join(entryPath, 'manifest.json'));
+    } catch { // benign: unreadable/vanished entry is skipped, others still listed
+      return false;
+    }
+  });
 }
 
 /** Returns absolute path to a theme's directory. */

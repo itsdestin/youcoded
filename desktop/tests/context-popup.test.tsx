@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import ContextPopup from '../src/renderer/components/ContextPopup';
 
@@ -21,6 +21,13 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
+// The size switch calls the bridge; each test that uses it installs its own answer.
+function stubSetContextSize(impl: (...args: unknown[]) => Promise<unknown>) {
+  const setContextSize = vi.fn(impl);
+  (window as any).claude = { ...(window as any).claude, native: { ...(window as any).claude?.native, setContextSize } };
+  return setContextSize;
+}
+
 function renderPopup(overrides: Partial<React.ComponentProps<typeof ContextPopup>> = {}) {
   const onClose = vi.fn();
   const onDispatch = vi.fn();
@@ -28,8 +35,11 @@ function renderPopup(overrides: Partial<React.ComponentProps<typeof ContextPopup
     open: true,
     onClose,
     sessionId: 'sess-1',
-    contextPercent: 72,
-    contextTokens: 143_200,
+    contextPercent: 38,
+    usedTokens: 310_000,
+    windowTokens: 500_000,
+    provider: 'native',
+    contextSize: { kind: 'chosen', mode: 'medium', capped: false },
     onDispatch,
   };
   const props = { ...defaults, ...overrides };
@@ -37,32 +47,15 @@ function renderPopup(overrides: Partial<React.ComponentProps<typeof ContextPopup
 }
 
 describe('ContextPopup — main view', () => {
-  it('renders the percent and tokens remaining', () => {
-    renderPopup({ contextPercent: 72, contextTokens: 143_200 });
-    expect(screen.getByText('72%')).toBeInTheDocument();
-    expect(screen.getByText(/143,200 tokens remaining/)).toBeInTheDocument();
-  });
-
-  // WHY: the hint tells people whether to act; which of the three hints shows at which percent is behaviour.
-  // Bands: above 60 plenty, 20 to 60 tight, under 20 very low. Compared by text, not pinned wording.
-  it('picks one of three different hints by percent band, with the right boundaries', () => {
-    const hint = (pct: number) => {
-      const { container } = renderPopup({ contextPercent: pct, contextTokens: null });
-      const text = (container.ownerDocument.body.textContent ?? '').replace(`${pct}%`, '');
-      cleanup();
-      return text;
-    };
-    const high = hint(72), mid = hint(35), low = hint(8);
-    expect(new Set([high, mid, low]).size).toBe(3);
-    expect(hint(61)).toBe(high);
-    expect(hint(60)).toBe(mid);
-    expect(hint(20)).toBe(mid);
-    expect(hint(19)).toBe(low);
-  });
-
-  it('omits the tokens line when contextTokens is null', () => {
-    renderPopup({ contextTokens: null });
-    expect(screen.queryByText(/tokens remaining/)).toBeNull();
+  // WHY (card #342): the ring shows how much room is left; the chat's own size is a switch of three
+  // choices with exactly one chosen. No test pins the words around them.
+  it('shows the percent left and a three-way size switch with the chat\'s size chosen', () => {
+    renderPopup();
+    expect(screen.getByText('38%')).toBeInTheDocument();
+    const sizes = screen.getByRole('tablist', { name: /context size/i });
+    const tabs = Array.from(sizes.querySelectorAll('[role="tab"]'));
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
   });
 
   it('returns null when open is false', () => {
@@ -97,14 +90,76 @@ describe('ContextPopup — main view', () => {
 });
 
 describe('ContextPopup — status bar display switch', () => {
-  // WHY: the Percentage / Token counts choice is the shared tab strip (guide: a 2–4
-  // choice view switch is SegmentedTabs), not a hand-built radio pair.
-  it('offers Percentage and Token counts as one shared tab strip, Percentage chosen by default', () => {
+  it('offers Percentage and Count as one shared tab strip, Percentage chosen by default', () => {
     renderPopup();
-    const strip = screen.getByRole('tablist', { name: 'Context pill display' });
+    const strip = screen.getByRole('tablist', { name: /status bar/i });
     expect(strip.querySelectorAll('[role="tab"]')).toHaveLength(2);
     expect(screen.getByRole('tab', { name: 'Percentage' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('radiogroup')).toBeNull();
+  });
+});
+
+describe('ContextPopup — the chat\'s size', () => {
+  const tab = (name: string) => screen.getByRole('tab', { name });
+  // The question that appears when the chat holds more than the smaller size: its two buttons.
+  const askButtons = () => ({ summarize: screen.queryByRole('button', { name: 'Summarize' }), cancel: screen.queryByRole('button', { name: 'Cancel' }) });
+
+  it('changes the size at once when the chat fits', async () => {
+    const setContextSize = stubSetContextSize(async () => ({ status: 'changed' }));
+    renderPopup();
+    fireEvent.click(tab('1M'));
+    await waitFor(() => expect(setContextSize).toHaveBeenCalledWith('sess-1', 'long', false));
+    expect(askButtons().summarize).toBeNull();
+  });
+
+  it('asks before shrinking a chat that holds more, and summarizes only on Summarize', async () => {
+    const setContextSize = stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'changed', summarized: true } : { status: 'needs-summary' }));
+    renderPopup();
+    fireEvent.click(tab('250k'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    expect(setContextSize).toHaveBeenCalledTimes(2); // the first call only asked; nothing was summarized until the click
+    expect(setContextSize).toHaveBeenLastCalledWith('sess-1', 'standard', true);
+    await waitFor(() => expect(askButtons().summarize).toBeNull());
+  });
+
+  it('Cancel leaves the size alone', async () => {
+    const setContextSize = stubSetContextSize(async () => ({ status: 'needs-summary' }));
+    renderPopup();
+    fireEvent.click(tab('250k'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(askButtons().summarize).toBeNull();
+    expect(tab('500k')).toHaveAttribute('aria-selected', 'true');
+    expect(setContextSize).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a refusal when a reply is running, with the size unchanged', async () => {
+    stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'failed', reason: 'turn-in-flight' } : { status: 'needs-summary' }));
+    renderPopup();
+    fireEvent.click(tab('250k'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(tab('500k')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('tells the person when the model holds less than the size they picked', () => {
+    const { container } = renderPopup({ windowTokens: 400_000, contextSize: { kind: 'chosen', mode: 'long', capped: true } });
+    expect(container.ownerDocument.body.textContent).toContain('400k');
+  });
+
+  it('shows a Claude Code chat\'s size as Claude Code\'s own, with no switch', () => {
+    renderPopup({ provider: 'claude', contextSize: null, windowTokens: 1_000_000 });
+    expect(screen.getByText('1M')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: /context size/i })).toBeNull();
+  });
+
+  it('sends a local model\'s size to Local models', () => {
+    const opened = vi.fn();
+    window.addEventListener('youcoded:open-model-providers', opened);
+    const { onClose } = renderPopup({ contextSize: { kind: 'local' }, windowTokens: 128_000 });
+    expect(screen.queryByRole('tablist', { name: /context size/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    window.removeEventListener('youcoded:open-model-providers', opened);
   });
 });
 
@@ -118,8 +173,8 @@ describe('ContextPopup — info view', () => {
     renderPopup();
     fireEvent.click(screen.getByLabelText('What is this?'));
     expect(screen.getByText('About Context')).toBeInTheDocument();
-    // Main-view hint should no longer be visible
-    expect(screen.queryByText(/Plenty of room/i)).toBeNull();
+    expect(screen.getByText('Size')).toBeInTheDocument();
+    expect(screen.queryByText('Session management')).toBeNull();
   });
 
   // K12 moved the explainer's header onto <Dialog>, so Back and Close are the
@@ -130,7 +185,7 @@ describe('ContextPopup — info view', () => {
     renderPopup();
     fireEvent.click(screen.getByLabelText('What is this?'));
     fireEvent.click(screen.getByLabelText('Back'));
-    expect(screen.getByText(/Plenty of room/i)).toBeInTheDocument();
+    expect(screen.getByText('Session management')).toBeInTheDocument();
     expect(screen.queryByText('About Context')).toBeNull();
   });
 
@@ -158,14 +213,14 @@ describe('ContextPopup — actions', () => {
 
   it('dispatches /compact and closes when the main Compact button is clicked', () => {
     const { onDispatch, onClose } = renderPopup();
-    fireEvent.click(screen.getByRole('button', { name: /^Compact conversation$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Compact$/i }));
     expect(onDispatch).toHaveBeenCalledWith('/compact');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('disables both Compact controls when sessionId is null', () => {
     renderPopup({ sessionId: null });
-    expect(screen.getByRole('button', { name: /^Compact conversation$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeDisabled();
     expect(screen.getByLabelText(/Customize compact instructions/i)).toBeDisabled();
   });
 
@@ -176,14 +231,14 @@ describe('ContextPopup — actions', () => {
     expect(screen.getByRole('button', { name: /Compact with instructions/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Back$/i })).toBeInTheDocument();
     // The default compact button should no longer be visible in editor mode
-    expect(screen.queryByRole('button', { name: /^Compact conversation$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Compact$/i })).toBeNull();
   });
 
   it('returns to the default actions view when Back is clicked in editor mode', () => {
     renderPopup();
     fireEvent.click(screen.getByLabelText(/Customize compact instructions/i));
     fireEvent.click(screen.getByRole('button', { name: /^Back$/i }));
-    expect(screen.getByRole('button', { name: /^Compact conversation$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/keep code decisions/i)).toBeNull();
   });
 

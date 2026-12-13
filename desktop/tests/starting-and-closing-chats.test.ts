@@ -239,11 +239,25 @@ describe('direct Claude control startup', () => {
       const info = m.createSession({ ...base, name: how });
       await vi.waitFor(() => expect(control.prepare).toHaveBeenCalled());
       const stopped = how === 'handoff' ? m.stopSessionForHandoff(info.id) : (m.destroySession(info.id), null);
+      // WHY: no spawn was sent yet, so no terminal exists and the stop is provable at once instead of timing out.
+      if (stopped) expect(await stopped).toEqual({ status: 'stopped' });
       prepared();
       await vi.waitFor(() => expect(control.closeSession).toHaveBeenCalledWith(info.id));
       expect(sent('spawn')).toHaveLength(0);
-      if (stopped) { handlers.disconnect(); expect(await stopped).toEqual({ status: 'unknown' }); }
+      if (stopped) expect(m.listSessions()).toHaveLength(0);
     }
+  });
+
+  it('still waits for the program to really exit once it was told to start but has not confirmed', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const m = make({ claudeControls: control, detectClaudeMods: async () => true });
+    const info = m.createSession({ ...base, name: 'spawn-in-flight' });
+    await vi.waitFor(() => expect(sent('spawn')).toHaveLength(1));
+    const stopped = m.stopSessionForHandoff(info.id);
+    expect(mockWorker.send).toHaveBeenCalledWith({ type: 'stop-for-handoff' }, expect.any(Function));
+    expect(m.listSessions()).toHaveLength(1);
+    workerMessage({ type: 'exit', exitCode: 0 });
+    expect(await stopped).toEqual({ status: 'stopped' });
   });
 
   it('falls back to the plain terminal when preparation fails, and on a CLI too old for it', async () => {

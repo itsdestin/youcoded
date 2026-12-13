@@ -78,6 +78,8 @@ export class SessionLiveFacts {
   private readonly timers = new Map<string, unknown>();
   private readonly lastCompactStart = new Map<string, { id: string; startedAt: number }>();
   private readonly directCompactions = new WeakMap<ClaudeControlRequest, string>();
+  /** Per session, the compaction whose /compact Claude Code has taken and not yet answered: proof it is still running (see armWatchdog). */
+  private readonly compactsRunning = new Map<string, string>();
   /** A typed /clear waiting for the hook, and when a divider was last drawn (the hook arriving late must not draw a second). */
   private readonly clearTimers = new Map<string, unknown>();
   private readonly lastClearAt = new Map<string, number>();
@@ -163,6 +165,8 @@ export class SessionLiveFacts {
       const id = (request as ClaudeControlRequest & { requestId?: string }).requestId ?? this.nextId('compact');
       this.directCompactions.set(request, id);
       this.compactStarted(sessionId, id);
+      // Only a request that became the current operation counts; a second /compact ignored by compactStarted proves nothing.
+      if (this.lastCompactStart.get(sessionId)?.id === id) this.compactsRunning.set(sessionId, id);
     }
     // Cached model switches can still ask in the native menu. Preserve its declined-switch reconciliation.
     if (request.command === 'model' && request.args) this.modelRequested(sessionId, request.args, false);
@@ -191,6 +195,11 @@ export class SessionLiveFacts {
 
   directCommandFinished(sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult): void {
     if (!this.deps.isClaude(sessionId)) return;
+    // Any answer, including "unsure" from the computer's own backstop, ends the proof that Claude Code is still compacting.
+    if (request.kind === 'command' && request.command === 'compact') {
+      const running = this.directCompactions.get(request);
+      if (running && this.compactsRunning.get(sessionId) === running) this.compactsRunning.delete(sessionId);
+    }
     if (request.kind === 'stop') {
       if (result.status !== 'accepted') return;
       const target = this.stopTargets.get(result.requestId);
@@ -380,6 +389,10 @@ export class SessionLiveFacts {
       if (!f) return;
       // `compacting` lives in the record: only a correlated summary or terminal lifecycle can clear this identified operation.
       if (!this.deps.records.isCompacting(sessionId, operation?.id)) return;
+      // WHY: a long compaction writes nothing for minutes (14 of the owner's 641 took over three), so quiet alone said "may have
+      // failed" while it was still working. While Claude Code has not answered the /compact it took, it is still running; the
+      // control bridge's own backstop (COMPACT_CONTROL_TIMEOUT_MS) bounds that wait.
+      if (operation && this.compactsRunning.get(sessionId) === operation.id) { this.armWatchdog(sessionId); return; }
       if (this.now() - f.lastActivityAt >= COMPACT_IDLE_LIMIT_MS) { this.compactEnded(sessionId, 'failed', operation?.id); return; }
       this.armWatchdog(sessionId);
     }, COMPACT_CHECK_MS);
@@ -404,6 +417,7 @@ export class SessionLiveFacts {
     if (w !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(w);
     this.clearTimers.delete(sessionId); this.lastClearAt.delete(sessionId); this.pendingModel.delete(sessionId); this.clearPopupTimer(sessionId);
     this.lastCompactStart.delete(sessionId);
+    this.compactsRunning.delete(sessionId);
   }
 
   /**
@@ -424,6 +438,11 @@ export class SessionLiveFacts {
     const shown = this.deps.records.browserAskOf(sessionId);
     if ((shown?.id ?? null) === (prompt?.id ?? null)) return;
     this.live(sessionId, { kind: 'browser-ask', prompt });
+  }
+
+  /** A running workflow's progress changed (main/workflow-watcher.ts reports only changes). One numbered event every screen draws. */
+  workflow(sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress): void {
+    this.live(sessionId, { kind: 'workflow', toolUseId, progress });
   }
 
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */

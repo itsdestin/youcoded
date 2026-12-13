@@ -5,7 +5,7 @@
 // through getPagesService(), so a phone over remote access sees the same
 // changes a desktop window does.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
+// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PagesStore, PAGES_DIR, isUnderPagesDir, type PagesStoreDeps } from './pages-store';
@@ -645,6 +645,9 @@ class PagesService {
   private async pruneAgainst(pages: PageSummary[]): Promise<void> {
     const store = this.deps.connections;
     if (!store || pages.length === 0) return;
+    // WHY: a listing that may be missing a page (half-written page.json, an unmounted project drive)
+    // would make that page's approvals and saved keys look orphaned. Skip; the next clean listing prunes.
+    if (this.store.lastListPossiblyIncomplete) return;
     const livePageKeys = new Set<string>();
     const usedKeyIds = new Set<string>();
     for (const p of pages) {

@@ -86,7 +86,8 @@ const UPDATES: readonly ScreenEntry[] = [
 
 // WHY: the phone is where most Settings text gets cut off, and only a handful of pages were ever photographed at 390 wide.
 const ph = (e: ScreenEntry): ScreenEntry => ({ ...e, tags: [...e.tags, 'narrow'], viewport: PHONE });
-const PHONE_SETTINGS: readonly ScreenEntry[] = ['settings', 'settings/account', 'settings/account/connections', 'settings/assistant/general', 'settings/assistant/cloud',
+// WHY no bare 'settings' here (merge of origin/master): settings.ts now lists `settings#phone` itself (phone places); two entries of one name fail the list's own check.
+const PHONE_SETTINGS: readonly ScreenEntry[] = ['settings/account', 'settings/account/connections', 'settings/assistant/general', 'settings/assistant/cloud',
   'settings/assistant/local', 'settings/assistant/permissions', 'settings/assistant/specialists', 'settings/assistant/browser', 'settings/appearance', 'settings/appearance/about',
   'settings/buddy', 'settings/sound', 'settings/sync', 'settings/remote', 'settings/help', 'settings/shortcuts', 'settings/donate', 'settings/about', 'settings/development/contribute']
   .map((n) => ph({ ...settings(`${n}#phone`, 'dialog'), mark: n }));

@@ -1,4 +1,4 @@
-// Ledger items from docs/active/investigations/2026-08-26-native-tools-vs-other-harnesses.md
+// Ledger items from docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md
 // (batches A + B). Each `describe` names the ledger id it pins. Tool-description
 // wording is not pinned here; only behaviour is.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

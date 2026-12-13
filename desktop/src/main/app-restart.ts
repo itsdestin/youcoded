@@ -6,18 +6,18 @@
 // start the app again: the gate runs, and with unsaved files the person gets the usual list
 // (unsaved-quit.ts) — a restart it holds is forgotten (Discard and quit then quits).
 //
-// WHY the relaunch waits for will-quit (fix round 7): Electron's relaunch() schedules a start
+// WHY the relaunch waits for will-quit: Electron's relaunch() schedules a start
 // for whenever this instance exits — even much later. Called any earlier, a quit that was then
 // cancelled (a window vetoed it) left a restart armed for the next, unrelated quit. So a go
 // only marks the restart; `onWillQuit` (Electron's will-quit, which fires only when the quit is
 // really happening) relaunches.
 //
-// WHY a watchdog (fix rounds 7–11): once teardown has run, a window whose renderer hangs would
+// WHY a watchdog: once teardown has run, a window whose renderer hangs would
 // keep the app alive forever, with every session already stopped: a quit (or restart) that never
 // finishes. So every quit that goes on after teardown — the one gatedQuit itself re-issues, and
 // any the person repeats — arms a 10 s watchdog: if a window is still open then, the app exits
 // (relaunching first for a restart, since exit skips will-quit). That is safe then: teardown is
-// done, and an Office document's edits are in its recovery journal (Task 8).
+// done, and an Office document's edits are in its recovery journal.
 // The one exception is a RESPONSIVE window with unsaved edits (a file edited, or a draft parked,
 // after the gate's check): it is never forced. Such a quit is refused on the spot —
 // "Your chats have stopped. Save the file, then quit again." (plus "YouCoded will quit instead of

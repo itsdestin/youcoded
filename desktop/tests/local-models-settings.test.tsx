@@ -5,7 +5,7 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { SizeLine, LocalModelRow, setModelSettingsPollMs } from '../src/renderer/components/LocalModelsSection';
+import { SizeLine, FitPill, LocalModelRow, setModelSettingsPollMs } from '../src/renderer/components/LocalModelsSection';
 import type { DownloadProgress, FitEstimate, InstalledLocalModel, StoredModelSettings } from '../src/shared/model-manager-types';
 
 // ── fixtures ────────────────────────────────────────────────────────────────
@@ -201,6 +201,39 @@ describe('the size breakdown bubble', () => {
     expect(screen.getByText('4.3 GB')).toBeTruthy();
     expect(screen.getByText(/includes 1\.7 GB.*32k context/)).toBeTruthy();
     expect(screen.queryByText(/up to/)).toBeNull();
+  });
+});
+
+// WHY: a verdict like "splits across your graphics chip and memory" on a machine with plenty of graphics memory had no
+// way to be checked. Hovering the pill shows the numbers it was decided from, in main's own words for the reason.
+describe('the fit pill bubble', () => {
+  const GB10 = 1_000_000_000;
+  const WHY = 'It needs 95.0 GB and only 88.0 GB is free right now. Closing other apps frees more.';
+  const ADVICE = "Lower this model's context length in its Settings to shrink this.";
+  const fitWith = (breakdown: Record<string, unknown>): FitEstimate =>
+    ({ fit: 'tight', label: 'Will be tight', breakdown: { modelBytes: 1, contextBytes: 1, contextLength: 4096, ...breakdown } }) as FitEstimate;
+  const memory = {
+    needBytes: 95 * GB10, gpuBytes: 124 * GB10, gpuIsShared: true, freeNowBytes: 88 * GB10,
+    loadedBytes: 0, roomBytes: 88 * GB10, totalBytes: 130 * GB10, why: WHY,
+  };
+
+  it('shows what the model needs against what the computer has, then main\'s reason and advice, with no row for nothing loaded', () => {
+    render(<FitPill fit={fitWith({ memory, advice: ADVICE })} />);
+    fireEvent.pointerEnter(screen.getByLabelText(/^Why: /), { pointerType: 'mouse' });
+    expect(screen.getByText('95.0 GB')).toBeTruthy();   // what it needs
+    expect(screen.getByText('124.0 GB')).toBeTruthy();  // what the graphics chip can borrow
+    expect(screen.getByText('130.0 GB')).toBeTruthy();  // the whole computer
+    // 88 GB is both "free right now" and "room for this model" here (the chip's figure is larger), so two rows show it.
+    expect(screen.getAllByText('88.0 GB')).toHaveLength(2);
+    expect(screen.getByText(WHY)).toBeTruthy();
+    expect(screen.getByText(ADVICE)).toBeTruthy();
+    expect(screen.queryByText(/^0(\.0)? GB$/)).toBeNull(); // nothing loaded: no invented zero to worry about
+  });
+
+  it('is a plain pill with no bubble when main sent no memory figures', () => {
+    render(<FitPill fit={fitWith({})} />);
+    expect(screen.getByText('Will be tight')).toBeTruthy(); // the label main sent
+    expect(screen.queryByLabelText(/^Why: /)).toBeNull();
   });
 });
 

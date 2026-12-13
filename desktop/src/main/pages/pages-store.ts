@@ -1,5 +1,5 @@
 // YouCoded Pages — the store behind `window.claude.pages` (Phase 1).
-// Design: youcoded-dev/docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
+// Design: youcoded-dev/docs/archive/specs/2026-09-17-youcoded-pages-phase1-technical-design.md
 //
 // A page is a folder: page.html (the document), page.json (name, description,
 // icon) and an optional data.json ({ savedAt, data }) the app writes for the
@@ -54,7 +54,7 @@ export interface PagesStoreDeps {
    *  (design §3: approvals must not share a 60-a-minute write path). */
   refreshState?: (pageId: string) => PageRefreshState | undefined;
   /** Whether the built-in Office page is listed: the add-on is installed (officeAvailable).
-   *  WHY here (Task 6): the Office page opens and pins like any page, and PageHost closes a
+   *  WHY here: the Office page opens and pins like any page, and PageHost closes a
    *  page the list does not carry — so without this row the Office page could not be opened
    *  outside the workbench. Remote clients get the row too; their renderer hides it, because
    *  they cannot run Office (office-availability.ts). Absent: never listed. */
@@ -74,9 +74,19 @@ function safeSlug(name: string): boolean {
   return /^[a-z0-9][a-z0-9-]{0,63}$/i.test(name);
 }
 
+async function pathExists(p: string): Promise<boolean> {
+  try { await fs.stat(p); return true; } catch { return false; } // benign: absent or unreadable both mean "not there" here
+}
+
 export class PagesStore {
   private byId = new Map<string, Located>();
   constructor(private readonly deps: PagesStoreDeps) {}
+
+  /** WHY: true when the latest list() may have left out a page that is really
+   *  there (a half-written page.json, a missing page.html, an unreadable
+   *  folder). Callers that delete records for "pages that are gone" must not
+   *  act on such a listing. */
+  lastListPossiblyIncomplete = false;
 
   // ── Listing ──────────────────────────────────────────────────────────────
 
@@ -98,9 +108,17 @@ export class PagesStore {
     try { saved = (await this.deps.connections?.read()) ?? saved; } catch { saved = { pages: {}, keys: {} }; }
     const out: PageSummary[] = [...builtins];
     const next = new Map<string, Located>();
+    let incomplete = false;
     for (const h of homes) {
       let entries: import('node:fs').Dirent[] = [];
-      try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch { continue; }
+      try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch (e) {
+        // WHY: no Pages folder inside a folder that exists is normal (no pages yet);
+        // any other failure (unmounted drive, missing project folder, permissions) means pages we cannot see.
+        const missing = (e as NodeJS.ErrnoException)?.code === 'ENOENT'
+          && await pathExists(path.dirname(h.root));
+        if (!missing) incomplete = true;
+        continue;
+      }
       // Case-insensitive uniqueness within a home (review F11): the first
       // wins in directory order; a colliding twin is skipped, not merged.
       const seen = new Set<string>();
@@ -110,11 +128,15 @@ export class PagesStore {
         if (seen.has(key)) continue;
         const dir = path.join(h.root, e.name);
         const manifest = await this.readManifest(dir);
-        if (!manifest) continue;
+        if (!manifest) {
+          // WHY: a folder holding a page.json or page.html that did not read as a page may be mid-rewrite, not gone.
+          if (await pathExists(path.join(dir, 'page.json')) || await pathExists(path.join(dir, 'page.html'))) incomplete = true;
+          continue;
+        }
         seen.add(key);
         const id = `${h.prefix}:${e.name}`;
         const htmlStat = await fs.stat(path.join(dir, 'page.html')).catch(() => null);
-        if (!htmlStat) continue; // a manifest without a document is not a page yet
+        if (!htmlStat) { incomplete = true; continue; } // a manifest without a document is not a page yet (maybe only for a moment)
         const jsonStat = await fs.stat(path.join(dir, 'page.json')).catch(() => null);
         const updated = Math.max(htmlStat.mtimeMs, jsonStat?.mtimeMs ?? 0);
         next.set(id, { id, dir, slug: e.name, home: h.home });
@@ -178,6 +200,7 @@ export class PagesStore {
       }
     }
     this.byId = next;
+    this.lastListPossiblyIncomplete = incomplete;
     out.sort((a, b) => a.name.localeCompare(b.name));
     return out;
   }
@@ -347,7 +370,7 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
-    await mutateFileUnderLock(canonical, (onDisk) => {
+    const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
       for (const c of copies) {
         const text = c.text;
@@ -357,6 +380,9 @@ export class PagesStore {
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;
     });
+    // WHY: false means the lock timed out and nothing was written, so a copy with
+    // the newer save has not been folded in yet. Keep the copies and retry next read.
+    if (!folded) return;
     for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 

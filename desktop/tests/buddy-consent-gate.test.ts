@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 
 /**
  * The buddy's consent gate lives in the MAIN process, not in the settings screen
- * (design §5 of docs/active/design/2026-09-04-linux-buddy-helper/).
+ * (design §5 of docs/archive/design/2026-09-04-linux-buddy-helper/).
  *
  * What it protects, in plain terms: on a KDE Wayland desktop the buddy cannot
  * move himself — a small script inside the window manager has to do it. The
