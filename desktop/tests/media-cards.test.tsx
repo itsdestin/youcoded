@@ -157,7 +157,7 @@ describe('R8: a limit card with nothing to raise it to', () => {
 describe('the limit card', () => {
   it('offers exactly the limits the fact carries, and Continue sends the picked one', async () => {
     draw(limit);
-    expect(screen.getByText('This chat has reached its $5 spending limit for image, video and audio generation.')).toBeInTheDocument();
+    expect(screen.getByText('This chat has reached its $5 spending limit for image, video, and audio generation.')).toBeInTheDocument();
     const select = screen.getByLabelText('New limit');
     fireEvent.click(select);
     const labels = screen.getAllByRole('option').map((o) => o.textContent);

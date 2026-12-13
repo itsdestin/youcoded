@@ -55,7 +55,8 @@ export function noticeText(kind: 'chatgpt-only' | 'no-provider', media: MediaAsk
 }
 export const LIMIT_LABEL = 'Spending limit reached';
 export function limitSentence(limitUsd: number): string {
-  return `This chat has reached its ${limitText(limitUsd)} spending limit for image, video and audio generation.`;
+  // WHY: his quoted sentence has a comma before "and audio"; the first build left it out.
+  return `This chat has reached its ${limitText(limitUsd)} spending limit for image, video, and audio generation.`;
 }
 /** Shown on the limit card when no higher limit is on offer (Continue is then switched off). */
 export const NO_HIGHER_LIMIT = 'No higher limit is on offer for this chat right now.';
