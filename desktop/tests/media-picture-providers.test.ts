@@ -1,0 +1,187 @@
+// Picture providers against hand-written response fixtures (card 267 task 3, design §2/§6).
+// No real network: every call goes through an injected fetch. Each error test also asserts the
+// paid-call rule: exactly ONE fetch happened (no automatic retry, design §6).
+import { describe, it, expect, vi } from 'vitest';
+import { makePicture as orPicture } from '../src/main/media/providers/openrouter';
+import { makePicture as oaiPicture } from '../src/main/media/providers/openai';
+import { makePicture as gPicture } from '../src/main/media/providers/google';
+import { MediaProviderError } from '../src/main/media/errors';
+import { pngBytes, jpegBytes, b64 } from './media-image-fixtures';
+
+const json = (status: number, body: unknown) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const fx = (r: Response | (() => Response)) => vi.fn(async () => (typeof r === 'function' ? r() : r.clone()));
+const png = pngBytes(1024, 1024);
+const base = { key: 'sk-test-SECRET', prompt: 'a red fox', aspect: '1:1' as const, signal: new AbortController().signal };
+async function fails(p: Promise<unknown>): Promise<MediaProviderError> {
+  try { await p; } catch (e) { expect(e).toBeInstanceOf(MediaProviderError); return e as MediaProviderError; }
+  throw new Error('expected a MediaProviderError');
+}
+
+describe('openrouter makePicture', () => {
+  const model = 'black-forest-labs/flux-3-image';
+  it('returns the picture, size and the real cost', async () => {
+    const f = fx(json(200, { data: [{ b64_json: b64(png), media_type: 'image/png' }], usage: { cost: 0.04 } }));
+    const r = await orPicture({ ...base, model, fetch: f as any });
+    expect(r).toMatchObject({ mime: 'image/png', width: 1024, height: 1024, costUsd: 0.04, costComputed: false });
+    expect(Buffer.from(r.bytes).equals(Buffer.from(png))).toBe(true);
+    const [url, init] = f.mock.calls[0] as any;
+    expect(url).toBe('https://openrouter.ai/api/v1/images');
+    expect(init.headers.Authorization).toBe('Bearer sk-test-SECRET');
+    const body = JSON.parse(init.body);
+    expect(body).toMatchObject({ model, prompt: 'a red fox', aspect_ratio: '1:1', n: 1, response_format: 'b64_json' });
+    expect(body.input_references).toBeUndefined();
+  });
+  it('has no cost when the service gives none', async () => {
+    const r = await orPicture({ ...base, model, fetch: fx(json(200, { data: [{ b64_json: b64(png) }] })) as any });
+    expect(r.costUsd).toBeUndefined(); expect(r.costComputed).toBe(false);
+  });
+  it('sends an attached picture as input_references', async () => {
+    const f = fx(json(200, { data: [{ b64_json: b64(png) }] }));
+    await orPicture({ ...base, model, inputImage: { bytes: jpegBytes(4, 4), mime: 'image/jpeg' }, fetch: f as any });
+    const body = JSON.parse((f.mock.calls[0] as any)[1].body);
+    expect(body.input_references[0].type).toBe('image_url');
+    expect(body.input_references[0].image_url.url).toMatch(/^data:image\/jpeg;base64,/);
+  });
+  it('402 -> out-of-credit with a billing link', async () => {
+    const f = fx(json(402, { error: { code: 402, message: 'Insufficient credits' } }));
+    const e = await fails(orPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('out-of-credit'); expect(e.billingUrl).toBe('https://openrouter.ai/settings/credits'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('429 -> busy', async () => {
+    const f = fx(json(429, { error: { message: 'rate limited' } }));
+    expect((await fails(orPicture({ ...base, model, fetch: f as any }))).kind).toBe('busy'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('a stated moderation refusal -> refused', async () => {
+    const f = fx(json(403, { error: { code: 403, message: 'Input flagged', metadata: { reasons: ['violence'], flagged_input: 'x' } } }));
+    expect((await fails(orPicture({ ...base, model, fetch: f as any }))).kind).toBe('refused');
+  });
+  it('unrecognised error -> unknown with the raw detail, no retry on 5xx', async () => {
+    const f = fx(json(502, { error: { message: 'upstream exploded' } }));
+    const e = await fails(orPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('upstream exploded'); expect(e.serviceDetail).toContain('502'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('an unparseable 200 -> unknown', async () => {
+    const f = fx(json(200, 'not json at all'));
+    expect((await fails(orPicture({ ...base, model, fetch: f as any }))).kind).toBe('unknown'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('a 200 whose image is not a picture -> unknown', async () => {
+    const e = await fails(orPicture({ ...base, model, fetch: fx(json(200, { data: [{ b64_json: b64(new Uint8Array([1, 2, 3])) }] })) as any }));
+    expect(e.kind).toBe('unknown');
+  });
+  it('a network failure -> unknown, one attempt, and the key is never in the detail', async () => {
+    const f = vi.fn(async () => { throw new TypeError('fetch failed sk-test-SECRET'); });
+    const e = await fails(orPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(f).toHaveBeenCalledTimes(1);
+    expect(e.serviceDetail).not.toContain('sk-test-SECRET'); expect(e.message).not.toContain('sk-test-SECRET');
+  });
+  it('lets an abort through untouched', async () => {
+    const ab = new AbortError();
+    const f = vi.fn(async () => { throw ab; });
+    await expect(orPicture({ ...base, model, fetch: f as any })).rejects.toBe(ab);
+  });
+});
+class AbortError extends Error { constructor() { super('aborted'); this.name = 'AbortError'; } }
+
+describe('openai makePicture', () => {
+  const model = 'gpt-image-2.5-flare';
+  const okBody = { data: [{ b64_json: b64(pngBytes(1536, 864)) }], usage: { input_tokens: 20, input_tokens_details: { text_tokens: 20, image_tokens: 0 }, output_tokens: 1000 } };
+  it('generates, reads the size and computes the cost from usage', async () => {
+    const f = fx(json(200, okBody));
+    const r = await oaiPicture({ ...base, aspect: '16:9', model, fetch: f as any });
+    expect(r).toMatchObject({ mime: 'image/png', width: 1536, height: 864, costComputed: true });
+    expect(r.costUsd).toBeCloseTo((20 * 5 + 1000 * 30) / 1e6, 10);
+    const [url, init] = f.mock.calls[0] as any;
+    expect(url).toBe('https://api.openai.com/v1/images/generations');
+    expect(init.headers.Authorization).toBe('Bearer sk-test-SECRET');
+    expect(JSON.parse(init.body)).toMatchObject({ model, prompt: 'a red fox', size: '1536x864', n: 1 });
+  });
+  it('edits with multipart when a picture is attached', async () => {
+    const f = fx(json(200, okBody));
+    await oaiPicture({ ...base, model, inputImage: { bytes: png, mime: 'image/png' }, fetch: f as any });
+    const [url, init] = f.mock.calls[0] as any;
+    expect(url).toBe('https://api.openai.com/v1/images/edits');
+    expect(init.body).toBeInstanceOf(FormData);
+    expect(init.body.get('prompt')).toBe('a red fox'); expect(init.body.get('model')).toBe(model);
+    expect(init.body.get('image[]')).toBeInstanceOf(Blob);
+    expect(init.headers['Content-Type']).toBeUndefined(); // fetch must set the multipart boundary itself
+  });
+  it('organisation-verification error -> not-set-up', async () => {
+    const f = fx(json(403, { error: { message: 'Your organization must be verified to use the model `gpt-image-2.5-flare`.', type: 'invalid_request_error', param: 'model', code: 'organization_must_be_verified' } }));
+    const e = await fails(oaiPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('not-set-up'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('moderation_blocked -> refused', async () => {
+    const f = fx(json(400, { error: { message: 'Your request was rejected by the safety system.', code: 'moderation_blocked' } }));
+    expect((await fails(oaiPicture({ ...base, model, fetch: f as any }))).kind).toBe('refused');
+  });
+  it('insufficient_quota -> out-of-credit with a billing link', async () => {
+    const f = fx(json(429, { error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } }));
+    const e = await fails(oaiPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('out-of-credit'); expect(e.billingUrl).toContain('platform.openai.com');
+  });
+  it('plain 429 -> busy', async () => {
+    const f = fx(json(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }));
+    expect((await fails(oaiPicture({ ...base, model, fetch: f as any }))).kind).toBe('busy');
+  });
+  it('unrecognised error -> unknown; 500 is not retried', async () => {
+    const f = fx(json(500, { error: { message: 'The server had an error' } }));
+    const e = await fails(oaiPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('The server had an error'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('an unparseable 200 -> unknown', async () => {
+    expect((await fails(oaiPicture({ ...base, model, fetch: fx(json(200, '<html>')) as any }))).kind).toBe('unknown');
+  });
+});
+
+describe('google makePicture', () => {
+  const model = 'gemini-nano-banana-2.1';
+  const okBody = {
+    candidates: [{ content: { parts: [{ text: 'here' }, { inlineData: { mimeType: 'image/jpeg', data: b64(jpegBytes(1024, 576)) } }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 1120, candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1120 }] },
+  };
+  it('returns the inline picture, size and a computed cost', async () => {
+    const f = fx(json(200, okBody));
+    const r = await gPicture({ ...base, aspect: '16:9', model, fetch: f as any });
+    expect(r).toMatchObject({ mime: 'image/jpeg', width: 1024, height: 576, costComputed: true });
+    expect(r.costUsd).toBeCloseTo((10 * 1.5 + 1120 * 30) / 1e6, 10);
+    const [url, init] = f.mock.calls[0] as any;
+    expect(url).toBe(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`);
+    expect(init.headers['x-goog-api-key']).toBe('sk-test-SECRET');
+    expect(url).not.toContain('sk-test-SECRET'); // the key rides in a header, never the URL
+    const body = JSON.parse(init.body);
+    expect(body.generationConfig.imageConfig.aspectRatio).toBe('16:9');
+    expect(body.generationConfig.responseModalities).toContain('IMAGE');
+    expect(body.contents[0].parts[0]).toEqual({ text: 'a red fox' });
+  });
+  it('sends an attached picture as an inline part', async () => {
+    const f = fx(json(200, okBody));
+    await gPicture({ ...base, model, inputImage: { bytes: png, mime: 'image/png' }, fetch: f as any });
+    const parts = JSON.parse((f.mock.calls[0] as any)[1].body).contents[0].parts;
+    expect(parts[1].inlineData.mimeType).toBe('image/png');
+  });
+  it('429 -> busy', async () => {
+    const f = fx(json(429, { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } }));
+    expect((await fails(gPicture({ ...base, model, fetch: f as any }))).kind).toBe('busy'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('a blocked prompt -> refused', async () => {
+    const f = fx(json(200, { promptFeedback: { blockReason: 'IMAGE_SAFETY' } }));
+    expect((await fails(gPicture({ ...base, model, fetch: f as any }))).kind).toBe('refused');
+  });
+  it('a candidate finished for safety -> refused', async () => {
+    const f = fx(json(200, { candidates: [{ finishReason: 'IMAGE_PROHIBITED_CONTENT' }] }));
+    expect((await fails(gPicture({ ...base, model, fetch: f as any }))).kind).toBe('refused');
+  });
+  it('no image and no stated reason -> unknown carrying what came back', async () => {
+    const f = fx(json(200, { candidates: [{ content: { parts: [{ text: 'I cannot show that' }] }, finishReason: 'NO_IMAGE' }] }));
+    const e = await fails(gPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('NO_IMAGE');
+  });
+  it('unrecognised error -> unknown; 503 is not retried', async () => {
+    const f = fx(json(503, { error: { code: 503, message: 'The model is overloaded', status: 'UNAVAILABLE' } }));
+    const e = await fails(gPicture({ ...base, model, fetch: f as any }));
+    expect(e.kind).toBe('unknown'); expect(e.serviceDetail).toContain('overloaded'); expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('an unparseable 200 -> unknown', async () => {
+    expect((await fails(gPicture({ ...base, model, fetch: fx(json(200, 'garbage')) as any }))).kind).toBe('unknown');
+  });
+});
