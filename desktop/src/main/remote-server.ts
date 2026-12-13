@@ -743,6 +743,11 @@ export class RemoteServer {
     this.broadcast({ type: 'session:destroyed', payload: { sessionId, exitCode, focus: { sessionId: this.getFocusSessionId() } } });
   };
 
+  /** WHY (review): a chat taken to another device must reach phones and the web, not only this computer's windows. Sent to the same audience as session:created / session:destroyed (every connected client of this computer, which are all signed in with its token). */
+  broadcastHandedOver(oldId: string, newId: string): void {
+    this.broadcast({ type: 'session:handed-over', payload: { oldId, newId } });
+  }
+
   // --- HTTP static file serving ---
 
   private handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse, staticDir: string): void {
