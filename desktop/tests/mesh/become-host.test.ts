@@ -202,6 +202,36 @@ describe('Continue here: the new host can carry the chat on', () => {
     const st = A.svc.hostStatus(CHAT) as { outcome: string; file: string };
     expect(fs.readFileSync(st.file).toString(), `A resumes (${st.outcome}) a file holding B's newest turn`).toContain('question 5');
   }, 600_000);
+  // run 11, made exact: the old host NAMES its final transcript (version, lines, chain value) and the new host resumes only that, waiting for it when it is still on its way
+  it('a takeover that names the old host\'s final transcript waits for it when it arrives late, then resumes with every line', async () => {
+    const { A, B } = await three([...done(1), ...done(2)], { chatInUse: () => false });
+    A.carrier.setOnline(false);                                                       // A writes a last reply that cannot reach B yet
+    fs.appendFileSync(fileOf(A), cat(done(3))); await A.svc.chatFeedPoke();
+    const fin = await A.svc.finalTranscriptOf(CHAT);
+    expect(fin, 'A names its final transcript').not.toBeNull(); expect(fin!.lines).toBe(9);
+    expect((await rowOf(B))!.lines, 'B does not hold it yet').toBeLessThan(9);
+    let outcome = 'pending';
+    const taking = B.svc.takeOver(CHAT, { reason: 'chip', final: fin! }).then(() => { outcome = 'ok'; }, (e: Error) => { outcome = `refused: ${e.message}`; });
+    await W.elapse(3_000);
+    expect(outcome, 'it waits, it does not resume from the shorter copy').toBe('pending');
+    A.carrier.setOnline(true);                                                        // the final version arrives late
+    await W.until(() => outcome !== 'pending', 'the takeover finishes', 60_000); await taking;
+    expect(outcome).toBe('ok');
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string };
+    expect(fs.readFileSync(st.file).toString(), `B resumes (${st.outcome}) with A's last turn`).toContain('question 3');
+  }, 600_000);
+  it('a takeover that names a final transcript that never arrives is refused as still checking, and nothing is written', async () => {
+    const { A, B } = await three([...done(1), ...done(2)], { chatInUse: () => false });
+    A.carrier.setOnline(false);
+    fs.appendFileSync(fileOf(A), cat(done(3))); await A.svc.chatFeedPoke();
+    const fin = await A.svc.finalTranscriptOf(CHAT);
+    let outcome = 'pending';
+    const taking = B.svc.takeOver(CHAT, { reason: 'chip', final: fin! }).then(() => { outcome = 'ok'; }, (e: Error) => { outcome = e.message; });
+    await W.until(() => outcome !== 'pending', 'the takeover gives up', 60_000); await taking;
+    expect(outcome.startsWith('checking')).toBe(true);
+    expect(fs.existsSync(fileOf(B)), 'nothing was placed').toBe(false);
+    expect((await rowOf(B))!.hostDeviceName, 'the chat is still A\'s').toBe('A');
+  }, 600_000);
   it('A -> B -> C -> B: B comes back and resumes a file that contains C\'s reply; its older file keeps every byte', async () => {
     const { A, B, C } = await three([...done(1), ...done(2)], { chatInUse: () => false });
     A.carrier.setOnline(false);
