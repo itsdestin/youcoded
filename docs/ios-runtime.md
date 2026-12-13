@@ -279,10 +279,28 @@ cd /tmp/ios-backend && HOME=/tmp/h YOUCODED_USER_DATA=/tmp/u YOUCODED_HOST_OS=io
   Its `net-guard.ts` imports `undici`, which the alias above covers. Its Claude engine (`claude -p`) cannot exist on
   an iPhone; `canRunPrograms()` is the question to ask where it offers Claude models.
 
+### Signing, TestFlight and the two copies (since 2026-12-10)
+
+- The app id is `com.youcoded.app`. `.github/workflows/ios-testflight.yml` builds, signs and uploads to TestFlight
+  when the one line in `ios/TESTFLIGHT_BUILD` changes on the session branch.
+- **Two copies from one source.** "Our copy" carries the cable test tools (`ios/YouCoded/DevCable.swift`,
+  `YOUCODED_IOS_TOOLS=1`); `copy: public` in `ios/TESTFLIGHT_BUILD` builds the public copy without them. Outside
+  testers and the App Store only ever get a public build.
+- **The cable copy:** `.github/workflows/ios-cable.yml` builds our copy when `ios/CABLE_BUILD` changes, and the
+  workspace's `scripts/ios-cable/` (README there) installs it over a USB cable and drives the screen. Two rules
+  paid for: the app answers only while it is on screen (`ask.sh` says NO ANSWER otherwise, never a stale reply),
+  and a true-screen capture is taken only through `realshot.sh`, which first proves YouCoded is showing (a capture
+  once caught another app the owner was using).
+
+### WebKit traps seen only on the phone
+
+- **A backdrop-filter nested inside another one does not draw** in WebKit: a frosted box inside a frosted panel
+  shows unfrosted.
+- **A popup drawn inside a frosted panel gets that panel's frost laid over its own text** (build 15: the whole Report
+  dialog blurred). Popups opened from inside a panel use the shared `Dialog`, which draws at the top of the page.
+
 ## Not done yet
 
-- A run on a physical iPhone, and signing/TestFlight (needs the Apple account; the app's bundle id is not
-  registered yet).
 - The counting service does not accept an `ios` platform, so iPhones send no daily heartbeat
   (`headless-boot.ts`).
 - YouCoded Mesh accepts only `android_keystore` as a phone's secret store; the shell sends `ios_keychain`.
