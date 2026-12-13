@@ -205,7 +205,9 @@ export class UdpDiscovery implements Discovery {
       if (!isPrivateAddress(from) && !(this.o.allowLoopback === true && isLoopback(from))) return;
       if (!looksLikeAnnouncement(pkt)) return; // (review F14: junk is dropped before any keyed work)
       const r = readAnnouncement(pkt, this.keys(a.secrets(), a.now()), from);
-      if (r) a.found(from, r.port);
+      // WHY said once per sender (two-computer run 9): a packet of the right shape from a private address that does not pass the check is either another set, a clock far off, or a sender whose packet came out of a different address than the one it signed;
+      // without this line those three look the same as silence. (Capped so a noisy network cannot grow the list.)
+      if (r) a.found(from, r.port); else if (this.#told.size < 64) this.reportOnce(`announcement-not-verified:${from}`);
     });
     const tick = (): void => {
       const port = a.port();

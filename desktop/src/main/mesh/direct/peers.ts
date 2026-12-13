@@ -181,6 +181,7 @@ export class DirectCarrier implements Carrier {
     return this.#port;
   }
   #hostsSeen = '';
+  readonly #heard = new Set<string>();
   #retryAt = 0; #retryWait = 0;
   private async refreshIfAddressesChanged(): Promise<void> {
     const sig = [...this.hostsQuiet()].sort().join(',');
@@ -324,6 +325,11 @@ export class DirectCarrier implements Carrier {
   dial(host: string, port: number): void {
     const ep = `${host}:${port}`;
     if (this.#stopped || this.#dialing.has(ep) || !this.okCaller(host)) return;
+    // WHY our own announcement is not dialled (two-computer run 9): the multicast group loops our own packets back, so every announcement we made was "heard" and dialled, and the handshake then refused it as `self` every
+    // retry (about every 15 s). That filled the log with refusals and hid whether the OTHER device was ever heard. Own = one of the addresses we listen on, at the port we listen on.
+    if (port === this.#port && this.hostsQuiet().includes(host)) return;
+    // WHY logged once per address (so a rig can see discovery working): "heard <address>" is the first sign of another device; the id is only known after the handshake ("direct-connected").
+    if (!this.#heard.has(ep)) { if (this.#heard.size >= 64) this.#heard.clear(); this.#heard.add(ep); this.log('direct-heard', { at: ep }); }
     for (const p of this.#peers.values()) if (p.endpoint === ep) return;
     const r = this.#retry.get(ep);
     if (r && this.now() < r.until) return;

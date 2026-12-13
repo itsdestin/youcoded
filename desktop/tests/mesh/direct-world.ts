@@ -14,7 +14,7 @@ import { tmp } from './helpers';
 export const secret = newSetSecret();
 export interface Dev { name: string; id: DeviceIdentity; hex: string; dir: string; roster: RosterStore; direct: DirectCarrier; carrier: Carrier; relay: MemoryCarrier | null; link: Link; got: string[]; saves: { n: number } }
 
-export async function world(names: string[], o: { hub?: MemoryHub; limits?: Partial<DirectLimits>; connect?: boolean } = {}) {
+export async function world(names: string[], o: { hub?: MemoryHub; limits?: Partial<DirectLimits>; connect?: boolean; /** Per device: how it finds the others (default none). */ discovery?: (name: string) => import('../../src/main/mesh/direct/discovery').Discovery; /** Receives every direct log line, with the device's name. */ log?: (name: string, event: string, fields?: Record<string, string | number>) => void } = {}) {
   const ids = Object.fromEntries(names.map((n) => [n, generateIdentity()]));
   const first = ids[names[0]];
   const setId = setIdFor(first.signKey);
@@ -26,7 +26,7 @@ export async function world(names: string[], o: { hub?: MemoryHub; limits?: Part
     const dir = tmp(`direct-${n}-`);
     const roster = new RosterStore(dir); await roster.load();
     for (const e of entries) await roster.append(e);
-    const direct = new DirectCarrier({ identity: ids[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, limits: o.limits });
+    const direct = new DirectCarrier({ identity: ids[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, limits: o.limits, discovery: o.discovery?.(n), log: o.log ? (e, f) => o.log?.(n, e, f) : undefined });
     const relay = o.hub ? o.hub.carrier(n) : null;
     if (relay) relay.deviceHex = hexOf(n);
     const carrier: Carrier = relay ? new PathCarrier({ relay, direct, members: () => names.filter((x) => x !== n).map(hexOf).filter((h) => roster.signKeyFor(Buffer.from(h, 'hex'))) }) : direct;

@@ -9,7 +9,8 @@ import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { DirectCarrier } from '../../src/main/mesh/direct/peers';
 import { Initiator, M1_BYTES, M2_BYTES } from '../../src/main/mesh/direct/proto';
-import { ManualPeers, UdpDiscovery, type PacketSocket } from '../../src/main/mesh/direct/discovery';
+import { ManualPeers, UdpDiscovery, makeAnnouncement, type PacketSocket } from '../../src/main/mesh/direct/discovery';
+import { slotKey, slotOf } from '../../src/main/mesh/direct/proto';
 import { directAllowed, startDirect } from '../../src/main/mesh/direct';
 import { secret, send, waitUntil, world } from './direct-world';
 import { noteBody } from '../../src/main/mesh/wire';
@@ -262,6 +263,41 @@ describe('direct path: either side can start the link (a firewall that blocks on
       expect(w.devs.B.got).toEqual(['from A']); expect(w.devs.A.got).toEqual(['from B']);
       await w.stop(); open.pop();
     }
+  });
+});
+
+describe('direct path: an announcement that does not verify is said once (two-computer run 9)', () => {
+  it('a well-shaped packet signed for another address, or by another set, is logged once per sender and never dialled', () => {
+    const lines: string[] = []; const found: string[] = [];
+    let deliver: (p: Buffer, from: string) => void = () => undefined;
+    const d = new UdpDiscovery({ socket: () => ({ send: () => undefined, onPacket: (c) => { deliver = c; }, close: () => undefined }), interfaces: () => [], everyMs: 1_000_000, allowLoopback: true, log: (e, f) => lines.push(`${e} ${f?.why}`) });
+    d.start({ port: () => 0, secrets: () => [secret], now: Date.now, found: (h, p) => found.push(`${h}:${p}`) });
+    const key = slotKey(secret, slotOf(Date.now()));
+    deliver(makeAnnouncement(key, 4242, '127.0.0.5'), '127.0.0.1');   // signed for one address, arrived from another
+    deliver(makeAnnouncement(key, 4242, '127.0.0.5'), '127.0.0.1');
+    deliver(makeAnnouncement(slotKey(newSetSecret(), slotOf(Date.now())), 4242, '127.0.0.1'), '127.0.0.1');   // another set
+    expect(found).toEqual([]);
+    expect(lines).toEqual(['direct-discovery-problem announcement-not-verified:127.0.0.1']);
+    d.stop();
+  });
+});
+
+describe('direct path: two devices of one set hear each other (two-computer run 9)', () => {
+  // A fake multicast network that carries the REAL announcement packets between two devices' own sockets; each hears its own packets too, as the real group does.
+  function bus() {
+    const socks: Array<{ cb: (p: Buffer, from: string) => void; iface: () => string }> = [];
+    const mkSocket = (): PacketSocket => { const me = { cb: (_p: Buffer, _f: string) => undefined, iface: () => '127.0.0.1' }; socks.push(me); return { send: (pkt) => { for (const s of socks) queueMicrotask(() => s.cb(Buffer.from(pkt), '127.0.0.1')); }, onPacket: (cb) => { me.cb = cb; }, close: () => undefined }; };
+    return mkSocket;
+  }
+  it('the other device\'s announcement is dialled and a link forms; our own announcement is not dialled (no "self" refusal), and "heard" is logged once per address', async () => {
+    const mkSocket = bus(); const lines: string[] = [];
+    const w = await mk(['A', 'B'], { discovery: () => new UdpDiscovery({ socket: mkSocket, interfaces: () => ['127.0.0.1'], everyMs: 200, allowLoopback: true }), log: (n, e, f) => lines.push(`${n}:${e}${f ? ' ' + JSON.stringify(f) : ''}`) });
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+    // settle: several more announcement rounds, to see that nothing refuses us as ourselves
+    await new Promise((r) => setTimeout(r, 700));
+    expect(lines.filter((l) => l.includes('direct-inbound-refused') && l.includes('self'))).toEqual([]);
+    const heardA = lines.filter((l) => l.startsWith('A:direct-heard'));
+    expect(heardA).toEqual([`A:direct-heard {"at":"127.0.0.1:${w.devs.B.direct.port}"}`]);   // once, and only for the OTHER device
   });
 });
 
