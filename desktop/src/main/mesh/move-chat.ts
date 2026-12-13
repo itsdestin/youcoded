@@ -217,7 +217,7 @@ export class ChatMover {
       if (this.#o.port.replyRunning(chat)) { this.noteWaiting(chat, 'reply-running', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
       if (this.#o.port.messageWaiting(chat)) { this.noteWaiting(chat, 'message-waiting', 'here'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
       prov = this.#o.port.providerOf(chat);
-      fin = (await this.#o.port.finalOf?.(chat).catch(() => null)) ?? null;   // WHY after the hold (see serve)
+      fin = (await this.#o.port.finalOf?.(chat).catch(() => null /* benign: nothing is named; the taker then uses its older rule */)) ?? null;   // WHY after the hold (see serve)
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
       const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
@@ -350,7 +350,7 @@ export class ChatMover {
         if (port.replyRunning(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'reply-running' }, false); return; }
         if (port.messageWaiting(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'message-waiting' }, false); return; }
         const prov = port.providerOf(ask.chat);
-        const fin = await port.finalOf?.(ask.chat).catch(() => null) ?? null;   // WHY here, after the hold: nothing new can be written to the chat once its sends are held
+        const fin = await port.finalOf?.(ask.chat).catch(() => null /* benign: nothing is named; the taker then uses its older rule */) ?? null;   // WHY here, after the hold: nothing new can be written to the chat once its sends are held
         if (ask.check) this.releaseHold(ask.chat, ask.id);
         finish({ id: ask.id, ok: true, ...(prov ? { prov } : {}), ...(fin ? { fin: finText(fin) } : {}) }, false);
       } catch (e) { this.releaseHold(ask.chat, ask.id); this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }
