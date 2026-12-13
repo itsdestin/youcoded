@@ -303,12 +303,19 @@ describe('an announced update that never arrives', () => {
   it('progress answers go back for at most one per interval, not one per piece (each answer is one more relay message), and the file still arrives whole', async () => {
     const w = new FilesWorld(['A', 'B'], { extra: { ackMinMs: 10 ** 9, ackLateMs: 20 } } as never); await w.all();
     w.write('A', 'seed.txt', 'seed'); await settle(w);
-    const A = w.devs.get('A')!.project; const orig = A.onHave.bind(A); let progress = 0;
-    (A as { onHave: typeof A.onHave }).onHave = (sender, h) => { if (!h.done && h.have.some((x) => x !== 0)) progress++; return orig(sender, h); };
+    // WHY the bound is the INTERVAL, not a share of the pieces (full-check flake): an answer waits `ackLateMs` after a piece, so how many answers a transfer makes depends on how far apart the pieces arrive. On an idle machine they
+    // arrive within a few milliseconds and about a quarter of the pieces get an answer; on a loaded one each piece can land after the previous timer fired and every piece gets one, which is still one per interval and the
+    // design. What a flood looks like is answers closer together than the interval, read at the SENDER (a loaded machine only spreads them further apart), so that is what is checked.
+    const ACK_LATE = 20; const B = w.devs.get('B')!.project as unknown as { sendHave: (...a: unknown[]) => boolean };
+    const sentAt: number[] = []; const realSend = B.sendHave.bind(B);
+    B.sendHave = (sender: unknown, bundle: unknown, have: unknown, finished: unknown, isProgress: unknown): boolean => { const ok = realSend(sender, bundle, have, finished, isProgress); if (ok && isProgress === true && finished === false) sentAt.push(Date.now()); return ok; };
     const big = randomBytes(6_000_000); const pieces = Math.ceil(big.length / 240 / 1024);   // about 25 pieces
-    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), big);
+    const t0 = Date.now(); fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), big);
     await settle(w);
+    const elapsed = Date.now() - t0;
     expect(bytesOf(w, 'B', 'big.bin').equals(big)).toBe(true);
-    expect(progress).toBeGreaterThan(0); expect(progress).toBeLessThan(pieces / 2);   // (a per-piece answer would be about `pieces`)
+    expect(sentAt.length).toBeGreaterThan(0);
+    expect(sentAt.length).toBeLessThanOrEqual(Math.ceil(elapsed / ACK_LATE) + 1);       // never more than one per interval
+    for (let i = 1; i < sentAt.length; i++) expect(sentAt[i] - sentAt[i - 1], `answers ${i - 1} and ${i} (of ${pieces} pieces)`).toBeGreaterThanOrEqual(ACK_LATE * 0.75);   // (a per-piece answer follows its piece at once)
   }, 120_000);
 });
