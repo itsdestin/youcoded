@@ -251,7 +251,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // the phone's background-running ask (design-2 S-1): available, off, not asked yet
     batteryExemptionStatus: async () => ({ available: true, on: false }),
     batteryExemptionRequest: async () => ({ ok: true }),
-    batteryAskShown: async () => ({ shown: false }),
+    // WHY shown for `host-added`: that screen photographs the Devices list right after pairing; the popup would cover it (it has its own screens, settings/devices-battery*). The pairing flow (`mesh=flow`) still asks, as the journey checks.
+    batteryAskShown: async () => ({ shown: variant === 'host-added' }),
     setBatteryAskShown: async () => ({ ok: true }),
     directGet: async () => ({ enabled: true, available: true }),
     directSet: async (enabled: boolean) => ({ enabled, available: true }),
