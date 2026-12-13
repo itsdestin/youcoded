@@ -14,7 +14,7 @@ vi.mock('../../src/main/sync-spaces/git-transport', () => ({
     async maybeGc(): Promise<void> {} async gitDirSizeBytes(): Promise<number> { return 0; } async repair(): Promise<unknown> { return {}; }
   },
 }));
-import { getManagedRoots, syncBackupSpacesNow, startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff } from '../../src/main/sync-spaces/service';
+import { getManagedRoots, syncBackupSpacesNow, startSyncSpaces, stopSyncSpaces, syncSpacesEnable, syncSpacesSyncNow, syncSpacesStatus, OldSyncPausedError, isOldSyncPullOff, setOldSyncPullOff, oldTwoWaySyncActive } from '../../src/main/sync-spaces/service';
 import { SpaceSyncEngine } from '../../src/main/sync-spaces/engine';
 import { startMeshIfEnabled, stopMeshForQuit } from '../../src/main/mesh/boot-hook';
 import { decideSwitchover, forgetSwitchoverDecisions } from '../../src/main/mesh/switchover/boot';
@@ -50,6 +50,18 @@ describe('stopping the old sync', () => {
     await expect(syncSpacesEnable(true)).rejects.toMatchObject({ message: '', code: 'old-sync-paused' });
     expect((await syncSpacesStatus()).enabled).toBe(true);                                      // unchanged: the refused request saved nothing (the file was already read at start)
     expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).enabled).toBe(false);
+  });
+
+  // WHY (review): the claim check must not say "unclaimed" while the old engine is still in the middle of a cycle
+  it('the old sync still counts as syncing two ways until its engine has really stopped', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    vi.spyOn(SpaceSyncEngine.prototype, 'stop').mockImplementation(async () => { await gate; });
+    await start(); expect(oldTwoWaySyncActive()).toBe(true);
+    const switching = setOldSyncPullOff(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(oldTwoWaySyncActive(), 'engine mid-cycle').toBe(true);
+    release(); await switching;
+    expect(oldTwoWaySyncActive(), 'engine stopped').toBe(false);
   });
 
   it('on the real start-up the last sync reaches the live engine first, then the engine is stopped, then the Mesh runs', async () => {

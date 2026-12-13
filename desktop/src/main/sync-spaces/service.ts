@@ -288,7 +288,10 @@ export function githubSyncConfigured(): boolean { return (manager ?? new SpaceMa
  * WHY (two-computer test, 2026-12-12): `spaces()` lists every folder under YouCoded/Projects whether or not any sync was ever set up, and the Mesh took that list as "kept in sync by the older sync",
  * so on a fresh install no project could be shared. After the switch the old engine is a push-only backup that reads files and never writes them, so it owns nothing either.
  */
-export function oldTwoWaySyncActive(): boolean { return !oldPullOff && githubSyncConfigured(); }
+export function oldTwoWaySyncActive(): boolean { return (!oldPullOff || oldEngineStopping) && githubSyncConfigured(); }
+// WHY (review): the pull-off flag goes up at once (nothing may start the old engine again meanwhile), but the old engine may be in the MIDDLE of a cycle until its stop completes. Until then it still counts as syncing two ways,
+// so the Mesh's claim check never says "unclaimed" while old files and history are still being written.
+let oldEngineStopping = false;
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
 // WHY a note for rollback (not wired yet): `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
 // backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.
@@ -301,7 +304,8 @@ export async function setOldSyncPullOff(off: boolean, backupPush = false): Promi
   if (off) {
     teardownHub();
     const e = engine; engine = null;
-    await e?.stop();
+    if (!wasBackup && e) oldEngineStopping = true;
+    try { await e?.stop(); } finally { oldEngineStopping = false; }
     await manager?.flush().catch(() => { /* benign: the next flush or quit writes it again */ });
     // WHY a fresh engine in push-only mode instead of leaving it stopped: after the switch GitHub is still the one-way backup (DECISIONS section 8); the engine is the same one, minus pull, hub, lease and discovery.
     if (backupMode) { await started; if (backupMode && manager?.isEnabled() && !engine && roots) await startEngine(logFn, true); }

@@ -65,6 +65,8 @@ export interface FetcherPort {
   registerSync(folder: string, projectId: string): Promise<void>;
   /** The folders this device already syncs as projects (a copy may never land inside one or around one). */
   syncedFolders(): string[];
+  /** Put a reason code on the project's list of sync problems (the folder is the finished copy). */
+  noteProblem?(folder: string, reason: string): void;
 }
 export interface FetcherOptions {
   port: FetcherPort; client: FetchClient; ids: ProjectIds; home: string; selfHex: string;
@@ -203,32 +205,53 @@ export class ProjectFetcher {
    * are taken from it), and `read-tree` only builds the index from the commit: the files the copy just placed are not touched.
    */
   private async copyRepo(dest: string, project: string, chat: string, holder: string, signal: AbortSignal): Promise<void> {
-    if (signal.aborted || (await fs.promises.lstat(path.join(dest, '.git')).then(() => true, () => false /* benign: no repository here yet */))) return;
+    const gitDest = path.join(dest, '.git');
+    if (signal.aborted || (await fs.promises.lstat(gitDest).then(() => true, () => false /* benign: no repository here yet */))) return;
     const b = await this.#o.client.begin(holder, project, chat, signal, true);
-    if (!b.ok) { if (b.reason !== 'no-project') this.#o.log?.('fetch-repo-skipped', { why: String(b.reason) }); return; }   // no-project: the sender has no repository of its own, nothing to copy
+    if (!b.ok) {
+      if (b.reason === 'no-project') return;   // the sender has no repository of its own, nothing to copy
+      this.#o.log?.('fetch-repo-skipped', { why: String(b.reason) });
+      // WHY visible: the files are here but the history is not; a person must be able to find that out (same list as the other sync problems; the wording is the general one until a screen gives it its own)
+      if (b.reason === 'too-large') this.#o.port.noteProblem?.(dest, 'history-not-copied');
+      return;
+    }
     const file = path.join(dest, '.youcoded', 'mesh-files', `repo-${b.id}.bundle`);
+    // WHY built beside the project and renamed into place last (review): a fetch that fails or is killed must not leave a half-built `.git` (an unborn HEAD) that the "already has a .git" check above would take for done. The folder
+    // is complete or absent; a failure removes it and the next copy attempt tries again.
+    const temp = path.join(path.dirname(dest), `.${path.basename(dest)}.yc-git-${b.id.slice(0, 16)}`);
     try {
       await ensureDir(path.dirname(file));
       const dl = await this.#o.client.download(holder, b.id, b.head, file, () => undefined, signal);
       if (!dl.ok) { this.#o.log?.('fetch-repo-skipped', { why: String(dl.reason) }); return; }
-      const gitDir = path.join(dest, '.git');
-      const git = new CarrierGit({ gitDir, cwd: dest, timeoutMs: 6 * 60 * 60 * 1000 });
-      await git.run(['init', '-q', '--initial-branch=main']);
+      await fs.promises.rm(temp, { recursive: true, force: true });
+      const git = new CarrierGit({ gitDir: temp, cwd: dest, timeoutMs: 6 * 60 * 60 * 1000 });
+      await git.run(['init', '-q', '--initial-branch=main', temp]);
       await git.run(['config', 'core.bare', 'false']);
       const heads = (await git.run(['bundle', 'list-heads', file])).out.split('\n').filter(Boolean).map((l) => l.split(' ') as [string, string]);
       const head = heads.find(([, r]) => r === 'HEAD')?.[0];
-      const branches = heads.filter(([, r]) => r.startsWith('refs/heads/'));
-      // WHY the branch HEAD pointed at: the bundle names only its commit; the branch that holds it (main or master first) is the one the sender was on
-      const same = branches.filter(([sha]) => sha === head).map(([, r]) => r);
-      const current = same.find((r) => r === 'refs/heads/main') ?? same.find((r) => r === 'refs/heads/master') ?? same[0] ?? null;
-      // WHY HEAD parked on a branch that never gets created: git refuses to fetch into the branch that is checked out, and the real one is set after the fetch
-      await git.run(['symbolic-ref', 'HEAD', 'refs/heads/yc-first-copy']);
+      const branches = heads.filter(([, r]) => r.startsWith('refs/heads/')).map(([sha, r]) => ({ sha, r }));
+      // WHY the branch HEAD pointed at: the bundle names only its commit; the branch that holds it (main or master first) is the one the sender was on. With no HEAD in the bundle (a detached sender): main, master, then the first branch by name.
+      const holding = head ? branches.filter((x) => x.sha === head) : branches;
+      const pick = (list: typeof branches): string | null => list.find((x) => x.r === 'refs/heads/main')?.r ?? list.find((x) => x.r === 'refs/heads/master')?.r ?? list.map((x) => x.r).sort()[0] ?? null;
+      const current = pick(holding) ?? pick(branches);
+      if (!current && !head) return;   // nothing a person could use
+      // WHY HEAD parked on a ref no branch can have: git refuses to fetch into the checked-out branch, and a real branch name could clash
+      await git.run(['symbolic-ref', 'HEAD', 'refs/yc-tmp/parked']);
       await git.run(['fetch', '-q', file, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], { workTree: dest });
       if (current) await git.run(['symbolic-ref', 'HEAD', current]);
-      else if (head) await git.run(['update-ref', '--no-deref', 'HEAD', head]);   // a detached HEAD
-      await git.run(['read-tree', 'HEAD'], { workTree: dest, ok: true });   // index only (no -u): the placed files are not touched
+      else await git.run(['update-ref', '--no-deref', 'HEAD', head!]);   // a detached HEAD
+      await git.run(['read-tree', 'HEAD'], { workTree: dest });   // index only (no -u): the placed files are not touched
+      // WHY marked: a path in the commit that the copy did not bring (a secret, a file over the size limit) would show as "deleted" and `git add -A` would record the deletion. skip-worktree says "leave this one to the person".
+      const tracked = (await git.run(['ls-files', '-z'], { workTree: dest })).out.split('\0').filter(Boolean);
+      const missing: string[] = [];
+      for (const rel of tracked) if (!(await fs.promises.lstat(path.join(dest, rel)).then(() => true, () => false /* benign: not here */))) missing.push(rel);
+      if (missing.length) await git.run(['update-index', '-z', '--skip-worktree', '--stdin'], { workTree: dest, input: missing.join('\0') + '\0' });
+      await fs.promises.rename(temp, gitDest);   // the last step: complete or absent
       await ensureYoucodedExcluded(dest, (n) => this.#o.log?.('fetch-repo-note', { note: n }));
-    } finally { await fs.promises.rm(file, { force: true }); }
+    } finally {
+      await fs.promises.rm(file, { force: true });
+      await fs.promises.rm(temp, { recursive: true, force: true });
+    }
   }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
   /** The chat a copy is for (a running one, or one waiting its turn after a restart), or null when this job is not known. */
