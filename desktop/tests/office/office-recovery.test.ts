@@ -44,21 +44,21 @@ async function editor() {
   await run(s.token, 'recovery_begin', { docType: 'word', name: 'ignored', path: '/somewhere/else.docx', data: 'ignored' });
   return { s, run, opened };
 }
+// settle: only for 'nothing was written' checks; a positive wait uses journalWritten().
 const settle = () => new Promise((r) => setTimeout(r, 30));
 // WHY wait for the journal's change log, not a fixed 30 ms (2026-10-09): it is written after the
 // call returns, and at load average ~45 that took longer — readdir threw ENOENT, or the folder
-// existed with no log yet, in full runs while the file passed alone. Returns as soon as a
-// journal holds a non-empty changes.log; gives up after 5 s and lets the test's own check fail.
+// existed with no log yet, in full runs while the file passed alone. Resolves as soon as a
+// journal holds a non-empty changes.log (vi.waitFor owns the budget and the failure message).
 async function journalWritten(): Promise<void> {
-  const until = Date.now() + 5000;
-  while (Date.now() < until) {
+  await vi.waitFor(async () => {
     const dirs = await fsp.readdir(journals()).catch(() => [] as string[]);
     for (const d of dirs) {
       const size = await fsp.stat(path.join(journals(), d, 'changes.log')).then((st) => st.size, () => 0);
       if (size > 0) return;
     }
-    await settle();
-  }
+    throw new Error('no journal change log written yet');
+  });
 }
 
 describe('the recovery journal', () => {
@@ -106,7 +106,7 @@ describe('the recovery journal', () => {
     await a.run(a.s.token, 'save_changes', { changes: [], deleteIndex: 1, count: 0 }); // the save's own marker
     await a.run(a.s.token, 'write_editor_bin', { data: a.opened });
     await a.run(a.s.token, 'save_file', {});
-    await settle();
+    await journalWritten();
     expect(await fsp.readdir(journals())).toHaveLength(1);
     await sessions.close(a.s.token);
     expect(await fsp.readdir(journals())).toHaveLength(0);
@@ -172,7 +172,7 @@ describe('the recovery journal', () => {
 
   it('writes nothing for a document that was only read, and keeps its folder private', async () => {
     const a = await editor();
-    await settle();
+    await settle(); // settle: negative — a read-only open must write no journal
     await expect(fsp.readdir(journals())).rejects.toThrow(); // no folder at all
     await a.run(a.s.token, 'save_changes', { changes: ['c1'], deleteIndex: null, count: 1 });
     await journalWritten(); // WHY: see journalWritten
@@ -215,7 +215,7 @@ describe('the recovery journal', () => {
   it('a file changed outside Office since: its edits are set aside at open and offered, never replayed on their own', async () => {
     const a = await editor();
     await a.run(a.s.token, 'save_changes', { changes: ['c1'], deleteIndex: null, count: 1 });
-    await settle();
+    await journalWritten();
     await sessions.close(a.s.token);
     await fsp.appendFile(file, 'changed elsewhere');
     expect(await offerRecovery(file)).toBe(true); // office:open asks this before the editor starts
@@ -240,7 +240,7 @@ describe('the recovery journal', () => {
   it('Discard on the offer drops the kept edits', async () => {
     const a = await editor();
     await a.run(a.s.token, 'save_changes', { changes: ['c1'], deleteIndex: null, count: 1 });
-    await settle();
+    await journalWritten();
     await sessions.close(a.s.token);
     await fsp.appendFile(file, 'changed elsewhere');
     expect(await offerRecovery(file)).toBe(true);

@@ -37,7 +37,7 @@ it('says so, with Try again, when saving the usage stats setting fails, and the 
   const toggle = await screen.findByRole('switch', { name: 'Share anonymous usage stats' });
   expect(toggle).toHaveAttribute('aria-checked', 'true');
   fireEvent.click(toggle);
-  expect(await screen.findByText("Couldn't save the usage stats setting")).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't save/)).toBeInTheDocument();
   expect(screen.getByRole('switch', { name: 'Share anonymous usage stats' })).toHaveAttribute('aria-checked', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(screen.queryByText(/Couldn't save/)).toBeNull());
@@ -53,7 +53,7 @@ it('after two quick clicks that both fail, the switch shows the saved value, not
   const name = 'Share anonymous usage stats';
   fireEvent.click(await screen.findByRole('switch', { name }));
   fireEvent.click(screen.getByRole('switch', { name }));
-  expect(await screen.findByText("Couldn't save the usage stats setting")).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't save/)).toBeInTheDocument();
   expect(screen.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'true');
 });
 
@@ -63,7 +63,7 @@ it('says so with Try again when the usage stats setting cannot be read, and the 
   (window as any).claude = { analytics: { getOptIn, setOptIn: vi.fn() } };
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   render(<AboutPopup open onClose={() => {}} platform="desktop" version="1.3.1" />);
-  expect(await screen.findByText("Couldn't load the usage stats setting.")).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't load/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByRole('switch', { name: 'Share anonymous usage stats' })).toHaveAttribute('aria-checked', 'true');
   expect(screen.queryByText(/Couldn't load/)).toBeNull();

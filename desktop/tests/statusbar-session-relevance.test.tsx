@@ -433,7 +433,9 @@ describe('Session cost — a purely local session, end to end', () => {
     render(<StatusBar statusData={statusData} provider="native"
       sessionId="s1" nativeTotals={localSessionTotals()} />);
     fireEvent.click(screen.getByRole('button', { name: /status bar widgets|customize/i }));
-    expect(screen.getByText("Models on your own machine don't cost anything to run")).toBeInTheDocument();
+    const hint = screen.getByText('Session cost').nextElementSibling!.textContent ?? '';
+    expect(hint).toBeTruthy();
+    expect(hint).not.toMatch(/Pro and Max/); // the local line, not the paid-plan caveat
     expect(screen.queryByText('not listed')).toBeNull();
   });
 

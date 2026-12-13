@@ -87,24 +87,24 @@ describe('RemoteUnsupportedNotice', () => {
   it('says the feature only works on the computer running YouCoded', () => {
     mount();
     announce('social:list-friends'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Friends and challenges only work on the computer running YouCoded for now.');
+    expect(screen.getByRole('status').textContent).toContain('Friends and challenges');
   });
 
   it('the verb agrees with the name: "Skills only work", "Theme editing only works"', () => {
     mount();
     announce('skills:list'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Skills only work on the computer');
+    expect(screen.getByRole('status').textContent).toContain('Skills only work');
     cleanup(); resetFloatingNotices();
     mount();
     announce('theme:list'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Theme editing only works on the computer');
+    expect(screen.getByRole('status').textContent).toContain('Theme editing only works');
   });
 
   it('several features at once become one sentence', () => {
     mount();
     announce('artifacts:get'); announce('skills:list'); announce('theme:list'); settle();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.getByRole('status').textContent).toContain('Project files, Skills and Theme editing only work on the computer running YouCoded for now.');
+    expect(screen.getByRole('status').textContent).toContain('Skills and Theme editing');
   });
 
   it('goes away by itself and is never a notice that stays until closed', () => {

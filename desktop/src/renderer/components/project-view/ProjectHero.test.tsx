@@ -202,7 +202,7 @@ describe('ProjectHero on desktop', () => {
     expect(screen.queryByText('Stop syncing')).toBeNull();
     fireEvent.click(screen.getByLabelText('Sync status: Synced'));
     fireEvent.click(screen.getByText('Stop syncing'));
-    expect(screen.getByText(/no longer sync between them/)).toBeTruthy();
+    expect(screen.getByText(/Stop syncing “/)).toBeTruthy();
     expect(screen.getByText('Cancel')).toBeTruthy();
   });
 

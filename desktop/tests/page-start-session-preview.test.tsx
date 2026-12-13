@@ -53,7 +53,8 @@ describe('the message preview in a page-opened window', () => {
     expect(preview.querySelector('textarea, input, [contenteditable="true"]')).toBeNull();
     // Reachable by keyboard so a long message can be scrolled without a mouse.
     expect(preview).toHaveAttribute('tabindex', '0');
-    expect(screen.getByText(/waits in the message box until you press Enter/)).toBeInTheDocument();
+    // A note under the preview tells them nothing is sent yet (found by position, not by its wording).
+    expect(preview.parentElement?.nextElementSibling?.tagName).toBe('P');
     const form = screen.getByTestId('new-session-form');
     expect(preview.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -63,7 +64,8 @@ describe('the message preview in a page-opened window', () => {
       onCreated={() => {}} onCancel={() => {}} onManageProjects={() => {}} />);
     expect(screen.getByTestId('new-session-form')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Message from/ })).toBeNull();
-    expect(screen.queryByText(/waits in the message box/)).toBeNull();
+    // The note belongs to the preview block, so with no preview there is no region at all.
+    expect(screen.queryAllByRole('region')).toHaveLength(0);
   });
 });
 

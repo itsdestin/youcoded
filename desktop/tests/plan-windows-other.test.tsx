@@ -277,7 +277,7 @@ describe('Assistant settings — the ChatGPT card and chatgpt.supported', () => 
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/To connect ChatGPT, sign in on the host device/)).toBeNull();
+    expect(screen.queryByText(/host device/i)).toBeNull();
   });
 
   it.each([false, true])('shows remote sign-in guidance without a dead button (reauth=%s)', async (reauth) => {

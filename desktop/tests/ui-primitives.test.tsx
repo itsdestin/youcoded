@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 import { Button, buttonClasses } from '../src/renderer/components/ui/Button';
@@ -192,12 +192,13 @@ describe('Select', () => {
   });
 
   // WHY kept: the scroll must be on the list itself or later options of a long catalog are unreachable.
-  it('scrolls rather than clips a long catalog', () => {
-    open();
+  it('puts every option of a long catalog inside the one listbox, so none is cut off', () => {
+    // The scroll itself is a look (checked on screenshots); what matters is that all options live in the list.
+    const long = Array.from({ length: 40 }, (_, i) => ({ value: `v${i}`, label: `Option ${i}` }));
+    open({ options: long });
     fireEvent.click(screen.getByRole('button'));
     const list = screen.getByRole('listbox');
-    expect(list.className).toContain('overflow-y-auto');
-    expect(list.className).toContain('max-h-');
+    expect(within(list).getAllByRole('option')).toHaveLength(40);
   });
 
   it.each([

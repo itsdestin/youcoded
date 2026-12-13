@@ -24,7 +24,7 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }
 describe('withPathLock', () => {
   it('serialises work on one key and releases the chain afterwards', async () => {
     const order: string[] = [];
-    const slow = withPathLock('k', async () => { await new Promise((r) => setTimeout(r, 15)); order.push('slow'); });
+    const slow = withPathLock('k', async () => { await new Promise((r) => setImmediate(r)); order.push('slow')  /* WHY a loop turn, not a timer: it only has to yield so an unserialised 'fast' would overtake */; });
     const fast = withPathLock('k', async () => { order.push('fast'); });
     const other = withPathLock('other', async () => { order.push('other'); });
     await Promise.all([slow, fast, other]);

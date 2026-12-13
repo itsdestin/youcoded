@@ -26,9 +26,9 @@ describe('Browser panel', () => {
     const box = line.closest('.border-amber-500\\/25');
     expect(box).not.toBeNull();
     // The long explanation waits behind the shared Details fold, inside the box.
-    expect(screen.queryByText(/built-in protection against harmful websites/)).toBeNull();
+    expect(screen.queryByText(/protection against harmful websites/)).toBeNull();
     fireEvent.click(within(box as HTMLElement).getByRole('button', { name: /Details/ }));
-    expect(within(box as HTMLElement).getByText(/built-in protection against harmful websites/)).toBeInTheDocument();
+    expect(within(box as HTMLElement).getByText(/protection against harmful websites/)).toBeInTheDocument();
     // Round-3 S-1: the box's own ✕ at the top right, not a "Got it" button.
     expect(within(box as HTMLElement).queryByRole('button', { name: 'Got it' })).toBeNull();
     fireEvent.click(within(box as HTMLElement).getByRole('button', { name: 'Dismiss' }));
@@ -124,7 +124,7 @@ describe('Browser panel', () => {
   it('with nothing open it says so, never starts a browser by itself, and offers no window to show', () => {
     const b = installBrowserBridge();
     render(<BrowserPanel sessionId="s1" />);
-    expect(screen.getByText(/Nothing is open\. Type an address or a search above/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is open/)).toBeInTheDocument();
     expect(b.bridge.watch).not.toHaveBeenCalled();
     expect(b.bridge.open).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Show window' })).toBeNull();
@@ -345,7 +345,9 @@ describe('Browser panel', () => {
     render(<BrowserPanel sessionId="s1" />);
     await waitFor(() => expect(b.bridge.info).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: 'Open the browser in its own window' }));
-    expect(await screen.findByText(/Opening the window restarts the browser\. Pages reopen where they were, but anything typed and not yet sent is lost\. This also affects 2 other chats using the browser\./)).toBeInTheDocument();
+    const warning = await screen.findByText(/Opening the window restarts/);
+    expect(warning).toBeInTheDocument();
+    expect(warning.textContent).toMatch(/2 other chats/); // the count the test supplied
     expect(b.bridge.setShowWindow).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Open window' }));
     await waitFor(() => expect(b.bridge.setShowWindow).toHaveBeenCalledWith(true));
@@ -357,7 +359,7 @@ describe('Browser panel', () => {
     setBrowserState(browserState({ windowShown: true }));
     render(<BrowserPanel sessionId="s1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Hide the browser window' }));
-    expect(await screen.findByText(/Hiding the window restarts the browser\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Hiding the window restarts/)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Hide window' }));
     await waitFor(() => expect(b.bridge.setShowWindow).toHaveBeenCalledWith(false));
   });

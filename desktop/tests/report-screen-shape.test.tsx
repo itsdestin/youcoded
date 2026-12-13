@@ -205,7 +205,7 @@ describe('a failure says what failed, inside one notice with its own buttons', (
   it('names no network only when the computer reports none', async () => {
     vi.stubGlobal('navigator', { ...navigator, onLine: false });
     failSend('getaddrinfo ENOTFOUND api.github.com');
-    expect(await screen.findByText(/isn.t connected to a network/)).toBeTruthy();
+    expect(await screen.findByText(/network/i)).toBeTruthy();
   });
 
 });

@@ -62,7 +62,7 @@ describe('the Account row and its popup', () => {
     expect(u.container.querySelector(AVATAR)).toBeTruthy();
     expect(u.getByText('Octo Cat')).toBeTruthy();
     expect(u.getByText('@octo')).toBeTruthy();
-    expect(u.getByText(/Signs in with GitHub \(@octocat\)/)).toBeTruthy();
+    expect(u.getByText(/\(@octocat\)/)).toBeTruthy();
     expect(u.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     // View mode has no inputs and no danger zone; "Sign out everywhere" is destructive so it lives one level down.
     for (const label of ['Display name', 'Handle']) expect(u.queryByLabelText(label)).toBeNull();
@@ -156,7 +156,7 @@ describe('editing the account', () => {
   it('sign out everywhere asks first, Cancel backs out, confirming ends every sign-in then this one, and an unreachable server changes nothing', async () => {
     const signOutAll = vi.fn().mockResolvedValue({ ok: true });
     const u = await setup({ edit: true, account: { signOutAll } });
-    expect(u.queryByText(/every device, this one too/)).toBeNull();
+    expect(u.queryByText(/this one too/)).toBeNull();
     press(u, 'Sign out everywhere');
     expect(u.getByText(/every device/)).toBeTruthy();
     expect(u.queryByRole('button', { name: 'Delete account' })).toBeNull();   // only the open confirm shows
@@ -186,12 +186,12 @@ describe('blocked users and data export', () => {
     const listBlocks = vi.fn().mockResolvedValueOnce(apiErr(503, 'the server is busy')).mockResolvedValue(oneBlock());
     const u = await setup({ social: { listBlocks } });
     // WHY a failure is shown: hiding the section made someone who HAD blocked people look like they had blocked no one.
-    await waitFor(() => expect(u.getByText(/blocked users: the server is busy/)).toBeTruthy());
+    await waitFor(() => expect(u.getByText(/the server is busy/)).toBeTruthy());
     press(u, 'Try again');
     await waitFor(() => expect(u.getByText('Blocky')).toBeTruthy());
     expect(u.getByText('@blocky')).toBeTruthy();
     expect(u.getByRole('button', { name: 'Unblock' })).toBeTruthy();
-    expect(u.queryByText(/blocked users: the server/)).toBeNull();
+    expect(u.queryByText(/the server is busy/)).toBeNull();
     cleanup();
 
     const empty = await setup();

@@ -73,7 +73,7 @@ const alertMatching = (text: RegExp) => waitFor(() => {
   return hit;
 });
 
-afterEach(() => { cleanup(); delete (window as any).claude; });
+afterEach(() => { cleanup(); vi.useRealTimers(); delete (window as any).claude; });
 
 // What each backend answer must say, and whether it offers Report bug (only when the cause is not known).
 // WHY three different answers: a failure, a skipped upload and a lost reply are three different facts.
@@ -85,6 +85,9 @@ const OUTCOMES = [
 
 describe('Backup & sync reports only what the backend confirmed', () => {
   it.each(OUTCOMES)('a warning Retry whose upload $name is an error block that stays, says so, and Try again re-runs it', async (o) => {
+    // WHY a fake clock that also ticks (shouldAdvanceTime): the failed case must outlast the old 2 s auto-clear, which a fake
+    // clock steps past instantly instead of a real 2.3 s sleep; testing-library's own waits keep working.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const { api } = stub({ pushBackend: vi.fn(o.push) }, [RETRY_WARNING]);
     render(<SyncSection autoOpen />);
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
@@ -97,7 +100,7 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     expect(screen.queryByText('Error')).toBeNull();
     if (o.name === 'failed') {
       // settle (negative assertion): the alert must still be there after its old 2 s auto-clear.
-      await new Promise((r) => setTimeout(r, 2300));
+      await vi.advanceTimersByTimeAsync(2300);
       expect(alert).toBeInTheDocument();
     }
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
@@ -160,7 +163,7 @@ describe('Backup & sync reports only what the backend confirmed', () => {
     render(<SyncSection autoOpen />);
     fireEvent.click(await screen.findByRole('button', { name: 'What is this?' }));
     await screen.findByRole('dialog');   // positive signal first, then the negative
-    expect(screen.queryByText(/nothing is lost|runs on one device at a time/)).toBeNull();
+    expect(screen.queryByText(/nothing is lost|one device/)).toBeNull();
   });
 });
 
@@ -209,7 +212,7 @@ describe('Backup & sync with odd or partial data', () => {
     stub({ getLog });
     render(<SyncSection autoOpen />);
     fireEvent.click(await screen.findByText('Sync log'));
-    expect(await screen.findByText(/load the sync log: .*log file locked/)).toBeInTheDocument();
+    expect(await screen.findByText(/log file locked/)).toBeInTheDocument(); // the reason the read gave
     expect(screen.queryByText(/No sync log entries/)).toBeNull();
     const again = screen.getAllByRole('button', { name: 'Try again' });
     await act(async () => { fireEvent.click(again[again.length - 1]); });

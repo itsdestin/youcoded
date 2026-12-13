@@ -1,6 +1,6 @@
 // G-1 companions: BashOutput (new output since the last look / list mode) and
 // KillShell. Registry-backed with real bash where a process is needed.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -30,9 +30,10 @@ function start(command: string, toolUseId = 'tu') {
   if (!r.ok) throw new Error('start failed');
   return r.run;
 }
-function waitFor(cond: () => boolean, ms = 5_000): Promise<void> {
-  const t0 = Date.now();
-  return new Promise((res, rej) => { const tick = () => { if (cond()) return res(); if (Date.now() - t0 > ms) return rej(new Error('waitFor')); setTimeout(tick, 25); }; tick(); });
+// WHY vi.waitFor: a hand-rolled real-time poll with its own 5 s budget outran a loaded machine;
+// vi.waitFor carries the suite's measured budget (tests/setup-waitfor.ts).
+function waitFor(cond: () => boolean): Promise<void> {
+  return vi.waitFor(() => { if (!cond()) throw new Error('not yet'); });
 }
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bo-')); reg = new ShellRegistry(TEST_SESSION_ID); });
 afterEach(async () => { await reg.killAll('app-quit', { graceMs: 0 }); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });

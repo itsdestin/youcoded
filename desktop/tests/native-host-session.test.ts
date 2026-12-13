@@ -341,6 +341,7 @@ describe('a chat from open to reopen', () => {
     await new Promise<void>((r) => setImmediate(r));
     expect(claim).not.toHaveBeenCalled();
     finish({ servers: [], release: async () => {} });
+    // settle: negative — the model must not run for a resumed session that has not been sent a message.
     await new Promise((r) => setTimeout(r, 50));
     expect(model).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(h2.send('slow', 'continue').status).toBe('sent'));

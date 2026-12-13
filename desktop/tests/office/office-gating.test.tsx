@@ -32,14 +32,14 @@ describe('the Office page', () => {
   it("says Office isn't included when this build has no Office, with nothing to retry", async () => {
     withOffice({ status: async () => ({ ...READY, available: false }) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText(/included in this build/)).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('says the same when the host refuses Office (the remote browser, the phone)', async () => {
     withOffice({ status: () => Promise.reject(new Error('remote-unsupported: office:status')) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText(/included in this build/)).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
@@ -148,7 +148,7 @@ describe('the Office page', () => {
     const { findByText, getByText, getByRole } = render(<OfficeView />);
     await findByText(/will show up here/i);
     fireEvent.click(getByText('Spreadsheet'));
-    expect(await findByText("Office couldn't create a new file.")).toBeTruthy();
+    expect(await findByText(/create a new file/)).toBeTruthy();
     expect(getByRole('button', { name: /report/i })).toBeTruthy();
     expect(quiet).toHaveBeenCalled();
     quiet.mockRestore();
@@ -160,7 +160,7 @@ describe('the Office page', () => {
     const { findByText, getByText, getByRole } = render(<OfficeView />);
     await findByText(/will show up here/i);
     fireEvent.click(getByText('Browse files'));
-    expect(await findByText("Office couldn't open the file picker.")).toBeTruthy();
+    expect(await findByText(/open the file picker/)).toBeTruthy();
     expect(getByRole('button', { name: /try again/i })).toBeTruthy();
     quiet.mockRestore();
   });

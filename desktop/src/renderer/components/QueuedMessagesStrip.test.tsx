@@ -119,7 +119,7 @@ describe('QueuedMessagesStrip (Task 12)', () => {
     const chips = screen.getByTestId('queued-file-chips');
     expect(chips.parentElement).toBe(row);
     expect(row.firstElementChild).not.toBe(chips);          // words first, chips after
-    expect(row.firstElementChild).toHaveClass('truncate');  // the words give way, the chips stay
-    expect(chips).toHaveClass('shrink-0');
+    // WHY no class checks: that the words shrink and the chips don't is how it LOOKS at a narrow width,
+    // judged on screenshots; jsdom has no layout to measure it.
   });
 });

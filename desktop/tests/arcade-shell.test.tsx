@@ -166,9 +166,9 @@ describe('a failed online read is said out loud', () => {
   it('replaces the empty-board copy with a Try again notice, keeping the saved-here best', () => {
     const retry = vi.fn();
     render(<Leaderboard game={FLAPPY} rows={[]} unpublishedBest="31 pipes" loadError={{ detail: 'HTTP 500', onRetry: retry }} />);
-    expect(screen.getByText("Couldn't load your online best and the friends board.")).toBeInTheDocument();
+    expect(screen.getByText(/Couldn't load/)).toBeInTheDocument();
     expect(screen.queryByText(/Play a round/)).toBeNull();
-    expect(screen.queryByText(/Sign in to rank it/)).toBeNull();
+    expect(screen.queryByText(/Sign in to rank/)).toBeNull();
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalled();

@@ -59,7 +59,10 @@ describe('the phone\'s connection band', () => {
     act(() => { vi.advanceTimersByTime(14_000); });
     expect(screen.getByText('Waiting for your computer…')).toBeTruthy();
     act(() => { vi.advanceTimersByTime(1_500); });
-    expect(container.textContent).toBe("Can't reach your computer. It may be asleep or off. YouCoded will keep trying.");
+    // The waiting line gives way to the "can't reach it" notice (some text, and no longer the waiting line).
+    expect(screen.queryByText('Waiting for your computer…')).toBeNull();
+    expect(container.textContent).toContain("Can't reach your computer.");
+    expect(container.textContent!.length).toBeGreaterThan("Can't reach your computer.".length);
     rerender(<ConnectionStrip sessionId="s1" conversationStatus="complete" />);
     expect(container.textContent).toBe('');
   });

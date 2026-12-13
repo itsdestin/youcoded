@@ -53,10 +53,10 @@ describe('Context settings preview', () => {
 
   it('opens the explainer with approximate sizes, tradeoffs and scope caveats', () => {
     render(<EscCloseProvider><ContextSettings value={DEFAULT_CONTEXT_PREFERENCES} onChange={vi.fn()} /></EscCloseProvider>);
-    expect(screen.queryByText(/how much of the conversation/i)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'About context' }));
-    expect(screen.getByText(/how much of the conversation the model can use/i)).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy(); // the explainer
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByText(/how much of the conversation/i)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

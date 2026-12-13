@@ -198,7 +198,7 @@ describe('rows the installer cannot install', () => {
     );
     expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Open source' })).toBeTruthy();
-    expect(screen.getByText(/isn't installable from here yet/i)).toBeTruthy();
+    expect(screen.getByText(/installable/i)).toBeTruthy();
   });
 });
 

@@ -125,9 +125,9 @@ describe('FilesTab list view', () => {
     const { container } = renderTab('list');
     await findByHint(container, 'docs');
     const scroller = rowParent(container);
-    expect(scroller.className).toContain('overflow-y-auto');
     // shrink-0 here would stop it taking the available height, so the COLUMN
     // would scroll again and the bar would leave the border.
+    // styling-hook: jsdom does no layout, so the shrink class is the only handle on whether the list or the column scrolls
     expect(scroller.className).not.toContain('shrink-0');
   });
 
@@ -139,6 +139,7 @@ describe('FilesTab list view', () => {
     const { container } = renderTab('list');
     await findByHint(container, 'docs');
     const wrap = rowParent(container).parentElement!;
+    // styling-hook: the clip wrapper is a structural fix for scrollbar paint; jsdom has no layout to measure it
     expect(wrap.className).toContain('overflow-hidden');
   });
 
@@ -148,8 +149,8 @@ describe('FilesTab list view', () => {
     const box = rowParent(container);
     // Natural height: the name matches, their header and the content matches
     // below have to scroll together, not each in their own little window.
+    // styling-hook: jsdom does no layout, so the shrink class is the only handle on who scrolls while searching
     expect(box.className).toContain('shrink-0');
-    expect(box.className).not.toContain('overflow-y-auto');
   });
 
   it('draws cards, not rows, in grid view', async () => {
@@ -268,14 +269,14 @@ describe('folder browsing at any size', () => {
       if ((opts?.offset ?? 0) > 0 && failNext) { failNext = false; return Promise.resolve({ ok: false, error: 'permission-denied' }); }
       return Promise.resolve(folderPageFromRecords(files as any, dir, opts));
     });
-    const { container, findByText, getByRole } = render(
+    const { container, findByRole, getByRole } = render(
       <FilesTab project={project} search="" types={new Set()} sortBy="name" view="list"
         onViewChange={vi.fn()} refreshKey={0} pvActiveId={null} artifactDispatch={vi.fn()} />,
     );
     fireEvent.click(await findByHint(container, 'big'));
     await findByHint(container, 'big/f-00000.md');
     for (let i = 0; i < FOLDER_PAGE_SIZE / REVEAL_CHUNK + 1; i++) act(() => io.fireAll());
-    expect(await findByText(/Some of this folder isn’t shown/)).toBeTruthy();
+    expect(await findByRole('alert')).toBeTruthy(); // the "more could not load" notice, with Try again
     fireEvent.click(getByRole('button', { name: /try again/i }));
     await waitFor(() => expect(listFolder.mock.calls.filter((c: any[]) => c[2]?.offset === FOLDER_PAGE_SIZE)).toHaveLength(2));
     for (let i = 0; i < 6; i++) act(() => io.fireAll());

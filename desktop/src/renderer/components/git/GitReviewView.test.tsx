@@ -403,10 +403,13 @@ describe('GitReviewCard highlight', () => {
     // Destin, submit-ticket-5#ST5-Q2 (the ST4-2 sweep): the header tint ran edge to edge and
     // stopped in a hard line above the opened changes.
     const { GitReviewCard } = await import('./GitReviewCard');
-    render(<GitReviewCard expanded onToggle={() => {}} headerLeft={<span>abc fix</span>}><p>diff</p></GitReviewCard>);
-    const header = screen.getByRole('button', { name: /abc fix/ });
-    expect(header.className).not.toMatch(/hover:bg-/);
-    expect(header.parentElement!.className).toContain('has-[>button:hover]:bg-inset');
+    // WHY no class check: the highlight's looks (which class tints, where) are judged on the before/after
+    // screenshots (test-suite-hygiene.md: never pin styling). What a test can hold is that the header is
+    // still one button that toggles the card.
+    const onToggle = vi.fn();
+    render(<GitReviewCard expanded onToggle={onToggle} headerLeft={<span>abc fix</span>}><p>diff</p></GitReviewCard>);
+    fireEvent.click(screen.getByRole('button', { name: /abc fix/ }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -429,8 +432,7 @@ describe('GitReviewView failed reads', () => {
 
   it('shows nothing while the first read is only slow', async () => {
     mountFailing(vi.fn(() => new Promise(() => {})));
-    // settle: a slow read must not raise an error
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 30)); // settle (negative: no error appears)
     expect(screen.queryByText(/Couldn't/)).toBeNull();
   });
 
@@ -442,7 +444,7 @@ describe('GitReviewView failed reads', () => {
     render(<GitReviewView projectRoot="/proj" relPath="src/f.ts" fileName="f.ts" onBack={() => {}} onRequestDiscard={() => {}} />);
     await screen.findByText('Uncommitted changes');
     changed();
-    expect(await screen.findByText("Couldn't refresh this file's changes, so what's shown may be out of date.")).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't refresh/)).toBeInTheDocument();
     expect(screen.getByText('Uncommitted changes')).toBeInTheDocument(); // older content stays
     changed();
     await waitFor(() => expect(screen.queryByText(/Couldn't refresh/)).toBeNull());

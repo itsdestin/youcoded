@@ -188,6 +188,7 @@ describe('after the connection drops (a Claude Code session: the message is writ
     const m = mountPhone();
     m.dispatch({ type: 'USER_PROMPT', sessionId: S, content: 'hello', timestamp: 1 });     // no id: nothing to ask about
     reconnect();
+    // settle: negative — no outcome request should follow an echoed message or a host-less screen.
     await new Promise((r) => setTimeout(r, 10));
     expect(wire.session.sendOutcomes).not.toHaveBeenCalled();
     wire.session.sendOutcomes.mockResolvedValue(undefined as any);

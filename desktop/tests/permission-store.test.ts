@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { NativeHome } from '../src/main/native-home';
 import { PermissionStore } from '../src/main/harness/permission-store';
@@ -80,8 +80,12 @@ describe('PermissionStore', () => {
   it('does not refresh grantedAt when the same rule is remembered again', async () => {
     await store.remember('/home/d/proj', { tool: 'Bash', pattern: 'ls', action: 'allow' });
     const first = (await store.list())[0].rules[0].grantedAt;
-    await new Promise((r) => setTimeout(r, 5));
-    await store.remember('/home/d/proj', { tool: 'Bash', pattern: 'ls', action: 'allow' });
+    // WHY move the clock instead of sleeping: a refreshed grantedAt would show a later time.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 1000);
+      await store.remember('/home/d/proj', { tool: 'Bash', pattern: 'ls', action: 'allow' });
+    } finally { vi.useRealTimers(); }
     const after = await store.list();
     expect(after[0].rules).toHaveLength(1);
     expect(after[0].rules[0].grantedAt).toBe(first);

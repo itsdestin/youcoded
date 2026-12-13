@@ -77,7 +77,7 @@ describe('the lock ask can fail without leaving the card dead (second review F1)
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
     await sendPromptInput('s1', pickBtn);
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10)); // settle: a swallowed rejection would surface within a tick
     process.off('unhandledRejection', unhandled);
     expect(unhandled).not.toHaveBeenCalled();
   });

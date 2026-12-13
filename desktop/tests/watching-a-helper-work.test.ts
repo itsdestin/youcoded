@@ -82,6 +82,7 @@ describe('following a helper as it works', () => {
     const r = rig();
     r.helper('abc', 'Find bug', ['Read', 'Grep'], null);
     r.watcher.start();
+    // settle: negative — nothing may be emitted while the parent card is unknown.
     await settle();
     expect(r.got).toHaveLength(0); // buffered: nobody to tag them for
     r.index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
@@ -92,7 +93,8 @@ describe('following a helper as it works', () => {
     // flushing one helper by id releases just that helper
     r.helper('def', 'Other', ['Edit'], null);
     r.watcher.kickScan();
-    await settle();
+    // WHY a signal: wait until the scan has actually tracked the helper, not a guessed delay.
+    await until(() => expect((r.watcher as any).perFile.has('def')).toBe(true));
     r.index.recordParentAgentToolUse('toolu_p2', 'Other', 'Explore');
     await until(() => { r.watcher.flushPendingFor('def'); expect(r.tools()).toContain('Edit'); });
     expect(looseData(r.got.at(-1)!).parentAgentToolUseId).toBe('toolu_p2');
@@ -125,6 +127,7 @@ describe('following a helper as it works', () => {
     const cut = full.indexOf(Buffer.from('😀')) + 2; // mid-emoji
     fs.writeFileSync(r.file('utf8'), full.subarray(0, cut));
     r.watcher.start();
+    // settle: negative — a half-written emoji must not be emitted.
     await settle(150);
     expect(r.got).toHaveLength(0);
     fs.appendFileSync(r.file('utf8'), full.subarray(cut));
@@ -162,12 +165,13 @@ describe('a session that is already running when watching begins', () => {
     r.helper('old', 'Find bug', ['Read']);
     r.watcher.start();
     await until(() => expect((r.watcher as any).perFile.has('old')).toBe(true)); // tracked, so its start point is fixed
+    // settle: negative — old lines must not replay once tracked.
     await settle(200);
     expect(r.got).toHaveLength(0);
     r.step('old', 'Grep');
     await until(() => expect(r.tools()).toEqual(['Grep']), WATCH_MS);
 
-    await settle(20); // a helper created in the very instant of start() would count as already there
+    await settle(20); // settle: a helper created in the very instant of start() would count as already there
     r.helper('fresh', 'Fresh task', ['Edit']);
     await until(() => expect(r.tools()).toContain('Edit'), WATCH_MS);
 

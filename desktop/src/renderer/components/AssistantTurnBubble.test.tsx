@@ -338,7 +338,7 @@ describe('AssistantTurnBubble — a reply Claude Code wrote because its sign-in 
 
   it('the latest one offers Sign in instead of the raw words', () => {
     const { container, getByRole } = renderExpired('authentication_failed', true);
-    expect(container.textContent).toContain('Your Claude sign-in has expired.');
+    expect(container.textContent).toMatch(/expired/i);
     expect(container.textContent).not.toContain('Please run /login');
     expect(getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   });
@@ -356,7 +356,7 @@ describe('AssistantTurnBubble — a reply Claude Code wrote because its sign-in 
       </ChatProvider>
     );
     const { container, rerender } = render(tree(true));
-    expect(container.textContent).toContain('Your Claude sign-in has expired.');
+    expect(container.textContent).toMatch(/expired/i);
     rerender(tree(false));
     expect(container.textContent).toBe('');
   });

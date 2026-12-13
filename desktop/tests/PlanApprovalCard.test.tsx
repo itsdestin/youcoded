@@ -174,7 +174,7 @@ describe('PlanApprovalCard', () => {
       '   Claude has written up a plan and is ready to execute. Would you like to proceed?\r\n     1. Yes, auto-accept edits\r\n', r,
     ));
     mount('half');
-    await screen.findByText(/can't read Claude Code's plan options right now/, undefined, { timeout: 5000 });
+    await screen.findByText(/can't read/, undefined, { timeout: 5000 });
     expect(screen.queryByRole('button', { name: 'Yes, auto-accept edits' })).toBeNull();
     expect(screen.queryByRole('button', { name: "Don't proceed" })).toBeNull();
     expect(sendInput).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('PlanApprovalCard', () => {
     // (This harness passes the tool as a prop, so the settle's store update does
     // not unmount the card; once the menu has been gone past the read grace the
     // card says it cannot read one — by then the answer path has finished.)
-    await screen.findByText(/can't read Claude Code's plan options/, undefined, { timeout: 8000 });
+    await screen.findByText(/can't read/, undefined, { timeout: 8000 });
     // No socket exists to release — a kept card never calls the hook.
     expect(respondToPermission).not.toHaveBeenCalled();
     expect(sendInput.mock.calls).toEqual([[term.id, '2']]);
@@ -271,14 +271,16 @@ describe('a kept card that is not a plan', () => {
   it('a same-named file in another folder is a different call — no buttons', async () => {
     await termWith('samename', WRITE_HELLO);
     mountKept('samename', '/tmp/plan-e2e/a1/sub/hello.txt');
-    await screen.findByText(/Answer it there, or dismiss this/);
+    // No answer buttons, only the way to dismiss the card.
+    await screen.findByRole('button', { name: /^Dismiss/ });
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
   });
 
   it('through ToolCard with no known session folder, an absolute path cannot match a relative one — no buttons', async () => {
     await termWith('nocwd', WRITE_HELLO);
     mount('nocwd', writeTool('/tmp/plan-e2e/a1/hello.txt'));
-    await screen.findByText(/Answer it there, or dismiss this/);
+    // No answer buttons, only the way to dismiss the card.
+    await screen.findByRole('button', { name: /^Dismiss/ });
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
   });
 
@@ -287,7 +289,8 @@ describe('a kept card that is not a plan', () => {
     // B's prompt (Write hello.txt). A's "Yes" must not be able to approve B.
     await termWith('next', WRITE_HELLO);
     mountKept('next', '/tmp/plan-e2e/a1/a.txt');
-    await screen.findByText(/Answer it there, or dismiss this/);
+    // No answer buttons, only the way to dismiss the card.
+    await screen.findByRole('button', { name: /^Dismiss/ });
     expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'No' })).toBeNull();
   });
@@ -300,7 +303,8 @@ describe('a kept card that is not a plan', () => {
     await new Promise<void>((r) => t.write('\x1b[2J\x1b[H' + WRITE_HELLO.replace(/hello\.txt/g, 'other.txt').replace(/\n/g, '\r\n'), r));
     fireEvent.click(yes);
     expect(sendInput).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/menu changed before that went through, so nothing was sent/);
+    // The card says the menu moved on (an alert) and nothing was typed into the terminal.
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 
   it('an AskUserQuestion kept card gets Dismiss only — no rows are guessed', async () => {

@@ -695,13 +695,14 @@ describe('reopening a chat that has helpers', () => {
     await vi.waitFor(() => expect(injected(events)).toHaveLength(1));
     expect(injected(events)[0].type).toBe('user-message'); expect(injected(events)[0].data.text).toContain(marker);
     await vi.waitFor(() => expect(rowOf(h2, t.root, 'root-1', 'child-old').delivered).toBe(true));
-    await new Promise((r) => setTimeout(r, 30)); expect(injected(events)).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 30)); // settle: no second delivery
+    expect(injected(events)).toHaveLength(1);
   });
 
   it('a foreground helper\'s old failure is never announced as a background one; reopening makes no model call; a live arrival wakes an idle chat but not a stopped one', async () => {
     const fg = await seeded({ background: false, status: 'failed', rawReport: undefined, failureText: 'ENOENT' });
     const h = boot(fg); const fgEvents = record(h);
-    await h.resume('root-1', t.root); await new Promise((r) => setTimeout(r, 150));
+    await h.resume('root-1', t.root); await new Promise((r) => setTimeout(r, 150)); // settle: a foreground chat delivers nothing
     expect(injected(fgEvents)).toHaveLength(0);
     expect(rowOf(h, t.root, 'root-1', 'child-old')).toMatchObject({ delivered: false });
     expect(rowOf(h, t.root, 'root-1', 'child-old').claimedBy).toBeUndefined();
@@ -710,7 +711,7 @@ describe('reopening a chat that has helpers', () => {
     const prompts: any[] = [];
     const capturing = async () => new MockLanguageModelV4({ doStream: async (o: any) => { prompts.push(o); return { stream: simulateReadableStream({ chunks: CHUNKS }) }; } }) as any;
     const h2 = boot(store, capturing); const events = record(h2);
-    await h2.resume('root-1', t.root); await new Promise((r) => setTimeout(r, 150));
+    await h2.resume('root-1', t.root); await new Promise((r) => setTimeout(r, 150)); // settle: reopening sends nothing
     expect(prompts).toHaveLength(0); expect(events.filter((e) => e.type === 'turn-complete')).toHaveLength(0);
     const done = waitForTurnComplete(h2, 1);
     h2.send('root-1', 'what did you find?'); await done;

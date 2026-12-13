@@ -104,7 +104,7 @@ describe('Remote access: Enabled switch and Keep awake saves', () => {
     await waitFor(() => expect(result.current.enabledNotice).not.toBeNull());
     expect(result.current.config.enabled).toBe(false);
     const box = render(<>{result.current.enabledNotice}</>);
-    expect(box.getByText("Couldn't save the remote access setting")).toBeInTheDocument();
+    expect(box.getByRole('alert')).toBeInTheDocument();
     await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Try again' })); });
     await waitFor(() => expect(result.current.config.enabled).toBe(true));
     expect(result.current.enabledNotice).toBeNull();
