@@ -399,6 +399,13 @@ const IPC = {
   MESH_SYNC_PROBLEMS_CHANGED: 'mesh:sync-problems-changed',
   MESH_NOTE_SWITCHED: 'mesh:note-switched',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
+  MESH_TRASH_LIST: 'mesh:trash-list',
+  MESH_TRASH_RESTORE: 'mesh:trash-restore',
+  MESH_TRASH_RESTORE_ALL: 'mesh:trash-restore-all',
+  MESH_BATTERY_EXEMPTION_STATUS: 'mesh:battery-exemption-status',
+  MESH_BATTERY_EXEMPTION_REQUEST: 'mesh:battery-exemption-request',
+  MESH_BATTERY_ASK_SHOWN: 'mesh:battery-ask-shown',
+  MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
   SEARCH_REMOVE_KEY: 'search:remove-key',
@@ -2347,6 +2354,13 @@ contextBridge.exposeInMainWorld('claude', {
     restoreFromGithub: () => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_GITHUB, {}),
     restoreFromBackup: (req: { provider: 'github' | 'drive' | 'icloud' }) => ipcRenderer.invoke(IPC.MESH_RESTORE_FROM_BACKUP, req),
     backupNow: () => ipcRenderer.invoke(IPC.MESH_BACKUP_NOW, {}),
+    trashList: () => ipcRenderer.invoke(IPC.MESH_TRASH_LIST, {}),
+    trashRestore: (ids: string[]) => ipcRenderer.invoke(IPC.MESH_TRASH_RESTORE, { ids }),
+    trashRestoreAll: () => ipcRenderer.invoke(IPC.MESH_TRASH_RESTORE_ALL, {}),
+    batteryExemptionStatus: () => ipcRenderer.invoke(IPC.MESH_BATTERY_EXEMPTION_STATUS, {}),
+    batteryExemptionRequest: () => ipcRenderer.invoke(IPC.MESH_BATTERY_EXEMPTION_REQUEST, {}),
+    batteryAskShown: () => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN, {}),
+    setBatteryAskShown: (shown: boolean) => ipcRenderer.invoke(IPC.MESH_BATTERY_ASK_SHOWN_SET, { shown }),
     // WHY a push that only says "ask": the list itself is read with syncProblems()
     onSyncProblemsChanged: (cb: () => void) => {
       const listener = () => cb();
