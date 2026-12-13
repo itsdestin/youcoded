@@ -135,6 +135,7 @@
     {"file": "conversations/slug-repair.ts", "fn": "Quarantine.log", "call": "fs.appendFileSync", "count": 1},
     {"file": "conversations/slug-repair.ts", "fn": "Quarantine.log", "call": "fs.mkdirSync", "count": 1},
     {"file": "conversations/slug-repair.ts", "fn": "Quarantine.move", "call": "fs.renameSync", "count": 1},
+    {"file": "conversations/slug-repair.ts", "fn": "Quarantine.move", "call": "fs.statSync", "count": 2, "reason": "Two stats before moving a file into quarantine in the once-per-launch repair; same class as its sibling calls"},
     {"file": "conversations/slug-repair.ts", "fn": "Quarantine.move", "call": "fs.rmdirSync", "count": 1},
     {"file": "conversations/slug-repair.ts", "fn": "Quarantine.snapshot", "call": "fs.copyFileSync", "count": 1},
     {"file": "conversations/slug-repair.ts", "fn": "fileMd5", "call": "fs.readFileSync", "count": 1},

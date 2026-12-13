@@ -123,7 +123,8 @@ export class Quarantine {
       // WHY: POSIX refuses to rename a FOLDER onto an existing FILE; Windows silently replaces
       // the file. Refuse the same way everywhere so a quarantined file is never destroyed.
       // (A file onto a file still replaces: a fork snapshot is deliberately superseded by the final move.)
-      if (fs.existsSync(dest) && fs.statSync(absPath).isDirectory() && !fs.statSync(dest).isDirectory()) {
+      const destStat = fs.statSync(dest, { throwIfNoEntry: false });
+      if (destStat && !destStat.isDirectory() && fs.statSync(absPath).isDirectory()) {
         throw new Error('EEXIST: a file already sits at the quarantine destination');
       }
       fs.renameSync(absPath, dest);
