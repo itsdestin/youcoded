@@ -57,16 +57,23 @@ describe('App with an Antigravity chat open', () => {
     expect(screen.getByTestId('wide-view-toggle')).toBeInTheDocument();
   });
 
-  it('Shift+Tab sends nothing to a PTY it does not have', async () => {
+  // WHY one helper for both halves: the positive control must be the same key on the same wiring, differing only in the chat's provider.
+  const shiftTabSends = async (sessions?: unknown[]) => {
     let sendInput!: ReturnType<typeof vi.fn>;
-    await mountAgyApp({ beforeRender: () => {
+    await mountAgyApp({ ...(sessions ? { sessions } : {}), beforeRender: () => {
       const api = window.claude.session;
       sendInput = vi.fn();
       window.claude.session = new Proxy(api, { get: (t, k) => (k === 'sendInput' ? sendInput : Reflect.get(t, k)) });
     } });
     await screen.findByLabelText('Settings');
     key({ shiftKey: true, key: 'Tab' });
-    expect(sendInput).not.toHaveBeenCalledWith(AGY_ID, '\x1b[Z');
+    return sendInput;
+  };
+
+  it('Shift+Tab sends nothing to a PTY it does not have; for a Claude Code chat it does', async () => {
+    expect(await shiftTabSends()).not.toHaveBeenCalledWith(AGY_ID, '\x1b[Z');
+    cleanup();
+    expect(await shiftTabSends([agySession({ provider: 'claude', model: 'sonnet' })])).toHaveBeenCalledWith(AGY_ID, '\x1b[Z');
   });
 });
 
@@ -77,8 +84,19 @@ describe('the Claude model popup', () => {
     await screen.findByLabelText('Settings');
     seam.popupOpen.length = 0;
     act(() => seam.setOpen!(true));
-    expect(seam.popupOpen.length).toBeGreaterThan(0);
-    expect(lastOpen()).toBe(false);
+    expect(seam.popupOpen.every((o) => o === false)).toBe(true); // (the request is now refused at the setter, so the popup may not redraw at all)
+  });
+  it('a request made on an Antigravity chat does not pop open when the person switches to a Claude Code tab', async () => {
+    await mountAgyApp({ sessions: [agySession(), agySession({ id: 'claude-1', name: 'Claude chat', provider: 'claude', model: 'sonnet' })] });
+    await screen.findByLabelText('Settings');
+    act(() => seam.setOpen!(true)); // on the Antigravity chat: refused
+    fireEvent.click([...document.querySelectorAll('button')].find((b) => b.querySelector('path[d="M19 9l-7 7-7-7"]'))!);
+    seam.popupOpen.length = 0;
+    const rows = await screen.findAllByRole('button', { name: 'Claude chat' });
+    fireEvent.click(rows[rows.length - 1]);
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id="claude-1"]:not([aria-hidden="true"])')).not.toBeNull());
+    act(() => { /* settle */ });
+    expect(seam.popupOpen.every((o) => o === false)).toBe(true);
   });
   it('still opens for a Claude Code chat', async () => {
     await mountAgyApp({ sessions: [agySession({ provider: 'claude', model: 'sonnet' })] });

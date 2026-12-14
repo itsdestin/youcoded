@@ -558,7 +558,17 @@ function AppInner() {
   // Preferences popup state — opened by /config in chat view or from SettingsPanel
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Model/effort/fast picker — opened by bare /model, /fast, /effort (and future status-bar chip clicks)
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpenRaw] = useState(false);
+  // WHY a guarded setter (not only the `open=` guard at the popup): the popup hid itself for an Antigravity chat but this flag stayed true, so
+  // switching to a Claude/native tab popped it open and useModelModes kept fetching meanwhile. The current chat's provider is read from a ref
+  // (set once currentSession exists, below) so the setter stays stable for the hooks that capture it.
+  const modelPickerProviderRef = useRef<string | undefined>(undefined);
+  const setModelPickerOpen = useCallback((open: React.SetStateAction<boolean>) => {
+    setModelPickerOpenRaw((prev) => {
+      const next = typeof open === 'function' ? open(prev) : open;
+      return next && !hasModelPickerPopup(modelPickerProviderRef.current) ? prev : next; // `true` is ignored when this chat has no such popup
+    });
+  }, []);
   // Open tasks popup — opened by the OpenTasksChip in the StatusBar
   const [openTasksPopupOpen, setOpenTasksPopupOpen] = useState(false);
   // SINGLE useSessionTasks instance for the whole page. The chip (in StatusBar)
@@ -3314,6 +3324,9 @@ function AppInner() {
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
   const currentSession: any = sessions.find((s) => s.id === sessionId)
     ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: pastTab.chat.lastUsedModel?.modelId } : undefined);
+  modelPickerProviderRef.current = currentSession?.provider;
+  // A request made for one chat never carries over to another (a switch to a Claude tab must not open what an Antigravity chat could not).
+  useEffect(() => { setModelPickerOpenRaw(false); }, [sessionId]);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
   const headerSessions = useMemo(() => (pastTab ? [...stripSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : stripSessions), [stripSessions, pastTab]);
   const canBypass = currentSession?.skipPermissions ?? false;
