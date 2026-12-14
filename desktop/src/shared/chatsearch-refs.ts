@@ -11,6 +11,16 @@ import type { ToolCallState, TranscriptPageResult } from './types';
 
 export type ChatsearchProvider = 'claude' | 'native' | 'antigravity';
 
+/**
+ * The preview lane for a past-conversation row's provider. WHY named arms, null otherwise (was: native, else Claude): an Antigravity row
+ * must read its own lane, and a provider this build does not know must show no preview rather than another provider's transcript.
+ * An absent provider is a legacy Claude Code row (the only provider that existed then).
+ */
+export function previewLaneFor(provider: string | undefined | null): ChatsearchProvider | null {
+  if (provider === 'native' || provider === 'antigravity') return provider;
+  return provider === undefined || provider === null || provider === 'claude' ? 'claude' : null;
+}
+
 /** Lane names are developer jargon; users see these. */
 export function providerLabel(p: string): string {
   // WHY explicit: an Antigravity chat must never be labelled Claude Code. "Antigravity" is the product's own name (wording beyond it is slice 2b's deck).

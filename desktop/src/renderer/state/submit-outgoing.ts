@@ -48,6 +48,9 @@ export interface OutgoingSend {
   sendId?: string;
   /** Claude Code queue: this screen's copy says the conversation is idle (canDrawSendNow), so the bubble goes up at once. */
   drawNow?: boolean;
+  /** Antigravity only: a turn is running on this screen's copy. The message then waits in the queue strip until the agent takes it (the recorded
+   *  line draws the bubble), instead of drawing a bubble now. */
+  midTurn?: boolean;
 }
 
 /**
@@ -219,6 +222,7 @@ function nativeLikeProvider(provider: SessionProvider | undefined): 'native' | '
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
+  if (o.provider === 'antigravity') return sendToAntigravity(o, sendId);
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;
@@ -246,6 +250,41 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
     o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
   }
   return { status: result.status === 'queued' ? 'queued' : 'sent', sendId };
+}
+
+/**
+ * An Antigravity send. WHY its own path (not the native one): agy records the user's line BEFORE it answers the send (the line is emitted at delivery),
+ * so drawing the bubble only after the answer (native's way) would draw it twice. Here the bubble goes up FIRST, pending, and the recorded line confirms
+ * it by content - the Claude Code way - and a refusal takes it down. A message sent while a turn runs draws NO bubble: it waits in the existing queue
+ * strip and the recorded line (written when agy takes it) removes the row and draws the bubble where the transcript puts it.
+ *   sent   -> bubble stays / row waits for the recorded line;
+ *   failed -> bubble (or row) comes down, the caller keeps the draft;
+ *   unsure -> the message MAY have arrived: the row becomes a bubble with "Not sure this was sent" and the record is asked; nothing is resent.
+ */
+async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
+  if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId });
+  if (!o.midTurn || o.replaceSendId) return sendToNativeNow({ ...o, replaceSendId: undefined }, sendId);
+  // The same join native:send makes, so the recorded line matches the row by content.
+  const content = [...o.paths, o.ptyText].filter(Boolean).join(' ');
+  const queueId = `agy-${sendId}`;
+  const dropRow = () => o.dispatch({ type: 'QUEUED_MESSAGE_REMOVED', sessionId: o.sessionId, queueId });
+  o.dispatch({ type: 'QUEUED_MESSAGE_ADDED', sessionId: o.sessionId, queueId, content, timestamp: Date.now(), attachments: o.paths });
+  let result: NativeSendResult | undefined;
+  try {
+    result = await sendChatMessage('antigravity', o.sessionId, o.ptyText, o.paths, sendId);
+  } catch (err) {
+    dropRow();
+    // WHY failed-without-an-answer for a plain rejection: main throws for "uncertain" (agy may have seen it), which the composer words as "can't tell"
+    // and keeps the draft (retainFailedOutgoing, note 'unsure'); only a LOST connection (outcomeUnknown) is drawn here as a bubble with the note.
+    if (!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) { console.error('antigravity send invoke rejected:', err); return { status: 'failed', result: undefined, sendId }; }
+    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
+    o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'unsure' });
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
+    return { status: 'unsure', sendId };
+  }
+  dropRow(); // answered: the recorded line (already or about to be drawn) is the bubble
+  if (!result || result.status === 'failed') return { status: 'failed', result, sendId };
+  return { status: 'sent', sendId };
 }
 
 /**
@@ -406,7 +445,12 @@ export function sendAgain(args: {
     if (pendingRetries.has(key)) return;
     pendingRetries.add(key);
     void sendToNative(base)
-      .then(out => { if (out.status === 'failed') reportSendFailure(args.sessionId, out.result, notify); })
+      .then(out => {
+        if (out.status !== 'failed') return;
+        // WHY retained for Antigravity: its retry took the old bubble down first, so a refusal must leave the words somewhere (a not-sent bubble with Discard / Send again).
+        if (args.provider === 'antigravity') retainFailedOutgoing(base, out);
+        reportSendFailure(args.sessionId, out.result, notify);
+      })
       .finally(() => { pendingRetries.delete(key); });
   } else if (isClaudeCode(args.provider)) {
     args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });

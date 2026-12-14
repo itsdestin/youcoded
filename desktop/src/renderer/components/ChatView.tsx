@@ -1431,9 +1431,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           <QueuedMessagesStrip
             ref={queuedStripRef}
             queuedMessages={state.queuedMessages}
-            onCancel={onCancelQueued ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
-            onEdit={onEditQueued ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
-            onSendNow={onSendQueuedNow ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
+            // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
+            // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
+            onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
+            onEdit={onEditQueued && provider !== 'antigravity' ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
+            onSendNow={onSendQueuedNow && provider !== 'antigravity' ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
           />
           {/* WHY mount the actual model floater in the chat column: when Files or
               Games opens, outer-root centering would span the drawer as well. */}

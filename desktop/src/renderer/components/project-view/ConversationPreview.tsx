@@ -28,7 +28,7 @@ import { usePreviewMeta } from '../../hooks/usePreviewMeta';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { namingApi } from '../assistant-settings/naming-api';
 import { useRenamedSessions } from '../assistant-settings/use-renamed-sessions';
-import { COPY } from '../../../shared/chatsearch-refs';
+import { COPY, previewLaneFor } from '../../../shared/chatsearch-refs';
 import { ScreenMark } from '../../shoot-mode';
 
 interface ConversationPreviewProps {
@@ -140,20 +140,23 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
     </div>
   );
 
+  const lane = previewLaneFor(session.provider);
   return (
     <>
       <ProjectDetailOverlay title={title} onClose={onClose} tools={tools}>
         <ScreenMark name="projects/conversations/preview" />
         <div className="flex h-full min-h-0 flex-col preview-backdrop">
           <div className="min-h-0 flex-1">
+            {lane ? (
             <SessionPreviewPane
-              // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive.
-              provider={session.provider === 'native' ? 'native' : 'claude'}
+              // WHY previewLaneFor (was: native, else Claude): see shared/chatsearch-refs.ts.
+              provider={lane}
               id={session.sessionId}
               title={name}
               projectSlug={session.projectSlug}
               backdrop={false}
             />
+            ) : null}
           </div>
           {/* The Resume browser's action card, with the conversation's tags and
               details line (and so its date) on top — the date's new home. */}

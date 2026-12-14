@@ -2762,7 +2762,8 @@ function AppInner() {
     void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name).then((ok: unknown) => {
       // WHY (code review F2): a built-in chat answers false because its model picker opened (the message waits for
       // that pick, or comes back when it is cancelled). Any other false is a declined takeover or a failed restart.
-      // AGY-SILENT-DEFAULT: non-native => give the words back; an Antigravity resume (slice 2) must decide this explicitly.
+      // WHY explicit: native answers false when its model picker opened (the words wait for the pick). Claude Code and Antigravity have no picker, so
+      // for them a false is a declined takeover or a failed restart (an Antigravity one also raised its coded notice): the words go back to the box.
       if (!ok && c.provider !== 'native') giveBackPastMessageRef.current(c.sessionId);
     });
   }, []);

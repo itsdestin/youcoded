@@ -672,6 +672,17 @@ export type ChatAction =
       model: string;
     }
   | {
+      // Antigravity (slice 2b): a message sent while a turn is running waits in the existing queue strip, drawn from THIS screen (renderer-local,
+      // like the legacy native FIFO rows: no sendEpoch). The recorded user line removes it by content (TRANSCRIPT_USER_MESSAGE) and the bubble
+      // lands where the transcript puts it; a refused send removes it with QUEUED_MESSAGE_REMOVED.
+      type: 'QUEUED_MESSAGE_ADDED';
+      sessionId: string;
+      queueId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
       // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
       // entry by queueId. Dispatched from the strip's Cancel/Edit handlers on
       // BOTH outcomes of native:queue-remove — true (the id was found and

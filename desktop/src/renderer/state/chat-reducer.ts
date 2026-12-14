@@ -1153,6 +1153,15 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'QUEUED_MESSAGE_ADDED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      if (session.queuedMessages.some((q) => q.queueId === action.queueId)) return state; // one row per send
+      next.set(action.sessionId, { ...session, queuedMessages: [...session.queuedMessages,
+        { queueId: action.queueId, content: action.content, timestamp: action.timestamp, status: 'waiting', ...(action.attachments?.length ? { attachments: action.attachments } : {}) }] });
+      return next;
+    }
+
     // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
     // entry by queueId. Dispatched by the strip's Cancel/Edit handlers on
     // BOTH native:queue-remove outcomes (see App.tsx) — success (the row is
