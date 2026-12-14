@@ -168,6 +168,56 @@ describe('AgyHost stop with a card open', () => {
   });
 });
 
+describe('AgyHost steering', () => {
+  const ask = (id: string) => ({ dir: 'in', msg: { jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S',
+    toolCall: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', kind: 'execute', title: 't', rawInput: { CommandLine: 'sleep 40' } },
+    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } } }) as Step;
+  const toolDone = { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', kind: 'execute', status: 'completed' } } } } as Step;
+  const begin = [out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3)];
+
+  it('a steer agy rejects (a card is waiting) is not-sent, leaves the running tool intact and the turn finishing normally', async () => {
+    const rejected = script(...begin, ask('1'), out('session/prompt', 4),
+      fail(4, -32603, 'cannot accept input while waiting for a permission or question answer'),
+      { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } }, toolDone, res(3, { stopReason: 'end_turn' }));
+    const r = rig([{ fixture: rejected }]);
+    await r.host.start();
+    await r.host.send('run it');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    const steer = await r.host.send('also this');
+    expect(steer).toMatchObject({ status: 'not-sent', reason: expect.stringContaining('waiting for a permission') });
+    expect(r.host.currentState).toBe('running'); // the turn goes on
+    expect(r.events.filter((e) => e.type === 'session-error')).toEqual([]);
+    expect(r.events.filter((e) => e.type === 'tool-result')).toEqual([]); // the running tool was NOT closed as unfinished
+    r.host.respondPermission(r.asks[0].requestId, 'allow');
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    const result = r.events.find((e) => e.type === 'tool-result')!;
+    expect(result.data).toMatchObject({ isError: false });
+    expect(r.events.filter((e) => e.type === 'session-error')).toEqual([]);
+  });
+
+  it('puts the steer\'s own line in the transcript when it is sent, before the reply it influenced', async () => {
+    const steered = script(...begin, chunk('before'), out('session/prompt', 4), chunk('after'), res(4, { stopReason: 'end_turn' }), res(3, { stopReason: 'end_turn' }));
+    const r = rig([{ fixture: steered }]);
+    await r.host.start();
+    await r.host.send('first');
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'assistant-text')).toBe(true));
+    await r.host.send('steer');
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    const order = r.events.filter((e) => e.type === 'user-message' || e.type === 'assistant-text').map((e) => `${e.type}:${(e.data as { text: string }).text}`);
+    expect(order).toEqual(['user-message:first', 'assistant-text:before', 'user-message:steer', 'assistant-text:after']);
+  });
+
+  it('a message agy refuses is taken back: the host says which line to retract', async () => {
+    const refused = script(...begin, fail(3, -32603, 'nope'));
+    const undelivered: Array<{ uuid: string; text: string }> = [];
+    const r = rig([{ fixture: refused }], { onUndelivered: (info) => undelivered.push(info) });
+    await r.host.start();
+    expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent' });
+    const line = r.events.find((e) => e.type === 'user-message')!;
+    expect(undelivered).toEqual([{ uuid: line.uuid, text: 'hello' }]);
+  });
+});
+
 describe('AgyHost mid-turn messages and stop', () => {
   const S3 = { fixture: fixturePath('s3') };
   const count = (r: Rig, type: string) => r.events.filter((e) => e.type === type).length;

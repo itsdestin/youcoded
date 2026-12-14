@@ -32,6 +32,25 @@ describe('AgyStore', () => {
     expect(await store.readEvents('/work/proj', 'a')).toEqual(events);
   });
 
+  it('retract removes exactly one event line by uuid and keeps the rest in order', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const [one, two, three] = [ev('user-message', { text: 'one' }), ev('user-message', { text: 'two' }), ev('turn-complete', {})];
+    for (const e of [one, two, three]) await store.append('/work/proj', e);
+    expect(await store.retract('/work/proj', 'a', two.uuid)).toBe(true);
+    expect(await store.retract('/work/proj', 'a', 'no-such-uuid')).toBe(false);
+    expect(await store.readEvents('/work/proj', 'a')).toEqual([one, three]);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ sessionId: 'a' });
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the lane private to its owner (folders 700, files 600)', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const file = store.pathFor('/work/proj', 'a');
+    expect(fs.statSync(file).mode & 0o077).toBe(0);
+    expect(fs.statSync(path.dirname(file)).mode & 0o077).toBe(0);
+  });
+
   it('merges streamed text of one part into one line, in screen order', async () => {
     const store = fresh();
     await store.create(header('a'));

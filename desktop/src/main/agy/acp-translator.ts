@@ -164,7 +164,8 @@ export class AcpTranslator {
   endPrompt(result: AcpPromptResult): AcpTranslation {
     this.inFlight = Math.max(0, this.inFlight - 1);
     // WHY: a message sent mid-turn is folded into the running turn (recording s3: the steering prompt's first
-    // request answered end_turn within 4 ms while the agent kept working). Ending the turn there would drop the
+    // request answered end_turn quickly while the agent kept working - the host stamps the user's line when it SENDS, not when
+    // this answer arrives, because a real agy can answer long after the text it influenced). Ending the turn there would drop the
     // thinking indicator while output still streams, so only the last outstanding prompt closes the turn.
     if (this.inFlight > 0) return EMPTY;
     const events: TranscriptEvent[] = [];
@@ -201,6 +202,12 @@ export class AcpTranslator {
       : `Antigravity reported an error: ${error instanceof Error ? error.message : String(error)}`;
     return { events: [...this.failOpenTools('This step did not finish.'), this.event('session-error', { text })], side: [] };
   }
+
+  /**
+   * A mid-turn steer that agy refused (e.g. -32603 "waiting for a permission or question answer"). The turn it tried to join is
+   * still running and will finish normally, so unlike `promptFailed` this closes nothing and reports no error: it only forgets the prompt.
+   */
+  steerRejected(): void { this.inFlight = Math.max(0, this.inFlight - 1); }
 
   /** The `agy acp` process ended (crash, spawn failure or otherwise). Reports once per translator (one per chat/process); see `promptFailed`. */
   processExited(info: { code: number | null; signal: NodeJS.Signals | null }): AcpTranslation {

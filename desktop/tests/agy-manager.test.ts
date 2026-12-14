@@ -437,6 +437,17 @@ describe('AgyManager persistence and resume', () => {
     await vi.waitFor(() => expect(types(r).filter((t) => t === 'turn-complete')).toHaveLength(2));
   });
 
+  it('a message agy refuses is taken out of the saved copy again and reported to the screen', async () => {
+    const { store } = newStore();
+    const refusing = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), fail(3, -32603, 'nope'));
+    const r = rig([refusing], { store });
+    await r.manager.create('yc-1', { cwd: tmp });
+    expect(await r.manager.send('yc-1', 'hello')).toMatchObject({ status: 'not-sent' });
+    const line = r.events.find((e) => e.type === 'user-message')!;
+    expect(r.sides).toContainEqual({ kind: 'message-undelivered', uuid: line.uuid, text: 'hello' });
+    await vi.waitFor(async () => expect((await store.readEvents(tmp, 'yc-1')).filter((e) => e.type === 'user-message')).toEqual([]));
+  });
+
   it('a signed-out answer to resume is auth-required, not "gone": no new conversation is started', async () => {
     const { store } = newStore();
     await chatOnce(store);

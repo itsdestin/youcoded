@@ -41,7 +41,7 @@ export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['up
     case 'plan': return { ...prev, plan: update.entries };
     case 'abnormal-stop': return { ...prev, abnormalStop: update.stopReason };
     // Not stored: context-restored becomes one note in the chat; config-options and unknown kinds have no surface yet.
-    case 'context-restored': case 'config-options': case 'unknown': return prev;
+    case 'context-restored': case 'config-options': case 'unknown': case 'message-undelivered': return prev;
   }
 }
 

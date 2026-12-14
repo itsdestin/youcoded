@@ -44,7 +44,7 @@ export function shouldTearDownAfterFailedStart(error: unknown): boolean { return
  * new one was started and seeded from OUR saved copy (`included` lines were handed over, `omitted` oldest ones were cut for size).
  * The screen marks it once; the history is NOT sent again.
  */
-type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number };
+type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number } | { kind: 'message-undelivered'; uuid: string; text: string };
 
 /** Where the manager's output goes. Every one is injected (the app wires them to the existing channels). */
 export interface AgyPublishers {
@@ -207,6 +207,11 @@ export class AgyManager {
       sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => { this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update); },
+      // WHY: the user's line is shown and saved when the message is sent; if agy then refuses it, take it back out of our copy and tell the screen.
+      onUndelivered: (info) => {
+        if (this.deps.store) void this.deps.store.retract(opts.cwd, sessionId, info.uuid).catch((e) => this.deps.log?.('antigravity refused message could not be removed from the saved copy', { sessionId, error: String(e) }));
+        this.publish.side(sessionId, { kind: 'message-undelivered', ...info });
+      },
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
         // WHY idle too: a turn that ended (or was stopped) with a card still open leaves a card nobody can use; expire it.

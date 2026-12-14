@@ -40,6 +40,8 @@ export interface AgyHostOptions {
    * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
    * WHY here: without it the new conversation began empty while the saved header was rewritten to its id - silent loss of context.
    */
+  /** The user's line was shown/saved when sent, but agy then refused the message: the caller removes that line (its uuid) again. */
+  onUndelivered?: (info: { uuid: string; text: string }) => void;
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
 }
@@ -57,7 +59,7 @@ export type AgySendResult =
   | { status: 'uncertain'; reason: string }
   | { status: 'not-sent'; reason: string; needsReseed?: true };
 
-interface PendingSend { text: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
+interface PendingSend { text: string; uuid: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
 
 /** `ok` = the conversation is attached again. `needsReseed` = agy no longer has it; start() a new one and re-send the history yourself. */
 export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false; needsReseed: true; reason: string };
@@ -239,12 +241,17 @@ export class AgyHost {
     const sessionId = this.acpSessionId;
     const steer = this.inFlight > 0;
     return new Promise<AgySendResult>((resolve) => {
-      const pending: PendingSend = { text, steer, done: false, settle: () => undefined };
+      const line = this.userMessage(text);
+      const pending: PendingSend = { text, uuid: line.uuid, steer, done: false, settle: () => undefined };
       pending.settle = (result) => { if (pending.done) return; pending.done = true; this.awaiting.delete(pending); resolve(result); };
       this.awaiting.add(pending);
       this.inFlight += 1;
       this.translator.beginPrompt();
       this.setState('running');
+      // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
+      // stamping the line at the answer (as before) put it AFTER the reply it influenced, in the chat and in the saved transcript.
+      // If agy then refuses the message the line is taken back (onUndelivered).
+      this.options.onTranscriptEvent(line);
       client.prompt(sessionId, [{ type: 'text', text }]).then(
         (result) => {
           // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
@@ -253,23 +260,31 @@ export class AgyHost {
         },
         (error: unknown) => {
           if (client !== this.client) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); return; }
-          if (error instanceof AgyProcessError) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
-          else pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error) });
+          if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
+          // WHY retract: agy refused it, so the line we showed was never part of the conversation.
+          if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
+          pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error) });
+          if (steer) {
+            // WHY not promptFailed: the turn this steer tried to join is still running and will finish normally. promptFailed would close
+            // the running tool as unfinished and add a session-error for a turn that did not fail (seen with the real agy).
+            this.inFlight = Math.max(0, this.inFlight - 1);
+            this.translator.steerRejected();
+            return;
+          }
           this.turnEnded(client, () => this.translator.promptFailed(error));
         },
       );
     });
   }
 
-  /** Delivered: emit the user's own line first (so it sorts before any reply), then settle the send. */
+  /** Delivered: settle the send (the user's line was already emitted when the prompt was written). */
   private markDelivered(pending: PendingSend): void {
     if (pending.done) return;
-    this.options.onTranscriptEvent(this.userMessage(pending.text));
     pending.settle({ status: 'delivered', steered: pending.steer });
   }
 
-  private userMessage(text: string): TranscriptEvent {
-    return { type: 'user-message', sessionId: this.options.sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent;
+  private userMessage(text: string): TranscriptEvent & { uuid: string } {
+    return { type: 'user-message', sessionId: this.options.sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent & { uuid: string };
   }
 
   private turnEnded(client: Client, translate: () => ReturnType<AcpTranslator['update']>): void {

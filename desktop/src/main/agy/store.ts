@@ -79,7 +79,8 @@ export class AgyStore {
 
   /** Append one raw line. Crash-torn-tail guard (same as NativeHome): a file that ends without a newline gets one first, so this line cannot fuse onto the fragment. */
   private async appendLine(file: string, value: unknown): Promise<void> {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    // WHY owner-only modes (as harness/accepted-history-store.ts): the lane holds whole conversations.
+    await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     let prefix = '';
     try {
       const fh = await fs.promises.open(file, 'r');
@@ -92,7 +93,7 @@ export class AgyStore {
         }
       } finally { await fh.close(); }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    await fs.promises.appendFile(file, prefix + JSON.stringify(value) + '\n', 'utf8');
+    await fs.promises.appendFile(file, prefix + JSON.stringify(value) + '\n', { encoding: 'utf8', mode: 0o600 });
   }
 
   /** Write line 1. Refuses to overwrite an existing chat file (resume keeps its header; use updateHeader to change it). */
@@ -156,7 +157,27 @@ export class AgyStore {
       if (!header) return false;
       const rest = nl < 0 ? '' : raw.slice(nl + 1);
       const tmp = `${file}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify({ ...header, ...patch }) + '\n' + rest, 'utf8');
+      await fs.promises.writeFile(tmp, JSON.stringify({ ...header, ...patch }) + '\n' + rest, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.rename(tmp, file);
+      return true;
+    });
+  }
+  /**
+   * Take one event line back out (the user's own line, when agy then refused the message it carried). Matched by uuid; atomic like
+   * updateHeader. WHY here: the line is written when the message is sent, so a refusal must be able to remove it again.
+   */
+  async retract(cwd: string, sessionId: string, uuid: string): Promise<boolean> {
+    await this.flush(cwd, sessionId);
+    const file = this.pathFor(cwd, sessionId);
+    return this.enqueue(file, async () => {
+      let raw: string;
+      try { raw = await fs.promises.readFile(file, 'utf8'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      const lines = raw.split('\n');
+      const kept = lines.filter((l) => { try { return (JSON.parse(l) as { uuid?: unknown }).uuid !== uuid; } catch { return true; } });
+      if (kept.length === lines.length) return false;
+      const tmp = `${file}.${process.pid}.tmp`;
+      await fs.promises.writeFile(tmp, kept.join('\n'), { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmp, file);
       return true;
     });

@@ -12,6 +12,8 @@ type AgySideUpdate =
   | { kind: 'plan'; entries: AcpPlanEntry[] }
   /** Resume found agy no longer had the conversation: a new one was started and seeded from YouCoded's saved copy (`omitted` oldest lines were cut for size). Draw one "context restored" note; do NOT replay history. */
   | { kind: 'context-restored'; included: number; omitted: number }
+  /** agy refused a message the screen already showed (its `uuid` line was written at send time): the renderer slice holds `text` back instead of leaving it as a sent bubble. */
+  | { kind: 'message-undelivered'; uuid: string; text: string }
   /** A turn ended for a reason other than `end_turn` (refusal, max_tokens, ...): the unmissable copy of the turn-complete's stopReason. */
   | { kind: 'abnormal-stop'; stopReason: string }
   /** An update kind this build does not know, carried so drift is visible. */
