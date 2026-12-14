@@ -67,6 +67,7 @@ import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { AgyManager } from './agy/manager';
 import { AgyStore } from './agy/store';
+import { AgyOrphanGroups, AGY_GROUPS_DIR } from './agy/orphan-groups';
 import { log } from './logger';
 
 export interface CreateRuntimeDeps {
@@ -693,7 +694,11 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
   // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
-  const agy = new AgyManager({ store: new AgyStore(path.dirname(nativeHome.root)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  const agy = new AgyManager({ store: new AgyStore(path.dirname(nativeHome.root)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+
+  // WHY a delayed, unref'd sweep: it is a crash backstop (tool children of an `agy` the last run never got to close), so it must not
+  // delay the first screen; it only ever signals groups whose leader is already gone (orphan-groups.ts).
+  setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
 
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,

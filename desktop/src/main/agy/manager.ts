@@ -13,6 +13,7 @@ import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import type { AgyStore, AgyStoreEntry } from './store';
+import type { AgyOrphanGroups } from './orphan-groups';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
 
 /**
@@ -64,6 +65,8 @@ export interface AgyManagerDeps {
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
   /** Our own copy of every chat (header + events). Absent = nothing is persisted (unit tests of unrelated behaviour). */
   store?: AgyStore;
+  /** Crash backstop for agy's tool children (see orphan-groups.ts). Absent = none (unit tests of unrelated behaviour). */
+  orphanGroups?: AgyOrphanGroups;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
   rememberedAllowEnabled?: () => boolean;
   log?: AgyPermissionDeps['log'];
@@ -96,6 +99,9 @@ export class AgyManager {
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
+
+  /** At launch: end tool children a crashed run left behind. Never throws (it is a backstop, not a gate). */
+  sweepOrphans(): Promise<number[]> { return this.deps.orphanGroups?.sweepStale().catch(() => []) ?? Promise.resolve([]); }
 
   /** Every saved chat in our lane (the Resume list's Antigravity rows). Empty when no store is wired. */
   listSaved(): Promise<AgyStoreEntry[]> { return this.deps.store ? this.deps.store.list() : Promise.resolve([]); }
@@ -224,6 +230,7 @@ export class AgyManager {
         reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),
         onContextRestored: (info: { included: number; omitted: number }) => this.publish.side(sessionId, { kind: 'context-restored', ...info }),
       } : {}),
+      ...(this.deps.orphanGroups ? { clientOptions: { groups: this.deps.orphanGroups } } : {}),
       ...this.deps.hostOptions?.(sessionId),
     });
     return host;

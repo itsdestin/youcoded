@@ -518,3 +518,12 @@ describe('AgyPermissions when the publisher keeps failing', () => {
     expect(logs).toContain('agy permission ask failed; answered cancelled');
   });
 });
+
+describe('AgyManager orphan sweep', () => {
+  it('hands the launch sweep to the orphan guard and never throws', async () => {
+    const m = new AgyManager({ orphanGroups: { sweepStale: async () => [4242] } as never });
+    expect(await m.sweepOrphans()).toEqual([4242]);
+    expect(await new AgyManager({ orphanGroups: { sweepStale: async () => { throw new Error('x'); } } as never }).sweepOrphans()).toEqual([]);
+    expect(await new AgyManager({}).sweepOrphans()).toEqual([]);
+  });
+});

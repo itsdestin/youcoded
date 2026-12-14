@@ -3,6 +3,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
+import type { AgyGroupRecorder } from './orphan-groups';
 import {
   AcpRpcError, AgyProcessError, isRecord,
   type AcpContentBlock, type AcpInitializeResult, type AcpPromptResult,
@@ -63,6 +64,8 @@ export interface AgyClientOptions {
   handshakeTimeoutMs?: number;
   /** After the process exits, how long to wait for its remaining stdout before reporting the exit. Default 250 ms. */
   exitDrainMs?: number;
+  /** Crash backstop: told the child's process group at spawn and when it ends (see orphan-groups.ts). Absent = none. */
+  groups?: AgyGroupRecorder;
 }
 
 export interface AgyNotification { method: string; params: unknown }
@@ -102,6 +105,7 @@ export class AgyAcpClient extends EventEmitter {
   private readonly exitDrainMs: number;
   private readonly closeHardCapMs: number;
   private readonly handshakeTimeoutMs: number;
+  private readonly groups: AgyGroupRecorder | undefined;
   private requestHandler: AgyRequestHandler | null = null;
   private closed = false;
   private exited = false;
@@ -115,6 +119,7 @@ export class AgyAcpClient extends EventEmitter {
     this.exitDrainMs = options.exitDrainMs ?? 250;
     this.closeHardCapMs = options.closeHardCapMs ?? 3000;
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 60_000;
+    this.groups = options.groups;
     // WHY resolve here: a bare 'agy' fails on Windows when it is a .cmd shim; other spawn sites go through the same
     // PATH lookup (github-client, claude-account). An absolute binaryPath is used as given.
     const requested = options.binaryPath ?? 'agy';
@@ -127,6 +132,8 @@ export class AgyAcpClient extends EventEmitter {
       // (confirmed with the real agy). As group leader, a kill of -pid reaches the tools too, and never our own group. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
     });
+    // WHY recorded at spawn: if YouCoded crashes, nothing else knows this group exists; the next launch sweeps what is left (orphan-groups.ts).
+    if (this.child.pid && process.platform !== 'win32') void this.groups?.record(this.child.pid);
     this.child.stdout.on('data', (chunk: Buffer) => {
       // WHY any output restarts the startup limit: a slow cold start or the replay of a long chat streams lines for longer than the
       // limit; only true silence (nothing at all from agy for the whole limit) means it is not answering.
@@ -363,6 +370,8 @@ export class AgyAcpClient extends EventEmitter {
     if (process.platform !== 'win32' && this.child.pid) {
       try { process.kill(-this.child.pid, 0); process.kill(-this.child.pid, 'SIGKILL'); } catch { /* benign: no member left */ }
     }
+    // WHY forgotten here: the group was just swept (or was already gone), so a clean close leaves nothing for the next launch to judge.
+    if (this.child.pid && process.platform !== 'win32') void this.groups?.remove(this.child.pid);
     for (const { reject } of this.pending.values()) reject(reason);
     this.pending.clear();
     this.emit('exit', { code, signal, stderr: this.stderr } satisfies AgyExit);
