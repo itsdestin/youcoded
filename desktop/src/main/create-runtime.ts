@@ -66,6 +66,8 @@ import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { AgyManager } from './agy/manager';
+import { AgyStore } from './agy/store';
+import { log } from './logger';
 
 export interface CreateRuntimeDeps {
   /** The profile folder (Electron's userData in the app). Every private file lives under it. */
@@ -691,7 +693,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
   // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
-  const agy = new AgyManager({ rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  const agy = new AgyManager({ store: new AgyStore(path.dirname(nativeHome.root)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
 
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,

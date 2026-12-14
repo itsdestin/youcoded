@@ -336,7 +336,7 @@ const sessionEntries: MainChannelDef[] = [
   // ── Browsing and history ─────────────────────────────────────────────────────
   defineChannel({
     name: IPC.SESSION_BROWSE, kind: 'handle',
-    handler: (payload) => {
+    handler: (payload, ctx) => {
       const { sessionIdMap, sessionManager, nativeHost } = ops();
       // Collect the conversation ids of the sessions open right now so the Resume list leaves them out.
       // A live session's desktop id is a separate UUID from its Claude transcript id, so it is mapped
@@ -346,6 +346,8 @@ const sessionEntries: MainChannelDef[] = [
       for (const [desktopId, claudeId] of sessionIdMap.entries()) {
         if (sessionManager.getSession(desktopId)) activeIds.add(claudeId);
       }
+      // WHY the open Antigravity chats are left out too: like native, their desktop id IS the conversation id.
+      for (const live of sessionManager.listSessions()) if (live.provider === 'antigravity') activeIds.add(live.id);
       // WHY (2026-09-30 one-core R3-5, review F2): a NATIVE session's desktop id IS its conversation id, but
       // it is entered in the map only after its native start finishes; browsing in that window offered the
       // brand-new conversation as resumable. The old phone lookup excluded every live id; this keeps that for
@@ -367,7 +369,7 @@ const sessionEntries: MainChannelDef[] = [
       if (payload?.includeOpen === true) {
         return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
-          const rows = await listPastSessions(undefined, nativeEntries);
+          const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
         });
       }
@@ -375,7 +377,7 @@ const sessionEntries: MainChannelDef[] = [
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
-        return listPastSessions(activeIds, nativeEntries);
+        return listPastSessions(activeIds, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
       });
     },
   }),

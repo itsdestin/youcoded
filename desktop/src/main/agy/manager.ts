@@ -11,7 +11,7 @@ import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, ty
 import { buildReseed } from './reseed';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
-import type { AgyStore } from './store';
+import type { AgyStore, AgyStoreEntry } from './store';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
 
 /**
@@ -84,6 +84,9 @@ export class AgyManager {
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
+
+  /** Every saved chat in our lane (the Resume list's Antigravity rows). Empty when no store is wired. */
+  listSaved(): Promise<AgyStoreEntry[]> { return this.deps.store ? this.deps.store.list() : Promise.resolve([]); }
 
   /** True while this session id is an Antigravity chat the manager owns (an in-memory check, safe per event). */
   has(sessionId: string): boolean { return this.hosts.has(sessionId); }
