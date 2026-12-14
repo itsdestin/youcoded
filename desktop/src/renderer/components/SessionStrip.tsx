@@ -2398,6 +2398,10 @@ export default function SessionStrip({
           {...menuSwipe}
           // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
           data-phone-menu={phone ? '' : undefined}
+          // The fade of the panel's contents (globals.css, "The phone menu's fade") reads these: only the slide in from ☰ and
+          // the slide out fade; a drag-open, a tab switch and a swipe that is already following the finger do not.
+          data-entry={phone ? menuEntry : undefined}
+          data-leaving={phone && menuLeaving ? '' : undefined}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).

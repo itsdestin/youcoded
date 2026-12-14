@@ -289,6 +289,11 @@ export function phoneMenuStyle(leaving = false, covered = false, entry: PhoneMen
     animation: leaving
       ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
       : entry !== 'slide' ? 'none' : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
+    // WHY will-change only while it slides (Destin, 2026-12-14: "sliding the menu open/closed feels a bit stuttery"): measured on
+    // his phone, the page's own frames were steady (17 ms) with one dropped frame as the panel mounted; what is left is the
+    // phone's graphics work, which gets its own layer for the panel when told ahead of time instead of mid-slide. Not left on:
+    // a permanent layer for a full-screen glass panel is memory the phone keeps for nothing.
+    ...(leaving || entry === 'slide' ? { willChange: 'transform' } : {}),
     // 'drag': it starts off-screen to the left; the swipe moves it from there (usePhoneMenuOpenSwipe).
     ...(entry === 'drag' && !leaving ? { transform: 'translateX(-100%)' } : {}),
     boxShadow: '8px 0 24px rgb(0 0 0 / 0.22)',

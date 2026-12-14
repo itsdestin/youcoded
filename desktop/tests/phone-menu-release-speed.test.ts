@@ -25,3 +25,23 @@ describe('phone menu swipe: speed at release', () => {
     expect(strip).toContain('data-phone-menu=');
   });
 });
+
+// The phone menu's fade and slide hint (Destin, 2026-12-14: "stuttery ... maybe add a cool fade out fade-in animation").
+describe('the phone menu fade', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/renderer/styles/globals.css'), 'utf8');
+  const panel = fs.readFileSync(path.join(__dirname, '../src/renderer/components/header/phone-session-menu.tsx'), 'utf8');
+  const strip = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SessionStrip.tsx'), 'utf8');
+  it('fades the contents in on the ☰ slide and out on leaving, and not on a drag, a tab switch or reduced motion', () => {
+    expect(css).toContain('.session-menu[data-phone-menu][data-entry="slide"]:not([data-leaving]) > *');
+    expect(css).toContain('.session-menu[data-phone-menu][data-leaving] > *');
+    expect(css).toContain('html[data-phone-tab] .session-menu > * { animation: none !important; }');
+    const reduced = css.slice(css.indexOf('.session-menu, .screen-view { animation-duration: 1ms !important; }'));
+    expect(reduced.slice(0, 200)).toContain('.session-menu > * { animation: none !important; }');
+  });
+  it('tells the browser the panel will move only while it slides, and carries the state the fade reads', () => {
+    expect(panel).toContain("willChange: 'transform'");
+    expect(panel).toMatch(/leaving \|\| entry === 'slide' \? \{ willChange/);
+    expect(strip).toContain('data-entry={phone ? menuEntry : undefined}');
+    expect(strip).toContain("data-leaving={phone && menuLeaving ? '' : undefined}");
+  });
+});
