@@ -46,6 +46,7 @@ describe('App with an Antigravity chat open', () => {
     await mountAgyApp();
     await screen.findByLabelText('Settings');
     await waitFor(() => expect(viewMode()).toBe('chat'));
+    expect(screen.queryByTestId('wide-view-toggle')).toBeNull(); // the header draws no chat/terminal switch for it
     key({ ctrlKey: true, key: '`' });
     expect(viewMode()).toBe('chat');
     cleanup();
@@ -53,6 +54,7 @@ describe('App with an Antigravity chat open', () => {
     await screen.findByLabelText('Settings');
     key({ ctrlKey: true, key: '`' });
     await waitFor(() => expect(viewMode()).toBe('terminal'));
+    expect(screen.getByTestId('wide-view-toggle')).toBeInTheDocument();
   });
 
   it('Shift+Tab sends nothing to a PTY it does not have', async () => {

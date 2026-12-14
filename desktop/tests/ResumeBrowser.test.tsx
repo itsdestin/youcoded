@@ -24,6 +24,7 @@ vi.mock('../src/renderer/components/provider-brand', async (importOriginal) => {
 
 import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
 import { claudeAliasForModelId, isPlaceholderModelId } from '../src/shared/model-ids';
+import { COPY } from '../src/shared/chatsearch-refs';
 import { previewPage } from './helpers/preview-page';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
@@ -855,6 +856,23 @@ describe('preview panel', () => {
       // they live in the card at the foot of the panel, which is the only
       // Resume session button on screen.
       expect(screen.getAllByRole('button', { name: 'Resume session' })).toHaveLength(1);
+    });
+
+    it('an Antigravity row previews in its own lane, labelled Antigravity (never Claude Code), and resumes on its own agent', async () => {
+      setViewport(false);
+      mockClaude([row({ provider: 'antigravity', name: 'Agy chat', sessionId: 'agy-0001' })]);
+      const onResume = vi.fn().mockResolvedValue(true);
+      render(<ResumeBrowser open={true} onClose={() => {}} onResume={onResume} defaultModel="sonnet" />);
+      fireEvent.click(await screen.findByText('Agy chat'));
+      await waitFor(() => expect(screen.getByText(COPY.paneSubtitle('antigravity'))).toBeInTheDocument());
+      expect(screen.getByText('Antigravity · read-only')).toBeInTheDocument();
+      expect(screen.queryByText(/Claude Code · read-only/)).toBeNull();
+      expect((window as any).claude.chatsearch.read).toHaveBeenCalledWith(expect.objectContaining({ provider: 'antigravity', id: 'agy-0001' }));
+      // No Claude model control is drawn for it (its model is Antigravity's own), and Resume names the provider so App takes the Antigravity arm.
+      expect(screen.queryByRole('button', { name: 'Model' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Resume session' }));
+      await waitFor(() => expect(onResume).toHaveBeenCalled());
+      expect(onResume.mock.calls[0][6]).toBe('antigravity');
     });
 
     // The arrival is keyed on the transcript having SETTLED, not on the click:

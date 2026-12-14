@@ -16,6 +16,7 @@ import { isClaudeCode, PROVIDER_CAPS } from '../src/shared/session-capabilities'
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import StatusBar from '../src/renderer/components/StatusBar';
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
+import InputBar from '../src/renderer/components/InputBar';
 
 vi.mock('../src/renderer/state/skill-context', () => ({
   useSkills: () => ({ drawerSkills: [], drawerCommands: [{ name: '/clear', description: 'Claude clear', source: 'youcoded', clickable: true }], favorites: [], setFavorite: vi.fn(), chips: [], quickChips: [], installed: [], refreshCommands: () => {} }),
@@ -114,7 +115,44 @@ describe('the command drawer lists the agent\'s own commands', () => {
   it('a Claude Code chat still shows its own list', () => {
     render(<CommandDrawer {...baseProps} provider="claude" sessionId="c1" onSelectCommand={() => {}} />);
     expect(screen.getByText('/clear')).toBeInTheDocument();
-    expect(AGY_COMMAND_EVENT).toBe('youcoded:agy-command');
+  });
+});
+
+describe('the message box runs an Antigravity command chosen in the drawer', () => {
+  const mountBox = (provider: string, send: ReturnType<typeof vi.fn>) => {
+    (window as any).claude = { ...(window as any).claude, native: { supported: true, send }, session: { sendInput: vi.fn(), canSend: () => true },
+      skills: { list: async () => [], getFavorites: async () => [], getChips: async () => [], getCuratedDefaults: async () => [] } };
+    (window as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    const { wrapper: Wrapper } = makeStoreWrapper();
+    render(<Wrapper><InputBar sessionId={S} provider={provider as any} /></Wrapper>);
+    return screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+  };
+  const choose = (detail: object) => act(() => { window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail })); });
+
+  it('a command without arguments is SENT as `/name` prompt text over native:send, never interpreted here', async () => {
+    const send = vi.fn().mockResolvedValue({ status: 'sent' });
+    mountBox('antigravity', send);
+    choose({ sessionId: S, text: '/goal', send: true });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(S, '/goal', [], expect.any(String)));
+  });
+  it('a command that takes arguments only FILLS an empty box, and never overwrites a draft', () => {
+    const box = mountBox('antigravity', vi.fn());
+    choose({ sessionId: S, text: '/goal ', send: false });
+    expect(box.value).toBe('/goal ');
+    fireEvent.change(box, { target: { value: 'my draft' } });
+    choose({ sessionId: S, text: '/other ', send: false });
+    expect(box.value).toBe('my draft');
+  });
+  it('ignores a command chosen for another chat, and does nothing in a Claude Code chat', () => {
+    const send = vi.fn();
+    const box = mountBox('antigravity', send);
+    choose({ sessionId: 'other', text: '/goal ', send: false });
+    expect(box.value).toBe('');
+    cleanup();
+    const claudeBox = mountBox('claude', send);
+    choose({ sessionId: S, text: '/goal ', send: false });
+    expect(claudeBox.value).toBe('');
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
