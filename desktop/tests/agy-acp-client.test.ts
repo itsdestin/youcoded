@@ -237,6 +237,36 @@ describe('AgyAcpClient process failure', () => {
   });
 });
 
+describe('AgyAcpClient close', () => {
+  const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  async function wedged(env: Record<string, string>) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-close-'));
+    const pidFile = path.join(dir, 'grandchild.pid');
+    const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, fixturePath('s1')], cwd: dir, env: { AGY_FAKE_GRANDCHILD: pidFile, ...env }, closeGraceMs: 50 });
+    await client.initialize(); // the fake wrote its grandchild's pid before it answered anything
+    await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8')).toBeTruthy());
+    const grandchild = Number(fs.readFileSync(pidFile, 'utf8'));
+    const child = (client as unknown as { child: { pid: number } }).child.pid;
+    return { client, grandchild, child, dir };
+  }
+
+  it('kills a wedged agy that ignores its closed pipe, and its tool child with it, and still resolves', async () => {
+    const { client, grandchild, child, dir } = await wedged({ AGY_FAKE_IGNORE_STDIN_END: '1' });
+    expect(alive(child) && alive(grandchild)).toBe(true);
+    await client.close();
+    // WHY waitFor: a killed process stays visible as a zombie until its parent (init, for the orphaned grandchild) reaps it.
+    await vi.waitFor(() => expect(alive(child) || alive(grandchild)).toBe(false));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  it('leaves no tool child behind even when agy exits by itself on the closed pipe', async () => {
+    const { client, grandchild, dir } = await wedged({});
+    await client.close();
+    await vi.waitFor(() => expect(alive(grandchild)).toBe(false));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+});
+
 describe('AgyAcpClient message kinds it does not know', () => {
   it('ignores unknown notifications, orphan responses and junk lines, and keeps working', async () => {
     const inject = [

@@ -7,8 +7,9 @@
 //    (same method for a request or notification; same id for a response to an agent request).
 //  - a response's id is rewritten to the id the client actually used for the matching request.
 // Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
-// `in` entries; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
+// `in` entries; AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 
 const [, , fixture] = process.argv;
 const entries = fs.readFileSync(fixture, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -18,6 +19,13 @@ const inject = process.env.AGY_FAKE_INJECT ? JSON.parse(process.env.AGY_FAKE_INJ
 
 // AGY_FAKE_ENV_DUMP=<file>: write the environment this process was started with, so a test can see what the client passed down.
 if (process.env.AGY_FAKE_ENV_DUMP) fs.writeFileSync(process.env.AGY_FAKE_ENV_DUMP, JSON.stringify(process.env));
+
+// AGY_FAKE_GRANDCHILD=<file>: start a long-lived child (what agy's own tool process is) and write its pid to <file> once it runs.
+// AGY_FAKE_IGNORE_STDIN_END=1: do not exit when stdin closes (a wedged agy), so close() has to escalate to a kill.
+if (process.env.AGY_FAKE_GRANDCHILD) {
+  const grand = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  fs.writeFileSync(process.env.AGY_FAKE_GRANDCHILD, String(grand.pid));
+}
 
 if (process.env.AGY_FAKE_STDERR) process.stderr.write('x'.repeat(Number(process.env.AGY_FAKE_STDERR)));
 
@@ -76,5 +84,5 @@ process.stdin.on('data', (chunk) => {
     drain();
   }
 });
-process.stdin.on('end', () => process.exit(0)); // agy exits when its pipe closes
+process.stdin.on('end', () => { if (!process.env.AGY_FAKE_IGNORE_STDIN_END) process.exit(0); }); // agy exits when its pipe closes
 pump();

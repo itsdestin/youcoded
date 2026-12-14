@@ -57,6 +57,10 @@ export interface AgyClientOptions {
   maxLineBytes?: number;
   /** After close() ends stdin, how long the program may take to exit before it is killed. Default 2000 ms. */
   closeGraceMs?: number;
+  /** After the kill, the longest close() still waits for the exit before it gives up and resolves anyway. Default 3000 ms. */
+  closeHardCapMs?: number;
+  /** How long a startup call (initialize, session/new, resume, load, set_model) may wait for agy's answer. Default 60000 ms. A prompt never times out. */
+  handshakeTimeoutMs?: number;
   /** After the process exits, how long to wait for its remaining stdout before reporting the exit. Default 250 ms. */
   exitDrainMs?: number;
 }
@@ -96,6 +100,8 @@ export class AgyAcpClient extends EventEmitter {
   private readonly maxLineBytes: number;
   private readonly closeGraceMs: number;
   private readonly exitDrainMs: number;
+  private readonly closeHardCapMs: number;
+  private readonly handshakeTimeoutMs: number;
   private requestHandler: AgyRequestHandler | null = null;
   private closed = false;
   private exited = false;
@@ -107,6 +113,8 @@ export class AgyAcpClient extends EventEmitter {
     this.maxLineBytes = options.maxLineBytes ?? 32 * 1024 * 1024;
     this.closeGraceMs = options.closeGraceMs ?? 2000;
     this.exitDrainMs = options.exitDrainMs ?? 250;
+    this.closeHardCapMs = options.closeHardCapMs ?? 3000;
+    this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 60_000;
     // WHY resolve here: a bare 'agy' fails on Windows when it is a .cmd shim; other spawn sites go through the same
     // PATH lookup (github-client, claude-account). An absolute binaryPath is used as given.
     const requested = options.binaryPath ?? 'agy';
@@ -115,6 +123,9 @@ export class AgyAcpClient extends EventEmitter {
       cwd: options.cwd, env: buildAgyEnv(options.parentEnv ?? process.env, options.env), stdio: ['pipe', 'pipe', 'pipe'],
       // WHY: Node refuses .cmd/.bat without a shell (CVE-2024-27980 → spawn EINVAL); the args are fixed words, never user text.
       shell: shouldUseShell(program, process.platform),
+      // WHY its own process group on POSIX: agy runs the user's tools as children; killing only agy left a `sleep 40` running under init
+      // (confirmed with the real agy). As group leader, a kill of -pid reaches the tools too, and never our own group. Windows: taskkill /T.
+      detached: process.platform !== 'win32', windowsHide: true,
     });
     this.child.stdout.on('data', (chunk: Buffer) => this.consume(this.decoder.write(chunk)));
     this.child.stderr.on('data', (chunk: Buffer) => {
@@ -216,10 +227,32 @@ export class AgyAcpClient extends EventEmitter {
     this.closed = true;
     const gone = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
     try { this.child.stdin.end(); } catch { /* benign: already closed */ }
-    const timer = setTimeout(() => { try { this.child.kill(); } catch { /* benign: already gone */ } }, this.closeGraceMs);
+    // WHY escalation: a wedged agy ignores its closed pipe. SIGKILL the whole group (POSIX) / taskkill the tree (Windows: with shell:true a
+    // plain kill() reaches only the shell). WHY a hard cap: quit awaits every close, so a process that survives even a kill must not hang it.
+    let hardCap: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      this.killTree();
+      hardCap = setTimeout(() => this.finish(null, null, new AgyProcessError('agy did not exit after it was killed', 'exited', this.stderr)), this.closeHardCapMs);
+      (hardCap as { unref?: () => void }).unref?.();
+    }, this.closeGraceMs);
     (timer as { unref?: () => void }).unref?.();
     await gone;
     clearTimeout(timer);
+    if (hardCap) clearTimeout(hardCap);
+  }
+
+  /** Kill agy and everything it started. Never our own group: the child is its own group leader (detached), so -pid is its group alone. */
+  private killTree(): void {
+    const pid = this.child.pid;
+    if (!pid) return;
+    if (process.platform === 'win32') {
+      try {
+        const tk = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        tk.on('error', () => { try { this.child.kill(); } catch { /* benign: already gone */ } });
+      } catch { try { this.child.kill(); } catch { /* benign: already gone */ } }
+      return;
+    }
+    try { process.kill(-pid, 'SIGKILL'); } catch { try { this.child.kill('SIGKILL'); } catch { /* benign: already gone */ } }
   }
 
   private write(message: JsonRpcMessage, done?: (error?: Error | null) => void): void {
@@ -291,6 +324,8 @@ export class AgyAcpClient extends EventEmitter {
     if (this.exited) return;
     this.exited = true;
     this.closed = true;
+    // WHY a sweep when agy is gone: its tool children keep running after agy exits by itself or crashes (the group outlives its leader).
+    if (process.platform !== 'win32' && this.child.pid) { try { process.kill(-this.child.pid, 'SIGKILL'); } catch { /* benign: no member left */ } }
     for (const { reject } of this.pending.values()) reject(reason);
     this.pending.clear();
     this.emit('exit', { code, signal, stderr: this.stderr } satisfies AgyExit);
