@@ -32,7 +32,7 @@ export class AgyCreateError extends Error {
  * A second create/resume for a chat that is already open. WHY its own class: the caller tears a failed start down, and tearing down
  * for THIS failure would destroy the healthy chat that is already running under the same id.
  */
-export class AgyAlreadyOpenError extends AgyCreateError {
+class AgyAlreadyOpenError extends AgyCreateError {
   constructor() { super('start-failed', 'This Antigravity chat is already open.'); this.name = 'AgyAlreadyOpenError'; }
 }
 

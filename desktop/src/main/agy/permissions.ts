@@ -27,7 +27,7 @@ const AGY_REMEMBERED_ALLOW_ENABLED = false;
  * must not auto-approve in a native chat of the same folder (different agent, different tools), so its rules are keyed by
  * `antigravity:<folder>`. The stored label (what Settings prints for the entry) reads as that scope.
  */
-export const agyRuleScope = (cwd: string): string => `antigravity:${cwd}`;
+const agyRuleScope = (cwd: string): string => `antigravity:${cwd}`;
 
 /** The marker the card sends back as `updatedPermissions[0]` when the person chose Always allow (CC-style suggestion). */
 const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
