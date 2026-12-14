@@ -29,7 +29,7 @@ export interface ProviderRow {
 }
 
 /** `agy` rides only on Antigravity's own rows (main/agy/catalog-rows.ts): what main OBSERVED about agy, never a guess. */
-export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean } }
+export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
 
 /** The words on a greyed Antigravity row. Only a DEFINITE observation greys anything: `unknown` (or no answer) never does. */
 function agyUnavailableReason(status: string | undefined): string | null {

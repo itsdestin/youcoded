@@ -655,7 +655,7 @@ function AppInner() {
   const [welcomeFormOpen, setWelcomeFormOpen] = useState(false);
   const [welcomeCwd, setWelcomeCwd] = useState('');
   const [welcomeModel, setWelcomeModel] = useState('sonnet');
-  // Antigravity's own model id for the welcome form (undefined = agy's default). Kept apart from the Claude alias above so neither can ride into the other's create.
+  // Antigravity's own model FAMILY id for the welcome form (undefined = agy's default; effort is chosen later, in the chat chip). Kept apart from the Claude alias above so neither can ride into the other's create.
   const [welcomeAgyModel, setWelcomeAgyModel] = useState<string | undefined>(undefined);
   const [welcomeDangerous, setWelcomeDangerous] = useState(false);
   // Runtime (Claude Code vs YouCoded native harness) + native binding for the

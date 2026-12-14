@@ -85,7 +85,7 @@ export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCre
     provider: req.runtime as R,
     // A Claude alias is meaningless for a native session; omit it rather than
     // letting a value left over from an earlier Claude pick ride along.
-    // WHY agy keeps `model`: for Antigravity it is agy's OWN model id (from its own list), never a Claude alias; the forms pass only that
+    // WHY agy keeps `model`: for Antigravity it is agy's OWN model family id (from its own list), never a Claude alias; the forms pass only that
     // (missing = agy's default). Main hands it to agy as the chat's model.
     model: native ? undefined : req.model,
     binding: native ? (req.binding ?? undefined) : undefined,

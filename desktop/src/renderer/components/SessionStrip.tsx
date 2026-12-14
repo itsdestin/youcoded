@@ -467,7 +467,7 @@ export default function SessionStrip({
   const [newCwd, setNewCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [newModel, setNewModel] = useState<string>('sonnet');
-  // Antigravity's own model id for this form (undefined = agy's default); never mixed with the Claude alias above.
+  // Antigravity's own model FAMILY id for this form (undefined = agy's default; effort is chosen later, in the chat chip); never mixed with the Claude alias above.
   const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   // Runtime (Claude Code vs YouCoded native harness) + native binding. The
   // whole control — Runtime toggle, provider/model picker, and all derivation —

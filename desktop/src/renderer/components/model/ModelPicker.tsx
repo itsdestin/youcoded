@@ -58,7 +58,7 @@ import { getCapabilities } from '../../platform';
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
   | { runtime: 'native'; providerId: string; modelId: string }
-  // Antigravity (agy): `modelId` is agy's own model id (from its own list); missing = agy's default model.
+  // Antigravity (agy): `modelId` is agy's own model FAMILY id ('gemini-4-neon'; the thinking level is a separate choice made in the chat chip); missing = agy's default.
   | { runtime: 'antigravity'; modelId?: string };
 
 /** Labels for the shared alias list. The ALIASES are canonical in
@@ -717,7 +717,7 @@ export default function ModelPicker({
       }
     }
     if (includeAntigravity) {
-      // One row per model agy itself named, its own name verbatim, in its own order (they arrive after the other catalog rows). While
+      // One row per model FAMILY agy itself named (never per level: effort is chosen in the chat, Destin 2026-12-14), its own name verbatim, in its own order (they arrive after the other catalog rows). While
       // no list is known (the one-time fetch is running, or an older backend) the single stand-in row means agy's default.
       // WHY `unavailable` only from an observed state (availability.ts): unknown is never greyed, so nothing is invented here.
       const agyRows = catalog.filter((c) => c.providerId === 'antigravity');
@@ -866,7 +866,7 @@ export default function ModelPicker({
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
-    // WHY the catalog's name: the raw id ("gemini-4-neon-high") is agy's, the row's label is the name agy shows people.
+    // WHY the catalog's name: the raw id ("gemini-4-neon") is agy's, the row's label is the name agy shows people.
     if (value.runtime === 'antigravity') return catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId)?.label || value.modelId || 'Antigravity';
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
