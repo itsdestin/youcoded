@@ -276,11 +276,13 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
   try {
     result = await sendChatMessage('antigravity', o.sessionId, o.ptyText, o.paths, sendId);
   } catch (err) {
-    dropRow();
     // WHY failed-without-an-answer for a plain rejection: main throws for "uncertain" (agy may have seen it), which the composer words as "can't tell"
     // and keeps the draft (retainFailedOutgoing, note 'unsure'); only a LOST connection (outcomeUnknown) is drawn here as a bubble with the note.
-    if (!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) { console.error('antigravity send invoke rejected:', err); return { status: 'failed', result: undefined, sendId }; }
-    o.dispatch({ type: 'USER_PROMPT', sessionId: o.sessionId, content: o.content, timestamp: Date.now(), attachments: o.paths, sendId });
+    if (!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) { dropRow(); console.error('antigravity send invoke rejected:', err); return { status: 'failed', result: undefined, sendId }; }
+    // WHY settle, not drop + USER_PROMPT: the recorded line may already have replaced the row with the confirmed bubble; a fresh USER_PROMPT
+    // (new sendId) could never match it and would draw a second, forever-pending copy. Settling turns a row that is still there into the
+    // pending bubble and does nothing when the line already took it; SEND_NOTE then marks whichever bubble this send owns.
+    o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
     o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: 'unsure' });
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
     return { status: 'unsure', sendId };

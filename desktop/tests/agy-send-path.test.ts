@@ -59,6 +59,19 @@ describe('an Antigravity send goes through native:send, never the PTY', () => {
   });
 });
 
+describe('a lost connection after the recorded line already arrived', () => {
+  it('keeps the one confirmed bubble and draws no second pending one', async () => {
+    let reject!: (e: unknown) => void;
+    send.mockReturnValue(new Promise((_, r) => { reject = r; }));
+    const pending = sendToNative(base({ midTurn: true }));
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2 } as any); // the line takes the row first
+    reject(Object.assign(new Error('timed out'), { outcomeUnknown: true }));
+    expect((await pending).status).toBe('unsure');
+    expect(bubbles().map((b: any) => [b.message.content, b.pending, b.uuid])).toEqual([['hello', false, 'u1']]);
+    expect(session().queuedMessages).toHaveLength(0);
+  });
+});
+
 describe('a message sent mid-turn waits in the existing queue strip', () => {
   it('shows as a waiting row (no bubble) until the recorded line takes it, then the bubble lands', async () => {
     let resolve!: (v: unknown) => void;
