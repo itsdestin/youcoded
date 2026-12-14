@@ -5,13 +5,17 @@
 // WHY a manager above AgyHost (slice 2a-ii): the host is one chat; the app needs "create / send / stop / destroy by
 // session id" and "destroy everything at quit", exactly what NativeSessionHost is for the native provider.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
+import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
+import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
+import type { AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
@@ -67,12 +71,29 @@ export interface AgyManagerDeps {
   store?: AgyStore;
   /** Crash backstop for agy's tool children (see orphan-groups.ts). Absent = none (unit tests of unrelated behaviour). */
   orphanGroups?: AgyOrphanGroups;
+  /** Where the models agy offered are kept between runs. Absent = no cache (unit tests of unrelated behaviour). */
+  modelCache?: AgyModelCache;
+  /** Clock for status stamps and the probe's retry gap (tests). */
+  now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
   rememberedAllowEnabled?: () => boolean;
   log?: AgyPermissionDeps['log'];
   /** Extra host options per chat — tests use it to run the fake agy. Never set in the app. */
   hostOptions?: (sessionId: string) => Partial<AgyHostOptions>;
 }
+
+/**
+ * What we have OBSERVED about Antigravity, never inferred and never read from a credential file:
+ * `ready` = a start, resume or probe just succeeded; `signed-out` = agy itself answered JSON-RPC -32000 (authentication required);
+ * `not-installed` = no runnable `agy` was found; `unknown` = nothing observed yet. The latest observation wins.
+ */
+export type AgyStatusState = 'ready' | 'signed-out' | 'not-installed' | 'unknown';
+export interface AgyStatus { state: AgyStatusState; at: number }
+
+/** One probe at most this often when it keeps failing, so a signed-out agy is not spawned again by every picker open. */
+const PROBE_RETRY_MS = 5 * 60_000;
+/** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
+const PROBE_CLOSE_WAIT_MS = 2000;
 
 export interface AgyCreateOptions { cwd: string; modelId?: string }
 
@@ -81,6 +102,9 @@ export class AgyManager {
   private readonly cwds = new Map<string, string>();
   private readonly permissions: AgyPermissions;
   private agyPath: Promise<string> | null = null;
+  private observed: AgyStatus = { state: 'unknown', at: 0 };
+  private probing: Promise<AgyModelCacheData | null> | null = null;
+  private probeFailedAt = 0;
   // WHY a swappable sink: output before the door binds is dropped, never thrown (a chat cannot exist before create() is called by that door).
   private publish: AgyPublishers;
 
@@ -136,7 +160,12 @@ export class AgyManager {
       try { await fs.promises.access(found, fs.constants.X_OK); }
       catch { throw new AgyCreateError('not-installed', 'Antigravity (agy) was found but cannot be run.', found); }
       return found;
-    })().catch((error) => { this.agyPath = null; throw error; });
+    })().catch((error) => {
+      this.agyPath = null;
+      // WHY here: the lookup itself is the observation; nothing else can say "not installed".
+      if (error instanceof AgyCreateError && error.code === 'not-installed') this.observe('not-installed');
+      throw error;
+    });
     return this.agyPath;
   }
 
@@ -225,6 +254,7 @@ export class AgyManager {
         this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
+      onSetup: (setup) => this.onSetup(setup),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
       ...(this.deps.store ? {
         reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),
@@ -267,6 +297,7 @@ export class AgyManager {
   private createError(error: unknown): AgyCreateError {
     if (error instanceof AgyCreateError) return error;
     if (error instanceof AcpRpcError && error.code === -32000) {
+      this.observe('signed-out'); // agy's own answer; the ONLY thing that ever sets this state
       return new AgyCreateError('auth-required', 'Antigravity says you need to sign in.', error.message);
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -275,6 +306,61 @@ export class AgyManager {
       return new AgyCreateError(error.kind === 'spawn-failed' ? 'spawn-failed' : error.kind === 'exited' ? 'crashed-on-start' : 'start-failed', message, error.stderrTail);
     }
     return new AgyCreateError('start-failed', message);
+  }
+
+  private observe(state: AgyStatusState): void { this.observed = { state, at: (this.deps.now ?? Date.now)() }; }
+
+  /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
+  status(): AgyStatus { return this.observed; }
+
+  /** A successful start/resume: agy answered, so it is signed in and runnable; its answer also names the models it offers. */
+  private onSetup(setup: AcpSessionSetup): void {
+    this.observe('ready');
+    void this.deps.modelCache?.record(setup).catch((e) => this.deps.log?.('antigravity model list could not be saved', { error: String(e) }));
+  }
+
+  /**
+   * The models agy offered, for the picker. Reads the saved list; ONLY when none is saved does it start agy once to ask.
+   * WHY so careful: a probe session leaves an empty conversation in agy's own history, so it never runs while a list exists,
+   * never twice at once, and after a failure not again for PROBE_RETRY_MS (a signed-out agy would otherwise be spawned on every open).
+   * Null = unknown (the picker keeps its single "Antigravity" row).
+   */
+  async models(): Promise<AgyModelCacheData | null> {
+    const cache = this.deps.modelCache;
+    if (!cache) return null;
+    const saved = await cache.read();
+    if (saved) return saved;
+    const now = (this.deps.now ?? Date.now)();
+    if (this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS) return null;
+    this.probing ??= this.probe(cache).finally(() => { this.probing = null; });
+    return this.probing;
+  }
+
+  /** initialize + session/new, record the answer, then close that conversation and the process. Never throws. */
+  private async probe(cache: AgyModelCache): Promise<AgyModelCacheData | null> {
+    let client: AgyAcpClient | null = null;
+    try {
+      const agyPath = await this.resolveAgy();
+      const probeId = '__agy-model-probe__';
+      const extra = this.deps.hostOptions?.(probeId);
+      const options: AgyClientOptions = { cwd: os.tmpdir(), binaryPath: agyPath, ...(extra?.clientOptions ?? {}) } as AgyClientOptions;
+      client = extra?.clientFactory ? extra.clientFactory(options) : new AgyAcpClient(options);
+      await client.initialize();
+      const setup = await client.newSession(os.tmpdir());
+      this.observe('ready');
+      const data = await cache.record(setup);
+      // WHY closed before the process: otherwise agy keeps the empty conversation as a live one; a slow answer is not waited for.
+      const closing = client.closeSession(setup.sessionId).catch(() => { /* benign: the process is killed next either way */ });
+      await Promise.race([closing, new Promise<void>((resolve) => { const t = setTimeout(resolve, PROBE_CLOSE_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);
+      return data;
+    } catch (error) {
+      this.createError(error); // records a signed-out answer; every other failure only means "no list yet"
+      this.probeFailedAt = (this.deps.now ?? Date.now)();
+      this.deps.log?.('antigravity model probe failed', { error: error instanceof Error ? error.message : String(error) });
+      return null;
+    } finally {
+      await client?.close().catch(() => { /* benign: it is going away either way */ });
+    }
   }
 
   /** agy's own id for this chat (the stable conversation id 2a-iii will persist), or null when unknown. */

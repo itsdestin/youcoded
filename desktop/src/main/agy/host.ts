@@ -35,6 +35,8 @@ export interface AgyHostOptions {
   onSideUpdate?: (update: AgySideUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
+  /** Every successful start / resume hands over agy's own answer (it names the models agy offers). Never thrown into: a failing callback is ignored. */
+  onSetup?: (setup: AcpSessionSetup) => void;
   /**
    * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
    * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
@@ -107,6 +109,7 @@ export class AgyHost {
       const setup = await client.newSession(this.options.cwd, this.options.modelId, seedContext);
       this.acpSessionId = setup.sessionId;
       this.needsSeed = false;
+      this.reportSetup(setup);
       this.setState('idle');
       return setup;
     } catch (error) {
@@ -114,6 +117,10 @@ export class AgyHost {
       this.setState('dead');
       throw error;
     }
+  }
+
+  private reportSetup(setup: AcpSessionSetup | null | undefined): void {
+    try { if (setup) this.options.onSetup?.(setup); } catch { /* benign: observing agy's answer must never break the chat */ }
   }
 
   /** Spawn a client, wire it and run `initialize`. A failed handshake closes the client again before throwing. */
@@ -151,14 +158,15 @@ export class AgyHost {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     let via: 'resume' | 'load' = 'resume';
+    let attached: AcpSessionSetup | undefined;
     try {
       try {
-        await client.resume(acpSessionId, this.options.cwd);
+        attached = await client.resume(acpSessionId, this.options.cwd);
       } catch (first) {
         if (first instanceof AgyProcessError || isSignedOut(first)) throw first;
         via = 'load';
         this.replaying = true;
-        try { await client.load(acpSessionId, this.options.cwd); } finally { this.replaying = false; }
+        try { attached = await client.load(acpSessionId, this.options.cwd); } finally { this.replaying = false; }
       }
     } catch (error) {
       // WHY signed-out is rethrown, not "needs reseed": agy answered -32000 (authentication required), so the conversation may well
@@ -172,6 +180,7 @@ export class AgyHost {
       return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
     }
     this.acpSessionId = acpSessionId;
+    this.reportSetup(attached);
     // WHY set the model again: a resumed session keeps agy's last model; the user's choice for this chat wins.
     if (this.options.modelId) await client.setModel(acpSessionId, this.options.modelId).catch(() => { /* benign: agy keeps its own model */ });
     this.setState('idle');

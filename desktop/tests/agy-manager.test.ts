@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyManager, shouldTearDownAfterFailedStart, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyModelCache } from '../src/main/agy/model-cache';
 import { AgyPermissions } from '../src/main/agy/permissions';
 import { AgyStore } from '../src/main/agy/store';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
@@ -525,5 +526,72 @@ describe('AgyManager orphan sweep', () => {
     expect(await m.sweepOrphans()).toEqual([4242]);
     expect(await new AgyManager({ orphanGroups: { sweepStale: async () => { throw new Error('x'); } } as never }).sweepOrphans()).toEqual([]);
     expect(await new AgyManager({}).sweepOrphans()).toEqual([]);
+  });
+});
+
+describe('AgyManager models and status', () => {
+  const list = { availableModels: [{ modelId: 'm-1', name: 'Model One' }, { modelId: 'm-2', name: 'Model Two' }], currentModelId: 'm-1' };
+  const probeScript = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: list }), out('session/close', 3), res(3));
+  const cacheIn = () => new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'cache-')), 'agy-models.json'));
+  const countNew = (r: Rig) => r.clients.length;
+
+  it('saves the models agy named when a chat starts, and its status becomes ready', async () => {
+    const modelCache = cacheIn();
+    const r = rig([S1], { modelCache });
+    expect(r.manager.status().state).toBe('unknown');
+    await r.manager.create('yc-1', { cwd: tmp });
+    await vi.waitFor(async () => expect((await modelCache.read())?.models.length).toBe(20));
+    expect((await modelCache.read())?.models[0]).toEqual({ modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' });
+    expect(r.manager.status().state).toBe('ready');
+  });
+
+  it('with no saved list it probes ONCE (initialize, session/new, close), kills the child, and never probes again', async () => {
+    const modelCache = cacheIn();
+    const r = rig([probeScript()], { modelCache });
+    const [a, b] = await Promise.all([r.manager.models(), r.manager.models()]);
+    expect(a?.models.map((m) => m.name)).toEqual(['Model One', 'Model Two']);
+    expect(b).toEqual(a);
+    expect(countNew(r)).toBe(1); // two concurrent asks share one probe
+    expect(r.sent().map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/close']);
+    expect(pidGone(pidOf(r.clients[0]))).toBe(true);
+    expect(r.manager.status().state).toBe('ready');
+    expect((await r.manager.models())?.currentModelId).toBe('m-1');
+    expect(countNew(r)).toBe(1); // a saved list is never probed over
+  });
+
+  it('a signed-out probe is remembered as signed-out, answers no list, and is not retried at once', async () => {
+    const signedOut = script(out('initialize', 1), res(1), out('session/new', 2),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } });
+    let clock = 1000;
+    const r = rig([signedOut], { modelCache: cacheIn(), now: () => clock });
+    expect(await r.manager.models()).toBeNull();
+    expect(r.manager.status()).toEqual({ state: 'signed-out', at: 1000 });
+    clock += 1000;
+    expect(await r.manager.models()).toBeNull();
+    expect(countNew(r)).toBe(1);
+  });
+
+  it('another failure (not -32000) never says signed-out', async () => {
+    const broken = script(out('initialize', 1), { dir: 'in', msg: { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'boom' } } });
+    const r = rig([broken], { modelCache: cacheIn() });
+    expect(await r.manager.models()).toBeNull();
+    expect(r.manager.status().state).toBe('unknown');
+  });
+
+  it('a missing agy is not-installed, and nothing is spawned for it', async () => {
+    const r = rig([probeScript()], { modelCache: cacheIn(), resolveCommand: (c) => c });
+    expect(await r.manager.models()).toBeNull();
+    expect(r.manager.status().state).toBe('not-installed');
+    expect(countNew(r)).toBe(0);
+  });
+
+  it('a later successful start replaces an earlier signed-out observation', async () => {
+    const signedOut = script(out('initialize', 1), res(1), out('session/new', 2),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } });
+    const r = rig([signedOut, S1]);
+    await expect(r.manager.create('a', { cwd: tmp })).rejects.toMatchObject({ code: 'auth-required' });
+    expect(r.manager.status().state).toBe('signed-out');
+    await r.manager.create('b', { cwd: tmp });
+    expect(r.manager.status().state).toBe('ready');
   });
 });
