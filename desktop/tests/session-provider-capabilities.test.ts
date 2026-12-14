@@ -1,22 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { PROVIDER_CAPS, capsOf, isClaudeCode, isSessionProvider, providerOrLegacyClaude } from '../src/shared/session-capabilities';
 import type { SessionProvider } from '../src/shared/types';
-import { AgyAcpClient } from '../src/main/agy/acp-client';
 
 // Every value of the union, written out so a new SessionProvider member that is not added here
 // fails `tsc` (the Record) before it can reach a runtime default.
 const ALL: Record<SessionProvider, true> = { claude: true, native: true, shell: true, antigravity: true };
 
 describe('provider capabilities', () => {
-  it('provides the ACP operations needed by the first session slice', () => {
-    expect(typeof AgyAcpClient.prototype.initialize).toBe('function');
-    expect(typeof AgyAcpClient.prototype.newSession).toBe('function');
-    expect(typeof AgyAcpClient.prototype.prompt).toBe('function');
-    expect(typeof AgyAcpClient.prototype.cancel).toBe('function');
-    expect(typeof AgyAcpClient.prototype.resume).toBe('function');
-    expect(typeof AgyAcpClient.prototype.load).toBe('function');
-  });
-
   it('has exactly one capability row for every session provider', () => {
     expect(Object.keys(PROVIDER_CAPS).sort()).toEqual(Object.keys(ALL).sort());
     for (const p of Object.keys(ALL)) expect(isSessionProvider(p)).toBe(true);

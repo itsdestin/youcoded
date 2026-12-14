@@ -1,6 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
+import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
 import {
   AcpRpcError, isRecord,
   type AcpContentBlock, type AcpInitializeResult, type AcpPromptResult,
@@ -9,13 +11,46 @@ import {
 
 export { AcpRpcError } from './acp-types';
 
+// WHY an allow-list, not process.env: the app's own environment can carry YOUCODED_CC_CONTROL_TOKEN/URL (the
+// capability to drive a Claude session), CLAUDE_CODE_* and API keys. The PTY worker strips those for `claude`
+// (pty-worker.js); agy is a third-party harness (Terms §6) and gets only what a CLI needs to run and sign in.
+const ENV_ALLOW_EXACT = new Set([
+  'HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LANGUAGE', 'TZ',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+  // browser sign-in: agy opens the system browser itself, which needs the desktop session
+  'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'BROWSER',
+  // Windows
+  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'HOMEDRIVE', 'HOMEPATH',
+]);
+const ENV_ALLOW_PREFIX = ['LC_', 'XDG_'];
+const ENV_NEVER_PREFIX = ['YOUCODED_', 'CLAUDE_CODE_', 'CLAUDECODE'];
+
+/** The child environment: allow-listed parent variables plus explicit extras; never YOUCODED_* / CLAUDE_CODE_*. */
+export function buildAgyEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  const never = (key: string) => ENV_NEVER_PREFIX.some((p) => key.toUpperCase().startsWith(p));
+  for (const [key, value] of Object.entries(parent)) {
+    if (value === undefined || never(key)) continue;
+    const upper = key.toUpperCase(); // Windows names are case-insensitive (Path, SystemRoot)
+    // Proxy variables are conventionally spelled in either case.
+    if (ENV_ALLOW_EXACT.has(upper) || ENV_ALLOW_PREFIX.some((p) => upper.startsWith(p))) out[key] = value;
+  }
+  for (const [key, value] of Object.entries(extra)) if (value !== undefined && !never(key)) out[key] = value;
+  return out;
+}
+
 export interface AgyClientOptions {
   /** Path to the `agy` program. Injectable so tests run a fake; resolved by the caller (never read from ~/.gemini). */
   binaryPath?: string;
+  /** Turns a bare program name into a full path (default: the app's PATH lookup, `prerequisite-installer.resolveCommand`). Skipped when `binaryPath` is absolute. */
+  resolveCommand?: (command: string) => string;
   /** Arguments after the program. Default `['acp']`. */
   args?: string[];
   cwd: string;
-  env?: NodeJS.ProcessEnv;
+  /** EXTRA variables for the child, added to the allow-listed ones (see buildAgyEnv). The parent environment is never passed whole. */
+  env?: Record<string, string | undefined>;
+  /** The environment the allow-list is read from. Default `process.env`; tests inject a poisoned one. */
+  parentEnv?: NodeJS.ProcessEnv;
   /** Bytes of stderr kept (newest). Default 16 KiB. */
   stderrLimit?: number;
   /** Longest single protocol line accepted. A longer one is dropped with a protocol-error. Default 32 MiB. */
@@ -80,8 +115,14 @@ export class AgyAcpClient extends EventEmitter {
     this.maxLineBytes = options.maxLineBytes ?? 32 * 1024 * 1024;
     this.closeGraceMs = options.closeGraceMs ?? 2000;
     this.exitDrainMs = options.exitDrainMs ?? 250;
-    this.child = spawn(options.binaryPath ?? 'agy', options.args ?? ['acp'], {
-      cwd: options.cwd, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'],
+    // WHY resolve here: a bare 'agy' fails on Windows when it is a .cmd shim; other spawn sites go through the same
+    // PATH lookup (github-client, claude-account). An absolute binaryPath is used as given.
+    const requested = options.binaryPath ?? 'agy';
+    const program = path.isAbsolute(requested) ? requested : (options.resolveCommand ?? resolveOnPath)(requested);
+    this.child = spawn(program, options.args ?? ['acp'], {
+      cwd: options.cwd, env: buildAgyEnv(options.parentEnv ?? process.env, options.env), stdio: ['pipe', 'pipe', 'pipe'],
+      // WHY: Node refuses .cmd/.bat without a shell (CVE-2024-27980 → spawn EINVAL); the args are fixed words, never user text.
+      shell: shouldUseShell(program, process.platform),
     });
     this.child.stdout.on('data', (chunk: Buffer) => this.consume(this.decoder.write(chunk)));
     this.child.stderr.on('data', (chunk: Buffer) => {

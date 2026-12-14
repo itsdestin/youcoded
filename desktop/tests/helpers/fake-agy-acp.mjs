@@ -6,7 +6,7 @@
 //  - an `out` entry (client -> agent) is a gate: the walk waits until the client sends the matching message
 //    (same method for a request or notification; same id for a response to an agent request).
 //  - a response's id is rewritten to the id the client actually used for the matching request.
-// Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
+// Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
 // `in` entries; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
 import fs from 'node:fs';
 
@@ -15,6 +15,9 @@ const entries = fs.readFileSync(fixture, 'utf8').split('\n').filter(Boolean).map
 const log = process.env.AGY_FAKE_LOG;
 const crashAfter = process.env.AGY_FAKE_CRASH_AFTER ? Number(process.env.AGY_FAKE_CRASH_AFTER) : null;
 const inject = process.env.AGY_FAKE_INJECT ? JSON.parse(process.env.AGY_FAKE_INJECT) : [];
+
+// AGY_FAKE_ENV_DUMP=<file>: write the environment this process was started with, so a test can see what the client passed down.
+if (process.env.AGY_FAKE_ENV_DUMP) fs.writeFileSync(process.env.AGY_FAKE_ENV_DUMP, JSON.stringify(process.env));
 
 if (process.env.AGY_FAKE_STDERR) process.stderr.write('x'.repeat(Number(process.env.AGY_FAKE_STDERR)));
 

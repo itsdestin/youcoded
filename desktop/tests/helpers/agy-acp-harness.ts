@@ -40,7 +40,7 @@ export function startFake(fixture: string, env: Record<string, string> = {}, cli
   fs.writeFileSync(logFile, '');
   const client = new AgyAcpClient({
     binaryPath: process.execPath, args: [FAKE_AGY, fixturePath(fixture)], cwd: dir,
-    env: { ...process.env, AGY_FAKE_LOG: logFile, ...env }, closeGraceMs: 5000, ...clientOptions,
+    env: { AGY_FAKE_LOG: logFile, ...env }, closeGraceMs: 5000, ...clientOptions,
   });
   const notifications: AgyNotification[] = [];
   client.on('notification', (n: AgyNotification) => notifications.push(n));

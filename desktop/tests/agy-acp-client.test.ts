@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { AcpRpcError, AgyAcpClient, AgyProcessError, type AgyExit } from '../src/main/agy/acp-client';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AcpRpcError, AgyAcpClient, AgyProcessError, buildAgyEnv, type AgyExit } from '../src/main/agy/acp-client';
 import type { AcpPermissionRequest } from '../src/main/agy/acp-types';
 import { AcpTranslator, permissionOutcome } from '../src/main/agy/acp-translator';
-import { removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
+import { FAKE_AGY, fixturePath, removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
 
 // The fake replays real agy 1.5.30 traffic (tests/fixtures/agy-acp/*.jsonl). Waiting is always on a promise or
 // an event the client itself raises — never a sleep.
@@ -119,7 +122,7 @@ describe('AgyAcpClient messages while a turn runs', () => {
     tr.beginPrompt();
     const first = run.client.prompt(sessionId, [{ type: 'text', text: 'Run the shell command: sleep 12 && echo first-done' }]);
     // The recording sends the steering message once the command has started (its in_progress update).
-    await vi_waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    await waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
     tr.beginPrompt();
     const second = run.client.prompt(sessionId, [{ type: 'text', text: 'Also, when you reply, add the word SECOND at the end.' }]);
     const [r1, r2] = await Promise.all([first, second]);
@@ -140,7 +143,7 @@ describe('AgyAcpClient messages while a turn runs', () => {
     const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
     tr.beginPrompt();
     const first = run.client.prompt(sessionId, [{ type: 'text', text: 'sleep 12' }]);
-    await vi_waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    await waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
     tr.beginPrompt();
     const second = run.client.prompt(sessionId, [{ type: 'text', text: 'and SECOND' }]);
     tr.endPrompt(await first); tr.endPrompt(await second);
@@ -148,7 +151,7 @@ describe('AgyAcpClient messages while a turn runs', () => {
     const seen = updatesOf(run).length;
     tr.beginPrompt();
     const third = run.client.prompt(sessionId, [{ type: 'text', text: 'Run the shell command: sleep 30' }]);
-    await vi_waitForUpdate(run, (u, i) => i >= seen && u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    await waitForUpdate(run, (u, i) => i >= seen && u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
     expect(run.client.cancel(sessionId)).toBe(true);
     const cancelled = await third;
     expect(cancelled.stopReason).toBe('cancelled');
@@ -218,8 +221,9 @@ describe('AgyAcpClient process failure', () => {
   it('keeps only the newest stderr within its limit', async () => {
     const run = fake('s1', { AGY_FAKE_STDERR: '5000' }, { stderrLimit: 100 });
     await run.client.initialize();
+    // WHY waitFor: stderr and stdout are separate pipes, so the stderr bytes may land after the initialize answer.
+    await vi.waitFor(() => expect(run.client.stderrTail.length).toBeGreaterThan(0));
     expect(run.client.stderrTail.length).toBeLessThanOrEqual(100);
-    expect(run.client.stderrTail.length).toBeGreaterThan(0);
   });
 
   it('shuts down cleanly by closing its pipe, and a second close is harmless', async () => {
@@ -268,7 +272,59 @@ describe('AgyAcpClient message kinds it does not know', () => {
 });
 
 /** Resolve once a collected update satisfies `match` — a real wait on the client's own events. */
-async function vi_waitForUpdate(run: FakeRun, match: (u: ReturnType<typeof updatesOf>[number], index: number) => boolean): Promise<void> {
-  const { vi } = await import('vitest');
+async function waitForUpdate(run: FakeRun, match: (u: ReturnType<typeof updatesOf>[number], index: number) => boolean): Promise<void> {
   await vi.waitFor(() => { if (!updatesOf(run).some(match)) throw new Error('update not seen yet'); });
 }
+
+describe('AgyAcpClient environment', () => {
+  const poisoned = {
+    HOME: '/home/someone', PATH: '/usr/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', XDG_CONFIG_HOME: '/x', HTTPS_PROXY: 'http://proxy:1', NO_PROXY: 'localhost',
+    YOUCODED_CC_CONTROL_TOKEN: 'secret-token', YOUCODED_CC_CONTROL_URL: 'http://127.0.0.1:1', CLAUDE_CODE_SESSION_ID: 'abc', CLAUDECODE: '1',
+    ANTHROPIC_API_KEY: 'sk-nope', GITHUB_TOKEN: 'ghp_nope', AWS_SECRET_ACCESS_KEY: 'nope',
+  };
+
+  it('passes only allow-listed variables and explicit extras to the child, never YOUCODED_* or CLAUDE_CODE_*', () => {
+    const env = buildAgyEnv(poisoned, { AGY_EXTRA: '1', YOUCODED_CC_CONTROL_TOKEN: 'sneaky' });
+    expect(env).toEqual({
+      HOME: '/home/someone', PATH: '/usr/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', XDG_CONFIG_HOME: '/x',
+      HTTPS_PROXY: 'http://proxy:1', NO_PROXY: 'localhost', AGY_EXTRA: '1',
+    });
+  });
+
+  it('matches Windows variable names without regard to case', () => {
+    expect(buildAgyEnv({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows', UserProfile: 'C:\\Users\\a', Secret: 'x' }))
+      .toEqual({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows', UserProfile: 'C:\\Users\\a' });
+  });
+
+  it('does not let a poisoned parent environment reach the running program', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-env-'));
+    try {
+      const dump = path.join(dir, 'env.json');
+      const client = new AgyAcpClient({
+        binaryPath: process.execPath, args: [FAKE_AGY, fixturePath('s1')], cwd: dir,
+        parentEnv: poisoned, env: { AGY_FAKE_ENV_DUMP: dump }, closeGraceMs: 5000,
+      });
+      try {
+        await client.initialize();
+        const seen = JSON.parse(fs.readFileSync(dump, 'utf8')) as Record<string, string>;
+        expect(Object.keys(seen).filter((k) => /^(YOUCODED_|CLAUDE|ANTHROPIC|GITHUB|AWS)/.test(k))).toEqual([]);
+        expect(seen.HOME).toBe('/home/someone');
+      } finally { await client.close(); }
+    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+  });
+});
+
+describe('AgyAcpClient program resolution', () => {
+  it('resolves a bare program name through the injected resolver and uses an absolute path as given', async () => {
+    const asked: string[] = [];
+    const resolveCommand = (c: string) => { asked.push(c); return process.execPath; };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-res-'));
+    try {
+      const viaResolver = new AgyAcpClient({ binaryPath: 'agy-shim', args: [FAKE_AGY, fixturePath('s1')], cwd: dir, resolveCommand, closeGraceMs: 5000 });
+      try { expect((await viaResolver.initialize()).agentInfo?.name).toBe('Antigravity ACP Server'); } finally { await viaResolver.close(); }
+      const absolute = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, fixturePath('s1')], cwd: dir, resolveCommand, closeGraceMs: 5000 });
+      try { await absolute.initialize(); } finally { await absolute.close(); }
+      expect(asked).toEqual(['agy-shim']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+  });
+});
