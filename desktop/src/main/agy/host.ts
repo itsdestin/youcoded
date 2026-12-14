@@ -2,6 +2,7 @@
 // Standalone by design (slice 2a-i): it knows nothing of IPC, the renderer or persistence; callers hand it callbacks.
 // WHY a host class above the client: the client is a protocol pipe; the chat needs lifecycle (start/resume/restart),
 // a send contract the renderer's "uncertain -> restore text, never resend" rule can use, and permission bookkeeping.
+import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
@@ -34,7 +35,24 @@ export interface AgyHostOptions {
   onStateChange?: (state: AgyHostState) => void;
 }
 
+/**
+ * What `send` tells the renderer's send path (it keeps its "uncertain -> restore the text, never resend" rule):
+ *  - delivered: agy accepted the prompt (a streamed update or the prompt's own answer arrived). `steered` = it went in
+ *    while a turn was running, so agy folds it in at the next step instead of starting a new turn.
+ *  - uncertain: the prompt was written but the process died or the pipe broke before any proof. It may or may not
+ *    have been seen; the caller must not resend it on its own.
+ *  - not-sent: nothing was written, or agy answered with an error. Safe to offer the text back / retry.
+ */
+export type AgySendResult =
+  | { status: 'delivered'; steered: boolean }
+  | { status: 'uncertain'; reason: string }
+  | { status: 'not-sent'; reason: string };
+
+interface PendingSend { text: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
+
 export class AgyHost {
+  private inFlight = 0;
+  private readonly awaiting = new Set<PendingSend>();
   private state: AgyHostState = 'starting';
   private client: Client | null = null;
   private translator: AcpTranslator;
@@ -102,8 +120,70 @@ export class AgyHost {
     await client.close().catch(() => { /* benign: it is going away either way */ });
   }
 
+  /**
+   * Send a user message. Idle: a new turn. Running: a mid-turn steer (a second `session/prompt`; ACP folds it in at the
+   * next step, and only the LAST outstanding prompt ends the turn - see AcpTranslator.endPrompt). Resolves once delivery
+   * is known, NOT when the turn ends; the turn's events stream through the callbacks.
+   */
+  send(text: string): Promise<AgySendResult> {
+    const client = this.client;
+    if (this.destroyed || !client || !client.running || !this.acpSessionId || this.state === 'dead' || this.state === 'starting') {
+      return Promise.resolve({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
+    }
+    const sessionId = this.acpSessionId;
+    const steer = this.inFlight > 0;
+    return new Promise<AgySendResult>((resolve) => {
+      const pending: PendingSend = { text, steer, done: false, settle: () => undefined };
+      pending.settle = (result) => { if (pending.done) return; pending.done = true; this.awaiting.delete(pending); resolve(result); };
+      this.awaiting.add(pending);
+      this.inFlight += 1;
+      this.translator.beginPrompt();
+      this.setState('running');
+      client.prompt(sessionId, [{ type: 'text', text }]).then(
+        (result) => {
+          // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
+          this.markDelivered(pending);
+          this.turnEnded(client, () => this.translator.endPrompt(result));
+        },
+        (error: unknown) => {
+          if (client !== this.client) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); return; }
+          if (error instanceof AgyProcessError) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
+          else pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error) });
+          this.turnEnded(client, () => this.translator.promptFailed(error));
+        },
+      );
+    });
+  }
+
+  /** Delivered: emit the user's own line first (so it sorts before any reply), then settle the send. */
+  private markDelivered(pending: PendingSend): void {
+    if (pending.done) return;
+    this.options.onTranscriptEvent(this.userMessage(pending.text));
+    pending.settle({ status: 'delivered', steered: pending.steer });
+  }
+
+  private userMessage(text: string): TranscriptEvent {
+    return { type: 'user-message', sessionId: this.options.sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent;
+  }
+
+  private turnEnded(client: Client, translate: () => ReturnType<AcpTranslator['update']>): void {
+    if (client !== this.client) return; // a dead process's late answer: processExited already reported it
+    this.inFlight = Math.max(0, this.inFlight - 1);
+    this.emit(translate());
+    if (this.inFlight === 0 && this.state === 'running') this.setState('idle');
+  }
+
+  /** Ask agy to stop the turn. The pending prompt then answers `cancelled`, which the translator turns into a user-interrupt. */
+  stop(): boolean {
+    const client = this.client;
+    if (!client || !this.acpSessionId || this.state !== 'running') return false;
+    return client.cancel(this.acpSessionId);
+  }
+
   private onNotification(n: AgyNotification): void {
     if (n.method !== 'session/update' || !isRecord(n.params)) return;
+    // A streamed update proves a FIRST prompt (not a steer) was accepted.
+    for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
     this.emit(this.translator.update(n.params as unknown as AcpSessionNotification));
   }
 
