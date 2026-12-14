@@ -134,6 +134,9 @@ export class AgyManager {
     return new AgyCreateError('start-failed', error instanceof Error ? error.message : String(error), detail);
   }
 
+  /** agy's own id for this chat (the stable conversation id 2a-iii will persist), or null when unknown. */
+  agySessionId(sessionId: string): string | null { return this.hosts.get(sessionId)?.agySessionId ?? null; }
+
   /** Send one user message. Never throws; an unknown chat answers `not-sent`. */
   async send(sessionId: string, text: string): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);

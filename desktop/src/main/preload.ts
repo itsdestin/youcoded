@@ -430,6 +430,7 @@ const IPC = {
   ENGINE_MODELS: 'engine:models',
   ENGINE_MODELS_CHANGED: 'engine:models-changed',
   NATIVE_MODEL_STATE: 'native:model-state',
+  AGY_SIDE_UPDATE: 'agy:side-update',
   NATIVE_SHELL_EVENT: 'native:shell-event',
   MODELS_MEMORY_CHECK: 'models:memory-check',
   MODELS_LOAD: 'models:load',
@@ -1299,6 +1300,12 @@ contextBridge.exposeInMainWorld('claude', {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('native:shell-event', handler);
       return () => ipcRenderer.removeListener('native:shell-event', handler);
+    },
+    // An Antigravity chat's side update (usage, commands, mode, plan, abnormal stop). Unsubscribe fn, same as shellEvent.
+    agySideUpdate: (cb: (e: any) => void) => {
+      const handler = (_e: IpcRendererEvent, event: any) => cb(event);
+      ipcRenderer.on('agy:side-update', handler);
+      return () => ipcRenderer.removeListener('agy:side-update', handler);
     },
     // A Claude Code session's permission mode. WHY real now (one-core R5-4a): the computer's main process reads the mode footer off the
     // terminal once and pushes it here (it used to be a no-op on the desktop, where each window scanned its own copy of the bytes);

@@ -62,7 +62,7 @@ const TOMBSTONES_MAX = 256;
 export const SESSION_SCOPED_PUSHES = [
   'transcript:event', 'transcript:shrink', 'hook:event', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
-  'session:meta-changed',
+  'agy:side-update', 'session:meta-changed',
   // One-core R5-4a: the shared lines and live facts (queue, model, dividers, compaction spinner, prompt cards), and the permission mode a
   // Claude Code session's host now reads from its terminal.
   'session:live', 'session:permission-mode',

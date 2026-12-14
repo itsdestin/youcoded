@@ -711,6 +711,7 @@ export const IPC = {
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
   ENGINE_MODELS_CHANGED: 'engine:models-changed', // push → EngineModel[] on any state change
   NATIVE_MODEL_STATE: 'native:model-state',       // push → per-session bound-model state
+  AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan, abnormal stop…); 2b draws them
   NATIVE_SHELL_EVENT: 'native:shell-event',       // push → one background command's run record changed (G-1)
   MODELS_MEMORY_CHECK: 'models:memory-check',     // invoke(modelId) → MemoryVerdict
   MODELS_LOAD: 'models:load',                     // invoke(modelId) → true ([Reload Model])
@@ -1151,6 +1152,8 @@ interface BridgeListeners {
   tagsChanged(cb: (payload: any) => void): () => void;
   specialistEvent(cb: (e: SpecialistsEvent) => void): () => void;
   shellEvent(cb: (e: ShellEvent) => void): () => void;
+  /** An Antigravity chat's side update (shared/agy-side-update.ts): everything its stream carries that is not a transcript line. */
+  agySideUpdate(cb: (e: import('./agy-side-update').AgySideUpdateEvent) => void): () => void;
   sessionPermissionMode(cb: (sessionId: string, mode: string) => void): BridgeHandler;
   uiAction(cb: (action: any) => void): BridgeHandler;
   transcriptEvent(cb: (event: TranscriptEvent) => void): BridgeHandler;

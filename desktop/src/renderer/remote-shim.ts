@@ -1369,6 +1369,10 @@ function routePush(type: string, payload: any): void {
       // receive the SpecialistsEvent payload verbatim.
       dispatchEvent('specialists:event', payload);
       break;
+    case 'agy:side-update':
+      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
+      dispatchEvent('agy:side-update', payload);
+      break;
     case 'native:shell-event':
       // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
       // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
@@ -2459,6 +2463,7 @@ export function installShim(): void {
       specialistEvent: (cb: Callback) => { addListener('specialists:event', cb); return () => removeListener('specialists:event', cb); },
       // G-1: background command run records — mirrors preload's on.shellEvent.
       shellEvent: (cb: Callback) => { addListener('native:shell-event', cb); return () => removeListener('native:shell-event', cb); },
+      agySideUpdate: (cb: Callback) => { addListener('agy:side-update', cb); return () => removeListener('agy:side-update', cb); },
       // See remote-shim handleMessage above: the Android app's own runtime and the computer's host both push it.
       sessionPermissionMode: (cb: Callback) => addListener('session:permission-mode', cb),
       // The shared lines and live facts the host's record publishes (one-core R5-4a).

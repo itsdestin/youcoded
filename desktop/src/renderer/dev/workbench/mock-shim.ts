@@ -161,7 +161,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'performance.get', 'performance.set',
   // G-1 — real backend as of 2026-08-28; hand-written so the gallery's Bash
   // cards keep their fixture state instead of talking to a real process.
-  'native.killShell', 'on.shellEvent',
+  'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
   // ipc-handlers/preload/remote-shim/remote-server);
@@ -3806,6 +3806,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // on Ns<'on'> yet (no real channel) — attached separately so the typed
   // members above stay compiler-checked.
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
+  (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
 
   // `theme` is absent from useIpc.ts entirely, so NONE of this is

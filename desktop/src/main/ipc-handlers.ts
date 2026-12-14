@@ -1661,15 +1661,23 @@ export function registerIpcHandlers(
   });
 
   // Antigravity output leaves through the SAME channels as native's: transcript events on transcript:event, permission cards on
-  // hook:event (same shape as the native broker's). Side updates are the next step's job (see agySideUpdate below).
+  // hook:event (same shape as the native broker's); side updates on agy:side-update (title excepted, see below).
   runtime.agy.bindPublishers({
-    transcript: (sessionId, event) => {
-      publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
-      // WHY the same feeds as native: the namer counts replies, welcome-back remembers a chat once a first message lands.
-      sessionNamer.noteEvent(event);
-    },
+    transcript: (sessionId, event) => publish(sessionId, IPC.TRANSCRIPT_EVENT, event),
     hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
-    side: () => undefined,
+    side: (sessionId, update) => {
+      // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint),
+      // keyed by agy's own conversation id so 2a-iii's persistence finds it. Everything else is one push for the renderer (slice 2b).
+      if (update.kind === 'title') {
+        const storeId = runtime.agy.agySessionId(sessionId);
+        if (storeId && update.title.trim()) {
+          void runtime.applyAutomaticTitle(sessionId, storeId, 'antigravity', update.title.trim())
+            .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: String(e) }));
+        }
+        return;
+      }
+      publish(sessionId, IPC.AGY_SIDE_UPDATE, { sessionId, update });
+    },
   });
 
   // Task 8 — the ledger's own write is the ONLY thing that fires
