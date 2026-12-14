@@ -213,8 +213,20 @@ try {
   const tools = await sh('command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo had || { grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null; sudo apk add --no-cache bash git curl nodejs npm python3 py3-pip >/dev/null 2>&1; command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo added || echo failed; }', 600000);
   log(`tools: ${tools.out || tools.err}`);
   // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
-  const cc = await sh('claude --version 2>&1 | tail -n 1', 600000);
-  log(`claude: ${cc.out}`);
+  // WHY up to three tries and the box's own words kept (first outside tester, TestFlight build 50, 2026-12-13): his
+  // phone's first download of Claude Code ended without a version and setup said only "could not be installed in the
+  // box"; the reason (a dropped download, no space, a refused address) was thrown away with `tail -n 1`. A dropped
+  // download leaves nothing behind (the engine's installer cleans up), so trying again is safe; what it printed
+  // travels to the backend as `claudeError`, which setup's "Show details" shows.
+  const VERSION = /^\d+\.\d+\.\d+/;
+  let cc = { code: null, out: '', err: '' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    cc = await sh('claude --version 2>&1', 600000).catch((e) => ({ code: null, out: '', err: String(e && e.message || e) }));
+    const last = cc.out.split('\n').pop() || '';
+    log(`claude (try ${attempt}): ${last || cc.err || '(nothing printed)'}`);
+    if (VERSION.test(last)) { cc.out = last; break; }
+    if (attempt < 3) await new Promise((r) => setTimeout(r, 3000 * attempt));
+  }
   // WHY an "opener": when Claude Code wants a web page opened (its sign-in above all), it runs the program named in
   // BROWSER. This one hands the address to the app (over the socket ../register.ts opens), which opens it on the phone.
   const OPENER = '#!/bin/sh\nexec node -e \'const c=require("net").createConnection("/tmp/youcoded-open.sock",()=>c.end(process.argv[1]+"\\n"));c.on("error",()=>process.exit(1))\' "$1"\n';
@@ -222,7 +234,8 @@ try {
   // The quick stand-in for `node` (FAST_NODE above). Written at every start, so a newer app replaces an older one's.
   await vm.exec('sh', ['-c', 'printf %s "$CODE" > "$HOME/.local/bin/node" && chmod +x "$HOME/.local/bin/node"'], { env: { HOME: BOX_HOME, PATH, CODE: FAST_NODE }, signal: AbortSignal.timeout(20000) });
   if (smpNote && !smpNote.failedBefore) await smpNote.done();
-  tell({ ready: true, claude: /^\d+\.\d+\.\d+/.test(cc.out) ? cc.out.split(' ')[0] : null, tools: tools.out, startS: secs() });
+  const claude = VERSION.test(cc.out) ? cc.out.split(' ')[0] : null;
+  tell({ ready: true, claude, ...(claude ? {} : { claudeError: `exit ${cc.code}: ${(cc.out + ' ' + cc.err).replace(/\s+/g, ' ').trim().slice(-400) || 'nothing printed'}` }), tools: tools.out, startS: secs() });
 } catch (e) {
   tell({ failed: String(e && e.message || e) });
   throw e;

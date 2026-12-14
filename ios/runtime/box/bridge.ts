@@ -41,7 +41,7 @@ export interface BoxBridge {
   port: number;
   token: string;
   /** Settles when the page has started the box and reported it ready; rejects if the box cannot run on this phone. */
-  ready: Promise<{ claude: string | null }>;
+  ready: Promise<{ claude: string | null; claudeError?: string }>;
   /** True while the page's control line is connected and the box reported ready. */
   isUp(): boolean;
   /** Run one command in the box and collect what it printed. */
@@ -78,8 +78,8 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
   const held: string[] = [];
   const pageSockets = new Set<WebSocket>();
   const mounts = new Map<string, FsMount>();
-  let readyOk!: (v: { claude: string | null }) => void; let readyNo!: (e: Error) => void;
-  const ready = new Promise<{ claude: string | null }>((ok, no) => { readyOk = ok; readyNo = no; });
+  let readyOk!: (v: { claude: string | null; claudeError?: string }) => void; let readyNo!: (e: Error) => void;
+  const ready = new Promise<{ claude: string | null; claudeError?: string }>((ok, no) => { readyOk = ok; readyNo = no; });
   ready.catch(() => { /* benign: reported to whoever awaits `ready`; this only stops an "unhandled" warning */ });
   const waiting = new Map<number, { ok: (r: ExecResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
   let nextId = 1;
@@ -200,7 +200,7 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
         log(`[bridge] the box is back (${held.length} request(s) waited)`);
         for (const text of held.splice(0)) ws.send(text);
       }
-      if (m.ready) { up = true; readyOk({ claude: m.claude ?? null }); }
+      if (m.ready) { up = true; readyOk({ claude: m.claude ?? null, ...(m.claudeError ? { claudeError: String(m.claudeError) } : {}) }); }
       if (m.failed) readyNo(new Error(String(m.failed)));
       if (m.id && waiting.has(m.id)) {
         const w = waiting.get(m.id)!; waiting.delete(m.id); clearTimeout(w.timer);

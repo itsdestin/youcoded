@@ -1,5 +1,5 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 50 (2026-12-13, the public copy for outside testers: download on Log in with Claude, Pages hidden, Marketplace tab)
+request: 51 (2026-12-13, public copy: Claude Code download retried in the box, and its reason shown when it still fails)
 # `copy: public` builds the copy for outside testers and the App Store; remove the line to build our copy again.
 copy: public

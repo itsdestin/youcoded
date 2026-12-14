@@ -49,7 +49,8 @@ function ensure(): Promise<BoxBridge> {
         bridge.ready,
         new Promise<never>((_, no) => setTimeout(() => no(new Error('the box did not start in time')), 15 * 60_000)),
       ]);
-      if (!up.claude) throw new Error('Claude Code could not be installed in the box');
+      // WHY the box's own words (first outside tester, 2026-12-13): the bare sentence left nothing to act on.
+      if (!up.claude) throw new Error(`Claude Code could not be installed in the box${up.claudeError ? ` (${up.claudeError})` : ''}`);
       // Permission prompts and session start-up reach the app through Claude Code's hook scripts (node-pty-box.ts
       // gives each session this socket's name).
       await bridge.tunnel(BOX_HOOK_SOCKET, 'hooks', 5100);
