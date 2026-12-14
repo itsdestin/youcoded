@@ -10,6 +10,7 @@
 // WHY the answers are derived from the runtime's own methods: the table handler returns exactly what the
 // method returns, so the type cannot drift from it. `Rt` is imported as a TYPE only (shared/ never loads main/).
 import type { NativeRuntime } from '../main/create-runtime';
+import type { AgyCatalogRow } from '../main/agy/catalog-rows';
 import type { ProviderConfig, OpenRouterSignInStatus } from './provider-types';
 import type { ChatGptAccountStatus } from './chatgpt-types';
 import type { ClaudeAccountStatus } from './claude-account-types';
@@ -30,7 +31,8 @@ export interface ModelsChannelTypes {
   'provider:remove': { request: { id: string }; response: true };
   'provider:test': { request: { id: string; key?: unknown }; response: Answer<'providerRegistry', 'testConnection'> | TestAnswer };
   'provider:set-key': { request: { id: string; key: string }; response: true };
-  'provider:catalog': { request: void; response: Answer<'modelCatalog', 'get'> };
+  // Antigravity rows ride the same reply (main/agy/catalog-rows.ts); the model catalog itself never holds them.
+  'provider:catalog': { request: void; response: Array<Answer<'modelCatalog', 'get'>[number] | AgyCatalogRow> };
   'provider:services': { request: void; response: Answer<'modelCatalog', 'services'> };
   'provider:refresh-catalog': { request: void; response: Answer<'modelCatalog', 'refresh'> };
   'endpoints:detect': { request: void; response: DetectedEndpoint[] };

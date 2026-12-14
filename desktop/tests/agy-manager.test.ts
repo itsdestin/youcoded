@@ -595,3 +595,15 @@ describe('AgyManager models and status', () => {
     expect(r.manager.status().state).toBe('ready');
   });
 });
+
+describe('AgyManager.modelsNow', () => {
+  it('answers at once with no list and starts the one probe; the next ask finds the saved list', async () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'now-'));
+    const modelCache = new AgyModelCache(path.join(dir, 'agy-models.json'));
+    const s = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [{ modelId: 'm', name: 'M' }] } }), out('session/close', 3), res(3));
+    const r = rig([s], { modelCache });
+    expect(await r.manager.modelsNow()).toEqual({ data: null, probing: true });
+    await vi.waitFor(async () => expect((await r.manager.modelsNow()).data?.models).toEqual([{ modelId: 'm', name: 'M' }]));
+    expect(r.clients).toHaveLength(1);
+  });
+});

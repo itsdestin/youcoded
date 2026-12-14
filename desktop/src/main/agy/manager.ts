@@ -320,19 +320,25 @@ export class AgyManager {
   }
 
   /**
-   * The models agy offered, for the picker. Reads the saved list; ONLY when none is saved does it start agy once to ask.
+   * The models agy offered, for the picker, plus whether a first-ever probe is running. Reads the saved list; ONLY when none is
+   * saved does it start agy once to ask, and it does NOT wait for that (the catalog answer must stay fast): the caller asks again.
    * WHY so careful: a probe session leaves an empty conversation in agy's own history, so it never runs while a list exists,
    * never twice at once, and after a failure not again for PROBE_RETRY_MS (a signed-out agy would otherwise be spawned on every open).
-   * Null = unknown (the picker keeps its single "Antigravity" row).
    */
-  async models(): Promise<AgyModelCacheData | null> {
+  async modelsNow(): Promise<{ data: AgyModelCacheData | null; probing: boolean }> {
     const cache = this.deps.modelCache;
-    if (!cache) return null;
+    if (!cache) return { data: null, probing: false };
     const saved = await cache.read();
-    if (saved) return saved;
-    const now = (this.deps.now ?? Date.now)();
-    if (this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS) return null;
-    this.probing ??= this.probe(cache).finally(() => { this.probing = null; });
+    if (saved) return { data: saved, probing: false };
+    const failedRecently = this.probeFailedAt && (this.deps.now ?? Date.now)() - this.probeFailedAt < PROBE_RETRY_MS;
+    if (!this.probing && !failedRecently) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+    return { data: null, probing: this.probing !== null };
+  }
+
+  /** Like modelsNow, but waits for a probe it started (or one already running). Null = unknown. */
+  async models(): Promise<AgyModelCacheData | null> {
+    const first = await this.modelsNow();
+    if (first.data || !this.probing) return first.data;
     return this.probing;
   }
 
@@ -354,8 +360,9 @@ export class AgyManager {
       await Promise.race([closing, new Promise<void>((resolve) => { const t = setTimeout(resolve, PROBE_CLOSE_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);
       return data;
     } catch (error) {
-      this.createError(error); // records a signed-out answer; every other failure only means "no list yet"
-      this.probeFailedAt = (this.deps.now ?? Date.now)();
+      const known = this.createError(error); // records a signed-out answer; every other failure only means "no list yet"
+      // WHY not-installed is exempt: a lookup costs nothing, and installing agy should be noticed on the next open, not 5 minutes later.
+      if (known.code !== 'not-installed') this.probeFailedAt = (this.deps.now ?? Date.now)();
       this.deps.log?.('antigravity model probe failed', { error: error instanceof Error ? error.message : String(error) });
       return null;
     } finally {

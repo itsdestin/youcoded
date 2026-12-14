@@ -57,6 +57,7 @@ import type { StructuredPatchHunk } from '../../../shared/types';
 // rule rather than a lookalike (it used to grey the last two words, full stop).
 import { splitAtLastSentenceEnd } from '../../../shared/voice-types';
 import { buildCatalog, buildStressCatalog } from './fixtures/marketplace/catalog';
+import { WORKBENCH_AGY_ROWS } from './fixtures/agy-models';
 import { WORKBENCH_INTEGRATIONS, type WorkbenchIntegration } from './fixtures/marketplace/integrations';
 // `?guide=tip:<id>` (below): fire one first-run tip on demand for a photograph.
 import { triggerTip } from '../../components/guide/tips';
@@ -1542,7 +1543,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return p;
     }),
-    catalog: async () => store.getState().catalog,
+    // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
+    catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {
       if (store.refuseWrites) throw new Error('refused');
       const id = config.id ?? `pv-${Math.random().toString(36).slice(2, 8)}`;

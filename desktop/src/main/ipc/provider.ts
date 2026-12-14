@@ -17,7 +17,14 @@ import { IPC } from '../../shared/backend-contract';
 import { detectEndpoints } from '../models/endpoint-detectors';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import type { NativeRuntime } from '../create-runtime';
-import type { ProviderStatus } from '../../shared/provider-types';
+import type { CatalogModel, ProviderStatus } from '../../shared/provider-types';
+import { agyCatalogRows, type AgyCatalogRow } from '../agy/catalog-rows';
+
+/** Antigravity's rows (see agy/catalog-rows.ts). An agy that cannot answer adds the stand-in row and never breaks the catalog. */
+async function agyRows(runtime: Pick<NativeRuntime, 'agy'>): Promise<AgyCatalogRow[]> {
+  const { data, probing } = await runtime.agy.modelsNow().catch(() => ({ data: null, probing: false }));
+  return agyCatalogRows(data, runtime.agy.status(), probing);
+}
 
 /** Types whose cards show a model count (ChatGPT and the local engine have their own cards). */
 const COUNTED = new Set(['openrouter', 'anthropic', 'openai', 'google', 'openai-compatible']);
@@ -76,7 +83,13 @@ export const providerChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.PROVIDER_CATALOG, kind: 'handle',
-    handler: async (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.get(await ctx.runtime.providerRegistry.list()) : [],
+    handler: async (_p, ctx) => {
+      if (!ctx.runtime) return [];
+      const rows: Array<CatalogModel | AgyCatalogRow> = await ctx.runtime.modelCatalog.get(await ctx.runtime.providerRegistry.list());
+      // WHY appended here and not in ModelCatalog.get(): that list also feeds the native assistant's model search, which cannot run an agy model.
+      // WHY a copy: the catalog's own array is cached and shared; never push into it.
+      return [...rows, ...await agyRows(ctx.runtime)];
+    },
   }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.
   defineChannel({ name: IPC.PROVIDER_SERVICES, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.services() : [] }),
