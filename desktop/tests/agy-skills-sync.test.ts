@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { AgySkillsSync, AGY_IMPORT_STATE_FILE } from '../src/main/agy/skills-sync';
+import { claudeOnlyToolsIn, parseImportOutput } from '../src/main/agy/skills-scan';
+
+// Slice 4: the importer-driven skills sync, run against a fake `agy plugin ...` (tests/helpers/fake-agy-plugin.mjs) in a temp HOME.
+const FAKE = fileURLToPath(new URL('./helpers/fake-agy-plugin.mjs', import.meta.url));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-skills-'));
+afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+let n = 0;
+
+interface Rig { home: string; yc: string; sync: AgySkillsSync; calls(): string[]; manifest(): Array<{ name: string; source: string }>; claudeDir: string }
+
+/** A temp home with Claude plugins `plugins` ({name: 'standard' | 'root'}), all enabled, and a sync wired to the fake. */
+function rig(plugins: Record<string, 'standard' | 'root'>, extra: Partial<ConstructorParameters<typeof AgySkillsSync>[0]> = {}): Rig {
+  const home = path.join(tmp, `h${n++}`);
+  const yc = path.join(home, '.youcoded');
+  const claudeDir = path.join(home, '.claude');
+  const installed: Record<string, unknown> = {};
+  const enabled: Record<string, boolean> = {};
+  for (const [name, layout] of Object.entries(plugins)) addPlugin(home, name, layout, installed, enabled);
+  fs.mkdirSync(path.join(claudeDir, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: installed }));
+  fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: enabled }));
+  const sync = new AgySkillsSync({
+    resolveAgy: async () => process.execPath, argsPrefix: [FAKE], youcodedDir: yc, homeDir: home,
+    parentEnv: { HOME: home, PATH: process.env.PATH }, commandTimeoutMs: 10_000, debounceMs: 30, ...extra,
+  });
+  return {
+    home, yc, sync, claudeDir,
+    calls: () => { try { return fs.readFileSync(path.join(home, 'calls.log'), 'utf8').split('\n').filter(Boolean); } catch { return []; } },
+    manifest: () => { try { return JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'config', 'import_manifest.json'), 'utf8')).imports; } catch { return []; } },
+  };
+}
+
+function addPlugin(home: string, name: string, layout: 'standard' | 'root', installed: Record<string, unknown>, enabled: Record<string, boolean>): void {
+  const dir = path.join(home, '.claude', 'plugins', 'marketplaces', 'youcoded', 'plugins', name);
+  fs.mkdirSync(path.join(dir, 'skills', 's1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills', 's1', 'SKILL.md'), `---\nname: s1\n---\nhello ${name}\n`);
+  const manifest = JSON.stringify({ name, version: '1.0.0' });
+  if (layout === 'standard') { fs.mkdirSync(path.join(dir, '.claude-plugin'), { recursive: true }); fs.writeFileSync(path.join(dir, '.claude-plugin', 'plugin.json'), manifest); }
+  else fs.writeFileSync(path.join(dir, 'plugin.json'), manifest);
+  installed[`${name}@youcoded`] = [{ scope: 'user', installPath: dir, version: '1.0.0' }];
+  enabled[`${name}@youcoded`] = true;
+}
+
+const setEnabled = (r: Rig, key: string, on: boolean | null) => {
+  const f = path.join(r.claudeDir, 'settings.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  if (on === null) delete s.enabledPlugins[key]; else s.enabledPlugins[key] = on;
+  fs.writeFileSync(f, JSON.stringify(s));
+};
+const state = (r: Rig) => JSON.parse(fs.readFileSync(path.join(r.yc, AGY_IMPORT_STATE_FILE), 'utf8'));
+
+describe('AgySkillsSync', () => {
+  it('first import: both layouts arrive (the root-only one through a staged copy), state is written, staging is gone', async () => {
+    const r = rig({ alpha: 'standard', beta: 'root' });
+    const res = await r.sync.sync();
+    expect(res).toMatchObject({ ran: true, imported: ['alpha', 'beta'] });
+    expect(r.manifest().map((e) => e.name).sort()).toEqual(['alpha', 'beta']);
+    expect(r.calls()[0]).toBe('plugin import claude --force');
+    expect(r.calls().some((c) => c.startsWith('plugin import ') && c.includes('agy-import-staging') && c.endsWith('--force'))).toBe(true);
+    expect(fs.existsSync(path.join(r.yc, 'agy-import-staging', 'beta'))).toBe(false);
+    expect(state(r)).toMatchObject({ imported: ['alpha', 'beta'], notConverted: [] });
+    expect(fs.existsSync(path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'beta', '.claude-plugin'))).toBe(false);
+  });
+
+  it('an unchanged set spawns nothing; an edit forces a re-import', async () => {
+    const r = rig({ alpha: 'standard' });
+    await r.sync.sync();
+    const before = r.calls().length;
+    expect(await r.sync.sync()).toMatchObject({ ran: false, reason: 'unchanged' });
+    expect(r.calls().length).toBe(before);
+    const file = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'alpha', 'skills', 's1', 'SKILL.md');
+    fs.appendFileSync(file, 'an edit\n'); // content only: no folder time moves
+    const t = new Date(Date.now() + 5000);
+    fs.utimesSync(file, t, t);
+    const res = await r.sync.sync();
+    expect(res.ran).toBe(true);
+    expect(r.calls().slice(before)).toContain('plugin import claude --force');
+  });
+
+  it('a disabled plugin is uninstalled from agy; a plugin from another source is never touched', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard' });
+    await r.sync.sync();
+    const mf = path.join(r.home, '.gemini', 'config', 'import_manifest.json');
+    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    m.imports.push({ name: 'gemini-own', source: 'gemini', components: [] });
+    fs.writeFileSync(mf, JSON.stringify(m));
+    setEnabled(r, 'beta@youcoded', false);
+    const res = await r.sync.sync();
+    expect(res.removed).toEqual(['beta']);
+    expect(r.calls()).toContain('plugin uninstall beta');
+    expect(r.calls().some((c) => c.includes('uninstall gemini-own'))).toBe(false);
+    expect(r.manifest().map((e) => e.name).sort()).toEqual(['alpha', 'gemini-own']);
+  });
+
+  it('a plugin deleted from Claude is uninstalled too', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard' });
+    await r.sync.sync();
+    setEnabled(r, 'beta@youcoded', null);
+    expect((await r.sync.sync()).removed).toEqual(['beta']);
+  });
+
+  it('an unreadable settings.json removes nothing and spawns nothing', async () => {
+    const r = rig({ alpha: 'standard' });
+    await r.sync.sync();
+    fs.writeFileSync(path.join(r.claudeDir, 'settings.json'), '{ torn');
+    const before = r.calls().length;
+    expect(await r.sync.sync()).toMatchObject({ ran: false, reason: 'settings-unreadable' });
+    expect(r.calls().length).toBe(before);
+  });
+
+  it('never used Antigravity: a skills change spawns nothing and writes nothing (no ~/.gemini)', async () => {
+    const r = rig({ alpha: 'standard' });
+    r.sync.noteSkillsChanged();
+    await new Promise((res) => setTimeout(res, 200));
+    expect(r.calls()).toEqual([]);
+    expect(fs.existsSync(path.join(r.home, '.gemini'))).toBe(false);
+    expect(fs.existsSync(path.join(r.yc, AGY_IMPORT_STATE_FILE))).toBe(false);
+  });
+
+  it('once an Antigravity chat has started, a skills change syncs after the quiet time', async () => {
+    const r = rig({ alpha: 'standard' });
+    await r.sync.beforeChat();
+    const before = r.calls().length;
+    setEnabled(r, 'alpha@youcoded', false);
+    r.sync.noteSkillsChanged(); r.sync.noteSkillsChanged();
+    await new Promise((res) => setTimeout(res, 400));
+    expect(r.calls().slice(before)).toContain('plugin uninstall alpha');
+    r.sync.dispose();
+  });
+
+  it('no agy installed: beforeChat does nothing and creates no state', async () => {
+    const r = rig({ alpha: 'standard' }, { resolveAgy: async () => null });
+    expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'no-agy' });
+    expect(fs.existsSync(path.join(r.yc, AGY_IMPORT_STATE_FILE))).toBe(false);
+  });
+
+  it('a hung import does not hold the chat back; the next start retries', async () => {
+    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 600 });
+    fs.writeFileSync(path.join(r.home, 'hang'), '');
+    const t0 = Date.now();
+    expect(await r.sync.beforeChat(150)).toEqual({ ran: false, reason: 'timeout' });
+    expect(Date.now() - t0).toBeLessThan(500);
+    fs.rmSync(path.join(r.home, 'hang'));
+    await new Promise((res) => setTimeout(res, 1200)); // the abandoned run ends (killed at 600 ms) and is recorded as failed
+    expect(state(r).hash).toBe('');
+    expect(state(r).lastError).toMatch(/timed out/);
+    expect(await r.sync.beforeChat()).toMatchObject({ ran: true, imported: ['alpha'] });
+    expect(state(r).hash).not.toBe('');
+  });
+
+  it('concurrent syncs share one run', async () => {
+    const r = rig({ alpha: 'standard' });
+    const results = await Promise.all([r.sync.sync(), r.sync.sync(), r.sync.sync()]);
+    expect(results.every((x) => x === results[0])).toBe(true);
+    await new Promise((res) => setTimeout(res, 100)); // the queued re-run finds the fingerprint unchanged
+    expect(r.calls().filter((c) => c === 'plugin import claude --force').length).toBe(1);
+  });
+
+  it('reports what did not convert: importer warnings, Claude-only tools, over-long text', async () => {
+    const r = rig({ alpha: 'standard' });
+    const dir = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'alpha');
+    fs.writeFileSync(path.join(dir, 'sse'), '');
+    fs.mkdirSync(path.join(dir, 'skills', 'big'));
+    fs.writeFileSync(path.join(dir, 'skills', 'big', 'SKILL.md'), `---\nname: big\nallowed-tools: Read, TodoWrite\n---\n${'x'.repeat(25_000)}`);
+    await r.sync.sync();
+    const nc = state(r).notConverted as Array<{ name: string; reason: string }>;
+    expect(nc.some((e) => e.name === 'alpha' && /streaming server/.test(e.reason))).toBe(true);
+    expect(nc.some((e) => e.name === 'big' && /TodoWrite/.test(e.reason))).toBe(true);
+    expect(nc.some((e) => e.name === 'big' && /cut off/.test(e.reason))).toBe(true);
+  });
+
+  it('the child never sees YOUCODED_* or CLAUDE_CODE_* variables', async () => {
+    const r = rig({ alpha: 'standard' }, { parentEnv: { HOME: '', PATH: process.env.PATH, YOUCODED_CC_CONTROL_TOKEN: 'secret', CLAUDE_CODE_X: '1' } });
+    let seen: NodeJS.ProcessEnv = {};
+    const home = r.home;
+    const sync = new AgySkillsSync({
+      resolveAgy: async () => process.execPath, youcodedDir: r.yc, homeDir: home, parentEnv: { HOME: home, YOUCODED_CC_CONTROL_TOKEN: 'secret', CLAUDE_CODE_X: '1', PATH: 'p' },
+      run: async (_p, _a, env) => { seen = env; return { code: 0, stdout: '', stderr: '' }; },
+    });
+    await sync.sync();
+    expect(seen.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
+    expect(seen.CLAUDE_CODE_X).toBeUndefined();
+    expect(seen.HOME).toBe(home);
+  });
+});
+
+describe('importer output and tool-name scan', () => {
+  it('parses ok / skip lines and attaches warnings to the plugin above them', () => {
+    const out = '  [ok]    a\n          ✔ skills : 1 installed (x)\n          ⚠ MCP server "d" skipped: the legacy SSE transport isn\'t supported\n  [skip]  b (already imported, use --force to re-import)\n';
+    expect(parseImportOutput(out)).toEqual([
+      { name: 'a', status: 'ok', warnings: ['MCP server "d" skipped: the legacy SSE transport isn\'t supported'] },
+      { name: 'b', status: 'skip', warnings: [] },
+    ]);
+  });
+  it('finds Claude-only tools in allowed-tools and body, and ignores ordinary words', () => {
+    expect(claudeOnlyToolsIn('---\nallowed-tools: Read, Task\n---\nbody')).toEqual(['Task']);
+    expect(claudeOnlyToolsIn('---\nname: x\n---\nCall TodoWrite then AskUserQuestion.')).toEqual(['TodoWrite', 'AskUserQuestion']);
+    expect(claudeOnlyToolsIn('---\nname: x\n---\nThis task is a Task for the team.')).toEqual([]);
+  });
+});
