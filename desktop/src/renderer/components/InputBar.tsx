@@ -815,6 +815,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // failure surfaces on the error banner instead of blocking sends.)
       // `force` is the "Send anyway" override (below): the gate already refused
       // once and the user chose to push through, so skip the re-check.
+      // AGY-SILENT-DEFAULT: non-native => the Claude PTY gate; `provider` is typed claude|native so Antigravity cannot arrive until slice 2 widens it.
       if (!force && provider !== 'native') {
         // WHY the screen too (2026-09-29): the chat state only knows what the
         // hook system and the known-title detector reported. A Claude Code

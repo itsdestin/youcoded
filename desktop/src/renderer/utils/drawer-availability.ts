@@ -8,6 +8,7 @@ import { SKILL_NOT_HERE_NATIVE, SKILL_UNREADABLE_MARK } from './notice-words';
 
 /** A YouCoded-runtime chat has no terminal, so a command that only runs in Claude Code is not offered there. Commands found on disk say nothing (runsIn absent) and stay. */
 export function commandOfferedIn(entry: CommandEntry, provider: string | undefined): boolean {
+  // AGY-SILENT-DEFAULT: only native hides Claude-Code commands; slice 2 decides what an Antigravity chat is offered.
   return !(provider === 'native' && entry.runsIn === 'claude-code');
 }
 

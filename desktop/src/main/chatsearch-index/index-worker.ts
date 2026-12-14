@@ -11,11 +11,13 @@ import type { IndexJob, IndexReply } from './index-worker-runner';
 // collection into workerData would also leave history-sized work on main.
 async function refresh(job: IndexJob): Promise<boolean> {
   const store = createConversationStore(job.storeRoot);
+  // AGY-SILENT-DEFAULT: search lanes are claude/native only; slice 2 adds an Antigravity lane once it has a transcript location.
   const lanes = await Promise.all((['claude', 'native'] as const).map(async (provider) => ({
     provider, lane: provider,
     records: await store.list(provider).catch(() => []),
     resolveTranscriptPath: (rec: import('../conversations/store-core').ConversationRecord) => {
       // Preserve the frozen native slug; CC's Windows drive casing differs.
+      // AGY-SILENT-DEFAULT: claude => CC path, anything else => native path; the lane list above admits only those two.
       const local = provider === 'claude'
         ? path.join(job.homeRoot, '.claude', 'projects', ccProjectSlug(rec.originalPath), `${rec.id}.jsonl`)
         : path.join(job.homeRoot, '.youcoded', 'sessions', nativeStoreSlug(rec.originalPath), `${rec.id}.jsonl`);

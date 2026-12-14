@@ -637,6 +637,7 @@ export function registerIpcHandlers(
     if (!PROVIDER_CAPS[providerOrLegacyClaude(opts.provider)].launchable) {
       throw new Error(`The ${opts.provider} provider cannot start a session yet.`);
     }
+    // AGY-SILENT-DEFAULT: non-native => Node/Claude prerequisites; the `launchable` refusal just above stops every provider that is not claude/native/shell.
     if (providerOrLegacyClaude(opts.provider) !== 'native') {
       const refusal = await nodeRefusal('for this kind of session');
       if (refusal) throw new Error(refusal);
@@ -1376,6 +1377,7 @@ export function registerIpcHandlers(
     dispose: async (info: SessionInfo) => {
       // WHY: destroySession only requests a PTY kill; cancellation must wait
       // for the worker's proven exit before relinquishing lease authority.
+      // AGY-SILENT-DEFAULT: non-claude => native host teardown; handoff attempts begin() only claude/native, so no other provider reaches this.
       if (info.provider === 'claude') {
         if ((await sessionManager.stopSessionForHandoff(info.id)).status !== 'stopped')
           throw new Error('Canceled writer stop is unproven.');
@@ -1451,6 +1453,7 @@ export function registerIpcHandlers(
         if (!info || sessionIdMap.get(desktopId) !== conversationId ||
             (info.provider !== 'claude' && info.provider !== 'native')) return null;
         const provider = info.provider;
+        // AGY-SILENT-DEFAULT: the refusal above admits claude/native only, so these `=== 'native'` picks cannot see another provider; revisit with slice 2.
         const native = provider === 'native' ? nativeHost.captureHandoffWriter(desktopId) : null;
         const watched = provider === 'claude' ? transcriptWatcher.pageSourceFor(desktopId) : null;
         const source = provider === 'native' ? native?.transcriptPath : watched?.jsonlPath;
@@ -2151,6 +2154,7 @@ export function registerIpcHandlers(
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
+    // AGY-SILENT-DEFAULT: only native has an in-process host to drain here; slice 2's Antigravity host adds its own teardown.
     const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
     const stop = nativeHost.destroy(sessionId);
     // WHY: capture provider before the await; SessionManager deletes its entry after emit.

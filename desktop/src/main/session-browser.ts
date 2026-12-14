@@ -703,6 +703,7 @@ export async function listPastSessions(
     const { getConversationStore, buildLocalProjectResolver } = await import('./conversations/service');
     const store = getConversationStore();
     if (store) {
+      // AGY-SILENT-DEFAULT: resume browser merges claude+native store buckets only; slice 2 adds Antigravity records.
       const records = [...await store.list('claude'), ...await store.list('native')];
       // Resolve a store record's project the SAME way the materialize sweep does
       // (originalPath → managed-by-name → saved-by-basename). Built ONCE per
@@ -724,6 +725,7 @@ export async function listPastSessions(
         // native turn loop) against the transcript the live session is
         // actively appending to.
         if (activeSessionIds?.has(rec.id)) continue;
+        // AGY-SILENT-DEFAULT: non-native => treated as a Claude row below; only claude/native records exist until slice 2.
         const isNative = rec.provider === 'native';
         const legacy = deduped.get(rec.id);
         // Store flags are { value, updatedAt }; extractStoreMeta keeps the ON

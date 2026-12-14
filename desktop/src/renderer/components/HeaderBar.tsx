@@ -5,6 +5,7 @@ import { GamepadIcon } from './Icons';
 import SessionStrip from './SessionStrip';
 import type { SessionStatusColor } from './StatusDot';
 import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
@@ -457,7 +458,9 @@ export default React.memo(function HeaderBar({
   // image: it is nothing BUT a terminal, and switching it to chat would show an
   // empty chat pane, so it has no toggle either.
   const activeSessionProvider = sessions.find(s => s.id === activeSessionId)?.provider;
-  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell';
+  // WHY isClaudeCode (was: not native and not shell): the toggle shows a PTY's terminal, and only Claude Code has one a person
+  // may look at — Antigravity has no PTY, so an `!==` list would have drawn it an empty terminal.
+  const showToggle = isClaudeCode(activeSessionProvider);
 
   // Measure whether the header has room for the toggle labels. The labels
   // are the first things to drop; below that threshold, flex still has

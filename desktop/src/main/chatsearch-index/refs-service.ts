@@ -27,10 +27,12 @@ const NATIVE_SESSIONS = () => path.join(new NativeHome().root, 'sessions');
 // an unchanged file. Bounded inside readTranscriptSlice.
 const sliceCache = new Map<string, SliceCacheEntry>();
 
+// AGY-SILENT-DEFAULT (this file's native/claude ternaries): ChatsearchProvider is claude|native; slice 2 adds an Antigravity root and slug.
 const transcriptPathForSlug = (provider: ChatsearchProvider, slug: string, id: string) =>
   path.join(provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS(), slug, `${id}.jsonl`);
 
 function localTranscriptPath(provider: ChatsearchProvider, localPath: string, id: string): string {
+  // AGY-SILENT-DEFAULT: non-native => Claude slug (provider is claude|native here).
   return transcriptPathForSlug(provider, provider === 'native' ? nativeStoreSlug(localPath) : ccProjectSlug(localPath), id);
 }
 
@@ -85,6 +87,7 @@ async function readMetaCached(dir: string, provider: ChatsearchProvider): Promis
 // the time this runs (transcript-reader.ts), so it cannot escape the root. The
 // scan is one existence check per project folder and only ever runs on a miss.
 async function findLocalTranscript(provider: ChatsearchProvider, id: string): Promise<string | null> {
+  // AGY-SILENT-DEFAULT: non-native => Claude's projects root.
   const root = provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS();
   let slugs: string[];
   try { slugs = await fs.promises.readdir(root); } catch { return null; }
@@ -107,12 +110,14 @@ export async function resolveConversations(shortIds: unknown): Promise<{ ok: tru
       resolveLocal,
       // WHY async access (2026-10-22 freeze hunt): one blocking stat per resolved card on the main thread.
       transcriptExistsLocally: (p, local, id) => fs.promises.access(localTranscriptPath(p, local, id)).then(() => true, () => false),
+      // AGY-SILENT-DEFAULT: non-native => Claude slug.
       slugFor: (p, local) => (p === 'native' ? nativeStoreSlug(local) : ccProjectSlug(local)),
     }),
   };
 }
 
 export async function readConversation(req: ChatsearchReadRequest): Promise<ChatsearchReadResponse> {
+  // AGY-SILENT-DEFAULT: the read request admits claude/native only (a refusal, not a default); slice 2 adds antigravity.
   if (!req || (req.provider !== 'claude' && req.provider !== 'native') || typeof req.id !== 'string') {
     return { ok: false, error: 'Bad request' };
   }

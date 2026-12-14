@@ -239,6 +239,7 @@ export default function ContextPopup({
       action={<Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }}>Change</Button>}
     />
   ) : (
+    // AGY-SILENT-DEFAULT: non-claude => "this model"; slice 2 decides Antigravity's wording.
     <FixedSize window={windowTokens} note={provider === 'claude' ? 'Set by Claude Code' : 'Set by this model'} />
   );
 

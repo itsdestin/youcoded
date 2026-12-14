@@ -153,7 +153,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's permission
   // flow, and a native session has neither a PTY nor that flow. Same gate as
   // the welcome form, SessionStrip's form and the Resume Browser's per-row one.
-  const showSkipPermissions = runtime !== 'native';
+  // WHY ===: Runtime is a closed 'claude' | 'native' union; a third runtime must be named here, not inherit the switch.
+  const showSkipPermissions = runtime === 'claude';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

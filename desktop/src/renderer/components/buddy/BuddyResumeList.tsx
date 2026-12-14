@@ -5,6 +5,7 @@ import { persistLastBinding } from '../RuntimeBinding';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { takeoverDialogCopy, type TakeoverDialogPhase } from '../takeover-dialog-copy';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
+import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 
 /** The subset of session.browse()'s row this list reads. The full shape lives
@@ -131,6 +132,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
    *  chosen — that is the "never auto-launch a binding" rule, not an oversight. */
   const rowChoice = useCallback((s: PastSession): ModelChoice | null => {
     if (s.provider === 'native') return choice?.runtime === 'native' ? choice : null;
+    // AGY-SILENT-DEFAULT: non-native => Claude row choice; the buddy lists only claude/native rows in v1, slice 2 decides an Antigravity row.
     return choice ?? { runtime: 'claude', alias: defaultAlias };
   }, [choice, defaultAlias]);
 
@@ -272,7 +274,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       prefill={s.lastUsedModel}
                       // A resume cannot move a conversation between runtimes —
                       // the transcript belongs to the engine that wrote it.
-                      includeClaude={s.provider !== 'native'}
+                      includeClaude={isClaudeCode(s.provider)}
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
                     />

@@ -31,7 +31,7 @@ type CleanEntry =
 // only to find the pane in memory and never sends it.
 const SWITCH_CAUSES = ['pill', 'menu', 'key', 'drawer', 'auto', 'other'] as const;
 const SWITCH_VIEWS = new Set(['chat', 'terminal']);
-const SWITCH_KINDS = new Set(['claude', 'native', 'shell']);
+const SWITCH_KINDS = new Set(['claude', 'native', 'shell', 'antigravity']);
 const SWITCH_ENDS = new Set(['settled', 'streaming', 'cap', 'interrupted', 'hidden', 'closed']);
 const MAX_SWITCHES_PER_BATCH = 100;
 interface CleanSwitch {

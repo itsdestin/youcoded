@@ -27,6 +27,7 @@ const FILE_GAP_MS = 600;
 
 export interface OutgoingSend {
   sessionId: string;
+  // AGY-SILENT-DEFAULT: claude|native only; the PTY arm below is `not native`. Slice 2 widens this and makes the branch exhaustive.
   provider: 'claude' | 'native' | undefined;
   /** The sanitized text (`buildOutgoingMessage(...).ptyText`). */
   ptyText: string;
@@ -380,6 +381,7 @@ const pendingRetries = new Set<string>();
 export function sendAgain(args: {
   sessionId: string;
   sendId: string;
+  // AGY-SILENT-DEFAULT: claude|native only; the PTY arm below is `not native`. Slice 2 widens this and makes the branch exhaustive.
   provider: 'claude' | 'native' | undefined;
   content: string;
   attachments: readonly string[] | undefined;

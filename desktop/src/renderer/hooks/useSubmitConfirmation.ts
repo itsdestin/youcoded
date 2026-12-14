@@ -1,4 +1,5 @@
 import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { canRetrySubmit, screenInputBlock } from '../state/pty-input-gate';
@@ -201,7 +202,8 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
         // A shell session is skipped for the opposite reason: it HAS a PTY, and
         // the retry's bare `\r` would press Enter in the user's own shell.
         const trackProvider = argsRef.current.providerForSession?.(sessionId);
-        if (trackProvider === 'native' || trackProvider === 'shell') continue;
+        // WHY isClaudeCode (was: not native, not shell): the retry writes a bare Enter to a Claude PTY — no other provider has one.
+        if (!isClaudeCode(trackProvider)) continue;
         for (const entry of session.timeline) {
           if (entry.kind !== 'user' || !entry.pending || entry.sendTransport === 'direct' || entry.sendTransport === 'queue') continue;
           const messageId = entry.message.id;

@@ -133,6 +133,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
           for (const { id, evidence } of writers) {
             if (!evidence?.current() || !pin.active()) { deps.protectUnsafe?.(claudeId); return; }
             try {
+              // AGY-SILENT-DEFAULT: evidence.provider is typed claude|native (writer capture refuses others); non-native => Claude Escape.
               if (evidence.provider === 'native') { quiesced.push(id); await deps.quiesceNative(id); }
               else if (!deps.sessionManager.sendInput(id, '\x1b')) throw new Error('interrupt unavailable');
             } catch { deps.protectUnsafe?.(claudeId); return; }

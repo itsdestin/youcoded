@@ -681,6 +681,7 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
 // level up.
 async function listAllProviders(s: ConversationStore): Promise<ConversationRecord[]> {
   const out: ConversationRecord[] = [];
+  // AGY-SILENT-DEFAULT: lists only claude/native buckets; an Antigravity bucket arrives with slice 2's local transcript location.
   for (const p of ['claude', 'native'] as const) {
     try { out.push(...(await s.list(p))); } catch { /* isolated per bucket */ }
   }
@@ -920,6 +921,7 @@ export async function publishStoppedHandoff(
   if (!record) return { status: 'incomplete', reason: 'record absent' };
   return publishHandoffTranscript({ context, writer, stopped, currentWriter, record,
     conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
+    // @@: non-native => Claude's projects dir; TransferContext.provider is typed claude|native.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
@@ -970,6 +972,7 @@ export async function importConfirmedHandoff(context: TransferContext, pinActive
   const allowed = () => handoffPins.has(context.sessionId) && !sessions.has(context.sessionId) &&
     !heldForkIds().has(context.sessionId) && pinActive() && mayCommit();
   return importHandoffTranscript({ context, record, conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
+    // @@: non-native => Claude's projects dir; TransferContext.provider is typed claude|native.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     destination: localJsonlPath(projectPath, context.sessionId, context.provider), projectPath, mayCommit: allowed,
     resolveRecord: () => s.get(context.provider, context.sessionId),

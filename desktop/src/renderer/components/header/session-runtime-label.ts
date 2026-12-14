@@ -71,6 +71,7 @@ export function sessionRuntimeLabel(s: {
       color: brand?.color ?? UNBRANDED,
     };
   }
+  // AGY-SILENT-DEFAULT: everything not shell/native is labelled Claude Code; slice 2 adds the Antigravity label (it needs approved wording).
   // Claude Code. The model is an alias ('sonnet', 'claude-opus-5', …); an id
   // no alias matches shows nothing rather than a guess — the status bar's
   // "Model unknown" is its own affordance and does not belong in a list row.

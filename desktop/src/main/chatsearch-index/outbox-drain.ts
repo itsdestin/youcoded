@@ -69,6 +69,7 @@ async function applyFlag(store: Store, t: OutboxTarget, flagKey: string, value: 
   // read it from a native-runtime session), not whether the drainer can see a
   // live desktop id. noteFlagChanged uses it to pick which on-disk store to
   // write the flag into.
+  // AGY-SILENT-DEFAULT: `=== 'native'` picks the store; any other provider is written to the Claude store. Slice 2 adds Antigravity's.
   const res = await noteFlagChanged(t.id, flagKey, value, t.provider === 'native');
   if (!res.ok) return { ...t, op: 'flag', status: 'error', error: 'Could not save — conversation storage is not available on this device.' };
   broadcast.sessionMeta(t.id, { flag: flagKey, value });
@@ -98,6 +99,7 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
         const next = op.mode === 'set' ? op.text : appendNoteText(rec.note ?? '', deps.today(), op.text);
         if (next.length > NOTE_MAX_CHARS) { results.push({ ...t, op: 'note', status: 'refused', error: `note would exceed ${NOTE_MAX_CHARS} characters (${next.length})` }); continue; }
         if (next === (rec.note ?? '')) { results.push({ ...t, op: 'note', status: 'already' }); continue; }
+        // AGY-SILENT-DEFAULT: same native-or-Claude store pick as the flag path above.
         const res = await noteSessionNote(t.id, next, t.provider === 'native');
         if (!res.ok) { results.push({ ...t, op: 'note', status: 'error', error: 'Could not save — conversation storage is not available on this device.' }); continue; }
         deps.broadcast.sessionMeta(t.id, { note: next });

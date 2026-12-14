@@ -42,6 +42,7 @@ function emptyState(): WelcomeBackState {
   return { version: 1, open: {}, offer: [] };
 }
 
+// AGY-SILENT-DEFAULT: welcome-back restores claude/native only; slice 2 decides whether an Antigravity chat is restored.
 const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native'];
 
 function asEntry(value: unknown): WelcomeBackEntry | null {

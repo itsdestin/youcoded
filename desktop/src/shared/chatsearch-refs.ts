@@ -13,6 +13,7 @@ export type ChatsearchProvider = 'claude' | 'native';
 
 /** Lane names are developer jargon; users see these. */
 export function providerLabel(p: string): string {
+  // AGY-SILENT-DEFAULT: non-native => "Claude Code"; ChatsearchProvider is claude|native, slice 2 adds the Antigravity lane label.
   return p === 'native' ? 'YouCoded assistant' : 'Claude Code';
 }
 

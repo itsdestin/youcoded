@@ -128,6 +128,7 @@ export async function readTranscriptSlice(req: ChatsearchReadRequest, deps: Read
 
   try {
     const head = await readHead(chosen, st.size);
+    // AGY-SILENT-DEFAULT: non-native => Claude sidechain test; the request provider is validated to claude|native upstream (refs-service).
     if (req.provider === 'native' ? isNativeSpecialist(head) : isClaudeSidechain(head)) {
       return { ok: false, error: COPY.errNotAConversation };
     }

@@ -14,7 +14,7 @@ import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './compone
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot } from './components/header/phone-place-nav';
-import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
+import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
@@ -32,6 +32,7 @@ import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
+import { isClaudeCode } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -2755,6 +2756,7 @@ function AppInner() {
     void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name).then((ok: unknown) => {
       // WHY (code review F2): a built-in chat answers false because its model picker opened (the message waits for
       // that pick, or comes back when it is cancelled). Any other false is a declined takeover or a failed restart.
+      // AGY-SILENT-DEFAULT: non-native => give the words back; an Antigravity resume (slice 2) must decide this explicitly.
       if (!ok && c.provider !== 'native') giveBackPastMessageRef.current(c.sessionId);
     });
   }, []);
@@ -3127,7 +3129,7 @@ function AppInner() {
     const provider = sessions.find((s: any) => s.id === sessionId)?.provider;
     announceSwitch({
       sessionId, record: prev !== null, viewMode: currentViewMode,
-      kind: provider === 'native' ? 'native' : provider === 'shell' ? 'shell' : 'claude',
+      kind: switchKindOf(provider),
       streaming: !!chatStore.getState().get(sessionId)?.isThinking,
       sessionCount: sessions.length,
     });
@@ -3201,12 +3203,15 @@ function AppInner() {
       // Native sessions have no PTY — interrupt the in-process harness stream
       // directly. (native.interrupt is the provider-side equivalent of the ESC
       // byte; a raw \x1b would go nowhere.)
-      if (s.provider === 'native') {
-        window.claude.native.interrupt(s.activeSessionId);
-        return;
+      // WHY a switch (was: native → interrupt, EVERYTHING ELSE → a Claude Escape): an Antigravity chat stops through
+      // `session/cancel` (slice 2), and a shell has no assistant turn — neither may be sent Claude's Escape.
+      switch (s.provider) {
+        case 'native': window.claude.native.interrupt(s.activeSessionId); return;
+        // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
+        case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
+        case 'shell': return; // the terminal view already forwards Escape to the shell itself
+        case 'antigravity': return; // AGY-SILENT-DEFAULT: nothing to stop until slice 2 wires `acp-cancel` (PROVIDER_CAPS.stopVia)
       }
-      // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
-      stopClaudeTurn(s.activeSessionId);
     };
     // Bubble phase on purpose — EscCloseProvider owns capture phase, and we
     // need to read e.defaultPrevented AFTER capture-phase overlay handlers run.
@@ -4639,7 +4644,7 @@ function AppInner() {
         // their prompt. Both hide the button.
         // WHY the antigravity clause: /config is Claude Code's own screen typed into a PTY; the old two-clause test admitted Antigravity.
         // The first two clauses stay verbatim because scripts/ast-grep/rules/shell-session-no-claude-ui.yml pins that text.
-        showAdvanced={currentSession?.provider !== 'native' && currentSession?.provider !== 'shell' && currentSession?.provider !== 'antigravity'}
+        showAdvanced={isClaudeCode(currentSession?.provider)}
       />
       <ModelPickerPopup
         // A shell session has no model, so it must never open the picker — the

@@ -754,7 +754,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
   const SW_CAP_MS = 3000;
   const SW_PER_MIN = 120;
   const SW_CAUSES = ['pill', 'menu', 'key', 'drawer', 'auto', 'other'];
-  const SW_KINDS = ['claude', 'native', 'shell'];
+  const SW_KINDS = ['claude', 'native', 'shell', 'antigravity']; // WHY listed: an unlisted kind is recorded as 'claude'
   const SW_ID_RE = /^[A-Za-z0-9_:.-]{1,100}$/;
   const pnow = (): number => (typeof env.perf.now === 'function' ? env.perf.now() : env.now() - env.perf.timeOrigin);
   const visited = new Set<string>(); // sessions this window has shown (memory only; never written)
