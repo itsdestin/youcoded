@@ -146,22 +146,22 @@ describe('AgyManager permissions', () => {
   it('publishes the native card shape and answers Allow with the agent\'s own allow option', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
-    expect(cardFor(r)).toMatchObject({ sessionId: 'yc-1', payload: { _requestId: 'agy-1', tool_name: 'Bash', tool_input: { command: 'echo hi' }, denyListed: false, external: false } });
-    expect(r.manager.respondPermission('agy-1', { decision: { behavior: 'allow' } })).toBe(true);
+    expect(cardFor(r)).toMatchObject({ sessionId: 'yc-1', payload: { _requestId: 'agy:yc-1:1', tool_name: 'Bash', tool_input: { command: 'echo hi' }, denyListed: false, external: false } });
+    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(true);
     await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
     expect(answerOf(r)).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
-    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionResolved', payload: { _requestId: 'agy-1' } });
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionResolved', payload: { _requestId: 'agy:yc-1:1' } });
   });
 
   it('answers Deny with the deny option, and any other answer as cancelled', async () => {
     const d = await ask();
     await vi.waitFor(() => expect(cardFor(d)).toBeTruthy());
-    d.manager.respondPermission('agy-1', { decision: { behavior: 'deny' } });
+    d.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'deny' } });
     await vi.waitFor(() => expect(answerOf(d)).toBeTruthy());
     expect(answerOf(d)).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     const c = await ask();
     await vi.waitFor(() => expect(cardFor(c)).toBeTruthy());
-    c.manager.respondPermission('agy-1', { decision: { behavior: 'maybe' } });
+    c.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'maybe' } });
     await vi.waitFor(() => expect(answerOf(c)).toBeTruthy());
     expect(answerOf(c)).toEqual({ outcome: { outcome: 'cancelled' } });
   });
@@ -199,7 +199,7 @@ describe('AgyManager permissions', () => {
     const r = await ask({ rules: { rulesFor: async () => [], remember: async (_c, rule) => { saved.push(rule); } } });
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     expect(cardFor(r)!.payload.permission_suggestions).toEqual(['agy:always-allow']);
-    r.manager.respondPermission('agy-1', { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+    r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ tool: 'Bash', pattern: 'echo hi', action: 'allow' });
     const off = await ask({ rules: allowRule('echo hi'), rememberedAllowEnabled: () => false });
@@ -207,11 +207,28 @@ describe('AgyManager permissions', () => {
     expect(cardFor(off)!.payload.permission_suggestions).toBeUndefined();
   });
 
+  it('two chats whose agy asks carry the same JSON-RPC id never answer each other', async () => {
+    // WHY: agy numbers its asks per process, so every chat's first ask is id 1; the card's id must be unique across chats.
+    const r = rig([askScript(ECHO)]);
+    await r.manager.create('a', { cwd: tmp });
+    await r.manager.create('b', { cwd: tmp });
+    await r.manager.send('a', 'go'); await r.manager.send('b', 'go');
+    await vi.waitFor(() => expect(r.hooks.filter((h) => h.type === 'PermissionRequest')).toHaveLength(2));
+    const cardOf = (id: string) => r.hooks.find((h) => h.type === 'PermissionRequest' && h.sessionId === id)!.payload._requestId as string;
+    expect(cardOf('a')).not.toBe(cardOf('b'));
+    expect(r.manager.respondPermission(cardOf('b'), { decision: { behavior: 'allow' } })).toBe(true);
+    await vi.waitFor(() => expect(r.sent(1).some((m) => m.id === '1' && m.result)).toBe(true));
+    expect(r.sent(0).some((m) => m.id === '1' && m.result)).toBe(false); // chat a's ask is still waiting for ITS card
+    expect(r.manager.pendingPermissionEvents('a')).toHaveLength(1);
+    expect(r.manager.respondPermission(cardOf('a'), { decision: { behavior: 'deny' } })).toBe(true);
+    await vi.waitFor(() => expect(r.sent(0).find((m) => m.id === '1')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }));
+  });
+
   it('destroy with a card open expires the card and answers agy cancelled', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     await r.manager.destroy('yc-1');
-    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy-1' } });
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } });
     expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });

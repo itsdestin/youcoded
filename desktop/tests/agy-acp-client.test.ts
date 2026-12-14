@@ -98,7 +98,7 @@ describe('AgyAcpClient tool calls and permission asks', () => {
   it('shows agy\'s options verbatim on the ask', async () => {
     const { asks } = await runS2((p) => ({ outcome: permissionOutcome(p.options, 'allow') }));
     const permission = asks[0].side.find((s) => s.kind === 'permission');
-    expect(permission).toMatchObject({ ask: { requestId: 'agy-1', toolName: 'Bash', toolInput: { command: 'cat hello.txt' },
+    expect(permission).toMatchObject({ ask: { requestId: expect.stringMatching(/^agy:.+:1$/), toolName: 'Bash', toolInput: { command: 'cat hello.txt' },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
   });
 

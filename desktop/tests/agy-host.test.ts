@@ -122,7 +122,7 @@ describe('AgyHost tool calls and permissions', () => {
   it('shows an Allow as the agent\'s own option, then draws the file write with its diff', async () => {
     const r = rig([S2], { modelId: MODEL });
     const ask = await untilAsk(r);
-    expect(ask).toMatchObject({ requestId: 'agy-1', toolName: 'Bash', options: [{ optionId: 'allow' }, { optionId: 'deny' }] });
+    expect(ask).toMatchObject({ requestId: 'agy:yc-1:1', toolName: 'Bash', options: [{ optionId: 'allow' }, { optionId: 'deny' }] });
     expect(r.host.respondPermission(ask.requestId, 'allow')).toBe(true);
     await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
     expect(r.sent().find((m) => m.result && m.id === '1')!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });

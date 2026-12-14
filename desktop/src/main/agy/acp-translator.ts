@@ -252,12 +252,16 @@ export class AcpTranslator {
     }
   }
 
-  /** An agent->client `session/request_permission`. The tool card is announced first if it has not been. */
+  /**
+   * An agent->client `session/request_permission`. The tool card is announced first if it has not been.
+   * WHY the card id carries the chat id: agy numbers its asks per PROCESS (every chat's first ask is id 1), and the permission map
+   * and the card's respond are app-wide, so a bare agy id let Allow on chat A answer chat B's ask.
+   */
   permissionRequest(requestId: string | number, request: AcpPermissionRequest): AcpTranslation {
     const announced = this.toolUpdate(request.toolCall);
     const shape = toolShape(request.toolCall);
     const ask: AgyPermissionAsk = {
-      requestId: `agy-${requestId}`, toolUseId: request.toolCall.toolCallId, toolName: shape.toolName, toolInput: shape.toolInput, options: request.options ?? [],
+      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: request.toolCall.toolCallId, toolName: shape.toolName, toolInput: shape.toolInput, options: request.options ?? [],
     };
     return { events: announced.events, side: [...announced.side, { kind: 'permission', ask }] };
   }
