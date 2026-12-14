@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
 import { AcpTranslator, permissionResult } from './acp-translator';
-import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
@@ -52,6 +52,7 @@ interface PendingSend { text: string; steer: boolean; settle: (result: AgySendRe
 
 export class AgyHost {
   private inFlight = 0;
+  private readonly asks = new Map<string, { options: AcpPermissionOption[]; resolve: (result: unknown) => void }>();
   private readonly awaiting = new Set<PendingSend>();
   private state: AgyHostState = 'starting';
   private client: Client | null = null;
@@ -197,8 +198,41 @@ export class AgyHost {
 
   // Filled in by the next steps.
   private onExit(client: Client, info: AgyExit): void { void client; void info; }
-  private async onAgentRequest(client: Client, request: AgyAgentRequest): Promise<unknown> {
-    void client; void request; void AcpRpcError; void permissionResult; void ({} as AcpPermissionRequest);
-    return null;
+  /**
+   * agy's own requests. A permission ask becomes a card (onPermissionRequest) and waits for `respondPermission`; the
+   * client sends our return value back as the JSON-RPC result. Anything else is refused (-32601): the client declared no fs/terminal.
+   */
+  private onAgentRequest(client: Client, request: AgyAgentRequest): Promise<unknown> {
+    if (request.method !== 'session/request_permission' || !isRecord(request.params) || !isRecord(request.params.toolCall)) {
+      return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
+    }
+    if (client !== this.client || this.destroyed) return Promise.resolve(permissionResult([], 'cancel'));
+    const params = request.params as unknown as AcpPermissionRequest;
+    const translation = this.translator.permissionRequest(request.id, params);
+    return new Promise<unknown>((resolve) => {
+      const ask = translation.side.find((u) => u.kind === 'permission');
+      if (!ask || ask.kind !== 'permission') { resolve(permissionResult([], 'cancel')); return; }
+      // WHY register before emitting: a callback may answer synchronously.
+      this.asks.set(ask.ask.requestId, { options: params.options ?? [], resolve });
+      this.emit(translation);
+    });
+  }
+
+  /**
+   * Answer a permission card. `optionId` must be one of the options agy offered; anything else (including an unknown id)
+   * is answered `cancelled`, the one reply that is always valid and allows nothing. Returns false for an unknown/answered ask.
+   */
+  respondPermission(requestId: string, optionId: string | 'cancelled'): boolean {
+    const ask = this.asks.get(requestId);
+    if (!ask) return false;
+    this.asks.delete(requestId);
+    const offered = ask.options.some((o) => o.optionId === optionId);
+    ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : permissionResult(ask.options, 'cancel'));
+    return true;
+  }
+
+  /** Answer every open ask `cancelled` (destroy, crash): agy must never be left waiting on a card nobody can press. */
+  private cancelAsks(): void {
+    for (const [id, ask] of [...this.asks]) { this.asks.delete(id); ask.resolve(permissionResult(ask.options, 'cancel')); }
   }
 }
