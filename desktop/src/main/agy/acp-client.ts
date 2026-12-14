@@ -1,111 +1,237 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
+import {
+  AcpRpcError, isRecord,
+  type AcpContentBlock, type AcpInitializeResult, type AcpPromptResult,
+  type AcpSessionSetup, type JsonRpcId, type JsonRpcMessage,
+} from './acp-types';
 
-export type JsonRpcId = string | number;
-export interface JsonRpcError { code: number; message: string; data?: unknown }
-export interface JsonRpcMessage { jsonrpc: '2.0'; id?: JsonRpcId; method?: string; params?: unknown; result?: unknown; error?: JsonRpcError }
-export interface AgyClientOptions { binaryPath?: string; cwd: string; stderrLimit?: number }
+export { AcpRpcError } from './acp-types';
+export type { JsonRpcId, JsonRpcError, JsonRpcMessage } from './acp-types';
+
+export interface AgyClientOptions {
+  /** Path to the `agy` program. Injectable so tests run a fake; resolved by the caller (never read from ~/.gemini). */
+  binaryPath?: string;
+  /** Arguments after the program. Default `['acp']`. */
+  args?: string[];
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  /** Bytes of stderr kept (newest). Default 16 KiB. */
+  stderrLimit?: number;
+  /** Longest single protocol line accepted. A longer one is dropped with a protocol-error. Default 32 MiB. */
+  maxLineBytes?: number;
+  /** After close() ends stdin, how long the program may take to exit before it is killed. Default 2000 ms. */
+  closeGraceMs?: number;
+}
+
 export interface AgyNotification { method: string; params: unknown }
-export interface AgyAgentRequest { method: string; params: unknown }
+export interface AgyAgentRequest { id: JsonRpcId; method: string; params: unknown }
+export interface AgyExit { code: number | null; signal: NodeJS.Signals | null; stderr: string }
 
-/** A narrow ACP stdio client. WHY: agy owns its agent loop; this module only speaks its documented protocol. */
+/** The process is gone or never started — distinct from a JSON-RPC error the agent answered with. */
+export class AgyProcessError extends Error {
+  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed', readonly stderrTail = '') {
+    super(message);
+    this.name = 'AgyProcessError';
+  }
+}
+
+/**
+ * Answers an agent->client request. Return the JSON-RPC `result`, or throw `AcpRpcError` for an error answer.
+ * Any other throw becomes -32603. With no handler set, a permission ask is answered `cancelled` and any other
+ * method -32601, so the agent is never left waiting on us.
+ */
+export type AgyRequestHandler = (request: AgyAgentRequest) => unknown | Promise<unknown>;
+
+const METHOD_NOT_FOUND = -32601;
+const INTERNAL_ERROR = -32603;
+
+/**
+ * A narrow ACP stdio client: newline-delimited JSON-RPC 2.0 to ONE `agy acp` process (one per chat).
+ * WHY narrow: Antigravity owns its agent loop, tools and sandbox; this module only speaks its documented protocol
+ * and never touches its credentials or files (Terms §6; investigation 03-the-map.md §7).
+ *
+ * Events: 'notification' (AgyNotification), 'exit' (AgyExit), 'stderr' (chunk text), 'protocol-error' (Error).
+ * No event is named 'error', so an unlistened one can never throw out of the emitter.
+ */
 export class AgyAcpClient extends EventEmitter {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly decoder = new StringDecoder('utf8');
+  private readonly errDecoder = new StringDecoder('utf8');
   private input = '';
+  private skippingOversizedLine = false;
   private nextId = 1;
   private readonly pending = new Map<JsonRpcId, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private stderr = '';
   private readonly stderrLimit: number;
+  private readonly maxLineBytes: number;
+  private readonly closeGraceMs: number;
+  private requestHandler: AgyRequestHandler | null = null;
   private closed = false;
+  private exited = false;
+  private readonly exitWaiters: Array<() => void> = [];
 
   constructor(options: AgyClientOptions) {
     super();
     this.stderrLimit = options.stderrLimit ?? 16_384;
-    this.child = spawn(options.binaryPath ?? 'agy', ['acp'], { cwd: options.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.maxLineBytes = options.maxLineBytes ?? 32 * 1024 * 1024;
+    this.closeGraceMs = options.closeGraceMs ?? 2000;
+    this.child = spawn(options.binaryPath ?? 'agy', options.args ?? ['acp'], {
+      cwd: options.cwd, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'],
+    });
     this.child.stdout.on('data', (chunk: Buffer) => this.consume(this.decoder.write(chunk)));
     this.child.stderr.on('data', (chunk: Buffer) => {
-      this.stderr = (this.stderr + chunk.toString('utf8')).slice(-this.stderrLimit);
-      this.emit('stderr', this.stderr);
+      const text = this.errDecoder.write(chunk);
+      this.stderr = (this.stderr + text).slice(-this.stderrLimit);
+      this.emit('stderr', text);
     });
-    this.child.once('error', (error) => this.failAll(error));
-    this.child.once('exit', (code, signal) => {
-      this.closed = true;
-      this.failAll(new Error(`agy ACP exited (${code ?? signal ?? 'unknown'})`));
-      this.emit('exit', { code, signal, stderr: this.stderr });
-    });
+    // WHY: a write to a process that already died raises EPIPE on stdin; unhandled it would crash main.
+    this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
+    // WHY: 'error' means spawn failure (e.g. ENOENT) — no 'exit' follows one.
+    this.child.once('error', (error) => this.finish(null, null, new AgyProcessError(`agy could not be started: ${error.message}`, 'spawn-failed', this.stderr)));
+    this.child.once('exit', (code, signal) => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr)));
   }
 
   get stderrTail(): string { return this.stderr; }
+  get running(): boolean { return !this.closed && !this.exited; }
+
+  /** Install the one handler that answers the agent's own requests (permission asks, and any fs/terminal ask). */
+  setRequestHandler(handler: AgyRequestHandler | null): void { this.requestHandler = handler; }
 
   request<T = unknown>(method: string, params: unknown = {}): Promise<T> {
-    if (this.closed || !this.child.stdin.writable) return Promise.reject(new Error('agy ACP process is not running'));
+    if (!this.running || !this.child.stdin.writable) return Promise.reject(new AgyProcessError('agy ACP process is not running', 'not-running', this.stderr));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      const message: JsonRpcMessage = { jsonrpc: '2.0', id, method, params };
-      this.child.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
-        if (error) { this.pending.delete(id); reject(error); }
+      this.write({ jsonrpc: '2.0', id, method, params }, (error) => {
+        if (error && this.pending.delete(id)) reject(error);
       });
     });
   }
 
-  notify(method: string, params: unknown = {}): void {
-    if (this.closed || !this.child.stdin.writable) throw new Error('agy ACP process is not running');
-    this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`);
+  /** Fire-and-forget notification. Returns false (never throws) when the process is gone. */
+  notify(method: string, params: unknown = {}): boolean {
+    if (!this.running || !this.child.stdin.writable) return false;
+    this.write({ jsonrpc: '2.0', method, params });
+    return true;
   }
 
-  answer(id: JsonRpcId, result: unknown): void { this.writeResponse({ jsonrpc: '2.0', id, result }); }
-  answerError(id: JsonRpcId, error: JsonRpcError): void { this.writeResponse({ jsonrpc: '2.0', id, error }); }
-
-  async initialize(): Promise<unknown> {
-    return this.request('initialize', { protocolVersion: 1, clientInfo: { name: 'youcoded', version: '1' }, clientCapabilities: {
-      fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false },
-    } });
+  // The client does not declare fs or terminal: the agent runs its own tools in its own sandbox and nothing of
+  // ours executes a command for it (map §2). `auth.terminal` false = browser sign-in only.
+  initialize(): Promise<AcpInitializeResult> {
+    return this.request<AcpInitializeResult>('initialize', {
+      protocolVersion: 1,
+      clientInfo: { name: 'youcoded', version: '1' },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false } },
+    });
   }
-  async newSession(cwd: string, setModel?: string): Promise<unknown> {
-    const created = await this.request<{ sessionId?: string }>('session/new', { cwd, mcpServers: [] });
-    // WHY: the recorded ACP contract sets the model with a separate session/set_model request.
-    if (setModel && created.sessionId) await this.request('session/set_model', { sessionId: created.sessionId, modelId: setModel });
+
+  /** Browser sign-in: agy opens the browser itself; this resolves when it finishes. Never reads or stores a token. */
+  authenticate(methodId = 'oauth-personal'): Promise<unknown> { return this.request('authenticate', { methodId }); }
+
+  async newSession(cwd: string, setModel?: string): Promise<AcpSessionSetup> {
+    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [] });
+    // WHY a separate request: the recorded contract sets the model with session/set_model after session/new.
+    if (setModel && created?.sessionId) await this.setModel(created.sessionId, setModel);
     return created;
   }
-  prompt(sessionId: string, prompt: unknown[]): Promise<unknown> { return this.request('session/prompt', { sessionId, prompt }); }
-  cancel(sessionId: string): void { this.notify('session/cancel', { sessionId }); }
-  resume(sessionId: string, cwd: string): Promise<unknown> { return this.request('session/resume', { sessionId, cwd }); }
-  load(sessionId: string, cwd: string): Promise<unknown> { return this.request('session/load', { sessionId, cwd }); }
+  setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }); }
+  /** Resolves when the turn ENDS (stop reason); output streams meanwhile as 'notification' events. A second call mid-turn steers the running turn. */
+  prompt(sessionId: string, prompt: AcpContentBlock[]): Promise<AcpPromptResult> { return this.request<AcpPromptResult>('session/prompt', { sessionId, prompt }); }
+  /** Ask the agent to stop the turn; the pending prompt then resolves with stop reason `cancelled`. */
+  cancel(sessionId: string): boolean { return this.notify('session/cancel', { sessionId }); }
+  /** Re-attach with no replay (the agent remembers the earlier turns itself). */
+  resume(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers: [] }); }
+  /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
+  load(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers: [] }); }
+  closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
+
+  /**
+   * Clean shutdown: end stdin (agy exits when its pipe closes), wait for the exit, and kill only if it does not
+   * leave within `closeGraceMs`. Resolves once the process is gone; pending requests reject with AgyProcessError.
+   * WHY not a 'shutdown' request: that is not an ACP method, and the old code always waited out its failure.
+   */
   async close(): Promise<void> {
-    if (this.closed) return;
-    try { await this.request('shutdown', {}); } catch { /* benign: process exit is the fallback when ACP rejects shutdown */ }
+    if (this.exited) return;
     this.closed = true;
-    this.child.stdin.end();
-    this.child.kill();
+    const gone = new Promise<void>((resolve) => this.exitWaiters.push(resolve));
+    try { this.child.stdin.end(); } catch { /* benign: already closed */ }
+    const timer = setTimeout(() => { try { this.child.kill(); } catch { /* benign: already gone */ } }, this.closeGraceMs);
+    (timer as { unref?: () => void }).unref?.();
+    await gone;
+    clearTimeout(timer);
+  }
+
+  private write(message: JsonRpcMessage, done?: (error?: Error | null) => void): void {
+    this.child.stdin.write(`${JSON.stringify(message)}\n`, done);
   }
 
   private consume(text: string): void {
     this.input += text;
     for (;;) {
       const newline = this.input.indexOf('\n');
-      if (newline < 0) return;
-      const line = this.input.slice(0, newline).trim(); this.input = this.input.slice(newline + 1);
-      if (!line) continue;
-      let message: JsonRpcMessage;
-      try { message = JSON.parse(line) as JsonRpcMessage; } catch { this.emit('protocol-error', new Error('Invalid JSON-RPC line')); continue; }
-      if (message.id !== undefined && message.method === undefined) {
-        const pending = this.pending.get(message.id);
-        if (!pending) continue;
-        this.pending.delete(message.id);
-        if (message.error) pending.reject(new Error(`ACP ${message.error.code}: ${message.error.message}`)); else pending.resolve(message.result);
-      } else if (message.method && message.id !== undefined) this.emit('request', { id: message.id, method: message.method, params: message.params } satisfies AgyAgentRequest & { id: JsonRpcId });
-      else if (message.method) this.emit('notification', { method: message.method, params: message.params } satisfies AgyNotification);
+      if (newline < 0) {
+        // A line with no end in sight past the cap is dropped (and its tail skipped) so memory stays bounded.
+        if (this.input.length > this.maxLineBytes) {
+          this.input = '';
+          if (!this.skippingOversizedLine) this.emit('protocol-error', new Error('ACP line exceeded the size limit'));
+          this.skippingOversizedLine = true;
+        }
+        return;
+      }
+      const line = this.input.slice(0, newline).trim();
+      this.input = this.input.slice(newline + 1);
+      if (this.skippingOversizedLine) { this.skippingOversizedLine = false; continue; }
+      if (line) this.dispatch(line);
     }
   }
-  private writeResponse(message: JsonRpcMessage): void {
-    if (this.closed || !this.child.stdin.writable) throw new Error('agy ACP process is not running');
-    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+
+  private dispatch(line: string): void {
+    let message: unknown;
+    try { message = JSON.parse(line); } catch { this.emit('protocol-error', new Error('Invalid JSON-RPC line')); return; }
+    if (!isRecord(message)) { this.emit('protocol-error', new Error('JSON-RPC line is not an object')); return; }
+    const id = message.id;
+    const method = message.method;
+    const hasId = typeof id === 'string' || typeof id === 'number';
+    if (hasId && method === undefined) { this.settle(id, message as unknown as JsonRpcMessage); return; }
+    if (typeof method === 'string' && hasId) { void this.answerAgentRequest({ id, method, params: message.params }); return; }
+    if (typeof method === 'string') { this.emit('notification', { method, params: message.params } satisfies AgyNotification); return; }
+    // Anything else (no method, no usable id) is a kind we do not know; ignoring it is the contract.
   }
-  private failAll(error: Error): void {
-    for (const { reject } of this.pending.values()) reject(error);
+
+  private settle(id: JsonRpcId, message: JsonRpcMessage): void {
+    const waiting = this.pending.get(id);
+    if (!waiting) return;
+    this.pending.delete(id);
+    if (message.error) waiting.reject(new AcpRpcError(message.error.code, message.error.message, message.error.data));
+    else waiting.resolve(message.result);
+  }
+
+  private async answerAgentRequest(request: AgyAgentRequest): Promise<void> {
+    const reply = (message: JsonRpcMessage) => { if (this.running && this.child.stdin.writable) this.write(message); };
+    try {
+      if (!this.requestHandler) {
+        // WHY cancelled, never an allow: with no handler nobody has decided, and the safe answer to a permission ask is "no".
+        if (request.method === 'session/request_permission') { reply({ jsonrpc: '2.0', id: request.id, result: { outcome: { outcome: 'cancelled' } } }); return; }
+        reply({ jsonrpc: '2.0', id: request.id, error: { code: METHOD_NOT_FOUND, message: `Method not found: ${request.method}` } });
+        return;
+      }
+      const result = await this.requestHandler(request);
+      reply({ jsonrpc: '2.0', id: request.id, result: result ?? null });
+    } catch (error) {
+      if (error instanceof AcpRpcError) reply({ jsonrpc: '2.0', id: request.id, error: { code: error.code, message: error.message } });
+      else reply({ jsonrpc: '2.0', id: request.id, error: { code: INTERNAL_ERROR, message: error instanceof Error ? error.message : 'Internal error' } });
+    }
+  }
+
+  private finish(code: number | null, signal: NodeJS.Signals | null, reason: AgyProcessError): void {
+    if (this.exited) return;
+    this.exited = true;
+    this.closed = true;
+    for (const { reject } of this.pending.values()) reject(reason);
     this.pending.clear();
+    this.emit('exit', { code, signal, stderr: this.stderr } satisfies AgyExit);
+    for (const wake of this.exitWaiters.splice(0)) wake();
   }
 }
