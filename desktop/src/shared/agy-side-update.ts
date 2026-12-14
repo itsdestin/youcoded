@@ -4,7 +4,7 @@
 // WHY a payload of its own: no existing push fits - session:live's kinds are Claude/native facts the renderer switches over exhaustively.
 import type { AcpCommand, AcpPlanEntry, AcpTurnUsage } from '../main/agy/acp-types';
 
-export type AgySideUpdate =
+type AgySideUpdate =
   | { kind: 'usage'; used?: number; size?: number; turnUsage?: AcpTurnUsage }
   | { kind: 'commands'; commands: AcpCommand[] }
   | { kind: 'mode'; currentModeId: string }

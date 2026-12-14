@@ -1,4 +1,5 @@
 import { setBrowserAskListener } from './ipc/browser';
+import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { checkNamingModel } from './naming-model-check';
 import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
 import fs from 'fs';
@@ -1676,7 +1677,8 @@ export function registerIpcHandlers(
         }
         return;
       }
-      publish(sessionId, IPC.AGY_SIDE_UPDATE, { sessionId, update });
+      const pushed: AgySideUpdateEvent = { sessionId, update };
+      publish(sessionId, IPC.AGY_SIDE_UPDATE, pushed);
     },
   });
 

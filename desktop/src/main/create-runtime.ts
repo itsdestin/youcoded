@@ -706,7 +706,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});
       // WHY here: quit must leave no `agy acp` child behind.
-      const agyStopped = agy.destroyAll().catch(() => {});
+      const agyStopped = agy.destroyAll().catch(() => { /* benign: quit proceeds; a chat that would not close is reaped with the app */ });
       stopAdminPassword(); // refuse open password asks; final forget sweep
       // Awaited by the caller: never leave an orphaned llama-server on quit.
       const engineStopped = engineManager.stopAll().catch(() => {});

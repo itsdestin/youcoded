@@ -17,7 +17,7 @@ describe('provider capabilities', () => {
     expect(PROVIDER_CAPS[provider]).toEqual({
       usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true,
       supportsQueue: false, supportsResume: true, ownsStore: true,
-      stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: false,
+      stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true,
     });
   });
 

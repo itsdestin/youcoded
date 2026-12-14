@@ -20,10 +20,10 @@ import type { AgyPermissionAsk } from './host';
  * "Always allow". OFF: every ask goes to a card and no card offers "Always allow".
  * WHY client-side: agy offers only Allow / Deny (no "always" option in its own ACP), so a remembered grant can only live here.
  */
-export const AGY_REMEMBERED_ALLOW_ENABLED = true;
+const AGY_REMEMBERED_ALLOW_ENABLED = true;
 
 /** The marker the card sends back as `updatedPermissions[0]` when the person chose Always allow (CC-style suggestion). */
-export const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
+const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
 
 /** Tools whose permission subject is unambiguous (the command line or the file path). Anything else is never remembered. */
 const REMEMBERABLE = new Set(['Bash', 'Edit', 'Write']);
@@ -47,7 +47,7 @@ interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floor
 
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
-export function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { floorStop?: FloorStop; external: boolean } {
+function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { floorStop?: FloorStop; external: boolean } {
   const home = os.homedir();
   if (toolName === 'Bash' && typeof input.command === 'string') {
     const command = input.command;
