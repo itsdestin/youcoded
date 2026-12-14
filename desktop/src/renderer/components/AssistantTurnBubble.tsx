@@ -129,6 +129,7 @@ function TurnMetadataStrip({ turn }: { turn: AssistantTurn }) {
   return (
     <Tooltip text="Per-turn metadata from transcript">
       <div
+        data-no-read /* WHY: Read aloud speaks only the message's own words, never this model/token strip. */
         className="text-3xs text-fg-muted mt-1 pl-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono select-text"
       >
         {/* Fix: `<synthetic>` is CC's placeholder for a notice it wrote itself
@@ -553,7 +554,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
               matters MOST here: "when did it go silent?" is the first question
               an empty_response row raises. */}
           {showTimestamps && turn.timestamp && (
-            <div className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+            <div data-no-read /* WHY: Read aloud speaks the message text only, never the time under it (Destin, 2026-12-13). */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
               {formatBubbleTime(turn.timestamp)}
             </div>
           )}
@@ -655,7 +656,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                   carries no abnormal signal worth surfacing to the user. */}
               {isLastBubble && abnormalStopReason(turn.stopReason) && <StopReasonFooter reason={turn.stopReason!} provider={provider} />}
               {showTimestamps && isLastBubble && turn.timestamp && (
-                <div className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
+                <div data-no-read /* WHY: Read aloud speaks the message text only, never the time under it (Destin, 2026-12-13). */ className="bubble-timestamp text-4xs text-fg-muted/60 text-right mt-1 -mb-0.5 select-none leading-none">
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
