@@ -46,12 +46,18 @@ export interface AgyHostOptions {
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
   | { status: 'uncertain'; reason: string }
-  | { status: 'not-sent'; reason: string };
+  | { status: 'not-sent'; reason: string; needsReseed?: true };
 
 interface PendingSend { text: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
 
+/** `ok` = the conversation is attached again. `needsReseed` = agy no longer has it; start() a new one and re-send the history yourself. */
+export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false; needsReseed: true; reason: string };
+
 export class AgyHost {
   private inFlight = 0;
+  private replaying = false;
+  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> | null = null;
+  private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, { options: AcpPermissionOption[]; resolve: (result: unknown) => void }>();
   private readonly awaiting = new Set<PendingSend>();
   private state: AgyHostState = 'starting';
@@ -96,6 +102,7 @@ export class AgyHost {
   /** Spawn a client, wire it, run `initialize`. The client is `this.client` only once the handshake worked. */
   private async connect(): Promise<Client> {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
+    if (this.client) await this.discard(this.client); // a second start/resume replaces, never leaks, the first process
     const clientOptions: AgyClientOptions = {
       cwd: this.options.cwd, binaryPath: this.options.agyPath, resolveCommand: this.options.resolveCommand, ...this.options.clientOptions,
     };
@@ -104,6 +111,9 @@ export class AgyHost {
     client.on('notification', (n: AgyNotification) => { if (client === this.client) this.onNotification(n); });
     client.on('exit', (info: AgyExit) => this.onExit(client, info));
     client.setRequestHandler((request) => this.onAgentRequest(client, request));
+    // WHY a fresh translator per process: its exit report and open-tool bookkeeping are per process (see AcpTranslator.processExited).
+    this.translator = this.newTranslator();
+    this.inFlight = 0;
     this.client = client;
     try {
       await client.initialize();
@@ -112,6 +122,68 @@ export class AgyHost {
       throw error;
     }
     return client;
+  }
+
+  /**
+   * Re-attach to a saved agy conversation: `session/resume` (no replay), else `session/load` (its replay is swallowed - the
+   * chat already has the history), else `{ needsReseed: true }`. A process that cannot start or dies throws instead.
+   */
+  async resume(acpSessionId: string): Promise<AgyResumeResult> {
+    this.setState('starting');
+    const client = await this.connect();
+    let via: 'resume' | 'load' = 'resume';
+    try {
+      try {
+        await client.resume(acpSessionId, this.options.cwd);
+      } catch (first) {
+        if (first instanceof AgyProcessError) throw first;
+        via = 'load';
+        this.replaying = true;
+        try { await client.load(acpSessionId, this.options.cwd); } finally { this.replaying = false; }
+      }
+    } catch (error) {
+      if (error instanceof AgyProcessError) { await this.discard(client); this.setState('dead'); throw error; }
+      // WHY discard: a process with no session is no use to anyone; start() makes a fresh one.
+      await this.discard(client);
+      this.acpSessionId = null;
+      this.setState('dead');
+      return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
+    }
+    this.acpSessionId = acpSessionId;
+    // WHY set the model again: a resumed session keeps agy's last model; the user's choice for this chat wins.
+    if (this.options.modelId) await client.setModel(acpSessionId, this.options.modelId).catch(() => { /* benign: agy keeps its own model */ });
+    this.setState('idle');
+    return { ok: true, via };
+  }
+
+  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> {
+    this.reviving ??= (async () => {
+      try {
+        if (this.acpSessionId) {
+          const resumed = await this.resume(this.acpSessionId);
+          return resumed.ok ? { ok: true as const } : { ok: false as const, reason: resumed.reason, needsReseed: true as const };
+        }
+        await this.start();
+        return { ok: true as const };
+      } catch (error) {
+        return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+      } finally { this.reviving = null; }
+    })();
+    return this.reviving;
+  }
+
+  /** Idempotent. Answers open asks `cancelled`, closes the client (stdin end, kill after its grace) and leaves no child. */
+  destroy(): Promise<void> {
+    this.destroying ??= (async () => {
+      this.destroyed = true;
+      this.cancelAsks();
+      for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'This chat was closed before Antigravity confirmed the message.' });
+      const client = this.client;
+      this.client = null;
+      if (client) { client.setRequestHandler(null); await client.close().catch(() => { /* benign */ }); }
+      this.setState('dead');
+    })();
+    return this.destroying;
   }
 
   /** Close a client we are giving up on (idempotent; never throws). */
@@ -126,7 +198,16 @@ export class AgyHost {
    * next step, and only the LAST outstanding prompt ends the turn - see AcpTranslator.endPrompt). Resolves once delivery
    * is known, NOT when the turn ends; the turn's events stream through the callbacks.
    */
-  send(text: string): Promise<AgySendResult> {
+  async send(text: string): Promise<AgySendResult> {
+    // WHY transparent: a crashed process is replaced on the user's next message, resuming agy's own memory of the chat.
+    if (!this.destroyed && (this.state === 'dead' || this.reviving)) {
+      const revived = await this.revive();
+      if (!revived.ok) return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
+    }
+    return this.sendNow(text);
+  }
+
+  private sendNow(text: string): Promise<AgySendResult> {
     const client = this.client;
     if (this.destroyed || !client || !client.running || !this.acpSessionId || this.state === 'dead' || this.state === 'starting') {
       return Promise.resolve({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
@@ -182,6 +263,8 @@ export class AgyHost {
   }
 
   private onNotification(n: AgyNotification): void {
+    // WHY dropped: session/load replays the whole conversation as chunks; the chat already shows it (history is ours).
+    if (this.replaying) return;
     if (n.method !== 'session/update' || !isRecord(n.params)) return;
     // A streamed update proves a FIRST prompt (not a steer) was accepted.
     for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
@@ -196,8 +279,22 @@ export class AgyHost {
     }
   }
 
-  // Filled in by the next steps.
-  private onExit(client: Client, info: AgyExit): void { void client; void info; }
+  /**
+   * The process ended. Exactly ONE session-error per death (AcpTranslator.processExited is the one reporter), then 'dead'.
+   * Sends still waiting for proof settle `uncertain`; open permission asks are answered cancelled. A death while starting
+   * is not reported here: start()/resume() reject with the cause themselves.
+   */
+  private onExit(client: Client, info: AgyExit): void {
+    if (client !== this.client) return; // an old process, or one we closed ourselves
+    this.client = null;
+    this.cancelAsks();
+    if (this.destroyed) return;
+    const wasStarting = this.state === 'starting';
+    this.inFlight = 0;
+    for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
+    if (!wasStarting) this.emit(this.translator.processExited(info));
+    this.setState('dead');
+  }
   /**
    * agy's own requests. A permission ask becomes a card (onPermissionRequest) and waits for `respondPermission`; the
    * client sends our return value back as the JSON-RPC result. Anything else is refused (-32601): the client declared no fs/terminal.
