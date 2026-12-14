@@ -213,6 +213,33 @@ export class AgyHost {
     return this.reviving;
   }
 
+  /**
+   * Switch the model of the open conversation (ACP `session/set_model`). Measured against the real agy: it succeeds mid-turn and the turn
+   * ends normally, so this never waits for idle. On success the choice also becomes the host's own model, so a revive or resume after a crash
+   * reuses it, and later turn-complete events carry it. Never throws: failure is agy's own words.
+   * A chat whose process has died has nothing to ask; the choice is kept and the next start (the next send) applies it.
+   */
+  async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
+    const client = this.client;
+    const sessionId = this.acpSessionId;
+    if (this.state === 'dead' && !client) { this.adoptModel(modelId); return { ok: true }; }
+    if (!client || !sessionId || this.state === 'starting') return { ok: false, reason: 'Antigravity is still starting this chat. Try again in a moment.' };
+    try {
+      await client.setModel(sessionId, modelId);
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's model instead.
+    this.adoptModel(modelId);
+    return { ok: true };
+  }
+
+  private adoptModel(modelId: string): void {
+    this.options.modelId = modelId;
+    this.translator.setModel(modelId);
+  }
+
   /** Idempotent. Answers open asks `cancelled`, closes the client (stdin end, kill after its grace) and leaves no child. */
   destroy(): Promise<void> {
     this.destroying ??= (async () => {

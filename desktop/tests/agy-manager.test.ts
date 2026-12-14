@@ -607,3 +607,46 @@ describe('AgyManager.modelsNow', () => {
     expect(r.clients).toHaveLength(1);
   });
 });
+
+describe('AgyManager.setModel (live model switch)', () => {
+  const idle = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3), res(3));
+  const running = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3),
+    // WHY a first streamed chunk: that is what tells the host the prompt was accepted, so send() resolves while the turn is still running.
+    { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } } } } },
+    out('session/set_model', 4), res(4), res(3, { stopReason: 'end_turn' }));
+
+  it('sends session/set_model for the chat, and the saved header follows so a resume reuses it', async () => {
+    const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
+    const r = rig([idle()], { store });
+    await r.manager.create('yc-1', { cwd: tmp, modelId: undefined });
+    expect(await r.manager.setModel('yc-1', 'claude-opus-5-5-high')).toEqual({ status: 'switched' });
+    expect(r.sent().find((m) => m.method === 'session/set_model')?.params).toEqual({ sessionId: 'S', modelId: 'claude-opus-5-5-high' });
+    expect((await store.locate('yc-1'))?.model).toBe('claude-opus-5-5-high');
+  });
+
+  it('works while a turn is running (the turn still ends normally) and later turns are stamped with the new model', async () => {
+    const r = rig([running()]);
+    await r.manager.create('yc-1', { cwd: tmp, modelId: undefined });
+    expect(await r.manager.send('yc-1', 'go')).toMatchObject({ status: 'delivered' });
+    expect(r.manager.isRunning('yc-1')).toBe(true);
+    expect(await r.manager.setModel('yc-1', 'm-new')).toEqual({ status: 'switched' });
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    expect(r.events.some((e) => e.type === 'user-interrupt' || e.type === 'session-error')).toBe(false);
+    expect((r.events.find((e) => e.type === 'turn-complete') as any).data.model).toBe('m-new');
+  });
+
+  it("a refusal comes back as failed with agy's own message and changes nothing", async () => {
+    const refuse = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 3, error: { code: -32602, message: 'unknown model nope' } } });
+    const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
+    const r = rig([refuse], { store });
+    await r.manager.create('yc-1', { cwd: tmp, modelId: undefined });
+    expect(await r.manager.setModel('yc-1', 'nope')).toEqual({ status: 'failed', reason: 'error', detail: expect.stringContaining('unknown model nope') });
+    expect((await store.locate('yc-1'))?.model).toBeUndefined();
+  });
+
+  it('a chat that is not open is not-live', async () => {
+    const r = rig([idle()]);
+    expect(await r.manager.setModel('nope', 'm')).toEqual({ status: 'failed', reason: 'not-live' });
+  });
+});

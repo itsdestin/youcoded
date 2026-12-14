@@ -380,6 +380,20 @@ export class AgyManager {
     return host.send(text);
   }
 
+  /**
+   * Switch this chat's model, live (allowed mid-turn: agy accepts it and the turn ends normally). On success the saved header follows,
+   * so a later resume opens on the model the person chose. `error` carries agy's own words.
+   */
+  async setModel(sessionId: string, modelId: string): Promise<{ status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string }> {
+    const host = this.hosts.get(sessionId);
+    if (!host) return { status: 'failed', reason: 'not-live' };
+    const result = await host.setModel(modelId);
+    if (!result.ok) return { status: 'failed', reason: 'error', detail: result.reason };
+    const cwd = this.cwds.get(sessionId);
+    if (cwd && this.deps.store) await this.deps.store.updateHeader(cwd, sessionId, { model: modelId }).catch((e) => this.deps.log?.('antigravity model could not be saved', { sessionId, error: String(e) }));
+    return { status: 'switched' };
+  }
+
   /** permission:respond for an Antigravity card. False when the id is not an open Antigravity ask (the caller tries the next router). */
   respondPermission(requestId: string, decision: Record<string, unknown>): boolean { return this.permissions.respond(requestId, decision); }
 

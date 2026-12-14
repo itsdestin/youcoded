@@ -207,6 +207,9 @@ export const nativeChannels: MainChannelDef[] = [
     handler: async ({ sessionId, binding, summarize }, ctx) => {
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        // WHY the same channel: the picker, the phone door and the Android shell already call it; an Antigravity chat answers in the same
+        // vocabulary (switched / failed + agy's own message). Its model is agy's own id, so there is no fit check, summary or provider.
+        if (ctx.runtime.agy.has(sessionId)) return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
         if (result.status === 'switched') await recordModelUsed(ctx, sessionId);
         return result;

@@ -145,6 +145,9 @@ export class AcpTranslator {
   private readonly now: () => number;
   private readonly newUuid: () => string;
 
+  /** A live model switch: later turn-complete events carry the new model's id. */
+  setModel(model: string): void { this.options.model = model; }
+
   constructor(private readonly options: TranslatorOptions) {
     this.now = options.now ?? Date.now;
     this.newUuid = options.newUuid ?? randomUUID;

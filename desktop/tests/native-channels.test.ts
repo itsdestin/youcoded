@@ -166,7 +166,7 @@ describe('native:send', () => {
 
 describe('model swaps record the model used, for a phone too', () => {
   const rt = (extra: any = {}): any => ({
-    nativeHost: { setBinding: vi.fn(async () => true), switchModel: vi.fn(async () => ({ status: 'switched' })) },
+    agy: NO_AGY, nativeHost: { setBinding: vi.fn(async () => true), switchModel: vi.fn(async () => ({ status: 'switched' })) },
     resolvePortableModel: vi.fn(async () => ({ modelId: 'm1' })), ...extra,
   });
   it('set-binding and switch-model write through on both doors; a failed swap writes nothing', async () => {
@@ -190,6 +190,17 @@ describe('model swaps record the model used, for a phone too', () => {
       .toEqual({ status: 'failed', reason: 'error', detail: 'gone' });
     expect(await call('native:switch-model', { sessionId: 's', binding: { providerId: 'p', modelId: 'm' } }, phoneCtx(null)))
       .toEqual({ status: 'failed', reason: 'not-live' });
+  });
+  it("switch-model on an Antigravity chat goes to agy (not the native host), on both doors, with agy's own failure text", async () => {
+    const setModel = vi.fn(async (_id: string, m: string) => (m === 'bad' ? { status: 'failed', reason: 'error', detail: 'unknown model' } : { status: 'switched' }));
+    const switchModel = vi.fn();
+    const runtime = { agy: { ...NO_AGY, has: (id: string) => id === 'agy-1', setModel }, nativeHost: { switchModel }, resolvePortableModel: async () => null };
+    for (const ctx of [desktopCtx(runtime), phoneCtx(runtime)]) {
+      expect(await call('native:switch-model', { sessionId: 'agy-1', binding: { providerId: 'antigravity', modelId: 'm-2' } }, ctx)).toEqual({ status: 'switched' });
+      expect(await call('native:switch-model', { sessionId: 'agy-1', binding: { providerId: 'antigravity', modelId: 'bad' } }, ctx)).toEqual({ status: 'failed', reason: 'error', detail: 'unknown model' });
+    }
+    expect(setModel).toHaveBeenCalledWith('agy-1', 'm-2');
+    expect(switchModel).not.toHaveBeenCalled();
   });
 });
 
