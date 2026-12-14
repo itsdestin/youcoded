@@ -115,7 +115,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     () => skillProvider.getInstalled(),
     () => sessionManager.listSessions()[0]?.cwd ?? null,
   );
-  skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+  skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
 
   let nativeRuntime: NativeRuntime | null = null;
   const platform = headlessPlatform();
@@ -238,6 +238,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     route: process.env.YOUCODED_CHATGPT_ROUTE === 'official' ? 'official' : 'codex',
   });
   nativeRuntime = createRuntime({ userDataDir: userData, appVersion: app.getVersion(), platform, chatgptAuth, sessionManager });
+  // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
+  { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
   const { ipcMain } = await import('electron');
   const ipcWiring = registerIpcHandlers(ipcMain as any, sessionManager, NO_WINDOW as any, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester, deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },

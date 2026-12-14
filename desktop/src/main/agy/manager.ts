@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
+import type { AgySkillsSync } from './skills-sync';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
@@ -73,6 +74,8 @@ export interface AgyManagerDeps {
   orphanGroups?: AgyOrphanGroups;
   /** Where the models agy offered are kept between runs. Absent = no cache (unit tests of unrelated behaviour). */
   modelCache?: AgyModelCache;
+  /** Keeps the user's Claude skills imported into Antigravity (slice 4). Absent = chats start without a sync (unit tests). */
+  skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'>;
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
@@ -169,10 +172,26 @@ export class AgyManager {
     return this.agyPath;
   }
 
+  /** The resolved `agy` path, or null when it is not installed. Never throws; the skills sync uses the same lookup as chats. */
+  findAgy(): Promise<string | null> { return this.resolveAgy().catch(() => null); }
+
+  /** Claude's enabled skills changed: bring Antigravity's copy up to date (a no-op until an Antigravity chat has ever started). */
+  noteSkillsChanged(): void { this.deps.skills?.noteSkillsChanged(); }
+
+  /**
+   * WHY awaited here, before the chat opens: a new chat should already have the user's skills. beforeChat has its own hard
+   * time limit, so a slow import never holds the chat back (it keeps running and the next start retries).
+   */
+  private async syncSkills(): Promise<void> {
+    try { await this.deps.skills?.beforeChat(); }
+    catch (e) { this.deps.log?.('antigravity skills sync before a chat failed', { error: String(e) }); }
+  }
+
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
   async create(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
     if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const agyPath = await this.resolveAgy();
+    await this.syncSkills();
     const host = this.makeHost(sessionId, opts, agyPath);
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
@@ -201,6 +220,7 @@ export class AgyManager {
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
     const agyPath = await this.resolveAgy();
+    await this.syncSkills();
     const modelId = opts.modelId ?? saved.model;
     const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}) };
     const host = this.makeHost(sessionId, create, agyPath);

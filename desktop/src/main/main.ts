@@ -363,7 +363,7 @@ const commandProvider = new CommandProvider(
 
 // When skills change (plugin install/uninstall), invalidate the command
 // cache so skill-name dedup re-evaluates.
-skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
 // WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
 // state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
 // WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor
@@ -1084,6 +1084,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
 
   // One-core R1: the runtime is built where registerIpcHandlers used to build it inline; both doors get this one.
   nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService() });
+  // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
+  { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester,
       deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },

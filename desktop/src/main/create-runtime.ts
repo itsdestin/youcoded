@@ -66,6 +66,8 @@ import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { AgyManager } from './agy/manager';
+import { AgySkillsSync } from './agy/skills-sync';
+import { onPluginRegistryChanged } from './claude-code-registry';
 import { AgyModelCache, AGY_MODELS_FILE } from './agy/model-cache';
 import { AgyStore } from './agy/store';
 import { AgyOrphanGroups, AGY_GROUPS_DIR } from './agy/orphan-groups';
@@ -695,7 +697,15 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
   // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
-  const agy = new AgyManager({ store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  // Slice 4: the user's Claude skills follow them into Antigravity. `agy` below is the SAME lookup chats use; the sync only ever
+  // runs for someone who has started an Antigravity chat (see skills-sync.ts), so a Claude-only user's disk is never touched.
+  // The `.youcoded` folder is nativeHome.root.
+  let agyForSkills: AgyManager | null = null;
+  const skillsSync = new AgySkillsSync({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, log: (message, data) => log('WARN', 'AGY', message, data) });
+  const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
+  const agy = new AgyManager({ skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+
+  agyForSkills = agy;
 
   // WHY a delayed, unref'd sweep: it is a crash backstop (tool children of an `agy` the last run never got to close), so it must not
   // delay the first screen; it only ever signals groups whose leader is already gone (orphan-groups.ts).
@@ -710,6 +720,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
+      offRegistry();
+      skillsSync.dispose();
       // WHY: quit must wait for native transcript flush/MCP teardown as well as
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});

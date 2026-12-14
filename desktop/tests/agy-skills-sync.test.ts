@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { AgyManager } from '../src/main/agy/manager';
 import { AgySkillsSync, AGY_IMPORT_STATE_FILE } from '../src/main/agy/skills-sync';
 import { claudeOnlyToolsIn, parseImportOutput } from '../src/main/agy/skills-scan';
 
@@ -202,5 +203,40 @@ describe('importer output and tool-name scan', () => {
     expect(claudeOnlyToolsIn('---\nallowed-tools: Read, Task\n---\nbody')).toEqual(['Task']);
     expect(claudeOnlyToolsIn('---\nname: x\n---\nCall TodoWrite then AskUserQuestion.')).toEqual(['TodoWrite', 'AskUserQuestion']);
     expect(claudeOnlyToolsIn('---\nname: x\n---\nThis task is a Task for the team.')).toEqual([]);
+  });
+});
+
+describe('AgyManager hands every start to the skills sync first', () => {
+  const S1 = fileURLToPath(new URL('./fixtures/agy-acp/s1.jsonl', import.meta.url));
+  const FAKE_ACP = fileURLToPath(new URL('./helpers/fake-agy-acp.mjs', import.meta.url));
+  const managerWith = async (skills: ConstructorParameters<typeof AgyManager>[0]['skills'], resolveCommand: () => string = () => process.execPath) => {
+    const { AgyAcpClient } = await import('../src/main/agy/acp-client');
+    return new AgyManager({
+      skills, resolveCommand,
+      hostOptions: () => ({ clientFactory: (o) => new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_ACP, S1], closeGraceMs: 5000 }) }),
+    });
+  };
+
+  it('runs beforeChat before agy opens, and a sync that times out does not stop the chat', async () => {
+    const order: string[] = [];
+    const m = await managerWith({ beforeChat: async () => { order.push('sync'); return { ran: false, reason: 'timeout' } as const; }, noteSkillsChanged: () => undefined });
+    await m.create('yc-s', { cwd: tmp });
+    expect(order).toEqual(['sync']);
+    expect(m.has('yc-s')).toBe(true);
+    await m.destroyAll();
+  });
+
+  it('a sync that throws is logged and the chat still starts', async () => {
+    const m = await managerWith({ beforeChat: async () => { throw new Error('boom'); }, noteSkillsChanged: () => undefined });
+    await m.create('yc-t', { cwd: tmp });
+    expect(m.has('yc-t')).toBe(true);
+    await m.destroyAll();
+  });
+
+  it('agy not installed: the chat fails typed and the sync is never asked', async () => {
+    let asked = false;
+    const m = await managerWith({ beforeChat: async () => { asked = true; return { ran: false, reason: 'no-agy' } as const; }, noteSkillsChanged: () => undefined }, () => 'agy');
+    await expect(m.create('yc-u', { cwd: tmp })).rejects.toMatchObject({ code: 'not-installed' });
+    expect(asked).toBe(false);
   });
 });
