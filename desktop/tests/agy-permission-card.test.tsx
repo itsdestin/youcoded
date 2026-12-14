@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+// An Antigravity permission ask reuses the existing card (slice 2b). main publishes it as a hook:event PermissionRequest carrying the CC-style
+// suggestion 'agy:always-allow'; this pins that the card shows Yes / No / Always allow for it and that each press reaches permission:respond
+// (session.respondToPermission) with the shape main's AgyPermissions.respond reads.
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import ToolCard from '../src/renderer/components/ToolCard';
+import { applyHookEvent } from '../src/renderer/state/hook-dispatcher';
+import type { ToolCallState } from '../src/shared/types';
+
+describe('Antigravity permission card', () => {
+  let respond: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    respond = vi.fn().mockResolvedValue(true);
+    (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
+  });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  const ask = (suggestions?: string[]): ToolCallState => ({
+    id: 'tool-a', toolName: 'Bash', input: { command: 'ls' }, status: 'awaiting-approval', requestId: 'agy-req-1',
+    ...(suggestions ? { permissionSuggestions: suggestions } : {}),
+  } as unknown as ToolCallState);
+  const renderCard = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
+
+  it('shows Yes, No and Always allow when main offered the client-side suggestion', () => {
+    renderCard(ask(['agy:always-allow']));
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'No' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Always allow' })).toBeInTheDocument();
+  });
+
+  it('shows no Always allow when main offered none (a floor ask, an outside-folder ask)', () => {
+    renderCard(ask());
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+  });
+
+  it('Yes sends allow, No sends deny, Always allow sends allow with the agy marker', async () => {
+    renderCard(ask(['agy:always-allow']));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0][0]).toBe('agy-req-1');
+    expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' } });
+    cleanup();
+
+    respond.mockClear();
+    renderCard(ask(['agy:always-allow']));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'deny' } });
+    cleanup();
+
+    respond.mockClear();
+    renderCard(ask(['agy:always-allow']));
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+  });
+
+  it('the hook:event main publishes becomes an awaiting-approval card with the suggestion', () => {
+    const actions: any[] = [];
+    applyHookEvent({
+      sessionId: 's1', type: 'PermissionRequest', timestamp: 1,
+      payload: { tool_name: 'Bash', tool_input: { command: 'ls' }, _requestId: 'agy-req-1', permission_suggestions: ['agy:always-allow'] },
+    } as any, (a: any) => actions.push(a));
+    const req = actions.find((a) => a.type === 'PERMISSION_REQUEST');
+    expect(req).toMatchObject({ requestId: 'agy-req-1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
+  });
+});
