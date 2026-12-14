@@ -510,7 +510,10 @@ export class FirstRunManager extends EventEmitter {
     // Node first (2026-10-02): Claude Code sessions run through it, and this
     // click is the moment a person has chosen Claude Code. The card's
     // "Installing Claude Code…" covers both — the 'claude' row is what it reads.
-    const node = await detectNode();
+    // WHY skipped with a box (iPhone, Destin 2026-12-13: the card "flickers around a bit"): the phone itself has no
+    // Node to find, so this always read "not installed" and flashed "Installing Claude Code…" for a moment on every
+    // press, although Node lives in the box and ensureNode() has nothing to do there.
+    const node = claudeBox() ? { installed: true } : await detectNode();
     if (!node.installed) {
       this.updatePrereq('claude', { status: 'installing' });
       this.updatePrereq('node', { status: 'installing' });

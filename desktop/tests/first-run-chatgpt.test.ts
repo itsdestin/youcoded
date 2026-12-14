@@ -636,7 +636,7 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
   it('the wait screen offers Cancel, which asks main to stop the sign-in', async () => {
     const { firstRun } = stubClaude({ state: viewState({ currentStep: 'AUTHENTICATE', authMode: 'openrouter' }) });
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
-    await waitFor(() => expect(screen.getByText(/Finish signing in to OpenRouter/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/please sign in to OpenRouter/)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(firstRun.cancelAuth).toHaveBeenCalledTimes(1);
   });
@@ -793,7 +793,7 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
 
     // The screen is mid-sign-in: the spinner line, not the three buttons.
-    await waitFor(() => expect(screen.getByText(/A browser window should have opened/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Opening your browser, please sign in to/)).toBeTruthy());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(localStorage.getItem('youcoded-runtime-default')).toBeNull();
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();

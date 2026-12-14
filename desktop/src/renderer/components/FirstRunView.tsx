@@ -113,12 +113,13 @@ function AuthScreen({
   }
 
   if (authMode === 'oauth' || authMode === 'chatgpt' || authMode === 'openrouter') {
-    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : 'Claude';
+    // Wording: Destin, 2026-12-13 ("Opening your browser, please sign in to Claude Code.").
+    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : 'Claude Code';
     return (
       <div className={card}>
         <div className="flex items-center justify-center gap-2 text-sm text-fg-dim">
           <BrailleSpinner size="sm" />
-          <span>A browser window should have opened. Finish signing in to {where} there…</span>
+          <span>Opening your browser, please sign in to {where}.</span>
         </div>
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>

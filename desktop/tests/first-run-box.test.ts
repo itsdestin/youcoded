@@ -69,6 +69,23 @@ describe('setup on a device whose Claude Code runs in the box', () => {
     expect(fr.getState().currentStep).toBe('AUTHENTICATE');
   });
 
+  it('"Log in with Claude" on a phone that has Claude Code never flashes "Installing" (no Node to find on a phone)', async () => {
+    // The waiting card "flickers around a bit" (owner, on the phone): the phone has no Node of its own, so the Node
+    // check read "missing" and put the card into "Installing Claude Code…" for a moment on every press.
+    m.detectClaude.mockResolvedValue({ installed: true, version: '2.1.346' });
+    const fr = new FirstRunManager();
+    await fr.run();
+    m.detectNode.mockClear(); // setup's own checks may ask; only what the press does matters here
+    const seen: string[] = [];
+    fr.on('state-changed', (s: { prerequisites: { name: string; status: string }[] }) => {
+      for (const p of s.prerequisites) if (p.name === 'claude' || p.name === 'node') seen.push(`${p.name}:${p.status}`);
+    });
+    await fr.handleOAuthLogin().catch(() => { /* benign: no real login process here; only the states before it matter */ });
+    expect(m.detectNode).not.toHaveBeenCalled();
+    expect(m.ensureNode).not.toHaveBeenCalled();
+    expect(seen).not.toContain('claude:installing');
+  });
+
   it('a box that fails to start does not break setup (the sign-in tries again)', async () => {
     ensure.mockRejectedValue(new Error('offline'));
     const fr = new FirstRunManager();
