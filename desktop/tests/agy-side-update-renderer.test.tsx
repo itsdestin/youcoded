@@ -188,8 +188,19 @@ describe('the status bar for an Antigravity chat', () => {
 });
 
 describe('an Antigravity chat shows no PTY-only or Claude-only UI', () => {
-  it('is not Claude Code, has no terminal toggle, no alias cycling, no Claude model chip, no Claude-only commands', () => {
-    expect(isClaudeCode('antigravity')).toBe(false); // HeaderBar's terminal toggle is `showToggle = isClaudeCode(provider)`
+  it('renders no Claude model chip and no Claude permission chip, where a Claude Code chat draws both', () => {
+    // WHY modelChipFor: App builds StatusBar's `model` prop with it, so the chip's absence is decided there plus in StatusBar's own gates.
+    const claudeProps = (provider: string) => ({ provider, permissionMode: 'normal', onCyclePermission: vi.fn(), onOpenModelPicker: vi.fn(), model: modelChipFor({ provider, model: 'sonnet' }, 'sonnet') });
+    bar(claudeProps('antigravity'));
+    expect(document.querySelector('[data-model-chip]')).toBeNull();
+    expect(screen.queryByText('NORMAL')).toBeNull();
+    cleanup();
+    bar(claudeProps('claude'));
+    expect(document.querySelector('[data-model-chip]')).not.toBeNull(); // the control: a Claude Code chat does draw them
+    expect(screen.getAllByText('NORMAL').length).toBeGreaterThan(0);
+  });
+  it('is not Claude Code, has no alias cycling, no Claude model chip, no Claude-only commands', () => {
+    expect(isClaudeCode('antigravity')).toBe(false);
     expect(PROVIDER_CAPS.antigravity.usesPty).toBe(false);
     expect(supportsAliasCycling({ provider: 'antigravity' })).toBe(false); // /model via PTY
     expect(modelChipFor({ provider: 'antigravity', model: 'sonnet' }, 'sonnet')).toBeUndefined();
