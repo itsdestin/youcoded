@@ -1995,20 +1995,6 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
 /* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
-/* The phone menu's fade (Destin, 2026-12-14: "maybe add a cool fade out fade-in animation as the menu panel opens/closes"):
-   the panel slides as before; its CONTENTS (header, list, search, tabs) fade in a beat behind the slide and fade out a
-   little ahead of it, so the panel arrives as a surface first and its things settle onto it, and leaves the same way back.
-   Opacity only, on the panel's direct children, so the glass behind them is untouched. Only the ☰ slide fades: opened by a
-   drag the contents follow the finger, and a tab switch swaps screens in place with no motion at all (data-phone-tab). */
-@keyframes phone-menu-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes phone-menu-fade-out { from { opacity: 1; } to { opacity: 0; } }
-.session-menu[data-phone-menu][data-entry="slide"]:not([data-leaving]) > * {
-  animation: phone-menu-fade-in calc(var(--phone-page-ms) * 0.85) ease-out calc(var(--phone-page-ms) * 0.25) backwards;
-}
-.session-menu[data-phone-menu][data-leaving] > * {
-  animation: phone-menu-fade-out calc(var(--phone-page-ms) * 0.6) ease-in forwards;
-}
-html[data-phone-tab] .session-menu > * { animation: none !important; }
 /* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
    drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
    set only in the phone layout (usePhoneLayout: an unfolded phone is wider than 640px and keeps it). */
@@ -2054,7 +2040,6 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
 .phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
 @media (prefers-reduced-motion: reduce) {
   .session-menu, .screen-view { animation-duration: 1ms !important; }
-  .session-menu > * { animation: none !important; }
   .phone-page-shell { transition-duration: 1ms !important; }
 }
 
