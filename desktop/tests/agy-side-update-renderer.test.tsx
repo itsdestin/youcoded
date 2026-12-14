@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+// The renderer side of `agy:side-update` (slice 2b): the store, the two chat notes, the command drawer's own list, the status-bar chips, the
+// context popup wording, the runtime label, and that no Antigravity chat shows PTY-only UI.
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
+import { reduceAgySide, applyAgySideUpdate, getAgySide, useAgySide, resetAgySideForTests, agyModeWords } from '../src/renderer/state/agy-side-store';
+import { handleAgySideUpdate, agyCommandEntries, contextRestoredLabel, planLabel, AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
+import { chatReducer } from '../src/renderer/state/chat-reducer';
+import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
+import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';
+import { commandOfferedIn } from '../src/renderer/utils/drawer-availability';
+import { previewLaneFor, providerLabel } from '../src/shared/chatsearch-refs';
+import { isClaudeCode, PROVIDER_CAPS } from '../src/shared/session-capabilities';
+import { makeStoreWrapper } from './helpers/chat-store-harness';
+import StatusBar from '../src/renderer/components/StatusBar';
+import CommandDrawer from '../src/renderer/components/CommandDrawer';
+
+vi.mock('../src/renderer/state/skill-context', () => ({
+  useSkills: () => ({ drawerSkills: [], drawerCommands: [{ name: '/clear', description: 'Claude clear', source: 'youcoded', clickable: true }], favorites: [], setFavorite: vi.fn(), chips: [], quickChips: [], installed: [], refreshCommands: () => {} }),
+}));
+vi.mock('../src/renderer/state/marketplace-context', () => ({ useMarketplace: () => ({ skillEntries: [] }) }));
+
+const S = 'agy-1';
+beforeEach(() => {
+  resetAgySideForTests();
+  (window as any).localStorage = { _s: {} as Record<string, string>, getItem(k: string) { return this._s[k] ?? null; }, setItem(k: string, v: string) { this._s[k] = v; }, removeItem(k: string) { delete this._s[k]; } };
+  (window as any).claude = { tags: { list: async () => [] }, session: { getMeta: async () => ({}) }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} } };
+});
+afterEach(() => { cleanup(); });
+
+describe('the side store', () => {
+  it('keeps live context usage (used/size) and nothing per-turn', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'usage', used: 9927, size: 1048576, turnUsage: { inputTokens: 9911 } } });
+    expect(getAgySide(S).usage).toEqual({ used: 9927, size: 1048576 });
+    expect(Object.keys(getAgySide(S))).not.toContain('turnUsage');
+  });
+  it('keeps the agent\'s commands, its own mode id, the plan and an abnormal stop; ignores unknown kinds', () => {
+    const e = (update: any) => applyAgySideUpdate({ sessionId: S, update });
+    e({ kind: 'commands', commands: [{ name: 'goal', description: 'Run until done' }] });
+    e({ kind: 'mode', currentModeId: 'accept-edits' });
+    e({ kind: 'plan', entries: [{ content: 'Read the file' }] });
+    e({ kind: 'abnormal-stop', stopReason: 'refusal' });
+    e({ kind: 'unknown', updateKind: 'x' });
+    const s = getAgySide(S);
+    expect(s.commands.map((c) => c.name)).toEqual(['goal']);
+    expect(s.modeId).toBe('accept-edits');
+    expect(s.plan).toHaveLength(1);
+    expect(s.abnormalStop).toBe('refusal');
+  });
+  it('refusal and max_tokens stay distinguishable (the reason is kept as sent)', () => {
+    const a = reduceAgySide({ commands: [], plan: [] }, { kind: 'abnormal-stop', stopReason: 'refusal' });
+    const b = reduceAgySide({ commands: [], plan: [] }, { kind: 'abnormal-stop', stopReason: 'max_tokens' });
+    expect(a.abnormalStop).not.toBe(b.abnormalStop);
+  });
+  it('an unchanged update returns the same object (no redraw)', () => {
+    const s0 = reduceAgySide({ commands: [], plan: [] }, { kind: 'mode', currentModeId: 'plan' });
+    expect(reduceAgySide(s0, { kind: 'mode', currentModeId: 'plan' })).toBe(s0);
+  });
+  it('shows a mode in its own words', () => {
+    expect(agyModeWords('accept-edits')).toBe('Accept edits');
+    expect(agyModeWords('default')).toBe('Default');
+  });
+  it('a chat\'s hook re-renders only for that chat', () => {
+    let renders = 0;
+    function Probe() { renders++; useAgySide('other'); return null; }
+    render(<Probe />);
+    const before = renders;
+    act(() => applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'plan' } }));
+    expect(renders).toBe(before); // state of ANOTHER chat is the shared empty object: no new snapshot
+  });
+});
+
+describe('the quiet chat notes', () => {
+  const run = (update: any) => { let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S } as any); const dispatch = (a: any) => { st = chatReducer(st, a); }; handleAgySideUpdate({ sessionId: S, update }, dispatch, () => 5); return st.get(S)!; };
+  const notes = (s: any) => s.timeline.filter((e: any) => e.kind === 'system-marker').map((e: any) => e.marker.label);
+  it('context-restored is one note with the two counts, and no history is replayed', () => {
+    const s = run({ kind: 'context-restored', included: 12, omitted: 3 });
+    expect(notes(s)).toEqual([contextRestoredLabel(12, 3)]);
+    expect(s.timeline.filter((e: any) => e.kind === 'user')).toHaveLength(0);
+  });
+  it('the plan is one plain note, replaced in place when agy revises it', () => {
+    let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S } as any);
+    const dispatch = (a: any) => { st = chatReducer(st, a); };
+    handleAgySideUpdate({ sessionId: S, update: { kind: 'plan', entries: [{ content: 'one' }, { content: 'two' }] } }, dispatch, () => 1);
+    handleAgySideUpdate({ sessionId: S, update: { kind: 'plan', entries: [{ content: 'one' }, { content: 'three' }] } }, dispatch, () => 2);
+    expect(notes(st.get(S))).toEqual(['Plan: one · three']);
+    expect(planLabel([])).toBeNull();
+  });
+});
+
+describe('the command drawer lists the agent\'s own commands', () => {
+  const baseProps = { open: true, searchMode: true, externalFilter: '/', onSelect: () => {}, onClose: () => {}, onOpenManager: () => {}, onOpenMarketplace: () => {} };
+  it('turns agy\'s list into drawer entries that run as `/name args` prompt text (not interpreted here)', () => {
+    const e = agyCommandEntries([{ name: 'compact', description: 'Compact now' }, { name: 'goal', input: { hint: 'the goal' } }]);
+    expect(e[0]).toMatchObject({ name: '/compact', source: 'filesystem', clickable: true });
+    expect((e[1] as any).inputHint).toBe('the goal');
+    expect((e[0] as any).inputHint).toBeUndefined();
+  });
+  beforeEach(() => {
+    (window as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    (window as any).IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
+  });
+  it('an Antigravity chat shows ITS commands and none of Claude Code\'s / YouCoded\'s', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'commands', commands: [{ name: 'goal', description: 'Run until the goal is finished' }] } });
+    const onSelectCommand = vi.fn();
+    render(<CommandDrawer {...baseProps} provider="antigravity" sessionId={S} onSelectCommand={onSelectCommand} />);
+    expect(screen.getByText('/goal')).toBeInTheDocument();
+    expect(screen.queryByText('/clear')).toBeNull();
+    fireEvent.click(screen.getByText('/goal'));
+    expect(onSelectCommand).toHaveBeenCalledWith(expect.objectContaining({ name: '/goal' }));
+  });
+  it('a Claude Code chat still shows its own list', () => {
+    render(<CommandDrawer {...baseProps} provider="claude" sessionId="c1" onSelectCommand={() => {}} />);
+    expect(screen.getByText('/clear')).toBeInTheDocument();
+    expect(AGY_COMMAND_EVENT).toBe('youcoded:agy-command');
+  });
+});
+
+const statusData = {
+  usage: { five_hour: { utilization: 42, resets_at: new Date(Date.now() + 3.6e6).toISOString() }, seven_day: { utilization: 17, resets_at: new Date(Date.now() + 8.6e7).toISOString() } },
+  updateStatus: null, announcement: null, contextPercent: null, gitBranch: null, sessionStats: null, syncWarnings: [],
+} as any;
+const bar = (props: object = {}) => {
+  const { wrapper: Wrapper } = makeStoreWrapper();
+  return render(<Wrapper><StatusBar statusData={statusData} provider="antigravity" sessionId={S} {...props} /></Wrapper>);
+};
+
+describe('the status bar for an Antigravity chat', () => {
+  it('shows no Claude subscription chips and no Claude model chip', () => {
+    bar();
+    expect(screen.queryByText('5h:')).toBeNull();
+    expect(screen.queryByText('7d:')).toBeNull();
+    expect(screen.queryByText('Model unknown')).toBeNull();
+  });
+  it('shows Antigravity\'s own mode word, and the live context size when agy has sent one', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'accept-edits' } });
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'usage', used: 524288, size: 1048576 } });
+    window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['context']));
+    bar();
+    expect(screen.getByText('Accept edits')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Context: 50% remaining/ })).toBeInTheDocument();
+  });
+  it('shows no context chip before agy says a size (nothing invented)', () => {
+    window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['context']));
+    bar();
+    expect(screen.queryByRole('button', { name: /Context:/ })).toBeNull();
+  });
+});
+
+describe('an Antigravity chat shows no PTY-only or Claude-only UI', () => {
+  it('is not Claude Code, has no terminal toggle, no alias cycling, no Claude model chip, no Claude-only commands', () => {
+    expect(isClaudeCode('antigravity')).toBe(false); // HeaderBar's terminal toggle is `showToggle = isClaudeCode(provider)`
+    expect(PROVIDER_CAPS.antigravity.usesPty).toBe(false);
+    expect(supportsAliasCycling({ provider: 'antigravity' })).toBe(false); // /model via PTY
+    expect(modelChipFor({ provider: 'antigravity', model: 'sonnet' }, 'sonnet')).toBeUndefined();
+    expect(commandOfferedIn({ name: '/x', description: '', source: 'cc-builtin', clickable: true, runsIn: 'claude-code' }, 'antigravity')).toBe(false);
+  });
+  it('is labelled exactly "Antigravity" in the strip and in the Resume list, and previews its own lane', () => {
+    expect(sessionRuntimeLabel({ provider: 'antigravity' }).text).toBe('Antigravity');
+    expect(providerLabel('antigravity')).toBe('Antigravity');
+    expect(previewLaneFor('antigravity')).toBe('antigravity');
+    expect(previewLaneFor('native')).toBe('native');
+    expect(previewLaneFor(undefined)).toBe('claude');
+    expect(previewLaneFor('mystery')).toBeNull();
+  });
+});
