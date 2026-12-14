@@ -64,3 +64,11 @@ export function providerOrLegacyClaude(provider: unknown): SessionProvider {
 export function isClaudeCode(provider: string | undefined | null): boolean {
   return provider === undefined || provider === null || provider === 'claude';
 }
+
+/**
+ * Providers whose chat sends go out through `native:send` (no PTY): native and Antigravity. WHY from the caps table, not a `=== 'native'` list: a provider
+ * added later must say in PROVIDER_CAPS whether it owns a PTY, and this answers from that.
+ */
+export function sendsThroughNativeChannel(provider: string | undefined | null): provider is 'native' | 'antigravity' {
+  return isSessionProvider(provider) && provider !== 'shell' && !PROVIDER_CAPS[provider].usesPty;
+}

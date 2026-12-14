@@ -21,7 +21,7 @@ import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
 import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
-import { isClaudeCode } from '../../shared/session-capabilities';
+import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
@@ -215,7 +215,7 @@ export type NativeOutcome =
  * same sent / unsure / not-sent answers, but a Claude Code or shell send must never reach it (they have their own transports).
  */
 function nativeLikeProvider(provider: SessionProvider | undefined): 'native' | 'antigravity' {
-  if (provider === 'native' || provider === 'antigravity') return provider;
+  if (sendsThroughNativeChannel(provider)) return provider;
   throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
 }
 
@@ -440,7 +440,7 @@ export function sendAgain(args: {
   if (window.claude.session.canSend?.() === false) { notify('Not connected — the original message is still here.'); return; }
   const { ptyText, paths } = splitSentContent(args.content, args.attachments);
   const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId };
-  if (args.provider === 'native' || args.provider === 'antigravity') {
+  if (sendsThroughNativeChannel(args.provider)) {
     const key = JSON.stringify([args.sessionId, args.sendId]);
     if (pendingRetries.has(key)) return;
     pendingRetries.add(key);

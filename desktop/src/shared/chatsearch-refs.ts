@@ -8,6 +8,7 @@
 // unit test must run it without React. One function, two consumers — they can
 // never disagree about what a call is.
 import type { ToolCallState, TranscriptPageResult } from './types';
+import { isSessionProvider, PROVIDER_CAPS } from './session-capabilities';
 
 export type ChatsearchProvider = 'claude' | 'native' | 'antigravity';
 
@@ -17,7 +18,8 @@ export type ChatsearchProvider = 'claude' | 'native' | 'antigravity';
  * An absent provider is a legacy Claude Code row (the only provider that existed then).
  */
 export function previewLaneFor(provider: string | undefined | null): ChatsearchProvider | null {
-  if (provider === 'native' || provider === 'antigravity') return provider;
+  // WHY the caps table: the lanes that own their store (native, antigravity) read their own lane; a provider the table does not know gets no lane.
+  if (isSessionProvider(provider) && provider !== 'shell' && PROVIDER_CAPS[provider].ownsStore) return provider as ChatsearchProvider;
   return provider === undefined || provider === null || provider === 'claude' ? 'claude' : null;
 }
 
