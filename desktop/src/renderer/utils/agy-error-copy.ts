@@ -46,3 +46,13 @@ export function agyErrorCopy(rawMessage: string | undefined | null): AgyErrorCop
   const repeats = parsed.code === 'auth-required';
   return { code: parsed.code, ...c, ...(own && !repeats ? { details: own } : {}) };
 }
+
+/**
+ * The sentence plus the computer's own words, on one line, for the surfaces that are a single notice (the toast, the Resume list's notice)
+ * and have no folded "Details". WHY: those paths showed only `message`, dropping the stderr tail / exit code that says why it failed
+ * (docs/error-message-standards.md: surface the real cause, never swallow it). Line breaks become " · " so nothing is cut.
+ */
+export function agyNoticeText(copy: AgyErrorCopy): string {
+  const own = (copy.details ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(' · ');
+  return own ? `${copy.message} ${own}` : copy.message;
+}

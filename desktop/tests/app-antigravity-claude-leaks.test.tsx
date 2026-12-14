@@ -3,7 +3,8 @@
 // (terminal view via Ctrl+`, the permission-mode Shift+Tab). A Claude Code chat is the control for each.
 import React from 'react';
 import { beforeAll, describe, it, expect, vi, afterEach } from 'vitest';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
+import { formatAgyError } from '../src/shared/agy-errors';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -27,13 +28,15 @@ vi.mock('../src/renderer/components/ModelPickerPopup', async (importOriginal) =>
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { mountAgyApp, agySession, AGY_ID } from './helpers/mount-agy-app';
 import { getAgySide, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { setConnectionMode } from '../src/renderer/platform';
 
 // WHY warmed here: importing the whole App is a one-time cost (test-suite-hygiene), never paid inside the first test.
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
-afterEach(() => { cleanup(); setConnectionMode('local'); vi.restoreAllMocks(); });
+// WHY reset: the floating notice slots are module state, and only the first stay-until-closed notice is drawn, so one test's notice would hide the next's.
+afterEach(() => { cleanup(); resetFloatingNotices(); setConnectionMode('local'); vi.restoreAllMocks(); });
 
 const viewMode = () => document.documentElement.dataset.viewMode;
 const key = (init: KeyboardEventInit) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); });
@@ -98,5 +101,41 @@ describe('the Antigravity side state of a chat', () => {
     await act(async () => { await window.claude.session.destroy(AGY_ID); });
     expect(getAgySide(AGY_ID).modeId).toBeUndefined();
     expect(getAgySide(AGY_ID).abnormalStop).toBeUndefined();
+  });
+});
+
+describe('a failed Antigravity start or resume keeps the computer\'s own words', () => {
+  const refuse = (code: any, detail: string) => () => {
+    const api = window.claude.session;
+    const create = vi.fn().mockRejectedValue(new Error(`Error invoking remote method 'session:create': Error: ${formatAgyError(code, 'agy said so', detail)}`));
+    window.claude.session = new Proxy(api, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
+  };
+  it('a failed resume shows the stderr tail / exit code with the sentence', async () => {
+    await mountAgyApp({ beforeRender: refuse('crashed-on-start', 'exit code 1\nstderr: boom') });
+    await screen.findByLabelText('Settings');
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'x', projectSlug: 'p', projectPath: '/tmp/p', provider: 'antigravity' } })); });
+    expect(await screen.findByText(/Antigravity stopped while it was starting\./)).toHaveTextContent(/exit code 1 · stderr: boom/);
+  });
+  const startFromMenu = async () => {
+    // The session list's arrow has no name of its own, so find it by its chevron.
+    fireEvent.click([...document.querySelectorAll('button')].find((b) => b.querySelector('path[d="M19 9l-7 7-7-7"]'))!);
+    fireEvent.click(await screen.findByRole('button', { name: /New session$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^(Create|Start) session$/ }));
+  };
+  it('a failed start with other chats open raises a notice that carries the details', async () => {
+    await mountAgyApp({ beforeRender: refuse('spawn-failed', 'spawn agy ENOENT') });
+    await screen.findByLabelText('Settings');
+    await startFromMenu();
+    await waitFor(() => expect(document.body.textContent).toMatch(/Antigravity couldn't be started\. .*spawn agy ENOENT/));
+  });
+  it('and leaves no stale in-place error to show when the last chat is closed later', async () => {
+    await mountAgyApp({ beforeRender: refuse('start-failed', 'bad') });
+    await screen.findByLabelText('Settings');
+    await startFromMenu();
+    await waitFor(() => expect(document.body.textContent).toMatch(/Antigravity couldn't open this chat\./));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' })); // the notice is app-wide; only the in-place error could come back
+    await act(async () => { await window.claude.session.destroy(AGY_ID); });
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id]')).toBeNull()); // no chat left: the empty screen is showing
+    expect(screen.queryByText(/Antigravity couldn't open this chat\./)).toBeNull();
   });
 });

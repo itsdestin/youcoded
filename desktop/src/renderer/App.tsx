@@ -150,7 +150,7 @@ import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
 import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { forgetAgySide } from './state/agy-side-store';
-import { agyErrorCopy } from './utils/agy-error-copy';
+import { agyErrorCopy, agyNoticeText } from './utils/agy-error-copy';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -2870,12 +2870,14 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen — that is the "it just reset" Destin saw.
       setStartingSession(false);
-      setStartFailed(err?.message ? String(err.message) : '');
-      // WHY also a notice when other chats are open: the in-place error below shows only on the empty screen, and an Antigravity start
-      // failure (not installed, signed out ...) must not vanish silently behind a chat that is already open.
+      // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
+      // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
+      // signed out ...) must still not vanish silently behind a chat that is already open.
       const agy = agyErrorCopy(err?.message);
-      if (agy && sessionsRef.current.length > 0) {
-        announce(agy.message, { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { setStartFailed(null); void (createSession as any)(...(startArgsRef.current ?? [])); } } } : {}) });
+      const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
+      if (!otherChatsOpen) setStartFailed(err?.message ? String(err.message) : '');
+      if (agy && otherChatsOpen) {
+        announce(agyNoticeText(agy), { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { setStartFailed(null); void (createSession as any)(...(startArgsRef.current ?? [])); } } } : {}) });
       }
       return;
     }
@@ -3033,7 +3035,7 @@ function AppInner() {
       const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      raiseResumeNotice(agy ? agy.message : "Couldn't resume this conversation.", { tone: 'error', stay: true,
+      raiseResumeNotice(agy ? agyNoticeText(agy) : "Couldn't resume this conversation.", { tone: 'error', stay: true,
         // WHY none for no-saved-chat: running the same resume again cannot find a copy YouCoded does not have.
         ...(agy && !agy.canRetry ? {} : { retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } }) });
       return null;
