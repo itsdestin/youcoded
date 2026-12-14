@@ -459,9 +459,11 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
 
 /** One past chat, as the same card an open chat uses. Memoised with stable props (renderer-lists rule):
  *  a chunk arriving redraws only new cards. */
-function shortModelName(id: string | undefined): string | undefined {
+function shortModelName(id: string | undefined, provider?: string): string | undefined {
   if (!id) return undefined;
-  // AGY-SILENT-DEFAULT: provider inferred from the model id; an Antigravity model id would be labelled native. Slice 3 (picker) replaces this.
+  // WHY the row's own provider wins: an Antigravity row has no model line of its own yet (slice 3), and must not be labelled by guessing from the id.
+  if (provider === 'antigravity') return undefined;
+  // Older rows carry no provider: the id says which kind (a Claude alias is Claude Code's, anything else a native model).
   const rt = sessionRuntimeLabel({ provider: claudeAliasForModelId(id) ? 'claude' : 'native', model: id });
   return rt.model ?? id.replace(/-\d{8}$/, '');
 }
@@ -475,7 +477,7 @@ const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, action
     // WHY the short name (Destin, 2026-12-09: "active sessions show shortened model names, while resume browser sessions
     // show a full stub. we should just use the shortened names where possible"): the same helper the open chats' cards
     // use ("Sonnet", "DeepSeek R1"). The raw id stays only for a model it has no short name for.
-    model: shortModelName(r.lastUsedModel?.modelId),
+    model: shortModelName(r.lastUsedModel?.modelId, r.provider),
     modelIcon: brand?.icon,
     modelColor: brand?.color,
     lastModified: r.lastModified,
