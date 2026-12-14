@@ -108,6 +108,7 @@ import { ProjectPopupTaperDemo } from '../mockups/ProjectPopupTaperDemo';
 import { MarketplaceFileTaperDemo, TagEditorTaperDemo } from '../mockups/CustomPopupTaperDemo';
 import { MarketplaceDetailHeaderDemo } from '../mockups/MarketplaceDetailHeaderDemo';
 import { ReportDialogDesign, HiddenMakersButtonDesign } from '../mockups/ReportDialogDesigns';
+import { ClaudeInstallDesign } from '../mockups/ClaudeInstallProgress';
 import { ResumeShellDemo } from '../mockups/ResumeShellDemo';
 // The REAL derivation the shipping card will use — a candidate that hardcoded
 // its options would be comparing wording against something that cannot happen.
@@ -4594,6 +4595,21 @@ const ALL_SURFACES: CompareSurface[] = [
         { id: 'choices-in', label: 'Two choices · signed in', note: '', render: () => <ReportDialogDesign design="choices" signedIn /> },
         { id: 'quiet-hide-in', label: 'Report first · signed in', note: '', render: () => <ReportDialogDesign design="quiet-hide" signedIn /> },
         { id: 'sheet-in', label: 'Bottom sheet · signed in', note: '', render: () => <ReportDialogDesign design="sheet" signedIn /> },
+      ] },
+    ],
+  },
+  {
+    // Destin (2026-12-13): "help me prep a progress bar for this download" (Claude Code's first download on a phone).
+    id: 'claude-install-progress',
+    label: 'Setup — Claude Code downloading',
+    question: 'How should the card show Claude Code downloading?',
+    frame: 'canvas',
+    paneWidth: 320,
+    rounds: [
+      { n: 1, basis: "Setup's brand card and gradient bar; the app's StatusStrip and ProgressBar. Stages loop, sped up.", candidates: [
+        { id: 'brand-bar', label: "Setup's bar", note: 'One line naming the stage, the gradient bar, MB while downloading.', render: () => <ClaudeInstallDesign design="brand-bar" /> },
+        { id: 'steps', label: 'Three steps', note: 'Getting ready, Downloading, Opening sign-in, each ticked off; the one under way has the bar.', render: () => <ClaudeInstallDesign design="steps" /> },
+        { id: 'strip', label: 'Download strip', note: "The app's other downloads: thin bar with a percent, seconds left under it.", render: () => <ClaudeInstallDesign design="strip" /> },
       ] },
     ],
   },

@@ -46,12 +46,14 @@ function PhoneFirstSession({ children, settingsBadge, settingsDangerBadge }: {
   settingsDangerBadge?: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
+    // data-tab-scope + data-tab-push (below): the pull-up tab bar hides the part of the page it rises over (PhoneTabBar
+    // pushParts). Unmarked, the card showed straight through the bar's glass (Destin's iPhone, 2026-12-13).
+    <div data-tab-scope className="fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
       <ScreenMark name="welcome/phone-first-session" />
       {/* The shared phone head with the Sessions tab's logo; its ✕ is disabled while there is no chat (usePhoneNoChatYet). */}
       <PhonePlaceTop title={<ThemeWordmark className="text-2xl" />} onClose={() => {}} />
       {/* The card sits where the Sessions tab's new-session card does: at the foot, just above the tab bar. */}
-      <div className="scroll-mask flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col justify-end">
+      <div data-tab-push className="scroll-mask flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col justify-end">
         <div className={`${CARD_LEVEL_1} mx-3 mb-2 p-3 flex flex-col gap-2`} data-guide-anchor="new-session-form">
           <h3 className="text-sm font-semibold text-fg -mt-1">Create your first session</h3>
           {children}
