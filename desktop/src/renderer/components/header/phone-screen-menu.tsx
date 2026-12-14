@@ -252,22 +252,23 @@ function pageEase(p: number): number {
 
 /** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
  *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
-interface PushPart { el: HTMLElement; bottom: number; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean; /** A "stay" block's full height (0 for other parts). */ full: number }
+interface PushPart { el: HTMLElement; bottom: number; /** A "stay" block's full height (0 for other parts). */ full: number }
 function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
     .filter((el) => !el.contains(from))
-    // WHY `sharp` where a glass block floats over the page's foot (the ☰ menu's search box; Destin, 2026-12-11, after
-    // two wrong fixes: "the search bar is back to just going fully transparent"): the box is see-through glass and
-    // gets its look from the chat list behind it. The fade above the bar took that list away the moment the bar
-    // moved, so the box had nothing behind it. There the list is left whole right down to the bar's top edge.
+    // WHY every page fades above the bar, the Sessions list included (Destin, 2026-12-14, deck phone-page-surface round 2:
+    // "all pages should have scroll fade above the drawer if the page slides under"). It was once left sharp where a glass
+    // block floats over the page's foot (the ☰ menu's search box, 2026-12-11), because the box took its look from the chat
+    // list behind it and the fade removed that list. Every phone page now has its own solid base and pre-blurred wallpaper
+    // behind it (globals.css → "The phone page surface"), so the box keeps a backdrop and the fade can be the same everywhere.
     // `full`: the block's own height before the bar moved (a "stay" block is shortened while the bar covers it).
     .map((el) => {
       const r = el.getBoundingClientRect();
       const full = el.dataset.tabPush === 'stay' ? (Number(el.dataset.fullH) || el.offsetHeight) : 0;
       // A "stay" block may already be shortened (a second move while the bar is up): its resting bottom is its top plus its full height.
-      return { el, bottom: full ? r.top + full : r.bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]'), full };
+      return { el, bottom: full ? r.top + full : r.bottom, full };
     });
 }
 
@@ -295,7 +296,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    for (const { el: part, bottom, sharp, full } of p.parts) {
+    for (const { el: part, bottom, full } of p.parts) {
       if (part.dataset.tabPush === 'stay') {
         // WHY the block is made SHORTER from the bottom, not masked or clipped (seen on Destin's iPhone over the
         // cable, 2026-12-11, after he said of yet another fix "the search box is still going full invisible when i
@@ -315,7 +316,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
       // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
       // less than that, so the fade grows from nothing).
       const cut = bottom - (p.barTop - L);
-      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + (sharp ? 0 : Math.min(PUSH_FADE, L))}px)` : '';
+      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + Math.min(PUSH_FADE, L)}px)` : '';
       part.style.maskImage = mask;
       part.style.webkitMaskImage = mask;
     }
