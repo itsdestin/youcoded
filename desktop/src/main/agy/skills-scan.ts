@@ -118,21 +118,21 @@ export function parseImportOutput(text: string): ImportLine[] {
   return lines;
 }
 
-/** Claude Code tool names with no agy counterpart (Task, TodoWrite, AskUserQuestion measured against agy 1.5.30: copied unchanged, nothing reported). Matched as whole words, in allowed-tools or as a tool the body names. */
+/** Claude Code tool names with no agy counterpart (Task, TodoWrite, AskUserQuestion measured against agy 1.5.30: copied unchanged, nothing reported). Matched in allowed-tools, or in the body only as a tool: `Name` in backticks or "Name tool". */
 const CLAUDE_ONLY_TOOLS = ['Task', 'TodoWrite', 'AskUserQuestion', 'ExitPlanMode', 'SlashCommand'];
-// "Task"/"Skill"-like words are ordinary English, so in prose they only count as `Task` (backticks) or "Task tool".
-const UNAMBIGUOUS = new Set(['TodoWrite', 'AskUserQuestion', 'ExitPlanMode', 'SlashCommand']);
 
 /** The Claude-only tool names a skill or command file uses. */
 export function claudeOnlyToolsIn(markdown: string): string[] {
   const found = new Set<string>();
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown)?.[1] ?? '';
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
+  const front = fm?.[1] ?? '';
+  // WHY the body starts after the closing delimiter: slicing by the front text's length left the `---` lines (and part of the front) in the body.
+  const body = fm ? markdown.slice(fm[0].length) : markdown;
   const allowed = /^allowed-tools:\s*(.*(?:\r?\n[ \t]+.*|\r?\n-\s.*)*)/m.exec(front)?.[1] ?? '';
   for (const tool of CLAUDE_ONLY_TOOLS) {
     if (new RegExp(`(^|[^A-Za-z])${tool}([^A-Za-z]|$)`).test(allowed)) found.add(tool);
-    const body = markdown.slice(front.length);
-    const re = UNAMBIGUOUS.has(tool) ? new RegExp(`\\b${tool}\\b`) : new RegExp(`\`${tool}\`|\\b${tool} tool\\b`);
-    if (re.test(body)) found.add(tool);
+    // WHY tool context only: "TodoWrite" or "Task" in ordinary prose (a name, a sentence) is not a tool call the skill depends on.
+    if (new RegExp(`\`${tool}\``).test(body) || new RegExp(`\\b${tool} tool\\b`).test(body)) found.add(tool);
   }
   return [...found];
 }

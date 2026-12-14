@@ -276,6 +276,8 @@ export class AgySkillsSync {
    * The importer never removes, so a plugin disabled or deleted in Claude Code would stay in Antigravity for ever. Read agy's
    * own import manifest (the NAME list only, nothing else under ~/.gemini) and uninstall each entry that WE imported
    * (`source: 'claude-code'`) and Claude no longer has enabled. An entry from any other source is never touched.
+   * WHY this also removes a plugin the person imported by hand from Claude Code with `agy plugin import claude` themselves: agy records
+   * the same source for both, so they cannot be told apart, and "Antigravity mirrors what Claude has enabled" is the promise.
    */
   private async removeStale(agy: string, enabled: EnabledPlugin[], failures: string[]): Promise<string[]> {
     const keep = new Set<string>();

@@ -399,7 +399,12 @@ describe('importer output and tool-name scan', () => {
   });
   it('finds Claude-only tools in allowed-tools and body, and ignores ordinary words', () => {
     expect(claudeOnlyToolsIn('---\nallowed-tools: Read, Task\n---\nbody')).toEqual(['Task']);
-    expect(claudeOnlyToolsIn('---\nname: x\n---\nCall TodoWrite then AskUserQuestion.')).toEqual(['TodoWrite', 'AskUserQuestion']);
+    expect(claudeOnlyToolsIn('---\nname: x\n---\nCall the `TodoWrite` tool then the AskUserQuestion tool.')).toEqual(['TodoWrite', 'AskUserQuestion']);
+    // prose that merely mentions the words is not a tool use
+    expect(claudeOnlyToolsIn('---\nname: x\n---\nWe track work with TodoWrite-style lists; AskUserQuestion is a nice name.')).toEqual([]);
+    // the frontmatter delimiters are not body text
+    expect(claudeOnlyToolsIn('---\nname: x\n---\n`Task`')).toEqual(['Task']);
+    expect(claudeOnlyToolsIn('---\nname: TodoWrite\n---\nplain')).toEqual([]);
     expect(claudeOnlyToolsIn('---\nname: x\n---\nThis task is a Task for the team.')).toEqual([]);
   });
 });
