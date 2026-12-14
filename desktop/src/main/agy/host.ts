@@ -187,7 +187,7 @@ export class AgyHost {
         // 'cancelled' and leave agy waiting on a card nobody can press (not a sleep: it ends as soon as the answers are written).
         if (this.hadAsks) await new Promise<void>((resolve) => setImmediate(resolve));
         client.setRequestHandler(null);
-        await client.close().catch(() => { /* benign */ }); }
+        await client.close().catch(() => { /* benign: close() already ended stdin; a failure here leaves nothing more to clean up */ }); }
       this.setState('dead');
     })();
     return this.destroying;
