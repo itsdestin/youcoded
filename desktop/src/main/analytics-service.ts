@@ -99,7 +99,8 @@ export function analyticsSuppression(
   // WHY: the Android releaseTest build type was removed 2026-11-10, but old "-releasetest" installs still exist
   // in the wild and must keep being classed as test builds, so the pattern stays. `-test` covers a
   // hand-made test tag such as 1.3.3-test.1, which the release workflow stamps official (seen 2026-11).
-  if (/-(dev|releasetest|test)(\.|$)/.test(version)) return "test-build";
+  // `+` too: build metadata (1.4.0-dev+abc) is still a test build.
+  if (/-(dev|releasetest|test)([.+]|$)/.test(version)) return "test-build";
   return null;
 }
 

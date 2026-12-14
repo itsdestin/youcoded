@@ -111,6 +111,8 @@ describe("analytics-service.runAnalyticsOnLaunch", () => {
     await (await importFresh()).runAnalyticsOnLaunch();
     appVersion = "1.3.3-test.1";
     await (await importFresh()).runAnalyticsOnLaunch();
+    appVersion = "1.4.0-dev+abc";
+    await (await importFresh()).runAnalyticsOnLaunch();
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(fs.existsSync(STATE_FILE)).toBe(false);
