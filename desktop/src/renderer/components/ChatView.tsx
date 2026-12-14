@@ -1,3 +1,4 @@
+import type { SessionProvider } from '../../shared/types';
 import { KeepGoingRow } from './KeepGoingRow';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
@@ -95,7 +96,7 @@ interface Props {
   gamePane?: React.ReactNode;
   /** Runtime backend — forwarded to useAttentionClassifier so it
    *  short-circuits for sessions without a PTY (native harness). */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */

@@ -1,3 +1,4 @@
+import type { SessionProvider } from '../../shared/types';
 import React, { useContext, useMemo } from 'react';
 import { Button } from './ui/Button';
 import { useOptionalChatStore } from '../state/chat-context';
@@ -17,7 +18,7 @@ interface StopButtonProps {
   sessionId: string;
   /** Same provider union ChatView threads down — determines which IPC call
    *  actually interrupts the turn. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** Caller-computed visibility. The only caller is InputBar, which passes
    *  `useStreamingGate(sessionId)` — true while a turn is in flight and has
    *  not ENDED. Note it stays true through the stall warning and the parked

@@ -7,7 +7,7 @@ import { Button, Callout, Dialog, FieldError, TextInput, Toggle, LoadingState, O
 import { OverlayPanel } from './overlays/Overlay';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } from './ModelSwitchPrompt';
-import type { NativeSwitchResult } from '../../shared/types';
+import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
 
@@ -47,7 +47,7 @@ interface Props {
   onSelectModel: (m: ModelAlias) => void;
   /** Runtime backend — native sessions get a provider-scoped model catalog
    *  (setBinding) instead of the Claude alias/effort/fast controls. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** Native only — the session's current bound modelId (SessionInfo.model),
    *  which App keeps current across swaps. Used to highlight the active row
    *  reliably even when the persisted session header (sessionsList) is stale

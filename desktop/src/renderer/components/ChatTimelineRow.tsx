@@ -107,9 +107,9 @@ function renderContent(p: Props): React.ReactNode {
           sendNote={entry.sendNote}
           onSendAgain={entry.sendNote && entry.sendId ? (() => {
             const act = p.actionsRef.current;
-            // WHY named providers (was: anything but Antigravity): retry delivery has no ACP implementation yet, and a shell has no
-            // sends to retry. A provider added later falls out here instead of taking Claude's retry path.
-            const retryProvider = p.provider === 'native' ? 'native' : isClaudeCode(p.provider) ? 'claude' : null;
+            // WHY named providers: a shell has no sends to retry, and a provider added later falls out here instead of taking Claude's retry path.
+            // Antigravity retries through native:send like native (a new send; never an automatic resend - sendAgain is the person's own button).
+            const retryProvider = p.provider === 'native' ? 'native' : p.provider === 'antigravity' ? 'antigravity' : isClaudeCode(p.provider) ? 'claude' : null;
             if (act && retryProvider) sendAgain({ sessionId, sendId: entry.sendId!, provider: retryProvider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
           }) : undefined}
           // Discard only for a message the computer provably never got; Dismiss only for "not sure". Both are the person's own press, neither sends.

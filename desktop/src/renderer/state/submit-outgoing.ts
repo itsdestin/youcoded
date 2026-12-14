@@ -6,7 +6,7 @@
 // Every send carries an id the screen makes up (`newSendId`). The computer's record notes the ids it received, so a screen that loses its connection
 // mid-send can ask afterwards whether the message arrived (state/send-reconcile.ts) instead of guessing. It is NEVER resent by itself.
 import type { ChatAction, SessionChatState } from './chat-types';
-import type { NativeSendResult } from '../../shared/types';
+import type { NativeSendResult, SessionProvider } from '../../shared/types';
 import type { ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
 import { sendChatMessage } from '../components/native-send';
 import { newSendId } from './send-ids';
@@ -21,14 +21,15 @@ import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
 import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
 
 export interface OutgoingSend {
   sessionId: string;
-  // AGY-SILENT-DEFAULT: claude|native only; the PTY arm below is `not native`. Slice 2 widens this and makes the branch exhaustive.
-  provider: 'claude' | 'native' | undefined;
+  // WHY the real SessionProvider (was claude|native): sendToNative carries native AND antigravity sends (both answer native:send); callers pick the arm.
+  provider: SessionProvider | undefined;
   /** The sanitized text (`buildOutgoingMessage(...).ptyText`). */
   ptyText: string;
   originalText?: string;
@@ -206,6 +207,15 @@ export type NativeOutcome =
   | { status: 'failed'; result: NativeSendResult | undefined; sendId: string }
   | { status: 'unsure'; sendId: string };
 
+/**
+ * Which native:send provider a send goes out as. WHY a named helper, not `'native'` literals: Antigravity rides the same channel and the
+ * same sent / unsure / not-sent answers, but a Claude Code or shell send must never reach it (they have their own transports).
+ */
+function nativeLikeProvider(provider: SessionProvider | undefined): 'native' | 'antigravity' {
+  if (provider === 'native' || provider === 'antigravity') return provider;
+  throw new Error(`sendToNative: ${String(provider)} has no native:send transport`);
+}
+
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
@@ -214,7 +224,7 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   let result: NativeSendResult | undefined;
   let unknown = false;
   try {
-    result = await sendChatMessage('native', o.sessionId, o.ptyText, o.paths, sendId);
+    result = await sendChatMessage(nativeLikeProvider(o.provider), o.sessionId, o.ptyText, o.paths, sendId);
   } catch (err) {
     console.error('native send invoke rejected:', err);
     unknown = !!(err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown;
@@ -255,7 +265,7 @@ async function sendToNativeNow(o: OutgoingSend, sendId: string): Promise<NativeO
     async send() {
       let result: NativeSendResult | undefined;
       try {
-        result = await sendChatMessage('native', o.sessionId, o.ptyText, o.paths, sendId);
+        result = await sendChatMessage(nativeLikeProvider(o.provider), o.sessionId, o.ptyText, o.paths, sendId);
       } catch (err) {
         if ((err as { outcomeUnknown?: boolean } | null)?.outcomeUnknown) throw err;
         console.error('native send invoke rejected:', err);
@@ -381,8 +391,7 @@ const pendingRetries = new Set<string>();
 export function sendAgain(args: {
   sessionId: string;
   sendId: string;
-  // AGY-SILENT-DEFAULT: claude|native only; the PTY arm below is `not native`. Slice 2 widens this and makes the branch exhaustive.
-  provider: 'claude' | 'native' | undefined;
+  provider: SessionProvider | undefined;
   content: string;
   attachments: readonly string[] | undefined;
   dispatch: (action: ChatAction) => void;
@@ -392,15 +401,16 @@ export function sendAgain(args: {
   if (window.claude.session.canSend?.() === false) { notify('Not connected — the original message is still here.'); return; }
   const { ptyText, paths } = splitSentContent(args.content, args.attachments);
   const base: OutgoingSend = { sessionId: args.sessionId, provider: args.provider, ptyText, content: args.content, paths, dispatch: args.dispatch, replaceSendId: args.sendId };
-  if (args.provider === 'native') {
+  if (args.provider === 'native' || args.provider === 'antigravity') {
     const key = JSON.stringify([args.sessionId, args.sendId]);
     if (pendingRetries.has(key)) return;
     pendingRetries.add(key);
     void sendToNative(base)
       .then(out => { if (out.status === 'failed') reportSendFailure(args.sessionId, out.result, notify); })
       .finally(() => { pendingRetries.delete(key); });
-  } else {
+  } else if (isClaudeCode(args.provider)) {
     args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
     sendToClaudeCode(base);
   }
+  // WHY nothing for a shell: it has no chat sends to repeat (the old `else` would have typed the words into the user's shell).
 }

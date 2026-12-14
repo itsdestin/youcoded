@@ -1,3 +1,4 @@
+import type { SessionProvider } from '../../shared/types';
 import React from 'react';
 import type { AttentionState } from '../state/chat-types';
 import BrailleSpinner from './BrailleSpinner';
@@ -61,7 +62,7 @@ interface Props {
   /** Which runtime the session runs. Only 'native' changes anything: the
    *  'stuck' line drops its "check Terminal view" pointer, because a native
    *  session has no Terminal view. Anything else keeps the pointer. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
 }
 
 // Which failures get which button. Since 2026-09-18 the session-error event

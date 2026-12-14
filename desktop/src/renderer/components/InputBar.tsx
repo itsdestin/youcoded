@@ -50,6 +50,8 @@ import { optimisticScreen, connected } from '../state/pending-action';
 import { reportSendFailure } from '../state/native-send-copy';
 import { raiseCommandNotHere } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
+import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
@@ -128,7 +130,7 @@ interface Props {
   initialAttachments?: string[];
   /** Runtime backend of the active session. Native sessions have no PTY, so the
    *  send path routes through native:send instead of the PTY paste machinery. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** A phone's connection state, drawn as a band above the box (ConnectionStrip). Never set on the computer's own window. */
   connection?: Omit<ConnectionStripProps, 'sessionId'>;
 }
@@ -815,8 +817,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // failure surfaces on the error banner instead of blocking sends.)
       // `force` is the "Send anyway" override (below): the gate already refused
       // once and the user chose to push through, so skip the re-check.
-      // AGY-SILENT-DEFAULT: non-native => the Claude PTY gate; `provider` is typed claude|native so Antigravity cannot arrive until slice 2 widens it.
-      if (!force && provider !== 'native') {
+      // WHY isClaudeCode (was: not native): only a Claude PTY has an Ink menu to protect; an Antigravity chat has none and its sends
+      // go out through native:send, so the PTY gate must not read (or block on) a terminal screen it does not have.
+      if (!force && isClaudeCode(provider)) {
         // WHY the screen too (2026-09-29): the chat state only knows what the
         // hook system and the known-title detector reported. A Claude Code
         // pop-up nobody reports (auto-mode setup, compaction and billing
@@ -859,7 +862,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
-      const dispatchResult = dispatchSlashCommand({
+      // WHY skipped for Antigravity: the dispatcher's commands (/compact, /clear, /model ...) drive Claude Code's PTY or YouCoded's own harness. An
+      // Antigravity chat has the agent's OWN commands (the drawer lists them from agy:side-update), which agy runs when it reads `/name args` as the prompt.
+      const dispatchResult = provider === 'antigravity' ? { handled: false as const } : dispatchSlashCommand({
         raw: message,
         sessionId,
         view: view ?? 'chat',
@@ -932,7 +937,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // (see the `queued` branch in chat-reducer.ts USER_PROMPT). So the
       // native branch awaits the ack FIRST and dispatches (or toasts) after —
       // it RETURNs before the CC/PTY dispatch and paste machinery below.
-      if (provider === 'native') {
+      if (provider === 'native' || provider === 'antigravity') {
         void (async () => {
           // The host's own send() never rejects, but the invoke() HOP to it can (version skew, or over remote access the WebSocket dropping
           // mid-round-trip: then the host MAY have the message). sendToNative turns every case into one of four answers; see submit-outgoing.ts.
