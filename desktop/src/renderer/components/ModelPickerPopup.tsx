@@ -10,6 +10,7 @@ import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } 
 import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
+import { useAgySide } from '../state/agy-side-store';
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -102,7 +103,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // provider-scoped model catalog (grouped by provider) instead of the Claude
   // alias + effort + fast controls. Hooks live here unconditionally (before any
   // early return) to keep hook order stable across provider values.
-  const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean } }>>([]);
+  const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }>>([]);
   const [providerLabels, setProviderLabels] = useState<Record<string, string>>({});
   const [nativeSearch, setNativeSearch] = useState('');
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
@@ -221,7 +222,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       if (!c.modelId || !sessionId) { onClose(); return; }
       setNativeError(null);
       setNativeSwapping(true);
-      // The same channel native uses (native:switch-model); main routes an Antigravity chat to session/set_model. Allowed mid-turn.
+      // The same channel native uses (native:switch-model); main routes an Antigravity chat to set_config_option (the FAMILY; the level is left to agy). Allowed mid-turn.
       const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: c.modelId }, false)
         .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
       setNativeSwapping(false);
@@ -387,9 +388,26 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const isNative = provider === 'native';
   // Antigravity shows ONLY its own model list here: no Effort, no Fast, no Claude aliases (those are Claude Code PTY commands).
   const isAgy = provider === 'antigravity';
-  // WHY agy's own default row when the chat never chose: the chat is running agy's default model, which agy's list marks `current`.
-  const agyModelId = currentModelId ?? catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current)?.id;
+  // Antigravity's live facts (agy:side-update `config`): the family and level agy reports for THIS chat, and the levels that family offers.
+  const agySide = useAgySide(isAgy ? sessionId : null);
+  // WHY agy's own report first, then the chosen id, then agy's default row: before the user chooses, the chat runs agy's default family,
+  // which agy's list marks `current` (and agy's own report says so too).
+  const agyModelId = agySide.config?.family.id ?? currentModelId ?? catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current)?.id;
   const agyValue: ModelChoice = agyModelId ? { runtime: 'antigravity', modelId: agyModelId } : { runtime: 'antigravity' };
+  // The Effort control's levels: agy's own report; before it arrives, the catalog's levels for the family the chat is on (and agy's default level).
+  const agyRow = catalog.find((m) => m.providerId === 'antigravity' && m.id === agyModelId);
+  const agyLevels = agySide.config?.levels ?? agyRow?.agy?.levels ?? [];
+  const agyLevel = agySide.config ? agySide.config.level?.value : agyRow?.agy?.current ? agyRow.agy.defaultLevel : undefined;
+
+  /** Set agy's thinking level through the same channel as the family (binding.effort; main routes it to thought_level). Allowed mid-turn. */
+  const applyAgyEffort = async (level: string) => {
+    if (!sessionId || level === agyLevel) return;
+    setNativeError(null);
+    const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: '', effort: level }, false)
+      .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+    // Stay open on success: the segmented control moves with agy's own update. A refusal shows agy's own words under the list.
+    if (done.status !== 'switched') setNativeError(done.status === 'failed' ? done.detail ?? 'Antigravity could not change the effort.' : 'Antigravity could not change the effort.');
+  };
 
   /** What the picker should show as the session's current model.
    *
@@ -468,6 +486,23 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 heading straight on the menu, the same weight for both, like the
                 rows above them. Fast mode keeps the shared switch row (its plain
                 `header` form, no icon) so its switch sits where every switch does. */}
+            {/* Antigravity's Effort: the SAME control as Claude's, built from the current family's own levels in agy's own words. No Auto and no
+                Fast (agy has neither); a family with no levels (the Orchestrators) shows no Effort at all. */}
+            {isAgy && agyLevels.length > 0 && (
+              <div className="px-3 pt-1 pb-3">
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-medium text-fg">Effort</span>
+                  <SegmentedTabs
+                    variant="nested"
+                    aria-label="Effort"
+                    value={agyLevel ?? ''}
+                    onChange={(id) => { void applyAgyEffort(id); }}
+                    tabs={agyLevels.map((l) => ({ id: l.value, label: l.name }))}
+                  />
+                </div>
+              </div>
+            )}
+
             {!isNative && !isAgy && (
               <div className="px-3 pt-1 pb-3 space-y-2">
                 <div className="space-y-1.5">

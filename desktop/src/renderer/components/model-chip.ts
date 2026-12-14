@@ -6,6 +6,7 @@
 // than being re-derived at each consumer.
 import type { ModelAlias, ModelChip } from './StatusBar';
 import { nativeModelLabel } from './native-model-label';
+import type { AgyConfigState } from '../../shared/agy-model-types';
 import { isClaudeCode } from '../../shared/session-capabilities';
 
 /** Minimal shape needed off SessionInfo — keeps this module free of IPC types. */
@@ -36,19 +37,26 @@ export function modelChipFor(
   // Claude Code alias matcher and render the red "Model unknown" error chip for
   // a session that is not missing a model — it is a terminal.
   if (session?.provider === 'shell') return undefined;
-  // WHY a native-kind chip, never the Claude alias matcher (a red "Model unknown" or a wrong alias). The label is agy's own model id made
-  // readable; a chat that never chose one runs agy's default, so the chip says "Antigravity" - it is also the way into the model list.
-  // `neutral`: no company mark or colour guessed from the id (a 'claude-…' id here is agy's model, not Claude Code).
+  // WHY a native-kind chip, never the Claude alias matcher (a red "Model unknown" or a wrong alias). The words come from agy's own report
+  // (agyChipWords, drawn by the StatusBar from the side store), so the label here is only the "before agy has reported" one - it is also the
+  // way into the model list. `neutral`: the Antigravity mark and colour, never one guessed from the id (a 'claude-…' family is agy's model, not Claude Code).
   if (session?.provider === 'antigravity') {
-    return session.model
-      ? { kind: 'native', label: nativeModelLabel(session.model), modelId: session.model, neutral: true }
-      : { kind: 'native', label: 'Antigravity', modelId: 'Antigravity', neutral: true };
+    return { kind: 'native', label: 'Antigravity', modelId: session.model ?? 'Antigravity', neutral: true };
   }
   if (session?.provider === 'native') {
     if (!session.model) return undefined;
     return { kind: 'native', label: nativeModelLabel(session.model), modelId: session.model };
   }
   return currentModel === 'unknown' ? { kind: 'unknown' } : { kind: 'alias', alias: currentModel };
+}
+
+/**
+ * What the Antigravity chip says: agy's own family name, and its own level word with "effort" like Claude's "High effort" chip.
+ * Just the name when the family has no levels; just "Antigravity" before agy has reported (nothing is guessed).
+ */
+export function agyChipWords(config: AgyConfigState | undefined): { name: string; effort?: string } {
+  if (!config) return { name: 'Antigravity' };
+  return config.level ? { name: config.family.name, effort: `${config.level.name} effort` } : { name: config.family.name };
 }
 
 /**

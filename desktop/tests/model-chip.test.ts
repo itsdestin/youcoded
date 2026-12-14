@@ -1,6 +1,6 @@
 // desktop/tests/model-chip.test.ts
 import { describe, it, expect } from 'vitest';
-import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';
+import { agyChipWords, modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';
 
 const cc = (model?: string) => ({ provider: 'claude', model });
 const native = (model?: string) => ({ provider: 'native', model });
@@ -69,5 +69,22 @@ describe('Antigravity sessions are neither Claude aliases nor native bindings', 
   it('never cycles Claude aliases, which would type /model into a session with no terminal', () => {
     expect(supportsAliasCycling({ provider: 'antigravity' })).toBe(false);
     expect(supportsAliasCycling({ provider: '__test__' })).toBe(false);
+  });
+});
+
+describe('the Antigravity chip words', () => {
+  const neon = { family: { id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, level: { value: 'high', name: 'High' }, levels: [{ value: 'high', name: 'High' }] };
+  it("reads '<family name> | <Level> effort' in agy's own words", () => {
+    expect(agyChipWords(neon)).toEqual({ name: 'Gemini 4 Neon', effort: 'High effort' });
+    expect(agyChipWords({ ...neon, level: { value: 'xhigh', name: 'Extra' } })).toEqual({ name: 'Gemini 4 Neon', effort: 'Extra effort' });
+  });
+  it('is just the family name when the family has no levels (the Orchestrators)', () => {
+    expect(agyChipWords({ family: { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }, levels: [] })).toEqual({ name: 'Orchestrator (Carbon)' });
+  });
+  it("is just 'Antigravity' before agy has reported", () => {
+    expect(agyChipWords(undefined)).toEqual({ name: 'Antigravity' });
+  });
+  it('the chip itself no longer carries a raw model id as its label', () => {
+    expect(modelChipFor({ provider: 'antigravity', model: 'claude-opus-5-5' }, 'unknown')).toEqual({ kind: 'native', label: 'Antigravity', modelId: 'claude-opus-5-5', neutral: true });
   });
 });

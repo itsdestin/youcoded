@@ -5,7 +5,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
-import { reduceAgySide, applyAgySideUpdate, getAgySide, useAgySide, resetAgySideForTests, agyModeWords } from '../src/renderer/state/agy-side-store';
+import { reduceAgySide, applyAgySideUpdate, getAgySide, useAgySide, resetAgySideForTests, forgetAgySide, agyModeWords } from '../src/renderer/state/agy-side-store';
 import { handleAgySideUpdate, agyCommandEntries, contextRestoredLabel, planLabel, AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
@@ -49,6 +49,15 @@ describe('the side store', () => {
     expect(s.modeId).toBe('accept-edits');
     expect(s.plan).toHaveLength(1);
     expect(s.abnormalStop).toBe('refusal');
+  });
+  it('keeps the family, level and level list agy reported, replacing them whole on the next report, and forgets them with the chat', () => {
+    const lv = (value: string, name: string) => ({ value, name });
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'a', name: 'A' }, level: lv('high', 'High'), levels: [lv('low', 'Low'), lv('high', 'High')] } });
+    expect(getAgySide(S).config).toEqual({ family: { id: 'a', name: 'A' }, level: lv('high', 'High'), levels: [lv('low', 'Low'), lv('high', 'High')] });
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'o', name: 'O' }, levels: [] } });
+    expect(getAgySide(S).config).toEqual({ family: { id: 'o', name: 'O' }, levels: [] }); // no stale level survives
+    forgetAgySide(S);
+    expect(getAgySide(S).config).toBeUndefined();
   });
   it('refusal and max_tokens stay distinguishable (the reason is kept as sent)', () => {
     const a = reduceAgySide({ commands: [], plan: [] }, { kind: 'abnormal-stop', stopReason: 'refusal' });
@@ -187,12 +196,32 @@ describe('the status bar for an Antigravity chat', () => {
   });
 });
 
+describe("the Antigravity chip reads like Claude's: '<family> | <Level> effort'", () => {
+  const props = () => ({ provider: 'antigravity', onOpenModelPicker: vi.fn(), model: modelChipFor({ provider: 'antigravity', model: 'gemini-4-neon' }, 'sonnet') });
+  const lv = (value: string, name: string) => ({ value, name });
+  it("says 'Gemini 4 Neon | High effort' once agy has reported, and 'Extra effort' in agy's word", () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, level: lv('high', 'High'), levels: [lv('high', 'High')] } });
+    bar(props());
+    expect(document.querySelector('[data-model-chip]')).toHaveTextContent('Gemini 4 Neon|High effort');
+    cleanup();
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, level: lv('xhigh', 'Extra'), levels: [lv('xhigh', 'Extra')] } });
+    bar(props());
+    expect(document.querySelector('[data-model-chip]')).toHaveTextContent('Gemini 4 Neon|Extra effort');
+  });
+  it('is just the family name when the family has no levels', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }, levels: [] } });
+    bar(props());
+    expect(document.querySelector('[data-model-chip]')).toHaveTextContent(/^Orchestrator \(Carbon\)$/);
+  });
+});
+
 describe('an Antigravity chat shows no PTY-only or Claude-only UI', () => {
   it("draws agy's own model as the chip (no Claude alias, no effort word) and no Claude permission chip, where a Claude Code chat draws both", () => {
     // WHY modelChipFor: App builds StatusBar's `model` prop with it, so the chip is decided there plus in StatusBar's own gates.
     const claudeProps = (provider: string) => ({ provider, permissionMode: 'normal', onCyclePermission: vi.fn(), onOpenModelPicker: vi.fn(), model: modelChipFor({ provider, model: provider === 'antigravity' ? 'gemini-4-neon-high' : 'sonnet' }, 'sonnet') });
     bar(claudeProps('antigravity'));
-    expect(document.querySelector('[data-model-chip]')).toHaveTextContent('Gemini 4 Neon High');
+    // Before agy has reported, the chip says only 'Antigravity' (nothing is derived from the id), with no effort word.
+    expect(document.querySelector('[data-model-chip]')).toHaveTextContent('Antigravity');
     expect(document.querySelector('[data-model-chip]')).not.toHaveTextContent(/effort/i);
     expect(screen.queryByText('NORMAL')).toBeNull();
     cleanup();

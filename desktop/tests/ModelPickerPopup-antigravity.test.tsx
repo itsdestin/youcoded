@@ -2,19 +2,23 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor, within, act } from '@testing-library/react';
 import ModelPickerPopup from '../src/renderer/components/ModelPickerPopup';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { hasModelPickerPopup } from '../src/shared/session-capabilities';
 import { modelChipFor } from '../src/renderer/components/model-chip';
+import { applyAgySideUpdate, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
 
 // The in-chat model popup for an Antigravity chat: agy's own model list only, switching live through native:switch-model.
-afterEach(() => { cleanup(); delete (window as any).claude; });
+afterEach(() => { cleanup(); resetAgySideForTests(); delete (window as any).claude; });
 
-const row = (id: string, label: string, current = false) => ({ id, providerId: 'antigravity', label, agy: { status: 'ready', ...(current ? { current: true } : {}) } });
+const lv = (...v: string[]) => v.map((value) => ({ value, name: value === 'xhigh' ? 'Extra' : value[0].toUpperCase() + value.slice(1) }));
+const row = (id: string, label: string, levels: Array<{ value: string; name: string }>, current = false) =>
+  ({ id, providerId: 'antigravity', label, agy: { status: 'ready', levels, ...(current ? { current: true, defaultLevel: 'high' } : {}) } });
 const CATALOG = [
   { id: 'sonnet-x', providerId: 'pv', label: 'A Native Model' },
-  row('gemini-4-neon-high', 'Gemini 4 Neon (High)', true), row('claude-opus-5-5-high', 'Claude Opus 5.5 (High)'),
+  row('gemini-4-neon', 'Gemini 4 Neon', lv('low', 'medium', 'high', 'xhigh'), true), row('claude-opus-5-5', 'Claude Opus 5.5', lv('low', 'medium', 'high')),
+  row('gemini-pro-orchestrator', 'Orchestrator (Carbon)', []),
 ];
 
 function mount(switchModel: ReturnType<typeof vi.fn>, props: Record<string, unknown> = {}) {
@@ -37,10 +41,9 @@ describe('the model popup for an Antigravity chat', () => {
     expect(hasModelPickerPopup('shell')).toBe(false);
   });
 
-  it('shows only the agy model list: no Effort, no Fast mode, no Claude aliases, no native models', async () => {
+  it('shows only the agy model families: no Fast mode, no Claude aliases, no native models', async () => {
     mount(vi.fn());
-    await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ });
-    expect(screen.queryByText('Effort')).toBeNull();
+    await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
     expect(screen.queryByLabelText('Fast mode')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Sonnet/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /A Native Model/ })).toBeNull();
@@ -49,40 +52,92 @@ describe('the model popup for an Antigravity chat', () => {
 
   it("picking a row switches through native:switch-model with providerId 'antigravity', then tells the app and closes", async () => {
     const switchModel = vi.fn().mockResolvedValue({ status: 'switched' });
-    const { onClose, onNativeModelChanged, sendPtyCommand } = mount(switchModel, { currentModelId: 'gemini-4-neon-high' });
-    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ }));
+    const { onClose, onNativeModelChanged, sendPtyCommand } = mount(switchModel, { currentModelId: 'gemini-4-neon' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(switchModel).toHaveBeenCalledWith('agy-1', { providerId: 'antigravity', modelId: 'claude-opus-5-5-high' }, false);
-    expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5-high');
+    expect(switchModel).toHaveBeenCalledWith('agy-1', { providerId: 'antigravity', modelId: 'claude-opus-5-5' }, false);
+    expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5');
     expect(sendPtyCommand).not.toHaveBeenCalled(); // never a /model typed into a PTY
   });
 
   it('a switch while the chat is running is allowed: the popup does not look at whether a turn is running', async () => {
     const switchModel = vi.fn().mockResolvedValue({ status: 'switched' });
     mount(switchModel);
-    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     await waitFor(() => expect(switchModel).toHaveBeenCalledTimes(1));
   });
 
   it("a refusal stays open and shows agy's own message; the app is not told the model changed", async () => {
     const switchModel = vi.fn().mockResolvedValue({ status: 'failed', reason: 'error', detail: 'unknown model nope' });
-    const { onClose, onNativeModelChanged } = mount(switchModel, { currentModelId: 'gemini-4-neon-high' });
-    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ }));
+    const { onClose, onNativeModelChanged } = mount(switchModel, { currentModelId: 'gemini-4-neon' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     expect(await screen.findByText(/unknown model nope/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(onNativeModelChanged).not.toHaveBeenCalled();
   });
 
   it("the chat's current model is the selected row (agy's own default when none was chosen)", async () => {
-    mount(vi.fn(), { currentModelId: 'claude-opus-5-5-high' });
-    const trigger = await screen.findAllByText(/Claude Opus 5\.5 \(High\)/);
+    mount(vi.fn(), { currentModelId: 'claude-opus-5-5' });
+    const trigger = await screen.findAllByText(/Claude Opus 5\.5/);
     expect(trigger.length).toBeGreaterThan(0);
   });
 });
 
+const config = (id: string, name: string, levels: string[], level?: string) => ({
+  kind: 'config' as const, family: { id, name }, levels: lv(...levels), ...(level ? { level: lv(level)[0] } : {}),
+});
+
+describe("the Effort control in an Antigravity chat's popup", () => {
+  it("is built from agy's own levels for the current family (Low, Medium, High, Extra), with the current level selected, and no Auto", async () => {
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(vi.fn());
+    const group = await screen.findByRole('tablist', { name: 'Effort' }).catch(() => screen.findByLabelText('Effort'));
+    const names = within(group).getAllByRole('tab').map((t) => t.textContent);
+    expect(names).toEqual(['Low', 'Medium', 'High', 'Extra']);
+    expect(within(group).getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('Auto')).toBeNull();
+    expect(screen.queryByLabelText('Fast mode')).toBeNull();
+  });
+  it("before agy has reported, shows the catalog's levels with agy's default level selected", async () => {
+    mount(vi.fn());
+    const group = await screen.findByLabelText('Effort');
+    expect(within(group).getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('a family with no levels (an Orchestrator) shows no Effort section', async () => {
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-pro-orchestrator', 'Orchestrator (Carbon)', []) });
+    mount(vi.fn());
+    await screen.findByRole('button', { name: /^Claude Opus 5\.5/ });
+    expect(screen.queryByText('Effort')).toBeNull();
+  });
+  it("choosing a level sends only the effort through native:switch-model, and the popup stays open", async () => {
+    const switchModel = vi.fn().mockResolvedValue({ status: 'switched' });
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    const { onClose, sendPtyCommand } = mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
+    await waitFor(() => expect(switchModel).toHaveBeenCalledWith('agy-1', { providerId: 'antigravity', modelId: '', effort: 'xhigh' }, false));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(sendPtyCommand).not.toHaveBeenCalled(); // never a /effort typed into a PTY
+  });
+  it("a refused level shows agy's own words", async () => {
+    const switchModel = vi.fn().mockResolvedValue({ status: 'failed', reason: 'error', detail: 'ACP -32602: invalid value "xhigh" for config option thought_level' });
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'high', 'xhigh'], 'high') });
+    mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
+    expect(await screen.findByText(/invalid value "xhigh"/)).toBeInTheDocument();
+  });
+  it("the levels follow agy's next update after a family switch (carbon drops Extra)", async () => {
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(vi.fn());
+    const group = await screen.findByLabelText('Effort');
+    expect(within(group).getAllByRole('tab')).toHaveLength(4);
+    act(() => applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-carbon', 'Gemini 4 Carbon', ['low', 'medium', 'high'], 'high') }));
+    await waitFor(() => expect(within(screen.getByLabelText('Effort')).getAllByRole('tab')).toHaveLength(3));
+  });
+});
+
 describe("the status bar's model chip for an Antigravity chat", () => {
-  it("names the chat's model with no brand mark, and says 'Antigravity' while agy's default is in use", () => {
-    expect(modelChipFor({ provider: 'antigravity', model: 'gemini-4-neon-high' }, 'unknown')).toEqual({ kind: 'native', label: 'Gemini 4 Neon High', modelId: 'gemini-4-neon-high', neutral: true });
+  it("is the Antigravity chip (no id-derived words); the StatusBar fills in agy's own family and level", () => {
+    expect(modelChipFor({ provider: 'antigravity', model: 'gemini-4-neon' }, 'unknown')).toEqual({ kind: 'native', label: 'Antigravity', modelId: 'gemini-4-neon', neutral: true });
     expect(modelChipFor({ provider: 'antigravity' }, 'unknown')).toMatchObject({ kind: 'native', label: 'Antigravity', neutral: true });
   });
 });

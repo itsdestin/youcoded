@@ -14,6 +14,7 @@ import { deriveWarningSeverity } from '../state/sync-display-state';
 import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDisplayTotals, widgetApplies, widgetUnavailableReason } from '../state/status-widgets';
 import { FastIcon } from './Icons';
 import { useAgySide, agyModeWords } from '../state/agy-side-store';
+import { agyChipWords } from './model-chip';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import OpenTasksChip from './OpenTasksChip';
@@ -1119,8 +1120,10 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // is a best-effort prettification (and CSS-truncated when long).
         (() => {
           const nStyle = model.neutral ? nativeChipStyle('', null) : nativeChipStyle(model.modelId, modelProviderType);
+          // WHY only for the neutral (Antigravity) chip: its words are agy's own report from the side store, never derived from SessionInfo.model.
+          const agyWords = model.neutral ? agyChipWords(agySide.config) : undefined;
           return (
-            <Tooltip text={`${model.modelId} — click to change model`}>
+            <Tooltip text={model.neutral ? 'Click to change model and effort' : `${model.modelId} — click to change model`}>
             <button
               onClick={onOpenModelPicker} data-model-chip=""
               className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
@@ -1132,7 +1135,14 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
                   and won't shrink below its content, so `truncate` alone would let
                   a long GGUF name blow past the button's max-w instead of eliding. */}
               {nStyle.icon && <ProviderIcon icon={nStyle.icon} className="flex-shrink-0" />}
-              <span className="truncate min-w-0">{model.label}</span>
+              <span className="truncate min-w-0">{agyWords?.name ?? model.label}</span>
+              {/* Antigravity's effort, like Claude's "High effort": agy's own level word. Compact row: the name alone (same as Claude). */}
+              {agyWords?.effort && !compact && (
+                <>
+                  <span className="opacity-40">|</span>
+                  <span className="whitespace-nowrap">{agyWords.effort}</span>
+                </>
+              )}
             </button>
             </Tooltip>
           );
