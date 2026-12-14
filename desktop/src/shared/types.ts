@@ -47,7 +47,7 @@ export const PERMISSION_OVERRIDES_DEFAULT: PermissionOverrides = {
 // 'gemini' was removed 2026-07-10 — Google discontinued the Gemini CLI
 // (June 2026); Gemini models are reachable through the native runtime via
 // OpenRouter or a direct Google key instead.
-export type SessionProvider = 'claude' | 'native' | 'shell';
+export type SessionProvider = 'claude' | 'native' | 'shell' | 'antigravity';
 
 // A model reference portable ACROSS devices — persisted on a Conversation Store
 // record (conversations/store-core.ts) so the resume selector can pre-fill

@@ -106,7 +106,8 @@ function renderContent(p: Props): React.ReactNode {
           sendNote={entry.sendNote}
           onSendAgain={entry.sendNote && entry.sendId ? (() => {
             const act = p.actionsRef.current;
-            if (act) sendAgain({ sessionId, sendId: entry.sendId!, provider: p.provider === 'shell' ? undefined : p.provider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
+            // WHY: retry delivery has no ACP implementation yet; never route an Antigravity send through Claude's retry path.
+            if (act && p.provider !== 'antigravity') sendAgain({ sessionId, sendId: entry.sendId!, provider: p.provider === 'shell' ? undefined : p.provider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
           }) : undefined}
           // Discard only for a message the computer provably never got; Dismiss only for "not sure". Both are the person's own press, neither sends.
           onDiscard={entry.sendNote === 'not-sent' && entry.sendId ? (() => {

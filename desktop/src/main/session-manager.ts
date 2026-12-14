@@ -274,6 +274,11 @@ export class SessionManager extends EventEmitter {
     // kept exactly as given.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
     const provider: SessionProvider = opts.provider || 'claude';
+    // WHY: ACP sessions have no PTY and are intentionally not implemented by this manager;
+    // never let a new provider fall through to the Claude worker below.
+    if (provider === 'antigravity') {
+      throw new Error('Antigravity sessions are not supported by the PTY session manager yet.');
+    }
     // Resolve CWD: fall back to home directory if empty or nonexistent.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
     // Diagnostic (2026-07-12): a RESUME whose cwd was provided but doesn't exist

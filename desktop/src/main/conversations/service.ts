@@ -361,17 +361,19 @@ function spaceTranscriptPath(projectKey: string, sessionId: string, sessionProvi
 export { containedTranscriptPath } from './transcript-path';
 // The on-disk transcript path for this session, on THIS device.
 // 'claude' -> ~/.claude/projects/<ccProjectSlug(cwd)>/<id>.jsonl (CC's own convention).
-// 'native' -> ~/.youcoded/sessions/<nativeStoreSlug(cwd)>/<id>.jsonl — mirrors
-// NativeHome's sessionFilePath() exactly (the FROZEN app-private rule —
-// raw slug, NOT ccProjectSlug's drive-letter uppercasing — see
-// harness/session-store.ts's slug-divergence comment for why the two
-// deliberately diverge).
+// 'native' and 'antigravity' -> ~/.youcoded/sessions/<nativeStoreSlug(cwd)>/<id>.jsonl —
+// our event store owns both transcripts; raw slug deliberately matches NativeHome's
+// sessionFilePath() rather than ccProjectSlug's drive-letter uppercasing.
 function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
-  if (sessionProvider === 'native') {
-    const home = new NativeHome(nativeHomeRootOpt);
-    return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+  switch (sessionProvider) {
+    case 'native':
+    case 'antigravity': {
+      const home = new NativeHome(nativeHomeRootOpt);
+      return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+    }
+    case 'claude': return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
+    case 'shell': throw new Error('Shell sessions do not have transcript files.');
   }
-  return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
 }
 
 // ConversationRecord.provider is typed SessionProvider | string (string-open
@@ -392,7 +394,10 @@ export function pinHandoffDestination(id: string): { release: () => void; active
 }
 
 function asSessionProvider(provider: string): SessionProvider {
-  return provider === 'native' ? 'native' : 'claude';
+  switch (provider) {
+    case 'claude': case 'native': case 'shell': case 'antigravity': return provider;
+    default: throw new Error(`Unsupported conversation provider: ${provider}`);
+  }
 }
 
 // Fire-and-forget store write with carry-forward 1 baked in: upsert can reject
