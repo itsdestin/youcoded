@@ -1,6 +1,6 @@
 # Orders for .github/workflows/ios-beta.yml: changing this file and pushing it sets up TestFlight outside testing.
 # build: the public build's number (the TestFlight run number). Only ever a `copy: public` build.
 # submit: yes sends that build to Apple's tester check; no only prepares everything.
-request: 7 (2026-12-13, build 51: Claude Code download retried in the box)
-build: 51
+request: 8 (2026-12-14, build 52: model search above the keyboard, steadier setup bar, phone pages and swipe-back)
+build: 52
 submit: yes
