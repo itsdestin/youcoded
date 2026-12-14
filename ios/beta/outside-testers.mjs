@@ -60,6 +60,44 @@ async function api(method, path, data) {
 
 const say = (s) => console.log(s);
 
+// Internal testers (Destin, 2026-12-13): people he trusts, invited into the Apple team with the limited Marketing
+// role and only this app visible, then put in their own internal group that is given PUBLIC builds only, so nobody
+// but Destin ever gets "our copy" with the cable test tools. WHY the list is a secret (INTERNAL_TESTERS, one
+// "email First Last" per line) and never printed: this repo and its run logs are public, and these are private
+// people's addresses. Inviting is one run; adding to the group happens on a later run, once they have accepted
+// Apple's email (Apple only lets team members into an internal group).
+const INTERNAL_GROUP = 'Internal testers (public builds)';
+async function internalTesters(app, build) {
+  const lines = (process.env.INTERNAL_TESTERS || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const groups = (await api('GET', `/v1/apps/${app.id}/betaGroups?limit=200`)).data;
+  let group = groups.find((g) => g.attributes.name === INTERNAL_GROUP);
+  if (!group) {
+    group = (await api('POST', '/v1/betaGroups', { type: 'betaGroups', attributes: { name: INTERNAL_GROUP, isInternalGroup: true, hasAccessToAllBuilds: false, feedbackEnabled: true }, relationships: { app: { data: { type: 'apps', id: app.id } } } })).data;
+    say(`Group "${INTERNAL_GROUP}": created`);
+  }
+  const inGroup = (await api('GET', `/v1/betaGroups/${group.id}/relationships/builds?limit=200`)).data.some((b) => b.id === build.id);
+  if (!inGroup) await api('POST', `/v1/betaGroups/${group.id}/relationships/builds`, [{ type: 'builds', id: build.id }]);
+  say(`Build in "${INTERNAL_GROUP}": yes`);
+  for (const [n, line] of lines.entries()) {
+    const [email, firstName = 'Tester', ...rest] = line.split(/\s+/);
+    const lastName = rest.join(' ') || '-';
+    const who = `internal tester ${n + 1}`;
+    const user = (await api('GET', `/v1/users?filter[username]=${encodeURIComponent(email)}`)).data[0];
+    if (!user) {
+      const pending = (await api('GET', `/v1/userInvitations?filter[email]=${encodeURIComponent(email)}`)).data[0];
+      if (pending) { say(`${who}: invited, waiting for them to accept Apple's email`); continue; }
+      await api('POST', '/v1/userInvitations', { type: 'userInvitations', attributes: { email, firstName, lastName, roles: ['MARKETING'], allAppsVisible: false, provisioningAllowed: false }, relationships: { visibleApps: { data: [{ type: 'apps', id: app.id }] } } });
+      say(`${who}: invited (Apple emails them; run again after they accept)`);
+      continue;
+    }
+    const tester = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`)).data[0];
+    if (tester) await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, [{ type: 'betaTesters', id: tester.id }]);
+    else await api('POST', '/v1/betaTesters', { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } });
+    say(`${who}: in "${INTERNAL_GROUP}" (TestFlight emails them the build)`);
+  }
+}
+
 const NOTES = [
   'YouCoded is an open-source AI assistant (MIT licence, source at github.com/itsdestin/youcoded). The same app ships for Mac, Windows, Linux and Android.',
   '',
@@ -133,6 +171,8 @@ async function main() {
   const inGroup = (await api('GET', `/v1/betaGroups/${group.id}/relationships/builds?limit=200`)).data.some((b) => b.id === build.id);
   if (!inGroup) await api('POST', `/v1/betaGroups/${group.id}/relationships/builds`, [{ type: 'builds', id: build.id }]);
   say(`Build ${BUILD} in "${GROUP_NAME}": yes`);
+
+  await internalTesters(app, build);
 
   if (!SUBMIT) { say('submit: no — not sent to Apple.'); return; }
   const existing = await api('GET', `/v1/builds/${build.id}/betaAppReviewSubmission`).catch(() => ({ data: null }));

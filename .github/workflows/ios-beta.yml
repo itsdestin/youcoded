@@ -38,4 +38,6 @@ jobs:
           # The throwaway Anthropic key for Apple's reviewer (Destin, 2026-12-13). A secret, never in the repo.
           APP_REVIEW_ANTHROPIC_KEY: ${{ secrets.APP_REVIEW_ANTHROPIC_KEY }}
           REVIEW_CONTACT_PHONE: ${{ secrets.REVIEW_CONTACT_PHONE }}
+          # Private addresses of internal testers, one "email First Last" per line; never printed (public logs).
+          INTERNAL_TESTERS: ${{ secrets.INTERNAL_TESTERS }}
         run: node ios/beta/outside-testers.mjs
