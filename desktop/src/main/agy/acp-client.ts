@@ -23,6 +23,8 @@ export interface AgyClientOptions {
   maxLineBytes?: number;
   /** After close() ends stdin, how long the program may take to exit before it is killed. Default 2000 ms. */
   closeGraceMs?: number;
+  /** After the process exits, how long to wait for its remaining stdout before reporting the exit. Default 250 ms. */
+  exitDrainMs?: number;
 }
 
 export interface AgyNotification { method: string; params: unknown }
@@ -67,6 +69,7 @@ export class AgyAcpClient extends EventEmitter {
   private readonly stderrLimit: number;
   private readonly maxLineBytes: number;
   private readonly closeGraceMs: number;
+  private readonly exitDrainMs: number;
   private requestHandler: AgyRequestHandler | null = null;
   private closed = false;
   private exited = false;
@@ -77,6 +80,7 @@ export class AgyAcpClient extends EventEmitter {
     this.stderrLimit = options.stderrLimit ?? 16_384;
     this.maxLineBytes = options.maxLineBytes ?? 32 * 1024 * 1024;
     this.closeGraceMs = options.closeGraceMs ?? 2000;
+    this.exitDrainMs = options.exitDrainMs ?? 250;
     this.child = spawn(options.binaryPath ?? 'agy', options.args ?? ['acp'], {
       cwd: options.cwd, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -90,7 +94,16 @@ export class AgyAcpClient extends EventEmitter {
     this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
     // WHY: 'error' means spawn failure (e.g. ENOENT) — no 'exit' follows one.
     this.child.once('error', (error) => this.finish(null, null, new AgyProcessError(`agy could not be started: ${error.message}`, 'spawn-failed', this.stderr)));
-    this.child.once('exit', (code, signal) => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr)));
+    // WHY wait for stdout to close (bounded): 'exit' can fire before the last stdout bytes are read, and a crash
+    // would otherwise drop the final streamed lines. A child that keeps the pipe open (a grandchild holding it)
+    // must not hold us forever, so the wait is capped.
+    this.child.once('exit', (code, signal) => {
+      const done = () => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr));
+      if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
+      const timer = setTimeout(done, this.exitDrainMs);
+      (timer as { unref?: () => void }).unref?.();
+      this.child.stdout.once('close', () => { clearTimeout(timer); done(); });
+    });
   }
 
   get stderrTail(): string { return this.stderr; }
@@ -145,6 +158,8 @@ export class AgyAcpClient extends EventEmitter {
   resume(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers: [] }); }
   /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
   load(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers: [] }); }
+  /** Conversations agy has saved for a folder (only ones made through the CLI/ACP; editor-made ones are absent). */
+  list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }); }
   closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
 
   /**
@@ -180,9 +195,12 @@ export class AgyAcpClient extends EventEmitter {
         }
         return;
       }
-      const line = this.input.slice(0, newline).trim();
+      const raw = this.input.slice(0, newline);
       this.input = this.input.slice(newline + 1);
       if (this.skippingOversizedLine) { this.skippingOversizedLine = false; continue; }
+      // A complete line over the cap is refused too (it arrived in one piece, so the check above never saw it).
+      if (raw.length > this.maxLineBytes) { this.emit('protocol-error', new Error('ACP line exceeded the size limit')); continue; }
+      const line = raw.trim();
       if (line) this.dispatch(line);
     }
   }

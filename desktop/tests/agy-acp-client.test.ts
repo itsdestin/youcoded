@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { AcpRpcError, AgyAcpClient, AgyProcessError, type AgyExit } from '../src/main/agy/acp-client';
+import type { AcpPermissionRequest } from '../src/main/agy/acp-types';
+import { AcpTranslator, permissionOutcome } from '../src/main/agy/acp-translator';
+import { removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
+
+// The fake replays real agy 1.5.30 traffic (tests/fixtures/agy-acp/*.jsonl). Waiting is always on a promise or
+// an event the client itself raises — never a sleep.
+
+const runs: FakeRun[] = [];
+function fake(...args: Parameters<typeof startFake>): FakeRun { const r = startFake(...args); runs.push(r); return r; }
+afterEach(async () => { await Promise.all(runs.splice(0).map((r) => r.dispose())); removeTempDirs(); });
+
+const translatorFor = () => new AcpTranslator({ sessionId: 'yc-1', now: () => 1000, newUuid: (() => { let n = 0; return () => `u${++n}`; })() });
+
+describe('AgyAcpClient handshake and a streamed turn', () => {
+  it('initializes with fs and terminal declined, then creates a session and sets the model', async () => {
+    const run = fake('s1');
+    const init = await run.client.initialize();
+    expect(init.agentInfo?.name).toBe('Antigravity ACP Server');
+    const session = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    expect(session.sessionId).toBe('d440a9b2-8fc0-413f-bea5-73af05266cf1');
+    const sent = run.sent();
+    expect(sent[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false } });
+    expect(sent.map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_model']);
+    expect(sent[2].params).toEqual({ sessionId: session.sessionId, modelId: 'gemini-4-hydrogen-low' });
+  });
+
+  it('streams a reply and ends the turn with its stop reason and usage', async () => {
+    const run = fake('s1');
+    const tr = translatorFor();
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    tr.beginPrompt();
+    const result = await run.client.prompt(sessionId, [{ type: 'text', text: 'Reply with exactly the word: pong' }]);
+    expect(result.stopReason).toBe('end_turn');
+    const translated = [...updatesOf(run).flatMap((u) => { const t = tr.update(u); return [t]; }), tr.endPrompt(result)];
+    const events = translated.flatMap((t) => t.events);
+    expect(events.map((e) => e.type)).toEqual(['assistant-text', 'turn-complete']);
+    expect(events[0].data).toMatchObject({ text: 'pong', partId: 'step-1' });
+    expect(events[1].data).toMatchObject({ stopReason: 'end_turn', usage: { inputTokens: 9911, outputTokens: 16 } });
+    expect(translated.flatMap((t) => t.side).some((s) => s.kind === 'usage' && s.size === 1048576)).toBe(true);
+  });
+});
+
+describe('AgyAcpClient tool calls and permission asks', () => {
+  async function runS2(handler: (request: AcpPermissionRequest) => unknown) {
+    const run = fake('s2');
+    const tr = translatorFor();
+    const asks: ReturnType<AcpTranslator['permissionRequest']>[] = [];
+    run.client.setRequestHandler((req) => {
+      expect(req.method).toBe('session/request_permission');
+      const ask = tr.permissionRequest(req.id, req.params as AcpPermissionRequest);
+      asks.push(ask);
+      return handler(req.params as AcpPermissionRequest);
+    });
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    tr.beginPrompt();
+    const result = await run.client.prompt(sessionId, [{ type: 'text', text: 'make a file then cat it' }]);
+    return { run, tr, asks, result };
+  }
+
+  it('draws a file write as a Write card with its diff, and a command as a Bash card, after Allow', async () => {
+    const { run, tr, asks, result } = await runS2((p) => ({ outcome: permissionOutcome(p.options, 'allow') }));
+    const events = [...updatesOf(run).flatMap((u) => tr.update(u).events), ...tr.endPrompt(result).events];
+    // The permission ask announced the Bash card; replaying the same call from the stream adds nothing twice.
+    const uses = events.filter((e) => e.type === 'tool-use');
+    expect(uses.map((e) => (e.data as { toolName: string }).toolName).sort()).toEqual(['Write']);
+    expect(asks[0].events.map((e) => e.type)).toEqual(['tool-use']);
+    const write = events.find((e) => e.type === 'tool-result' && (e.data as { toolName?: string }).toolName === 'Write')!;
+    expect(write.data).toMatchObject({ isError: false, structuredPatch: [{ newLines: 1, lines: ['+hi'] }] });
+    const bash = events.find((e) => e.type === 'tool-result' && (e.data as { toolResult: string }).toolResult.includes('Command exited with code 0'))!;
+    expect(bash.data).toMatchObject({ isError: false, toolResult: expect.stringContaining('hi') });
+    // On the wire the agent got agy's own allow_once option id back.
+    expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+  });
+
+  it('answers a Deny with agy\'s own reject option and a cancel with cancelled', async () => {
+    const { run } = await runS2((p) => ({ outcome: permissionOutcome(p.options, 'deny') }));
+    expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+    const options = [{ optionId: 'a', name: 'A', kind: 'allow_once' }];
+    expect(permissionOutcome(options, 'deny')).toBeNull(); // never invent an option agy did not offer
+    expect(permissionOutcome(options, 'cancel')).toEqual({ outcome: 'cancelled' });
+  });
+
+  it('answers a permission ask with cancelled when nothing has decided', async () => {
+    const run = fake('s2');
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    await run.client.prompt(sessionId, [{ type: 'text', text: 'go' }]);
+    expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+
+  it('shows agy\'s options verbatim on the ask', async () => {
+    const { asks } = await runS2((p) => ({ outcome: permissionOutcome(p.options, 'allow') }));
+    const permission = asks[0].side.find((s) => s.kind === 'permission');
+    expect(permission).toMatchObject({ ask: { requestId: 'agy-1', toolName: 'Bash', toolInput: { command: 'cat hello.txt' },
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } });
+  });
+
+  it('passes a handler\'s own protocol error back to the agent', async () => {
+    const run = fake('s2', {}, {});
+    run.client.setRequestHandler(() => { throw new AcpRpcError(-32601, 'nope'); });
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    await run.client.prompt(sessionId, [{ type: 'text', text: 'go' }]);
+    expect(run.sent().find((m) => m.error)!.error).toMatchObject({ code: -32601 });
+  });
+});
+
+describe('AgyAcpClient messages while a turn runs', () => {
+  it('lets a second prompt steer the running turn; only the last prompt ends the turn', async () => {
+    const run = fake('s3');
+    const tr = translatorFor();
+    run.client.setRequestHandler((req) => ({ outcome: permissionOutcome((req.params as AcpPermissionRequest).options, 'allow') }));
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    tr.beginPrompt();
+    const first = run.client.prompt(sessionId, [{ type: 'text', text: 'Run the shell command: sleep 12 && echo first-done' }]);
+    // The recording sends the steering message once the command has started (its in_progress update).
+    await vi_waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    tr.beginPrompt();
+    const second = run.client.prompt(sessionId, [{ type: 'text', text: 'Also, when you reply, add the word SECOND at the end.' }]);
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1.stopReason).toBe('end_turn');
+    expect(r2.stopReason).toBe('end_turn');
+    expect(tr.endPrompt(r1).events).toEqual([]); // the first request's answer does not end the turn
+    const last = tr.endPrompt(r2).events;
+    expect(last.map((e) => e.type)).toEqual(['turn-complete']);
+    const texts = updatesOf(run).flatMap((u) => tr.update(u).events).filter((e) => e.type === 'assistant-text').map((e) => (e.data as { text: string }).text);
+    expect(texts.join('')).toContain('FIRST SECOND');
+  });
+
+  it('cancel ends the turn as an interruption, closes the unfinished tool and the next prompt works', async () => {
+    const run = fake('s3');
+    const tr = translatorFor();
+    run.client.setRequestHandler((req) => ({ outcome: permissionOutcome((req.params as AcpPermissionRequest).options, 'allow') }));
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    tr.beginPrompt();
+    const first = run.client.prompt(sessionId, [{ type: 'text', text: 'sleep 12' }]);
+    await vi_waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    tr.beginPrompt();
+    const second = run.client.prompt(sessionId, [{ type: 'text', text: 'and SECOND' }]);
+    tr.endPrompt(await first); tr.endPrompt(await second);
+    // Third prompt starts the long command; cancel it once its tool is running.
+    const seen = updatesOf(run).length;
+    tr.beginPrompt();
+    const third = run.client.prompt(sessionId, [{ type: 'text', text: 'Run the shell command: sleep 30' }]);
+    await vi_waitForUpdate(run, (u, i) => i >= seen && u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
+    expect(run.client.cancel(sessionId)).toBe(true);
+    const cancelled = await third;
+    expect(cancelled.stopReason).toBe('cancelled');
+    const events = [...updatesOf(run).slice(seen).flatMap((u) => tr.update(u).events), ...tr.endPrompt(cancelled).events];
+    expect(events.map((e) => e.type)).toContain('user-interrupt');
+    expect(events.map((e) => e.type)).not.toContain('turn-complete');
+    expect(run.sent().some((m) => m.method === 'session/cancel' && m.id === undefined)).toBe(true); // a notification, not a request
+    // The same process takes the next prompt.
+    tr.beginPrompt();
+    const next = await run.client.prompt(sessionId, [{ type: 'text', text: 'Reply with exactly: alive' }]);
+    expect(next.stopReason).toBe('end_turn');
+  });
+});
+
+describe('AgyAcpClient resume and load', () => {
+  it('lists saved conversations, resumes one with no replay and keeps talking', async () => {
+    const run = fake('s4');
+    await run.client.initialize();
+    const listed = await run.client.list('/work');
+    expect(listed.sessions?.map((s) => s.title)).toContain('Execute Shell Command And Reply');
+    const resumed = await run.client.resume('c442848d-90ae-4685-9593-35dd8bbdf2d3', '/work');
+    expect(resumed.sessionId).toBe('c442848d-90ae-4685-9593-35dd8bbdf2d3');
+    const result = await run.client.prompt(resumed.sessionId, [{ type: 'text', text: 'What was the first command?' }]);
+    expect(result.stopReason).toBe('end_turn');
+    expect(run.sent().find((m) => m.method === 'session/resume')!.params).toMatchObject({ sessionId: 'c442848d-90ae-4685-9593-35dd8bbdf2d3', cwd: '/work' });
+  });
+
+  it('load replays the whole conversation as notifications before its answer', async () => {
+    const run = fake('s4b');
+    const tr = translatorFor();
+    await run.client.initialize();
+    const loaded = await run.client.load('c442848d-90ae-4685-9593-35dd8bbdf2d3', '/work');
+    expect(loaded.sessionId).toBe('c442848d-90ae-4685-9593-35dd8bbdf2d3');
+    const events = updatesOf(run).flatMap((u) => tr.update(u).events);
+    expect(events.filter((e) => e.type === 'user-message').map((e) => (e.data as { text: string }).text)).toContain('Reply with exactly: alive');
+    expect(events.filter((e) => e.type === 'tool-use').length).toBe(2);
+    expect(events.filter((e) => e.type === 'tool-result' && (e.data as { isError: boolean }).isError).length).toBe(1); // the cancelled sleep
+  });
+});
+
+describe('AgyAcpClient process failure', () => {
+  it('rejects the pending turn, reports the exit, and the translator closes the open tools when the process dies mid-turn', async () => {
+    // Die right after the first tool_call has been written (the 10th `in` entry of s2).
+    const run = fake('s2', { AGY_FAKE_CRASH_AFTER: '10' });
+    const tr = translatorFor();
+    const exited = new Promise<AgyExit>((resolve) => run.client.once('exit', resolve));
+    await run.client.initialize();
+    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    tr.beginPrompt();
+    await expect(run.client.prompt(sessionId, [{ type: 'text', text: 'go' }])).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'exited' });
+    const info = await exited;
+    expect(info.code).toBe(137);
+    const events = [...updatesOf(run).flatMap((u) => tr.update(u).events), ...tr.processExited(info).events];
+    expect(events.at(-1)).toMatchObject({ type: 'session-error', data: { text: expect.stringContaining('137') } });
+    expect(events.filter((e) => e.type === 'tool-result' && (e.data as { isError: boolean }).isError).length).toBeGreaterThan(0);
+    await expect(run.client.prompt(sessionId, [])).rejects.toBeInstanceOf(AgyProcessError); // later calls fail fast, not hang
+  });
+
+  it('reports a program that cannot start as a spawn failure without an unhandled error', async () => {
+    const client = new AgyAcpClient({ binaryPath: '/definitely/not/agy', cwd: process.cwd() });
+    const exited = new Promise<AgyExit>((resolve) => client.once('exit', resolve));
+    await expect(client.initialize()).rejects.toMatchObject({ name: 'AgyProcessError' });
+    await exited;
+    await expect(client.initialize()).rejects.toMatchObject({ kind: 'not-running' });
+  });
+
+  it('keeps only the newest stderr within its limit', async () => {
+    const run = fake('s1', { AGY_FAKE_STDERR: '5000' }, { stderrLimit: 100 });
+    await run.client.initialize();
+    expect(run.client.stderrTail.length).toBeLessThanOrEqual(100);
+    expect(run.client.stderrTail.length).toBeGreaterThan(0);
+  });
+
+  it('shuts down cleanly by closing its pipe, and a second close is harmless', async () => {
+    const run = fake('s1');
+    await run.client.initialize();
+    const exited = new Promise<AgyExit>((resolve) => run.client.once('exit', resolve));
+    await run.client.close();
+    expect((await exited).code).toBe(0);
+    await run.client.close();
+    expect(run.client.running).toBe(false);
+  });
+});
+
+describe('AgyAcpClient message kinds it does not know', () => {
+  it('ignores unknown notifications, orphan responses and junk lines, and keeps working', async () => {
+    const inject = [
+      { after: 1, line: JSON.stringify({ jsonrpc: '2.0', method: 'agy/future_thing', params: { x: 1 } }) },
+      { after: 1, line: JSON.stringify({ jsonrpc: '2.0', id: 9999, result: {} }) },
+      { after: 1, line: 'this is not json' },
+      { after: 1, line: JSON.stringify([1, 2]) },
+      { after: 1, line: JSON.stringify({ jsonrpc: '2.0' }) },
+      { after: 1, line: JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'brand_new_update', data: 1 } } }) },
+    ];
+    const run = fake('s1', { AGY_FAKE_INJECT: JSON.stringify(inject) });
+    const problems: Error[] = [];
+    run.client.on('protocol-error', (e: Error) => problems.push(e));
+    await run.client.initialize();
+    const session = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    expect(session.sessionId).toBeTruthy();
+    expect(problems.length).toBe(2); // the junk line and the array — and nothing else complained
+    expect(run.notifications.map((n) => n.method)).toEqual(['agy/future_thing', 'session/update']);
+    const side = translatorFor().update(run.notifications[1].params as never).side;
+    expect(side).toEqual([{ kind: 'unknown', updateKind: 'brand_new_update' }]);
+  });
+
+  it('drops a line over the size limit and carries on', async () => {
+    const inject = [{ after: 1, line: JSON.stringify({ jsonrpc: '2.0', method: 'agy/big', params: { pad: 'x'.repeat(60000) } }) }];
+    const run = fake('s1', { AGY_FAKE_INJECT: JSON.stringify(inject) }, { maxLineBytes: 30000 });
+    const problems: Error[] = [];
+    run.client.on('protocol-error', (e: Error) => problems.push(e));
+    await run.client.initialize();
+    await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    expect(problems.length).toBeGreaterThan(0);
+    expect(run.notifications.some((n) => n.method === 'agy/big')).toBe(false);
+  });
+});
+
+/** Resolve once a collected update satisfies `match` — a real wait on the client's own events. */
+async function vi_waitForUpdate(run: FakeRun, match: (u: ReturnType<typeof updatesOf>[number], index: number) => boolean): Promise<void> {
+  const { vi } = await import('vitest');
+  await vi.waitFor(() => { if (!updatesOf(run).some(match)) throw new Error('update not seen yet'); });
+}
