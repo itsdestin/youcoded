@@ -140,9 +140,12 @@ const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>()
 export async function sessionProviderFor(resolved: string): Promise<SessionProvider> {
   if (ops().nativeHost.isNativeSessionId(resolved)) return 'native';
   const store = getConversationStore();
-  if (!store) return 'claude';
-  try { return (await store.get('native', resolved)) ? 'native' : 'claude'; }
-  catch { return 'claude'; }
+  if (!store) return 'claude'; // boot window: the documented fallback above, Claude's bucket is the unprobed one
+  // WHY every store-owned bucket is probed: a stored Antigravity row must not be read as Claude's.
+  for (const bucket of ['native', 'antigravity'] as const) {
+    try { if (await store.get(bucket, resolved)) return bucket; } catch { /* unreadable bucket: try the next */ }
+  }
+  return 'claude';
 }
 
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */

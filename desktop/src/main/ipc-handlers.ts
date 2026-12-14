@@ -123,6 +123,7 @@ import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
 import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
+import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
 import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
@@ -435,7 +436,7 @@ export function registerIpcHandlers(
     currentMode: (id) => sessionManager.getSession(id)?.permissionMode,
     onModeRead: (id, mode) => { const info = sessionManager.getSession(id); if (info) info.permissionMode = mode; }, // WHY: see session-live.ts onModeRead
     // A Claude Code session: not native (its host says these things itself) and not a plain shell.
-    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // WHY positive test: `!== native && !== shell` counted every new provider (Antigravity) as Claude Code and gave it a PTY screen reader
   });
 
   // The Browser's open card becomes a session fact every screen gets, so a phone can draw it (card #205).
@@ -447,7 +448,7 @@ export function registerIpcHandlers(
   const screens = new SessionScreens({
     records: runtime.records,
     live: liveFacts,
-    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // WHY positive test: `!== native && !== shell` counted every new provider (Antigravity) as Claude Code and gave it a PTY screen reader
     size: (id) => sessionManager.getPtySize(id),
     onAttention: (id, state) => { onMainAttention?.(id, state); }, // Host readings fill the same tray/badge cache even with no window.
     onQueueInputReady: id => claudeQueues?.wake(id),
@@ -631,7 +632,12 @@ export function registerIpcHandlers(
     // Code and Terminal sessions run through it (the PTY worker). Usually the
     // Claude sign-in already installed it; this is the safety net for anyone
     // who reaches one of these sessions another way. Native chats skip it.
-    if (opts.provider !== 'native') {
+    // WHY refuse here, before any Node/prerequisite work: createSession would throw anyway, but the
+    // not-yet-launchable provider must fail with its own message, not Node-install prompts.
+    if (!PROVIDER_CAPS[providerOrLegacyClaude(opts.provider)].launchable) {
+      throw new Error(`The ${opts.provider} provider cannot start a session yet.`);
+    }
+    if (providerOrLegacyClaude(opts.provider) !== 'native') {
       const refusal = await nodeRefusal('for this kind of session');
       if (refusal) throw new Error(refusal);
       checkWindow();

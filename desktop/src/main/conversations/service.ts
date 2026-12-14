@@ -30,6 +30,7 @@ import { resolveLocalProject } from './resolve-local-project';
 import { mapLimit } from '../map-limit';
 import { perfMark } from '../perf-marks';
 import type { TranscriptEvent, SessionProvider } from '../../shared/types';
+import { isSessionProvider } from '../../shared/session-capabilities';
 import type { SpaceSyncEvent } from '../sync-spaces/types';
 
 const ACTIVITY_DEBOUNCE_MS = 5_000;
@@ -361,17 +362,23 @@ function spaceTranscriptPath(projectKey: string, sessionId: string, sessionProvi
 export { containedTranscriptPath } from './transcript-path';
 // The on-disk transcript path for this session, on THIS device.
 // 'claude' -> ~/.claude/projects/<ccProjectSlug(cwd)>/<id>.jsonl (CC's own convention).
-// 'native' and 'antigravity' -> ~/.youcoded/sessions/<nativeStoreSlug(cwd)>/<id>.jsonl —
-// our event store owns both transcripts; raw slug deliberately matches NativeHome's
-// sessionFilePath() rather than ccProjectSlug's drive-letter uppercasing.
-function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
+// 'native' -> ~/.youcoded/sessions/<nativeStoreSlug(cwd)>/<id>.jsonl — mirrors
+// NativeHome's sessionFilePath() exactly (the FROZEN app-private rule —
+// raw slug, NOT ccProjectSlug's drive-letter uppercasing — see
+// harness/session-store.ts's slug-divergence comment for why the two
+// deliberately diverge).
+// 'antigravity' -> NOT YET SUPPORTED, fails loudly. WHY: its transcript lives in our event store
+// (PROVIDER_CAPS.antigravity.ownsStore) but where on disk is a slice-2 decision; putting it in the
+// native folder would make NativeHome list it as a native session (isNativeSessionId true).
+// Exported for tests/conversations-service.test.ts (the path rules are the contract).
+export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
   switch (sessionProvider) {
-    case 'native':
-    case 'antigravity': {
+    case 'native': {
       const home = new NativeHome(nativeHomeRootOpt);
       return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
     }
     case 'claude': return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
+    case 'antigravity': throw new Error('Antigravity transcripts have no local path yet.');
     case 'shell': throw new Error('Shell sessions do not have transcript files.');
   }
 }
@@ -393,11 +400,12 @@ export function pinHandoffDestination(id: string): { release: () => void; active
   };
 }
 
-function asSessionProvider(provider: string): SessionProvider {
-  switch (provider) {
-    case 'claude': case 'native': case 'shell': case 'antigravity': return provider;
-    default: throw new Error(`Unsupported conversation provider: ${provider}`);
-  }
+// WHY strict (was: `native` → native, EVERYTHING ELSE → claude): a stored record of any other
+// provider was silently read through Claude's lane. A record naming a provider this build does not
+// know is refused; callers skip it rather than guess.
+export function asSessionProvider(provider: string): SessionProvider {
+  if (!isSessionProvider(provider)) throw new Error(`Unsupported conversation provider: ${provider}`);
+  return provider;
 }
 
 // Fire-and-forget store write with carry-forward 1 baked in: upsert can reject
@@ -588,8 +596,13 @@ export async function setManualSessionName(
 // the probe to flush time re-derives it correctly against the now-live store.
 async function providerForWrite(id: string, knownNative: boolean): Promise<SessionProvider> {
   if (knownNative) return 'native';
-  try { return (await store!.get('native', id)) ? 'native' : 'claude'; }
-  catch { return 'claude'; }
+  // WHY probe every store-owned bucket before the 'claude' fallback: an Antigravity record written
+  // through the old two-way probe landed in a phantom claude/<id>.json. 'claude' stays the LAST,
+  // deliberate answer (the unprobed bucket is Claude's), not the answer for "anything else".
+  for (const bucket of ['native', 'antigravity'] as const) {
+    try { if (await store!.get(bucket, id)) return bucket; } catch { /* unreadable bucket: try the next */ }
+  }
+  return 'claude';
 }
 
 export function noteFlagChanged(claudeSessionId: string, flag: string, value: boolean, knownNative: boolean): Promise<MetaWriteResult> {
@@ -661,6 +674,7 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
 }
 
 // Task 8: list BOTH provider buckets so the sweep covers native/ records too.
+// WHY no 'antigravity' bucket yet: materializing one would need a local transcript location, which slice 2 decides (localJsonlPath refuses it).
 // Per-provider try/catch (not one try around both calls) so a hiccup listing
 // one bucket (e.g. a corrupt file in claude/) can't starve the other — same
 // per-record isolation philosophy as the materializeOut try/catch below, one
@@ -711,7 +725,10 @@ async function materializeSweepBody(): Promise<void> {
     if (heldForks.has(rec.id)) continue; // fork hold — frozen until resolved
     // The record IS the truth for provider (not a param) — see
     // asSessionProvider's comment.
-    const sessionProvider = asSessionProvider(rec.provider);
+    // WHY try/catch: asSessionProvider now REFUSES an unknown provider; one odd record must skip, not abort the sweep.
+    let sessionProvider: SessionProvider;
+    try { sessionProvider = asSessionProvider(rec.provider); }
+    catch { console.warn('[conversations] refused record with unsupported provider', rec.id); continue; }
     // Lane assertion (D5, never cross-materialize): a record's transcriptRef
     // must live under ITS OWN provider's lane. Checked before the containment
     // guard below — it's a pure string check on the record's own fields (no
@@ -817,7 +834,7 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
   // would find the phantom, hit the `!rec.transcriptRef` early-return below, and
   // silently no-op the requester's targeted pull. Prefer the native record when
   // it's the one carrying a transcript.
-  if (rec && !rec.transcriptRef && asSessionProvider(rec.provider) === 'claude') {
+  if (rec && !rec.transcriptRef && rec.provider === 'claude') {
     let nativeRec: ConversationRecord | null = null;
     try { nativeRec = await s.get('native', id); } catch { nativeRec = null; }
     if (nativeRec?.transcriptRef) {
@@ -828,7 +845,9 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
   if (!rec?.transcriptRef) return;
   // The record IS the truth for provider (not a param) — see
   // asSessionProvider's comment.
-  const sessionProvider = asSessionProvider(rec.provider);
+  let sessionProvider: SessionProvider;
+  try { sessionProvider = asSessionProvider(rec.provider); }
+  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return; }
   // Lane assertion (D5, never cross-materialize) — see the identical check +
   // WHY in materializeSweep. Runs before the containment guard for the same
   // reason: pure field check, no IO, catches a mislabeled ref first.

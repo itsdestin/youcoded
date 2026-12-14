@@ -8,6 +8,7 @@ import path from 'path';
 import os from 'os';
 import { app } from 'electron';
 import { SessionInfo, SessionProvider } from '../shared/types';
+import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
@@ -273,11 +274,15 @@ export class SessionManager extends EventEmitter {
     // name gets the same default the New session button sends; a real name is
     // kept exactly as given.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
-    const provider: SessionProvider = opts.provider || 'claude';
-    // WHY: ACP sessions have no PTY and are intentionally not implemented by this manager;
-    // never let a new provider fall through to the Claude worker below.
-    if (provider === 'antigravity') {
-      throw new Error('Antigravity sessions are not supported by the PTY session manager yet.');
+    // WHY providerOrLegacyClaude, not `|| 'claude'`: an ABSENT provider is a legacy caller and
+    // means Claude Code, but a present-and-unknown string used to pass straight through to the
+    // Claude PTY arm below and launch `claude` for it. Now it throws here.
+    const provider: SessionProvider = providerOrLegacyClaude(opts.provider);
+    // WHY refuse by capability: Antigravity sessions have no PTY and their ACP host arrives in
+    // slice 2. This is a deliberate not-yet-supported branch that fails loudly; it must never
+    // fall through to the Claude worker below (see docs/active/plans/2026-12-14-agy-session-provider-build.md).
+    if (!PROVIDER_CAPS[provider].launchable) {
+      throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }
     // Resolve CWD: fall back to home directory if empty or nonexistent.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
@@ -336,6 +341,11 @@ export class SessionManager extends EventEmitter {
       return nativeInfo;
     }
 
+    // WHY explicit: everything below spawns a PTY child. Only Claude Code and the plain terminal
+    // own one; a provider added later must add its own arm above instead of inheriting this one.
+    if (provider !== 'claude' && provider !== 'shell') {
+      throw new Error(`SessionManager: no PTY launch path for provider ${provider}.`);
+    }
     const id = randomUUID();
 
     // A shell session is the plain terminal: the user's own shell, no args, and
@@ -938,7 +948,8 @@ export class SessionManager extends EventEmitter {
         // Only Claude Code understands /reload-plugins. A shell session has a
         // real PTY, so without this guard the literal text "/reload-plugins"
         // plus an Enter would be typed into — and RUN by — the user's shell.
-        if (s.status === 'active' && s.provider !== 'shell') this.sendReloadWhenClear(s.id, 0);
+        // WHY isClaudeCode: /reload-plugins is Claude Code text; `!== 'shell'` also admitted every other provider.
+        if (s.status === 'active' && isClaudeCode(s.provider)) this.sendReloadWhenClear(s.id, 0);
       }
     }, delayMs);
   }

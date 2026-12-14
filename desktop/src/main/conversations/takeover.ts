@@ -216,11 +216,17 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
       //    must not abort the handoff of its siblings).
       for (const desktopId of liveDesktopIds) {
         try {
-          if (deps.getProvider(desktopId) === 'native') {
+          const holderProvider = deps.getProvider(desktopId);
+          if (holderProvider === 'native') {
             quiesced.push(desktopId);
             await deps.quiesceNative(desktopId);
-          } else {
+          } else if (holderProvider === 'claude') {
             deps.sessionManager.sendInput(desktopId, '\x1b');
+          } else {
+            // WHY throw instead of `else` = PTY Escape: any other provider (Antigravity, or an id the
+            // manager no longer knows) has no PTY, so an Escape byte would be a silent no-op and the
+            // lease would be handed away under a live writer. The catch below retains the lease.
+            throw new Error(`no takeover interrupt for provider ${String(holderProvider)}`);
           }
         } catch (e) {
           // WHY: handing the lease away with a live writer is worse than

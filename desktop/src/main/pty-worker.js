@@ -507,7 +507,14 @@ process.on('message', (msg) => {
       queueWorkerMessage(msg); break;
     case 'spawn': {
       // Resolve full path — node-pty on Windows needs it (no shell lookup)
-      const shell = resolveCommand(msg.command || 'claude');
+      // WHY no `|| 'claude'` fallback: a spawn message that names no program used to launch Claude Code,
+      // which is how a provider with no launch path of its own would silently become Claude. Every real
+      // caller (session-manager, prerequisite-installer) names its command; refuse the rest as a failed start.
+      if (!msg.command) {
+        try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
+        break;
+      }
+      const shell = resolveCommand(msg.command);
       const args = msg.args || [];
       // Fix: strip Claude Code's own session-identity env vars before spawning
       // the child CLI. When YouCoded itself is launched from inside a Claude Code
