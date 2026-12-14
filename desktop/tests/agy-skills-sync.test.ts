@@ -354,6 +354,41 @@ describe('Windows shell quoting', () => {
   });
 });
 
+describe('the fingerprint sees every file agy would import', () => {
+  const plugin = (r: Rig) => path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'alpha');
+  const touch = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    const t = new Date(Date.now() + 5000 + Math.floor(Math.random() * 1000)); // a clearly newer time even on a coarse clock
+    fs.utimesSync(file, t, t);
+  };
+  // WHY the files exist before the first sync and are EDITED after: creating one moves its folder's time, which the old fingerprint saw;
+  // an edit in place moves only the file's own time, which it did not.
+  it.each([
+    ['a nested skill file', ['skills', 's1', 'references', 'deep', 'notes.md']],
+    ['.mcp.json', ['.mcp.json']],
+    ['a hook file', ['hooks', 'hooks.json']],
+    ['a nested command', ['commands', 'group', 'c.md']],
+  ])('an edit to %s re-imports', async (_name, parts) => {
+    const r = rig({ alpha: 'standard' });
+    const file = path.join(plugin(r), ...parts);
+    touch(file, 'one');
+    await r.sync.sync();
+    expect(await r.sync.sync()).toMatchObject({ ran: false, reason: 'unchanged' });
+    touch(file, 'two, edited');
+    expect((await r.sync.sync()).ran).toBe(true);
+  });
+  it('an edit that keeps the old time but changes the size is seen too', async () => {
+    const r = rig({ alpha: 'standard' });
+    const f = path.join(plugin(r), 'skills', 's1', 'extra.md');
+    touch(f, 'one');
+    await r.sync.sync();
+    const st = fs.statSync(f);
+    fs.writeFileSync(f, 'one and more'); fs.utimesSync(f, st.atime, st.mtime);
+    expect((await r.sync.sync()).ran).toBe(true);
+  });
+});
+
 describe('importer output and tool-name scan', () => {
   it('parses ok / skip lines and attaches warnings to the plugin above them', () => {
     const out = '  [ok]    a\n          ✔ skills : 1 installed (x)\n          ⚠ MCP server "d" skipped: the legacy SSE transport isn\'t supported\n  [skip]  b (already imported, use --force to re-import)\n';

@@ -57,21 +57,39 @@ export async function readEnabledPlugins(claudeDir: string): Promise<EnabledPlug
   return out;
 }
 
-/** The timestamps of every skills/<name>/SKILL.md (and its folder) and commands/*.md of one plugin; bounded, async. */
-async function contentTimes(dir: string): Promise<number[]> {
-  const times: number[] = [];
-  const list = async (d: string) => { try { return await fs.promises.readdir(d, { withFileTypes: true }); } catch { return []; /* benign: no such folder */ } };
-  for (const e of (await list(path.join(dir, 'skills'))).slice(0, 300)) {
-    if (e.isDirectory()) times.push(await mtime(path.join(dir, 'skills', e.name)), await mtime(path.join(dir, 'skills', e.name, 'SKILL.md')));
-  }
-  for (const e of (await list(path.join(dir, 'commands'))).slice(0, 300)) if (e.isFile()) times.push(await mtime(path.join(dir, 'commands', e.name)));
-  return times;
+const WALK_MAX_ENTRIES = 3000;
+const WALK_MAX_DEPTH = 6;
+
+/**
+ * mtime + size of every file under a plugin's skills/, commands/ and hooks/ (any depth) plus its .mcp.json, one token each.
+ * WHY recursive: a skill's references and scripts live below skills/<name>/, and a folder's own time moves only when a direct
+ * child is added or removed, so editing a nested file went unseen. WHY size as well: a coarse clock can give an edit the old time.
+ * Bounded (entries and depth), async, sorted (the order must not depend on the disk), and it never follows a link out of the tree.
+ */
+async function contentTimes(dir: string): Promise<string[]> {
+  const tokens: string[] = [];
+  let budget = WALK_MAX_ENTRIES;
+  const stat = async (p: string) => { try { const st = await fs.promises.lstat(p); return `${Math.round(st.mtimeMs)}:${st.size}`; } catch { return '0'; /* benign: absent */ } };
+  const walk = async (d: string, depth: number): Promise<void> => {
+    let entries: fs.Dirent[];
+    try { entries = await fs.promises.readdir(d, { withFileTypes: true }); } catch { return; /* benign: no such folder */ }
+    entries.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+    for (const e of entries) {
+      if (budget-- <= 0) { tokens.push('truncated'); return; }
+      const full = path.join(d, e.name);
+      tokens.push(`${path.relative(dir, full)}=${await stat(full)}`);
+      if (e.isDirectory() && depth < WALK_MAX_DEPTH) await walk(full, depth + 1);
+    }
+  };
+  for (const sub of ['skills', 'commands', 'hooks']) await walk(path.join(dir, sub), 1);
+  tokens.push(`.mcp.json=${await stat(path.join(dir, '.mcp.json'))}`);
+  return tokens;
 }
 
 /**
  * Fingerprint of "which skills Antigravity should have": key + version + timestamps per enabled plugin.
- * WHY the SKILL.md and command files are stat'ed one by one: a folder's own mtime moves only when a direct child is added or
- * removed, so editing a skill's text would otherwise go unseen. A plugin upgrade swaps the whole folder (new mtimes anyway).
+ * WHY every file under skills/, commands/ and hooks/ plus .mcp.json is stat'ed (contentTimes): a folder's own mtime moves only when a
+ * direct child is added or removed, so editing a file would otherwise go unseen. A plugin upgrade swaps the whole folder (new mtimes anyway).
  */
 export async function computeSkillsHash(plugins: EnabledPlugin[]): Promise<string> {
   const lines: string[] = [];
