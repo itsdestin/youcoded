@@ -35,6 +35,13 @@ export interface AgyHostOptions {
   onSideUpdate?: (update: AgySideUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
+  /**
+   * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
+   * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
+   * WHY here: without it the new conversation began empty while the saved header was rewritten to its id - silent loss of context.
+   */
+  reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
+  onContextRestored?: (info: { included: number; omitted: number }) => void;
 }
 
 /**
@@ -167,7 +174,13 @@ export class AgyHost {
       try {
         if (this.acpSessionId) {
           const resumed = await this.resume(this.acpSessionId);
-          return resumed.ok ? { ok: true as const } : { ok: false as const, reason: resumed.reason, needsReseed: true as const };
+          if (resumed.ok) return { ok: true as const };
+          if (!this.options.reseed) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
+          // agy lost the conversation: start a new one carrying our saved copy, exactly as manager.resume does.
+          const seed = await this.options.reseed();
+          await this.start(seed?.text);
+          if (seed) this.options.onContextRestored?.({ included: seed.included, omitted: seed.omitted });
+          return { ok: true as const };
         }
         await this.start();
         return { ok: true as const };

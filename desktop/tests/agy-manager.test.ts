@@ -387,6 +387,26 @@ describe('AgyManager persistence and resume', () => {
     expect(texts(await store.readEvents(tmp, 'yc-1')).slice(0, 3)).toEqual(['user-message:hi there', 'assistant-text:hello back', 'turn-complete:']);
   });
 
+  it('after a crash, a send whose conversation agy has lost starts a new one seeded from our saved copy', async () => {
+    const { store } = newStore();
+    const first = freshChat('hello back');
+    const refusing = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32002, 'unknown'), out('session/load', 3), fail(3, -32002, 'unknown'));
+    const fresh = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'NEW' }), out('session/prompt', 3), upd('agent_message_chunk', 'carrying on'), res(3, { stopReason: 'end_turn' }));
+    const r = rig([first, refusing, fresh], { store });
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'hi there');
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    const exited = new Promise<void>((resolve) => r.clients[0].once('exit', () => resolve()));
+    process.kill(pidOf(r.clients[0]), 'SIGKILL');
+    await exited;
+    expect(await r.manager.send('yc-1', 'go on')).toEqual({ status: 'delivered', steered: false });
+    const seed = r.sent(2).find((m) => m.method === 'session/new')!.params._meta.antigravity.systemPrompt.append as string;
+    expect(seed).toContain('hi there');
+    expect(seed).toContain('hello back');
+    expect(r.sides.filter((u) => u.kind === ('context-restored' as never))).toEqual([{ kind: 'context-restored', included: 2, omitted: 0 }]);
+    await vi.waitFor(() => expect(types(r).filter((t) => t === 'turn-complete')).toHaveLength(2));
+  });
+
   it('a signed-out answer to resume is auth-required, not "gone": no new conversation is started', async () => {
     const { store } = newStore();
     await chatOnce(store);

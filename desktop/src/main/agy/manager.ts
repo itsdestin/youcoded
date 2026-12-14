@@ -203,6 +203,11 @@ export class AgyManager {
         this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
+      // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
+      ...(this.deps.store ? {
+        reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),
+        onContextRestored: (info: { included: number; omitted: number }) => this.publish.side(sessionId, { kind: 'context-restored', ...info }),
+      } : {}),
       ...this.deps.hostOptions?.(sessionId),
     });
     return host;
