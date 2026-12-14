@@ -328,3 +328,34 @@ describe('AgyAcpClient program resolution', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
   });
 });
+
+describe('AgyAcpClient newSession when the model cannot be set', () => {
+  it('closes the session it just created and reports the model error, so nothing is orphaned', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-orphan-'));
+    try {
+      const script = path.join(dir, 'fake.mjs');
+      const log = path.join(dir, 'sent.jsonl');
+      // A minimal agent: session/new works, set_model fails, close is acknowledged. Every line it gets is logged.
+      fs.writeFileSync(script, `import fs from 'node:fs';
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (c) => { buf += c; for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
+  const line = buf.slice(0, i); buf = buf.slice(i + 1); fs.appendFileSync(${JSON.stringify(log)}, line + '\\n');
+  const m = JSON.parse(line);
+  const reply = (r) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...r }) + '\\n');
+  if (m.method === 'session/new') reply({ result: { sessionId: 'orphan-1' } });
+  else if (m.method === 'session/set_model') reply({ error: { code: -32602, message: 'unknown model' } });
+  else if (m.method === 'session/close') reply({ result: {} });
+} });
+process.stdin.on('end', () => process.exit(0));
+`);
+      const client = new AgyAcpClient({ binaryPath: process.execPath, args: [script], cwd: dir, closeGraceMs: 5000 });
+      try {
+        await expect(client.newSession('/work', 'no-such-model')).rejects.toMatchObject({ name: 'AcpRpcError', code: -32602 });
+        const sent = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+        expect(sent.map((m) => m.method)).toEqual(['session/new', 'session/set_model', 'session/close']);
+        expect(sent[2].params).toEqual({ sessionId: 'orphan-1' });
+      } finally { await client.close(); }
+    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
+  });
+});

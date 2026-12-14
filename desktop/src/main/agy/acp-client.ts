@@ -4,12 +4,12 @@ import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
 import {
-  AcpRpcError, isRecord,
+  AcpRpcError, AgyProcessError, isRecord,
   type AcpContentBlock, type AcpInitializeResult, type AcpPromptResult,
   type AcpSessionSetup, type JsonRpcId, type JsonRpcMessage,
 } from './acp-types';
 
-export { AcpRpcError } from './acp-types';
+export { AcpRpcError, AgyProcessError } from './acp-types';
 
 // WHY an allow-list, not process.env: the app's own environment can carry YOUCODED_CC_CONTROL_TOKEN/URL (the
 // capability to drive a Claude session), CLAUDE_CODE_* and API keys. The PTY worker strips those for `claude`
@@ -64,14 +64,6 @@ export interface AgyClientOptions {
 export interface AgyNotification { method: string; params: unknown }
 export interface AgyAgentRequest { id: JsonRpcId; method: string; params: unknown }
 export interface AgyExit { code: number | null; signal: NodeJS.Signals | null; stderr: string }
-
-/** The process is gone or never started — distinct from a JSON-RPC error the agent answered with. */
-export class AgyProcessError extends Error {
-  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed', readonly stderrTail = '') {
-    super(message);
-    this.name = 'AgyProcessError';
-  }
-}
 
 /**
  * Answers an agent->client request. Return the JSON-RPC `result`, or throw `AcpRpcError` for an error answer.
@@ -186,7 +178,16 @@ export class AgyAcpClient extends EventEmitter {
   async newSession(cwd: string, setModel?: string): Promise<AcpSessionSetup> {
     const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [] });
     // WHY a separate request: the recorded contract sets the model with session/set_model after session/new.
-    if (setModel && created?.sessionId) await this.setModel(created.sessionId, setModel);
+    if (setModel && created?.sessionId) {
+      try {
+        await this.setModel(created.sessionId, setModel);
+      } catch (error) {
+        // WHY close, then rethrow: the caller never receives `created`, so it could not close the session itself and agy
+        // would keep an orphan. The set_model error is the one worth reporting; a failed close adds nothing to it.
+        await this.closeSession(created.sessionId).catch(() => { /* benign: the model error below is what the caller needs */ });
+        throw error;
+      }
+    }
     return created;
   }
   setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }); }

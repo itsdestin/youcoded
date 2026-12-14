@@ -117,3 +117,15 @@ export class AcpRpcError extends Error {
     this.name = 'AcpRpcError';
   }
 }
+
+/**
+ * The process is gone or never started — distinct from a JSON-RPC error the agent answered with.
+ * Lives here (not in the client) so the pure translator can recognise one without importing the process code.
+ */
+export class AgyProcessError extends Error {
+  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed', readonly stderrTail = '') {
+    super(message);
+    this.name = 'AgyProcessError';
+  }
+}
+

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AcpRpcError } from '../src/main/agy/acp-types';
-import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
+import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
+import { AcpTranslator, permissionOutcome, permissionResult, toolShape } from '../src/main/agy/acp-translator';
 import type { AcpSessionNotification } from '../src/main/agy/acp-types';
 import { recordedUpdates } from './helpers/agy-acp-harness';
 
@@ -77,5 +77,43 @@ describe('AcpTranslator', () => {
     expect(tr.promptFailed(new AcpRpcError(-32000, 'Authentication required')).events.at(-1)).toMatchObject({ type: 'session-error', data: { text: 'Antigravity says you are not signed in.' } });
     tr.beginPrompt();
     expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.at(-1)).toMatchObject({ type: 'session-error', data: { text: expect.stringContaining('internal') } });
+  });
+});
+
+describe('AcpTranslator endings the host must tell apart', () => {
+  it('flags a refusal or max_tokens ending as abnormal beside its turn-complete, and a normal ending or cancel as nothing extra', () => {
+    for (const reason of ['refusal', 'max_tokens', 'max_turn_requests', 'something_new']) {
+      const tr = make(); tr.beginPrompt();
+      const out = tr.endPrompt({ stopReason: reason });
+      expect(out.events[0]).toMatchObject({ type: 'turn-complete', data: { stopReason: reason } });
+      expect(out.side).toEqual([{ kind: 'abnormal-stop', stopReason: reason }]);
+    }
+    for (const reason of ['end_turn', 'cancelled']) {
+      const tr = make(); tr.beginPrompt();
+      expect(tr.endPrompt({ stopReason: reason }).side).toEqual([]);
+    }
+  });
+
+  it('shows one session-error when a crash both rejects the prompt and reports the exit, in either order', () => {
+    const died = new AgyProcessError('agy ACP exited (137)', 'exited');
+    for (const order of ['prompt-first', 'exit-first'] as const) {
+      const tr = make(); tr.beginPrompt();
+      const calls = order === 'prompt-first'
+        ? [() => tr.promptFailed(died), () => tr.processExited({ code: 137, signal: null })]
+        : [() => tr.processExited({ code: 137, signal: null }), () => tr.promptFailed(died)];
+      const errors = calls.flatMap((c) => c().events).filter((e) => e.type === 'session-error');
+      expect(errors).toHaveLength(1);
+    }
+    // A protocol-level error the agent ANSWERED with is still reported by promptFailed.
+    const tr = make(); tr.beginPrompt();
+    expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.filter((e) => e.type === 'session-error')).toHaveLength(1);
+  });
+
+  it('always answers a permission ask with a protocol-valid outcome, cancelled when agy offered no matching option', () => {
+    const onlyAllow = [{ optionId: 'a', name: 'A', kind: 'allow_once' }];
+    expect(permissionOutcome(onlyAllow, 'deny')).toBeNull();
+    expect(permissionResult(onlyAllow, 'deny')).toEqual({ outcome: { outcome: 'cancelled' } });
+    expect(permissionResult(onlyAllow, 'allow')).toEqual({ outcome: { outcome: 'selected', optionId: 'a' } });
+    expect(permissionResult([], 'allow')).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });
