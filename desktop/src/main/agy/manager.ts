@@ -101,7 +101,7 @@ export class AgyManager {
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
 
   /** At launch: end tool children a crashed run left behind. Never throws (it is a backstop, not a gate). */
-  sweepOrphans(): Promise<number[]> { return this.deps.orphanGroups?.sweepStale().catch(() => []) ?? Promise.resolve([]); }
+  sweepOrphans(): Promise<number[]> { return this.deps.orphanGroups?.sweepStale().catch(() => [] /* benign: a backstop sweep that fails leaves exactly what a missing one would */) ?? Promise.resolve([]); }
 
   /** Every saved chat in our lane (the Resume list's Antigravity rows). Empty when no store is wired. */
   listSaved(): Promise<AgyStoreEntry[]> { return this.deps.store ? this.deps.store.list() : Promise.resolve([]); }
