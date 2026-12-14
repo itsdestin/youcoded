@@ -74,6 +74,15 @@ describe('a message sent mid-turn waits in the existing queue strip', () => {
     expect(bubbles().map((b: any) => b.message.content)).toEqual(['hello']);
   });
 
+  it('an answer that beats the recorded line turns the row into a pending bubble, never into nothing; the line then confirms that one bubble', async () => {
+    send.mockResolvedValue({ status: 'sent' });
+    await sendToNative(base({ midTurn: true }));
+    expect(session().queuedMessages).toHaveLength(0);
+    expect(bubbles().map((b: any) => [b.message.content, b.pending])).toEqual([['hello', true]]);
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u1', text: 'hello', timestamp: 2 } as any);
+    expect(bubbles().map((b: any) => [b.message.content, b.pending, b.uuid])).toEqual([['hello', false, 'u1']]);
+  });
+
   it('a refused mid-turn send takes its row away', async () => {
     send.mockResolvedValue({ status: 'failed', reason: 'not-live' });
     await sendToNative(base({ midTurn: true }));
@@ -106,5 +115,26 @@ describe('who rides native:send', () => {
     expect((await sendToNative(base({ provider: 'claude' }))).status).toBe('failed');
     expect(send).not.toHaveBeenCalled();
     expect(sendInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('a line agy refused is taken back (message-undelivered)', () => {
+  it('removes the recorded bubble (stamped at send time) so the retained copy is the only one, and keeps the running turn\'s spinner', async () => {
+    const { handleAgySideUpdate } = await import('../src/renderer/state/agy-side-feed');
+    dispatch({ type: 'USER_PROMPT', sessionId: S, content: 'steer', timestamp: 1, sendId: 's1' } as any);
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u9', text: 'steer', timestamp: 2 } as any);
+    expect(bubbles().map((b: any) => b.uuid)).toEqual(['u9']);
+    handleAgySideUpdate({ sessionId: S, update: { kind: 'message-undelivered', uuid: 'u9', text: 'steer' } }, dispatch);
+    expect(bubbles()).toHaveLength(0);
+    expect(session().queuedMessages).toHaveLength(0);
+  });
+  it('leaves other bubbles alone, and an unknown uuid is a no-op', async () => {
+    const { handleAgySideUpdate } = await import('../src/renderer/state/agy-side-feed');
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'a', text: 'one', timestamp: 1 } as any);
+    dispatch({ type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'b', text: 'two', timestamp: 2 } as any);
+    handleAgySideUpdate({ sessionId: S, update: { kind: 'message-undelivered', uuid: 'zzz', text: 'two' } }, dispatch);
+    expect(bubbles().map((b: any) => b.uuid)).toEqual(['a', 'b']);
+    handleAgySideUpdate({ sessionId: S, update: { kind: 'message-undelivered', uuid: 'b', text: 'two' } }, dispatch);
+    expect(bubbles().map((b: any) => b.uuid)).toEqual(['a']);
   });
 });

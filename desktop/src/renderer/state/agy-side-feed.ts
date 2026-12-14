@@ -28,6 +28,10 @@ export function handleAgySideUpdate(e: AgySideUpdateEvent, dispatch: (a: ChatAct
   if (u.kind === 'context-restored') {
     // WHY a fresh id each time: a second restore (a later resume) is a second fact, not an edit of the first.
     dispatch({ type: 'AGY_NOTE', sessionId: e.sessionId, markerId: `agy-restored-${now()}`, timestamp: now(), label: contextRestoredLabel(u.included, u.omitted) });
+  } else if (u.kind === 'message-undelivered') {
+    // WHY: main stamps the user's line when it WRITES the request, so a refusal must take that bubble back. The send's own answer ('not-sent')
+    // keeps the draft and says so in the strip (retainFailedOutgoing / reportSendFailure), so the words are never lost and never shown twice.
+    dispatch({ type: 'USER_LINE_RETRACTED', sessionId: e.sessionId, uuid: u.uuid });
   } else if (u.kind === 'plan') {
     const label = planLabel(u.entries);
     // WHY one id: agy re-sends the whole plan on every change; the note is replaced in place.

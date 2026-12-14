@@ -1178,6 +1178,25 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'QUEUED_MESSAGE_SETTLED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const idx = session.queuedMessages.findIndex((q) => q.queueId === action.queueId);
+      if (idx === -1) return state; // the recorded line already took the row and drew the bubble
+      const without = { ...session, queuedMessages: [...session.queuedMessages.slice(0, idx), ...session.queuedMessages.slice(idx + 1)] };
+      next.set(action.sessionId, localUserMessage(without, { type: 'USER_PROMPT', sessionId: action.sessionId, content: action.content, timestamp: action.timestamp, attachments: action.attachments, sendId: action.sendId }, nextMessageId()));
+      return next;
+    }
+
+    case 'USER_LINE_RETRACTED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const idx = session.timeline.findIndex((e) => e.kind === 'user' && e.uuid === action.uuid);
+      if (idx === -1) return state;
+      next.set(action.sessionId, { ...session, timeline: [...session.timeline.slice(0, idx), ...session.timeline.slice(idx + 1)], ...spinnerWithNoTurn(session) });
+      return next;
+    }
+
     // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
     // entry by queueId. Dispatched by the strip's Cancel/Edit handlers on
     // BOTH native:queue-remove outcomes (see App.tsx) — success (the row is

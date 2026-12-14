@@ -253,13 +253,16 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
 }
 
 /**
- * An Antigravity send. WHY its own path (not the native one): agy records the user's line BEFORE it answers the send (the line is emitted at delivery),
+ * An Antigravity send. WHY its own path (not the native one): main stamps the user's line when it WRITES the request to agy (before agy answers),
  * so drawing the bubble only after the answer (native's way) would draw it twice. Here the bubble goes up FIRST, pending, and the recorded line confirms
- * it by content - the Claude Code way - and a refusal takes it down. A message sent while a turn runs draws NO bubble: it waits in the existing queue
- * strip and the recorded line (written when agy takes it) removes the row and draws the bubble where the transcript puts it.
- *   sent   -> bubble stays / row waits for the recorded line;
+ * it by content - the Claude Code way. If agy then refuses, main retracts that line (`message-undelivered`, state/agy-side-feed.ts) and the answer
+ * says 'failed', so the caller keeps the draft: the words are never lost and never shown twice.
+ * A message sent while a turn runs draws NO bubble at first: a row waits in the existing queue strip until the recorded line removes it and draws the
+ * bubble where the transcript puts it. The line normally arrives BEFORE the send's answer, but the answer is what proves delivery, so when it lands
+ * first the row is turned into the pending bubble right then (QUEUED_MESSAGE_SETTLED): a steered message never vanishes without a bubble.
+ *   sent   -> bubble stays / the row becomes (or already became) the bubble;
  *   failed -> bubble (or row) comes down, the caller keeps the draft;
- *   unsure -> the message MAY have arrived: the row becomes a bubble with "Not sure this was sent" and the record is asked; nothing is resent.
+ *   unsure -> the message MAY have arrived: a bubble with "Not sure this was sent" and the record is asked; nothing is resent.
  */
 async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<NativeOutcome> {
   if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId });
@@ -282,8 +285,10 @@ async function sendToAntigravity(o: OutgoingSend, sendId: string): Promise<Nativ
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
     return { status: 'unsure', sendId };
   }
-  dropRow(); // answered: the recorded line (already or about to be drawn) is the bubble
-  if (!result || result.status === 'failed') return { status: 'failed', result, sendId };
+  if (!result || result.status === 'failed') { dropRow(); return { status: 'failed', result, sendId }; }
+  // WHY settle, not drop: dropping on the answer left NO bubble if the recorded line had not been drawn yet (batched, or a slow remote screen).
+  // If the line already took the row this is a no-op; if not, the row becomes the pending bubble and the line confirms it when it arrives.
+  o.dispatch({ type: 'QUEUED_MESSAGE_SETTLED', sessionId: o.sessionId, queueId, sendId, content: o.content, timestamp: Date.now(), attachments: o.paths });
   return { status: 'sent', sendId };
 }
 

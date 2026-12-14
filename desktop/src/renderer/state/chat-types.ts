@@ -704,6 +704,24 @@ export type ChatAction =
       sessionId: string;
       queueId: string;
     }
+  | {
+      // Antigravity: the send's answer came back 'delivered' for a message that waited in the strip. If its recorded line has not already removed the
+      // row (and drawn the bubble), the row becomes the pending bubble now, so a delivered message is NEVER left without a bubble; if the line did
+      // arrive first, the row is already gone and this does nothing.
+      type: 'QUEUED_MESSAGE_SETTLED';
+      sessionId: string;
+      queueId: string;
+      sendId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
+      // Antigravity: main stamped this user line at send time and agy then refused the message (`message-undelivered`): take that bubble back.
+      type: 'USER_LINE_RETRACTED';
+      sessionId: string;
+      uuid: string;
+    }
   /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
   | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
   /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
