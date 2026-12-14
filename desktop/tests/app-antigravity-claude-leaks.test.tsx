@@ -57,6 +57,14 @@ describe('App with an Antigravity chat open', () => {
     expect(screen.getByTestId('wide-view-toggle')).toBeInTheDocument();
   });
 
+  it('Ctrl+` still opens the terminal view for a native chat (only Antigravity has nothing behind it)', async () => {
+    await mountAgyApp({ sessions: [agySession({ provider: 'native', model: 'sonnet' })] });
+    await screen.findByLabelText('Settings');
+    await waitFor(() => expect(viewMode()).toBe('chat'));
+    key({ ctrlKey: true, key: '`' });
+    await waitFor(() => expect(viewMode()).toBe('terminal'));
+  });
+
   // WHY one helper for both halves: the positive control must be the same key on the same wiring, differing only in the chat's provider.
   const shiftTabSends = async (sessions?: unknown[]) => {
     let sendInput!: ReturnType<typeof vi.fn>;

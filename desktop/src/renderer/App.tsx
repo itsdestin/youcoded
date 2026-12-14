@@ -32,7 +32,7 @@ import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
-import { isClaudeCode, hasNoPty, hasModelPickerPopup } from '../shared/session-capabilities';
+import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -3221,10 +3221,10 @@ function AppInner() {
       if (!sessionId) return;
       // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
       // still lands here, so refuse rather than trust the callers.
-      // WHY hasNoPty too: native and Antigravity chats own no PTY, so a terminal view would be an empty pane (and, for
-      // Antigravity, an xterm mounted for nothing). The header hides the toggle; the shortcut must agree.
+      // WHY Antigravity only (not hasNoPty): an Antigravity chat has no terminal pane at all (an xterm mounted for nothing), while a native chat's
+      // terminal view has always been reachable with Ctrl+` (SessionTerminal mounts it on first show). The header hides both toggles.
       const toggled = sessionsRef.current.find((x) => x.id === sessionId)?.provider;
-      if (toggled === 'shell' || hasNoPty(toggled) || pendingRef.current?.active?.tabId === sessionId) return;
+      if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
       setViewModes((prev) => new Map(prev).set(sessionId, mode));
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
