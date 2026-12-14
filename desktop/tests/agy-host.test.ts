@@ -266,3 +266,43 @@ describe('AgyHost resume', () => {
     await vi.waitFor(() => expect(r.clients[0].running).toBe(false));
   });
 });
+
+describe('AgyHost destroy and isolation', () => {
+  it('destroy is idempotent, leaves no child process, and refuses later sends', async () => {
+    const r = rig([S1], { modelId: MODEL });
+    await r.host.start();
+    const pid = pidOf(r.clients[0]);
+    const [a, b] = [r.host.destroy(), r.host.destroy()];
+    expect(a).toBe(b);
+    await a;
+    await r.host.destroy();
+    expect(r.host.currentState).toBe('dead');
+    await vi.waitFor(() => expect(pidGone(pid)).toBe(true));
+    expect(await r.host.send('late')).toMatchObject({ status: 'not-sent' });
+    expect(r.clients).toHaveLength(1); // a destroyed chat never respawns
+    expect(r.events.filter((e) => e.type === 'session-error')).toEqual([]);
+  });
+
+  it('settles an in-flight send once, without hanging, when destroyed mid-turn', async () => {
+    const r = rig([{ fixture: fixturePath('s2') }], { modelId: MODEL });
+    await r.host.start();
+    const sending = r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    await r.host.destroy();
+    // The tool-call updates before the ask already proved delivery, so it settled delivered; a later steer would be uncertain.
+    expect(await sending).toMatchObject({ status: 'delivered' });
+  });
+
+  it('runs two hosts at once without mixing their events', async () => {
+    const a = rig([S1], { modelId: MODEL }, 'yc-a');
+    const b = rig([S1], { modelId: MODEL }, 'yc-b');
+    await Promise.all([a.host.start(), b.host.start()]);
+    await Promise.all([a.host.send('one'), b.host.send('two')]);
+    await vi.waitFor(() => { expect(types(a)).toContain('turn-complete'); expect(types(b)).toContain('turn-complete'); });
+    expect(new Set(a.events.map((e) => e.sessionId))).toEqual(new Set(['yc-a']));
+    expect(new Set(b.events.map((e) => e.sessionId))).toEqual(new Set(['yc-b']));
+    expect(pidOf(a.clients[0])).not.toBe(pidOf(b.clients[0]));
+    await a.host.destroy();
+    expect(b.host.currentState).toBe('idle'); // one chat closing leaves the other alone
+  });
+});
