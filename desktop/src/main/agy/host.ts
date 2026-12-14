@@ -182,7 +182,12 @@ export class AgyHost {
     this.acpSessionId = acpSessionId;
     this.reportSetup(attached);
     // WHY set the model again: a resumed session keeps agy's last model; the user's choice for this chat wins.
-    if (this.options.modelId) await client.setModel(acpSessionId, this.options.modelId).catch(() => { /* benign: agy keeps its own model */ });
+    // WHY reported, not swallowed: the person chose this model; silently answering from another one is a wrong answer they cannot see.
+    if (this.options.modelId) {
+      await client.setModel(acpSessionId, this.options.modelId).catch((error) => {
+        this.emit(this.translator.modelRefused(error instanceof Error ? error.message : String(error)));
+      });
+    }
     this.setState('idle');
     return { ok: true, via };
   }
@@ -217,6 +222,9 @@ export class AgyHost {
    * Switch the model of the open conversation (ACP `session/set_model`). Measured against the real agy: it succeeds mid-turn and the turn
    * ends normally, so this never waits for idle. On success the choice also becomes the host's own model, so a revive or resume after a crash
    * reuses it, and later turn-complete events carry it. Never throws: failure is agy's own words.
+   * WHY nothing here touches an open permission ask: the ask is agy's own pending request and is answered by id, independent of the
+   * model. Measured only for a switch mid-TURN (above); a switch while a card is open has NOT been measured against the real agy
+   * (agy may refuse it with an error, as it does for a steer then, which this returns as `reason`), so no test claims either outcome.
    * A chat whose process has died has nothing to ask; the choice is kept and the next start (the next send) applies it.
    */
   async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {

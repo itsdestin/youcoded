@@ -212,6 +212,11 @@ export class AcpTranslator {
    */
   steerRejected(): void { this.inFlight = Math.max(0, this.inFlight - 1); }
 
+  /** agy refused the model the chat was set to on resume. Not fatal: the chat opens on agy's own model, and the person is told once. */
+  modelRefused(reason: string): AcpTranslation {
+    return { events: [this.event('session-error', { text: `Antigravity could not switch to the model you chose for this chat (${reason.slice(0, 200)}), so it is using its own model.` })], side: [] };
+  }
+
   /** The `agy acp` process ended (crash, spawn failure or otherwise). Reports once per translator (one per chat/process); see `promptFailed`. */
   processExited(info: { code: number | null; signal: NodeJS.Signals | null }): AcpTranslation {
     if (this.exitReported) return EMPTY;

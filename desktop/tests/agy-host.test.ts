@@ -357,6 +357,15 @@ describe('AgyHost resume', () => {
     await vi.waitFor(() => expect(types(own)).toContain('turn-complete'));
   });
 
+  it('tells the person when agy refuses the chosen model on resume, and the chat still opens on agy\'s own model', async () => {
+    const own = rig([{ fixture: script(out('initialize', 1), res(1), out('session/resume', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3), fail(3, -32602, 'unknown model')) }], { modelId: MODEL });
+    expect(await own.host.resume('S')).toEqual({ ok: true, via: 'resume' });
+    expect(own.host.currentState).toBe('idle');
+    const errors = own.events.filter((e) => e.type === 'session-error');
+    expect(errors).toHaveLength(1);
+    expect((errors[0].data as { text: string }).text).toMatch(/could not switch to the model you chose.*unknown model/s);
+  });
+
   it('falls back to session/load and swallows its replay', async () => {
     const file = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32601, 'no resume'), out('session/load', 3), replay('old question'), chunk('old answer'), res(3, { sessionId: 'S' }));
     const r = rig([{ fixture: file }]);
