@@ -72,7 +72,8 @@ describe('the box bridge when the page\'s connections are cut (leaving the app)'
     await page(b);
     await b.ready;
     b.cutPageConnections();
-    await wait(30);
+    // WHY no sleep here (test-waits.test.ts): the request waits for the away page either way, and `await held` below is the real
+    // signal that it was refused once the page stays away past the limit.
     const held = b.exec('never', []).then(() => 'ran', (e: Error) => e.message);
     expect(await held).toBe('the box closed');
     expect(b.isUp()).toBe(false);
@@ -93,6 +94,7 @@ describe('the box bridge when the page\'s connections are cut (leaving the app)'
     b.cutPageConnections();
     await until(() => box.readyState === WebSocket.CLOSED);
     host.send('typed while cut');
+    // settle: a wrongly closed thread end would close within a few ticks
     await wait(50);
     expect(host.readyState).toBe(WebSocket.OPEN);
     // Listening before it opens: what waited for this end is sent the moment it connects.
