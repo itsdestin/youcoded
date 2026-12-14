@@ -208,8 +208,14 @@ export const nativeChannels: MainChannelDef[] = [
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
         // WHY the same channel: the picker, the phone door and the Android shell already call it; an Antigravity chat answers in the same
-        // vocabulary (switched / failed + agy's own message). Its model is agy's own id, so there is no fit check, summary or provider.
-        if (ctx.runtime.agy.has(sessionId)) return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
+        // vocabulary (switched / failed + agy's own message). Its model is agy's own family id, so there is no fit check, summary or provider.
+        // WHY effort rides the same channel (no new one): `{ providerId:'antigravity', modelId:'', effort }` sets the thinking level and nothing else;
+        // a binding with a modelId sets the FAMILY and never touches the level. The phone door is already open for this channel, and the answers are identical.
+        if (ctx.runtime.agy.has(sessionId)) {
+          const effort = (binding as { effort?: unknown }).effort;
+          if (typeof effort === 'string' && effort) return await ctx.runtime.agy.setEffort(sessionId, effort);
+          return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
+        }
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
         if (result.status === 'switched') await recordModelUsed(ctx, sessionId);
         return result;

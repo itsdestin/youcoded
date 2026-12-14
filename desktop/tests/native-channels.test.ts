@@ -53,6 +53,17 @@ describe('what is in the table and who may call it', () => {
     expect(invokeSkill).toHaveBeenCalledWith('s', 'x', 'a');
   });
 
+  it('native:switch-model sets an Antigravity chat\'s FAMILY, or only its thinking level when the binding carries an effort (no extra channel)', async () => {
+    const setModel = vi.fn(async () => ({ status: 'switched' })); const setEffort = vi.fn(async () => ({ status: 'switched' }));
+    const rt: any = { agy: { has: () => true, setModel, setEffort }, nativeHost: {} };
+    await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: 'claude-opus-5-5' } }, desktopCtx(rt));
+    expect(setModel).toHaveBeenCalledWith('a', 'claude-opus-5-5');
+    expect(setEffort).not.toHaveBeenCalled();
+    await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: '', effort: 'xhigh' } }, phoneCtx(rt));
+    expect(setEffort).toHaveBeenCalledWith('a', 'xhigh');
+    expect(setModel).toHaveBeenCalledTimes(1);
+  });
+
   it('the push channels and the capability flag are not entries', () => {
     for (const n of NOT_ENTRIES) expect(findChannel(n)).toBeUndefined();
   });

@@ -1485,7 +1485,7 @@ interface ClaudeApi {
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // U11: switch only if the chat fits the chosen model; otherwise
     // 'needs-summary' (nothing changed) until called with summarize=true.
-    switchModel: (sessionId: string, binding: { providerId: string; modelId: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
+    switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
     /** Card #342: change one chat's size from the Context popup. */
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     // Per-session native permission mode (StatusBar chip, Task 13). Returns
