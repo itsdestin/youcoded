@@ -288,7 +288,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
   // y: where the bar is now (0 = down, -h = up). parts: the page it rises over, read at the start of each move.
-  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, raf: 0, target: 0 as number | null });
+  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, h: 0, raf: 0, target: 0 as number | null });
   // Writes one frame: the bar's offset, and the page's fade just above the bar's new top edge.
   // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
   const paint = useCallback((y: number) => {
@@ -303,7 +303,11 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
         // pull the drawer up"): on an iPhone a mask or a clip-path on a glass surface, OR on anything around it,
         // switches its blur off (tried there: the block, the pill, and the glass layer itself). A plain
         // overflow edge does not. The bottom margin gives back the height taken, so nothing else moves.
-        const hidden = Math.max(0, Math.min(full, bottom - (p.barTop - L)));
+        // WHY also shrunk with the rise (Destin, 2026-12-14, build 28: "you still havent fixed the fade above the drawer in the
+        // sessions tab"): the bar rises 70px but the block is 86px tall, so its top 16px stayed above the bar as a hard-edged
+        // dark sliver at the list's foot, which read as a cut next to every other page's soft fade. It now also closes
+        // from the bottom in step with the bar, to nothing when the bar is all the way up. Still no mask (blur stays on).
+        const hidden = Math.max(0, Math.min(full, Math.max(bottom - (p.barTop - L), p.h ? full * Math.min(1, L / p.h) : 0)));
         if (L && hidden > 0) {
           part.dataset.fullH = String(full);
           part.style.overflow = 'hidden'; part.style.height = `${full - hidden}px`; part.style.marginBottom = `${hidden}px`;
@@ -325,6 +329,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     const p = pos.current;
     if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
     p.parts = pushParts(lift.current);
+    p.h = moreRow.current?.offsetHeight ?? 0;
     // Where the bar's top edge is when it is down (its current rise taken back out).
     p.barTop = (lift.current?.getBoundingClientRect().top ?? 0) - p.y;
   }, []);

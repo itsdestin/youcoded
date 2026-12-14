@@ -2019,6 +2019,10 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell) *:not(.scroll-mask-x
 .phone-page-veil { display: none; }
 .phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
 .phone-page::before { display: none !important; }
+/* The tab bar has no fill of its own, so a page must END above it (Destin, 2026-12-14, build 28: "i can still see the
+   marketplace behind the drawer when its closed"). .screen-view pages (Projects, Pages, Games) already do this through the
+   rule above; Marketplace and Library are plain fixed boxes, so the same room is reserved for them here. */
+.phone-page:has(> .phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
 /* Settings: the shell is the page; the drawer inside it paints nothing, so the backdrop shows through. */
 .phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 /* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,

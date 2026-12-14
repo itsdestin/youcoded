@@ -14,6 +14,7 @@ import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './compone
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
+import WallpaperBackdrop from './components/WallpaperBackdrop';
 import { PhoneFirstSessionFrame, phoneNoChatYet, setPhoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
@@ -3873,7 +3874,8 @@ function AppInner() {
           surfaces it owns; leaves the terminal and other chrome untouched. */}
       <ContextMenuHost />
       {gamesFull && gameElement && (
-        <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
+        <div className="screen-view phone-page fixed inset-0 bg-panel z-40 flex flex-col">
+          <WallpaperBackdrop />
           <div className="flex-1 min-h-0">{gameElement}</div>
           <PhonePlaceFoot current={null} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         </div>
