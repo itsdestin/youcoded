@@ -27,7 +27,6 @@
   "renderer/components/ResumeOptions.tsx": 4,
   "renderer/components/RuntimeBinding.tsx": 4,
   "renderer/components/SessionStrip.tsx": 5,
-  "renderer/components/SessionTerminal.tsx": 1,
   "renderer/components/SpecialistsChip.tsx": 1,
   "renderer/components/SpecialistsSection.tsx": 1,
   "renderer/components/StatusBar.tsx": 4,
