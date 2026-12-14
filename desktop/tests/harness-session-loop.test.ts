@@ -1790,6 +1790,20 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
+    it('a command that cannot be shown to only read a protected file asks with the check card', async () => {
+      const { askUser, remembered, ran } = await run('some-unknown-tool ~/.youcoded/permissions.json', async () => ALLOW);
+      expect(askUser).toHaveBeenCalledTimes(1);
+      expect(askUser.mock.calls[0][0]).toMatchObject({ denyListed: true, floorStop: 'protected-config-check' });
+      expect(remembered).toEqual([]);
+      expect(ran).toBe(1);
+    });
+
+    it('a read of the assistant\'s own chat history, chained and piped, does not ask', async () => {
+      const { askUser, ran } = await run('cd ~/.youcoded/sessions; ls -lat | head -5 2>/dev/null', async () => ALLOW);
+      expect(askUser).not.toHaveBeenCalled();
+      expect(ran).toBe(1);
+    });
+
     it('a plain read of a protected file does not ask', async () => {
       const { askUser, ran } = await run('cat ~/.youcoded/config.json', async () => ALLOW);
       expect(askUser).not.toHaveBeenCalled();
