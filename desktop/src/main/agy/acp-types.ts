@@ -123,7 +123,7 @@ export class AcpRpcError extends Error {
  * Lives here (not in the client) so the pure translator can recognise one without importing the process code.
  */
 export class AgyProcessError extends Error {
-  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed', readonly stderrTail = '') {
+  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed' | 'timed-out', readonly stderrTail = '') {
     super(message);
     this.name = 'AgyProcessError';
   }

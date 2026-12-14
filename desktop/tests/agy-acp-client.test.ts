@@ -237,6 +237,43 @@ describe('AgyAcpClient process failure', () => {
   });
 });
 
+describe('AgyAcpClient handshake timeout', () => {
+  // A script that answers nothing: the fake waits for the client's first message forever.
+  const silent = (dir: string) => { const f = path.join(dir, 'silent.jsonl'); fs.writeFileSync(f, JSON.stringify({ dir: 'out', msg: { jsonrpc: '2.0', method: 'never-sent' } }) + '\n'); return f; };
+
+  it('rejects a startup call agy never answers, naming what was observed and no cause', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-hs-'));
+    const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, silent(dir)], cwd: dir, handshakeTimeoutMs: 30_000, closeGraceMs: 50 });
+    try {
+      const asked = client.initialize();
+      const settled = expect(asked).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'timed-out', message: 'agy did not answer initialize in 30 s' });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it('never times out a prompt: it stays open until agy answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-hs-'));
+    const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, silent(dir)], cwd: dir, handshakeTimeoutMs: 1000, closeGraceMs: 50 });
+    let outcome = 'pending';
+    try {
+      client.prompt('S', [{ type: 'text', text: 'hi' }]).then(() => { outcome = 'answered'; }, () => { outcome = 'rejected'; });
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(outcome).toBe('pending'); // settle: no answer and no timeout after ten simulated minutes
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+});
+
 describe('AgyAcpClient close', () => {
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
   async function wedged(env: Record<string, string>) {

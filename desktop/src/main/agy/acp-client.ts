@@ -155,13 +155,29 @@ export class AgyAcpClient extends EventEmitter {
   /** Install the one handler that answers the agent's own requests (permission asks, and any fs/terminal ask). */
   setRequestHandler(handler: AgyRequestHandler | null): void { this.requestHandler = handler; }
 
-  request<T = unknown>(method: string, params: unknown = {}): Promise<T> {
+  /**
+   * `timeoutMs` is for STARTUP calls only (the handshake); a prompt stays open-ended (a turn can run for as long as the work does).
+   * WHY a timeout at all: an agy that never answers `initialize`/`session/new` left the chat on "starting" forever with no message.
+   */
+  request<T = unknown>(method: string, params: unknown = {}, timeoutMs?: number): Promise<T> {
     if (!this.running || !this.child.stdin.writable) return Promise.reject(new AgyProcessError('agy ACP process is not running', 'not-running', this.stderr));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          if (!this.pending.delete(id)) return;
+          // WHY only what was observed: no answer within the limit is all we know; the cause is not guessed.
+          reject(new AgyProcessError(`agy did not answer ${method} in ${Math.round(timeoutMs / 1000)} s`, 'timed-out', this.stderr));
+        }, timeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+      }
+      this.pending.set(id, {
+        resolve: (value) => { if (timer) clearTimeout(timer); resolve(value as T); },
+        reject: (error) => { if (timer) clearTimeout(timer); reject(error); },
+      });
       this.write({ jsonrpc: '2.0', id, method, params }, (error) => {
-        if (error && this.pending.delete(id)) reject(error);
+        if (error && this.pending.delete(id)) { if (timer) clearTimeout(timer); reject(error); }
       });
     });
   }
@@ -180,7 +196,7 @@ export class AgyAcpClient extends EventEmitter {
       protocolVersion: 1,
       clientInfo: { name: 'youcoded', version: '1' },
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false } },
-    });
+    }, this.handshakeTimeoutMs);
   }
 
   /** Browser sign-in: agy opens the browser itself; this resolves when it finishes. Never reads or stores a token. */
@@ -190,7 +206,7 @@ export class AgyAcpClient extends EventEmitter {
     // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
     // conversation, while the spec's own `systemPrompt` field is accepted and silently ignored. Used to re-seed a moved/lost chat.
     const meta = systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } } : {};
-    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [], ...meta });
+    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [], ...meta }, this.handshakeTimeoutMs);
     // WHY a separate request: the recorded contract sets the model with session/set_model after session/new.
     if (setModel && created?.sessionId) {
       try {
@@ -204,15 +220,15 @@ export class AgyAcpClient extends EventEmitter {
     }
     return created;
   }
-  setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }); }
+  setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }, this.handshakeTimeoutMs); }
   /** Resolves when the turn ENDS (stop reason); output streams meanwhile as 'notification' events. A second call mid-turn steers the running turn. */
   prompt(sessionId: string, prompt: AcpContentBlock[]): Promise<AcpPromptResult> { return this.request<AcpPromptResult>('session/prompt', { sessionId, prompt }); }
   /** Ask the agent to stop the turn; the pending prompt then resolves with stop reason `cancelled`. */
   cancel(sessionId: string): boolean { return this.notify('session/cancel', { sessionId }); }
   /** Re-attach with no replay (the agent remembers the earlier turns itself). */
-  resume(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers: [] }); }
+  resume(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers: [] }, this.handshakeTimeoutMs); }
   /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
-  load(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers: [] }); }
+  load(sessionId: string, cwd: string): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers: [] }, this.handshakeTimeoutMs); }
   /** Conversations agy has saved for a folder (only ones made through the CLI/ACP; editor-made ones are absent). */
   list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }); }
   closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
