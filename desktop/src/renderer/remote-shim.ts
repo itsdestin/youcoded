@@ -3551,6 +3551,7 @@ export function installShim(): void {
       catalog: () => invoke('provider:catalog'),
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
+      agySkillsStatus: () => invoke('provider:agy-skills-status'),
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
     // Visiting clients must still see the host account; openExternal separately

@@ -13,6 +13,7 @@ import type { NativeRuntime } from '../main/create-runtime';
 import type { AgyCatalogRow } from '../main/agy/catalog-rows';
 import type { ProviderConfig, OpenRouterSignInStatus } from './provider-types';
 import type { ChatGptAccountStatus } from './chatgpt-types';
+import type { AgySkillsStatus } from './agy-skills-status';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { EngineBackend, EnginePrereqs, EngineSpeedSettings } from './engine-types';
 import type { ModelSettingsWrite, DetectedEndpoint, StoredModelSettings, ModelFolderInfo } from './model-manager-types';
@@ -34,6 +35,7 @@ export interface ModelsChannelTypes {
   // Antigravity rows ride the same reply (main/agy/catalog-rows.ts); the model catalog itself never holds them.
   'provider:catalog': { request: void; response: Array<Answer<'modelCatalog', 'get'>[number] | AgyCatalogRow> };
   'provider:services': { request: void; response: Answer<'modelCatalog', 'services'> };
+  'provider:agy-skills-status': { request: void; response: AgySkillsStatus | null };
   'provider:refresh-catalog': { request: void; response: Answer<'modelCatalog', 'refresh'> };
   'endpoints:detect': { request: void; response: DetectedEndpoint[] };
   // Sign in with ChatGPT / OpenRouter, and Claude Code's own sign-in.

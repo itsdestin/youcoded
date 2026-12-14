@@ -562,6 +562,7 @@ export const IPC = {
   PROVIDER_CATALOG: 'provider:catalog',
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
+  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status', // what the last Antigravity skills import brought across, and what it could not
   // ---- Sign in with ChatGPT (design 2026-09-04, backend design 2026-09-05 §5) ----
   // status → ChatGptAccountStatus (shared/chatgpt-types.ts); the three verbs →
   // boolean, or a THROWN sentence the card renders verbatim. Kill switch
@@ -1526,6 +1527,8 @@ interface ClaudeApi {
     services: () => Promise<import('./provider-types').ServiceEntry[]>;
     /** "Check for new models": re-download every model list now. */
     refreshCatalog: () => Promise<{ added: number; failed: string[] }>;
+    /** The last import of the user's Claude skills into Antigravity: what arrived and what did not convert. Null before any Antigravity chat. Reads saved state; runs nothing. */
+    agySkillsStatus: () => Promise<import('./agy-skills-status').AgySkillsStatus | null>;
   };
   // Remembered "Always allow" rules (M5 2a). Keyed by PROJECT SLUG, not
   // cwd — permissions.json never stored the cwd, and the slug is lossy.

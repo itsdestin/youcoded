@@ -240,3 +240,12 @@ describe('AgyManager hands every start to the skills sync first', () => {
     expect(asked).toBe(false);
   });
 });
+
+describe('the status read', () => {
+  it('is null before any Antigravity chat and mirrors the saved state after a sync', async () => {
+    const r = rig({ alpha: 'standard' });
+    expect(await r.sync.status()).toBeNull();
+    await r.sync.sync();
+    expect(await r.sync.status()).toMatchObject({ imported: ['alpha'], notConverted: [] });
+  });
+});

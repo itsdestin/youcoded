@@ -91,6 +91,12 @@ export const providerChannels: MainChannelDef[] = [
       return [...rows, ...await agyRows(ctx.runtime)];
     },
   }),
+  // What the last Antigravity skills import brought across and could not convert (state file only; never starts agy or an import).
+  // desktopOnly: the state describes THIS computer's Antigravity, like the engine and sign-in rows a phone does not own.
+  defineChannel({
+    name: IPC.PROVIDER_AGY_SKILLS_STATUS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: null },
+    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.skillsStatus() : null,
+  }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.
   defineChannel({ name: IPC.PROVIDER_SERVICES, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.services() : [] }),
   // "Check for new models": re-download every model list now, skipping the daily cache. Before the runtime

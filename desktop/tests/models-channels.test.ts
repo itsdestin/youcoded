@@ -22,9 +22,9 @@ describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
-    // 17 models (13 + 4 folder channels, card #333) + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    // 17 models (13 + 4 folder channels, card #333) + 9 engine + 9 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(50);
+    expect(names.length).toBe(51);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });
@@ -33,10 +33,12 @@ describe('what is in the table and who may call it', () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
     // Card #333: the three model-folder writes are the computer's alone (a phone cannot reach its drives).
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in']);
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
+    // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
+    expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
-    for (const name of refused.filter((n) => !n.startsWith('models:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    for (const name of refused.filter((n) => !n.startsWith('models:') && !n.startsWith('provider:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
     expect(signIn).not.toHaveBeenCalled(); // never reached the browser-opening code
     // The computer's own window runs them.
     expect(await call('chatgpt:sign-in', undefined, desktopCtx(rt))).toBe(true);

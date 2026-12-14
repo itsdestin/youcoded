@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import type { AgySkillsStatus } from '../../shared/agy-skills-status';
 import { shouldUseShell } from '../prerequisite-installer';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
@@ -102,6 +103,12 @@ export class AgySkillsSync {
         ...(typeof raw.lastError === 'string' ? { lastError: raw.lastError } : {}),
       };
     } catch { return null; /* benign: no file = never used Antigravity; a torn file is rebuilt by the next sync */ }
+  }
+
+  /** For the status channel: the saved result, shaped for the renderer. Null before any Antigravity chat. */
+  async status(): Promise<AgySkillsStatus | null> {
+    const s = await this.readState();
+    return s ? { importedAt: s.importedAt, imported: s.imported, notConverted: s.notConverted, ...(s.lastError ? { lastError: s.lastError } : {}) } : null;
   }
 
   /** True once an Antigravity chat has ever asked for a sync (the state file exists). */

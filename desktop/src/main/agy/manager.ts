@@ -75,7 +75,7 @@ export interface AgyManagerDeps {
   /** Where the models agy offered are kept between runs. Absent = no cache (unit tests of unrelated behaviour). */
   modelCache?: AgyModelCache;
   /** Keeps the user's Claude skills imported into Antigravity (slice 4). Absent = chats start without a sync (unit tests). */
-  skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'>;
+  skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'> & Partial<Pick<AgySkillsSync, 'status'>>;
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
@@ -174,6 +174,9 @@ export class AgyManager {
 
   /** The resolved `agy` path, or null when it is not installed. Never throws; the skills sync uses the same lookup as chats. */
   findAgy(): Promise<string | null> { return this.resolveAgy().catch(() => null); }
+
+  /** The saved result of the last skills import (null before any Antigravity chat). Reads one small file; starts nothing. */
+  skillsStatus(): Promise<import('../../shared/agy-skills-status').AgySkillsStatus | null> { return this.deps.skills?.status?.() ?? Promise.resolve(null); }
 
   /** Claude's enabled skills changed: bring Antigravity's copy up to date (a no-op until an Antigravity chat has ever started). */
   noteSkillsChanged(): void { this.deps.skills?.noteSkillsChanged(); }
