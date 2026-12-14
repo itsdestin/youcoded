@@ -326,6 +326,18 @@ describe('AgyAcpClient message kinds it does not know', () => {
     expect(side).toEqual([{ kind: 'unknown', updateKind: 'brand_new_update' }]);
   });
 
+  it('counts the size limit in bytes: a line of multi-byte characters that is short in characters is still over', async () => {
+    // 12,000 characters of 3 bytes each = 36,000 bytes > 30,000, though only 12,000 characters.
+    const inject = [{ after: 1, line: JSON.stringify({ jsonrpc: '2.0', method: 'agy/wide', params: { pad: '\u20ac'.repeat(12000) } }) }];
+    const run = fake('s1', { AGY_FAKE_INJECT: JSON.stringify(inject) }, { maxLineBytes: 30000 });
+    const problems: Error[] = [];
+    run.client.on('protocol-error', (e: Error) => problems.push(e));
+    await run.client.initialize();
+    await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    expect(problems.length).toBeGreaterThan(0);
+    expect(run.notifications.some((n) => n.method === 'agy/wide')).toBe(false);
+  });
+
   it('drops a line over the size limit and carries on', async () => {
     const inject = [{ after: 1, line: JSON.stringify({ jsonrpc: '2.0', method: 'agy/big', params: { pad: 'x'.repeat(60000) } }) }];
     const run = fake('s1', { AGY_FAKE_INJECT: JSON.stringify(inject) }, { maxLineBytes: 30000 });

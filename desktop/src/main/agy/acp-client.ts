@@ -275,13 +275,20 @@ export class AgyAcpClient extends EventEmitter {
     this.child.stdin.write(`${JSON.stringify(message)}\n`, done);
   }
 
+  /** WHY bytes, not characters: the limit is in bytes and non-ASCII text is up to 3 bytes per UTF-16 unit. The exact count is only taken when the length alone cannot decide (it is then cheap enough). */
+  private overLimit(text: string): boolean {
+    if (text.length > this.maxLineBytes) return true; // every unit is at least one byte
+    if (text.length * 3 <= this.maxLineBytes) return false; // no unit is more than three
+    return Buffer.byteLength(text, 'utf8') > this.maxLineBytes;
+  }
+
   private consume(text: string): void {
     this.input += text;
     for (;;) {
       const newline = this.input.indexOf('\n');
       if (newline < 0) {
         // A line with no end in sight past the cap is dropped (and its tail skipped) so memory stays bounded.
-        if (this.input.length > this.maxLineBytes) {
+        if (this.overLimit(this.input)) {
           this.input = '';
           if (!this.skippingOversizedLine) this.emit('protocol-error', new Error('ACP line exceeded the size limit'));
           this.skippingOversizedLine = true;
@@ -292,7 +299,7 @@ export class AgyAcpClient extends EventEmitter {
       this.input = this.input.slice(newline + 1);
       if (this.skippingOversizedLine) { this.skippingOversizedLine = false; continue; }
       // A complete line over the cap is refused too (it arrived in one piece, so the check above never saw it).
-      if (raw.length > this.maxLineBytes) { this.emit('protocol-error', new Error('ACP line exceeded the size limit')); continue; }
+      if (this.overLimit(raw)) { this.emit('protocol-error', new Error('ACP line exceeded the size limit')); continue; }
       const line = raw.trim();
       if (line) this.dispatch(line);
     }
