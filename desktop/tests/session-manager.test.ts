@@ -1232,11 +1232,21 @@ describe('a session created without a name', () => {
 });
 
 describe('provider launch paths', () => {
-  it('refuses an Antigravity session before any worker exists, so it can never launch claude', () => {
+  it('makes an Antigravity session with no PTY worker, so it can never launch claude', () => {
     const manager = new SessionManager();
     mockWorker.send.mockClear();
-    expect(() => manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity' })).toThrow(/antigravity provider cannot start/);
+    const created: unknown[] = [];
+    manager.on('session-created', (i) => created.push(i));
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity' });
+    expect(info).toMatchObject({ provider: 'antigravity', cwd: tmpDir, status: 'active' });
+    expect(created).toEqual([info]);
     expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(manager.getSession(info.id)?.provider).toBe('antigravity');
+  });
+
+  it('refuses to resume an Antigravity chat until resume exists (never a fresh chat under an old id)', () => {
+    const manager = new SessionManager();
+    expect(() => manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity', resumeSessionId: 'old' })).toThrow(/not supported yet/);
     expect(manager.listSessions()).toEqual([]);
   });
 

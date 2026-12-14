@@ -25,12 +25,12 @@ export function stopTurn(o: { sessionId: string; provider: SessionProvider | und
   const write = () => {
     // Native stays in-process; Claude uses an addressed Stop when supported, with a definite-unavailable fallback only.
     // WHY a switch (was: native → interrupt, EVERYTHING ELSE → stopClaudeTurn): an Antigravity session's Stop is
-    // `session/cancel` through its ACP host (slice 2); sending it Claude's Escape would do nothing and look like it worked.
+    // `session/cancel` through its ACP host; sending it Claude's Escape would do nothing and look like it worked.
     switch (o.provider) {
       case 'native': window.claude.native.interrupt(o.sessionId); return;
       case 'claude': case undefined: stopClaudeTurn(o.sessionId); return; // undefined = a legacy screen that never named its provider
       case 'shell': return; // a terminal has no assistant turn to stop
-      case 'antigravity': throw new Error('Stopping an Antigravity turn is not supported yet.');
+      case 'antigravity': window.claude.native.interrupt(o.sessionId); return; // main turns this into `session/cancel` (ipc/native.ts)
     }
   };
   const turn = o.turn;

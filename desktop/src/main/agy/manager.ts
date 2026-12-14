@@ -35,7 +35,8 @@ export interface AgyPublishers {
 }
 
 export interface AgyManagerDeps {
-  publish: AgyPublishers;
+  /** Optional at construction: createRuntime builds the manager before the door that owns the real publishers exists; `bindPublishers` fills them in. */
+  publish?: AgyPublishers;
   /** Default: the app's PATH lookup (`prerequisite-installer.resolveCommand`). Returns the bare name when not found. */
   resolveCommand?: (command: string) => string;
   /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
@@ -54,11 +55,14 @@ export class AgyManager {
   private readonly cwds = new Map<string, string>();
   private readonly permissions: AgyPermissions;
   private agyPath: Promise<string> | null = null;
+  // WHY a swappable sink: output before the door binds is dropped, never thrown (a chat cannot exist before create() is called by that door).
+  private publish: AgyPublishers;
 
   constructor(private readonly deps: AgyManagerDeps) {
+    this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
     this.permissions = new AgyPermissions({
       answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
-      hook: (event) => deps.publish.hook(event),
+      hook: (event) => this.publish.hook(event),
       cwdOf: (sessionId) => this.cwds.get(sessionId),
       rulesFor: deps.rules?.rulesFor ?? (async () => []),
       remember: deps.rules?.remember ?? (async () => undefined),
@@ -66,6 +70,9 @@ export class AgyManager {
       ...(deps.log ? { log: deps.log } : {}),
     });
   }
+
+  /** The door (ipc-handlers) hands over the real publishers once it has them. */
+  bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
 
   /** True while this session id is an Antigravity chat the manager owns (an in-memory check, safe per event). */
   has(sessionId: string): boolean { return this.hosts.has(sessionId); }
@@ -92,12 +99,12 @@ export class AgyManager {
     const agyPath = await this.resolveAgy();
     const host = new AgyHost({
       sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
-      onTranscriptEvent: (event) => this.deps.publish.transcript(sessionId, event),
-      onSideUpdate: (update) => this.deps.publish.side(sessionId, update),
+      onTranscriptEvent: (event) => this.publish.transcript(sessionId, event),
+      onSideUpdate: (update) => this.publish.side(sessionId, update),
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
         if (state === 'dead') this.permissions.cancelSession(sessionId);
-        this.deps.publish.state?.(sessionId, state);
+        this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       ...this.deps.hostOptions?.(sessionId),

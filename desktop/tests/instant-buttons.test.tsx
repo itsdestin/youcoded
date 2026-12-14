@@ -111,16 +111,12 @@ const interruptedTurns = (p: ReturnType<typeof phone>) => [...p.session().assist
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 describe('Stop', () => {
-  it('an Antigravity chat never gets Claude\'s Escape or the native interrupt as its Stop, on a phone or at the computer', () => {
+  it('an Antigravity chat\'s Stop goes to the interrupt channel (main turns it into session/cancel), never Claude\'s Escape, at the computer', () => {
     const w = wire(); const p = phone(); turnRunning(p);
-    // On a phone the refusal surfaces through the pending-action helper: the person is told it was not sent.
-    act(() => stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatch(p) }));
-    expect(chatNotice()).toBeTruthy();
-    // At the computer's own window there is no helper, so it fails loudly instead.
     setConnectionMode('local');
-    expect(() => stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatch(p) })).toThrow(/not supported yet/);
+    stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatch(p) });
+    expect(w.native.interrupt).toHaveBeenCalledWith(S);
     expect(w.session.sendInput).not.toHaveBeenCalled();
-    expect(w.native.interrupt).not.toHaveBeenCalled();
   });
 
   it('INSTANT: the button is marked "stopping" the moment it is pressed, before the computer has said anything, and the stop is sent exactly once', () => {

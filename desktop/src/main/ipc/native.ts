@@ -104,6 +104,22 @@ async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<
   if (ref) noteModelUsed(sessionId, ref);
 }
 
+/**
+ * One message to an Antigravity chat, answered in native:send's own vocabulary.
+ *  delivered -> 'sent' (a mid-turn steer is also 'sent': agy folds it in, nothing queues on our side);
+ *  not-sent  -> 'failed' (nothing was written, so the screen keeps the draft);
+ *  uncertain -> THROWS: the prompt may have been seen, and an answered 'failed' would claim "not sent". A rejected invoke is the
+ *  screen's existing "couldn't tell" path (no result -> send-unconfirmed notice, text kept, never resent on its own).
+ */
+async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, sendId: string | undefined) {
+  const result = await runtime.agy.send(sessionId, text);
+  if (result.status === 'uncertain') throw new Error(result.reason);
+  if (result.status === 'not-sent') return { status: 'failed' as const, reason: 'not-live' as const };
+  if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
+  noteMilestone('first_message');
+  return { status: 'sent' as const };
+}
+
 export const nativeChannels: MainChannelDef[] = [
   // ── Sending and queueing ────────────────────────────────────────────────────
   // M1: answers {status:'sent'|'queued'|'failed'} so the screen can draw truthful bubbles; send() never throws.
@@ -114,6 +130,10 @@ export const nativeChannels: MainChannelDef[] = [
       const files = (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
+      // Antigravity chats ride this channel too. WHY not a new `agy:send` channel (slice 2a-ii): the screen's send path, the phone door,
+      // the send-outcome bookkeeping (noteSend) and the channel-parity tests already exist for exactly this request/answer shape; a
+      // second channel would need its own contract row, preload entry, remote-shim case and parity tests for no new capability.
+      if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, sendId);
       // WHY receipt-time admission: a draft received while blocked must not wait
       // in image preparation and silently become accepted when startup later finishes.
       const admission = runtime.nativeHost.inputAdmission(sessionId);
@@ -141,7 +161,11 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false }),
   defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false }),
   // Fire-and-forget: the host never throws for an unknown id.
-  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.interrupt(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => {
+    // WHY the same channel: an Antigravity Stop is `session/cancel` (PROVIDER_CAPS.stopVia 'acp-cancel'); the screen already calls this for a native Stop.
+    if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
+    ctx.runtime?.nativeHost.interrupt(sessionId);
+  } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going on an ended turn; the host refuses it unless the session is idle.
   defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.continueTurn(sessionId); } }),

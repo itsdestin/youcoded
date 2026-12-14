@@ -28,7 +28,7 @@ export const PROVIDER_CAPS = {
   claude: { usesPty: true, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: false, stopVia: 'escape-byte', transcriptFormat: 'claude', launchable: true },
   native: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: true, stopVia: 'native-interrupt', transcriptFormat: 'native', launchable: true },
   shell: { usesPty: true, hasTranscriptFile: false, supportsPermissionCards: false, supportsQueue: false, supportsResume: false, ownsStore: false, stopVia: 'none', transcriptFormat: null, launchable: true },
-  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true, stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: false },
+  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true, stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true },
 } satisfies Record<SessionProvider, ProviderCaps>;
 
 export function isSessionProvider(value: unknown): value is SessionProvider {

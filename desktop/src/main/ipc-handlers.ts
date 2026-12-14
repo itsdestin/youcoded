@@ -693,6 +693,22 @@ export function registerIpcHandlers(
       try { windowRegistry.assignSession(info.id, targetId); }
       catch (e) { log('WARN', 'IPC', 'assignSession failed', { error: String(e) }); }
     }
+    // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
+    // WHY no leases, welcome-back or conversation-store note yet: persistence/resume is slice 2a-iii; until then this chat lives only in memory.
+    if (info.provider === 'antigravity') {
+      try {
+        await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        checkWindow();
+      } catch (e) {
+        // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
+        await runtime.agy.destroy(info.id);
+        sessionManager.destroySession(info.id);
+        windowRegistry?.endSession(info.id);
+        log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: String(e) });
+        throw e;
+      }
+      return info;
+    }
     // Native sessions have no PTY worker — start (or resume) their HarnessSession
     // in the host now that createSession has minted the SessionInfo. The native
     // branch of createSession uses resumeSessionId AS the id, so info.id already
@@ -916,6 +932,8 @@ export function registerIpcHandlers(
     // Idempotent + no-op for non-native ids: flushes/tears down the native
     // HarnessSession if this id is live, otherwise returns immediately.
     await nativeHost.destroy(sessionId);
+    // Idempotent + no-op for ids that are not Antigravity chats: ends the `agy acp` child and expires its open permission cards.
+    await runtime.agy.destroy(sessionId);
     await resumeAdmission.waitForStop(conversationId);
     // WHY: an earlier direct destroy may have left this Claude writer unproven.
     // A later IPC destroy cannot clear its protection without PTY-exit proof.
@@ -1642,6 +1660,18 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.HOOK_EVENT, event);
   });
 
+  // Antigravity output leaves through the SAME channels as native's: transcript events on transcript:event, permission cards on
+  // hook:event (same shape as the native broker's). Side updates are the next step's job (see agySideUpdate below).
+  runtime.agy.bindPublishers({
+    transcript: (sessionId, event) => {
+      publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
+      // WHY the same feeds as native: the namer counts replies, welcome-back remembers a chat once a first message lands.
+      sessionNamer.noteEvent(event);
+    },
+    hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
+    side: () => undefined,
+  });
+
   // Task 8 — the ledger's own write is the ONLY thing that fires
   // this (see the 'specialists-event' emit in NativeSessionHost's
   // constructor, next to DelegationLedger's construction): one mutate, one
@@ -2154,8 +2184,10 @@ export function registerIpcHandlers(
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
-    // AGY-SILENT-DEFAULT: only native has an in-process host to drain here; slice 2's Antigravity host adds its own teardown.
+    // Native drains its in-process host here; Antigravity has its own teardown just below (AgyManager).
     const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
+    // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
+    void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: String(e) }));
     const stop = nativeHost.destroy(sessionId);
     // WHY: capture provider before the await; SessionManager deletes its entry after emit.
     void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },

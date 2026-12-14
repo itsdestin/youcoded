@@ -21,6 +21,8 @@ export const permissionsChannels: MainChannelDef[] = [
     name: IPC.PERMISSION_RESPOND, kind: 'handle',
     handler: ({ requestId, decision }, ctx) => {
       if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
+      // Antigravity asks ('agy-'-prefixed, so routing is exact) answer through their own manager before the hook relay is tried.
+      if (ctx.runtime?.agy.respondPermission(requestId, decision as Record<string, unknown>)) return true;
       // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is
       // recorded and stripped here, since Claude Code's hook answer has no such field.
       return hookRelay ? hookRelay.respond(requestId, takeCommentAnswer(requestId, decision as object)) : false;

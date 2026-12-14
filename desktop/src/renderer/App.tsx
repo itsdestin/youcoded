@@ -3210,7 +3210,8 @@ function AppInner() {
         // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
         case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
         case 'shell': return; // the terminal view already forwards Escape to the shell itself
-        case 'antigravity': return; // AGY-SILENT-DEFAULT: nothing to stop until slice 2 wires `acp-cancel` (PROVIDER_CAPS.stopVia)
+        // WHY native.interrupt: main routes it to `session/cancel` for an Antigravity chat (ipc/native.ts); one Stop channel, no new surface.
+        case 'antigravity': window.claude.native.interrupt(s.activeSessionId); return;
       }
     };
     // Bubble phase on purpose — EscCloseProvider owns capture phase, and we

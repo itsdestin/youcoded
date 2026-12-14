@@ -15,6 +15,9 @@ import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/
 import { bindPermissionHooks } from '../src/main/ipc/permissions';
 import { bindHandoffRoute } from '../src/main/ipc/handoff';
 
+// A runtime with no Antigravity chats: native:send / native:interrupt check `agy.has(id)` first.
+const NO_AGY = { has: () => false, respondPermission: () => false };
+
 const FAMILY = /^(native|permission|permissions|specialists|model|handoff):/;
 // Pushes and the capability flag are never entries.
 const NOT_ENTRIES = new Set<string>([
@@ -43,7 +46,7 @@ describe('what is in the table and who may call it', () => {
     // The old refusal is gone: the phone's door now reaches the assistant host for both.
     const clear = vi.fn(() => ({ ok: true }));
     const invokeSkill = vi.fn(async () => ({ ok: true }));
-    const rt = { nativeHost: { clear, invokeSkill } };
+    const rt = { agy: NO_AGY, nativeHost: { clear, invokeSkill } };
     expect(await serveRemoteChannel(findChannel('native:clear')!, { sessionId: 's' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: true } });
     expect(await serveRemoteChannel(findChannel('native:invoke-skill')!, { sessionId: 's', skill: 'x', args: 'a' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: true } });
     expect(clear).toHaveBeenCalledWith('s');
@@ -63,7 +66,7 @@ describe('cancelling a queued message from a phone (one-core R5-4a)', () => {
       expect(def.remoteAllowed, name).not.toBe(false);
     }
     const removeQueued = vi.fn(() => true);
-    const rt: any = { nativeHost: { removeQueued } };
+    const rt: any = { agy: NO_AGY, nativeHost: { removeQueued } };
     expect(await call('native:queue-remove', { sessionId: 's', queueId: 'q1' }, phoneCtx(rt))).toBe(true);
     expect(await call('native:queue-remove', { sessionId: 's', queueId: 'q1' }, desktopCtx(rt))).toBe(true);
     expect(removeQueued).toHaveBeenNthCalledWith(1, 's', 'q1');
@@ -78,7 +81,7 @@ describe('native:send', () => {
   it('refuses a startup-window request before attachment preparation or send-chain waiting', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
     const prepare = vi.fn(async () => ({ kind: 'unchanged' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, inputAdmission: () => undefined, startupStateFor: () => ({ phase: 'connecting' }) },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, inputAdmission: () => undefined, startupStateFor: () => ({ phase: 'connecting' }) },
       records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 'opening', text: 'still a draft', attachments: ['/a.png'] }, desktopCtx(rt)))
       .toEqual({ status: 'failed', reason: 'initializing' });
@@ -92,7 +95,7 @@ describe('native:send', () => {
     const preparing = new Promise<void>(resolve => { entered = resolve; });
     let current = true;
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, inputAdmission: () => admissionToken, inputAdmissionCurrent: () => current,
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, inputAdmission: () => admissionToken, inputAdmissionCurrent: () => current,
       imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { preparedPathFor: () => null, prepare: async () => { entered(); await gate; return { kind: 'unchanged' }; } } };
     const pending = call('native:send', { sessionId: 'replaced', text: 'old generation', attachments: ['/a.png'] }, desktopCtx(rt));
@@ -102,7 +105,7 @@ describe('native:send', () => {
   });
   it('hands the host only text paths, for a window and for a phone alike', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png', 7, null, '/b.txt'] }, desktopCtx(rt));
     await call('native:send', { sessionId: 's', text: 'hi', attachments: '/not-an-array' }, phoneCtx(rt));
     expect(send).toHaveBeenNthCalledWith(1, 's', 'hi', ['/a.png', '/b.txt'], ['/a.png', '/b.txt']);
@@ -113,7 +116,7 @@ describe('native:send', () => {
     const prepare = vi.fn(async (p: string, _limits: unknown) => p.endsWith('huge.png')
       ? { kind: 'prepared', path: '/cache/abc-huge.png', width: 2904, height: 17528, preparedWidth: 1221, preparedHeight: 7372 } : { kind: 'unchanged' });
     const limits = { maxEdgePx: 8192, maxPatches: 30_000 };
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => limits }, records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => limits }, records: { noteSend: vi.fn() }, imagePreparer: { prepare, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a/huge.png', 7, '/b.txt', '/c/ok.png'] }, desktopCtx(rt))).toEqual({ status: 'sent' });
     expect(prepare.mock.calls.map((c: any[]) => c[0])).toEqual(['/a/huge.png', '/c/ok.png']);   // only deliverable images are prepared
     expect(prepare.mock.calls[0][1]).toBe(limits);
@@ -124,14 +127,14 @@ describe('native:send', () => {
   it('a refused preparation reaches the host as a marker carrying the reason, so the note says what really happened', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
     const reason = 'is 20000×20000 px — too large to downscale for the model (over 80 megapixels). Crop or shrink it with Bash (e.g. magick in.png -resize 4000x4000 out.png) and Read the copy.';
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { prepare: async () => ({ kind: 'refused', reason, width: 20000, height: 20000 }), preparedPathFor: () => null } };
     await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/vast.png'] }, desktopCtx(rt));
     expect(send).toHaveBeenCalledWith('s', 'hi', ['/vast.png'], [{ path: '/vast.png', prepareFailed: reason }]);
   });
   it('a preparer that throws never blocks the send; the original path is used', async () => {
     const send = vi.fn(() => ({ status: 'sent' }));
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 1, maxPatches: 1 }) }, records: { noteSend: vi.fn() }, imagePreparer: { prepare: async () => { throw new Error('boom'); }, preparedPathFor: () => null } };
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 1, maxPatches: 1 }) }, records: { noteSend: vi.fn() }, imagePreparer: { prepare: async () => { throw new Error('boom'); }, preparedPathFor: () => null } };
     expect(await call('native:send', { sessionId: 's', text: 'hi', attachments: ['/a.png'] }, desktopCtx(rt))).toEqual({ status: 'sent' });
     expect(send).toHaveBeenCalledWith('s', 'hi', ['/a.png'], ['/a.png']);
   });
@@ -141,7 +144,7 @@ describe('native:send', () => {
     let release!: () => void; let entered!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const preparing = new Promise<void>((r) => { entered = r; });   // resolved the moment the preparer is entered — no microtask guessing
-    const rt: any = { nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
+    const rt: any = { agy: NO_AGY, nativeHost: { ...readyAdmission, send, imageLimitsFor: () => ({ maxEdgePx: 8192, maxPatches: 30_000 }) }, records: { noteSend: vi.fn() },
       imagePreparer: { prepare: async () => { entered(); await gate; return { kind: 'prepared', path: '/cache/x.png' }; }, preparedPathFor: () => null } };
     const first = call('native:send', { sessionId: 's', text: 'with picture', attachments: ['/a.png'] }, desktopCtx(rt));
     const second = call('native:send', { sessionId: 's', text: 'plain follow-up' }, desktopCtx(rt));
@@ -193,8 +196,8 @@ describe('model swaps record the model used, for a phone too', () => {
 describe('permission mode and settings', () => {
   it('an unknown permission mode is a thrown failure; on a phone it becomes the table\'s failure answer, which the page turns into an error', async () => {
     const host = { setPermissionMode: vi.fn(() => { throw new Error('unknown mode'); }) };
-    await expect(callAsync('native:set-permission-mode', { sessionId: 's', mode: 'x' }, desktopCtx({ nativeHost: host }))).rejects.toThrow();
-    const out: any = await serveRemoteChannel(findChannel('native:set-permission-mode')!, { sessionId: 's', mode: 'x' }, phoneCtx({ nativeHost: host }));
+    await expect(callAsync('native:set-permission-mode', { sessionId: 's', mode: 'x' }, desktopCtx({ agy: NO_AGY, nativeHost: host }))).rejects.toThrow();
+    const out: any = await serveRemoteChannel(findChannel('native:set-permission-mode')!, { sessionId: 's', mode: 'x' }, phoneCtx({ agy: NO_AGY, nativeHost: host }));
     expect(out.payload).toMatchObject({ ok: false, error: 'unknown mode', tableHandlerFailed: true });
   });
   it('context preferences refuse an absent runtime and the YOUCODED_NATIVE=0 kill switch on both doors, with the old sentence', async () => {
@@ -211,11 +214,11 @@ describe('permission mode and settings', () => {
 });
 
 describe('native:session-context-text: one entry, two honest bodies', () => {
-  const desktop = (host: any, read = vi.fn()) => desktopCtx({ nativeHost: host }, { desktop: { sessionManager: { getSession: () => ({ cwd: os.tmpdir() }) } } });
+  const desktop = (host: any, read = vi.fn()) => desktopCtx({ agy: NO_AGY, nativeHost: host }, { desktop: { sessionManager: { getSession: () => ({ cwd: os.tmpdir() }) } } });
   it('a phone with no session folder to consult still gets the assistant host\'s answer only (the instruction-file read needs one; see phone-abilities.test.ts)', async () => {
     const host = { sessionContextText: vi.fn(() => ({ error: 'not-live' })) };
-    expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx({ nativeHost: host }))).toEqual({ error: 'not-live' });
-    expect(await call('native:session-context-text', { sessionId: 's', kind: 'user' }, phoneCtx({ nativeHost: host }))).toEqual({ error: 'not-live' });
+    expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toEqual({ error: 'not-live' });
+    expect(await call('native:session-context-text', { sessionId: 's', kind: 'user' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toEqual({ error: 'not-live' });
     expect(await call('native:session-context-text', { sessionId: 's', kind: 'project' }, phoneCtx(null))).toEqual({ error: 'not-live' });
   });
   it('the computer asks the host first and falls back to the file read only when the host says not-live', async () => {
@@ -231,16 +234,16 @@ describe('native:session-context-text: one entry, two honest bodies', () => {
 describe('native:submit-admin-password', () => {
   it('refuses a missing, empty or non-string password without reaching the host, and passes a real one straight through', async () => {
     const host = { submitAdminPassword: vi.fn(() => true) };
-    for (const bad of [undefined, '', 12, null]) expect(await call('native:submit-admin-password', { requestId: 'r', password: bad }, phoneCtx({ nativeHost: host }))).toBe(false);
+    for (const bad of [undefined, '', 12, null]) expect(await call('native:submit-admin-password', { requestId: 'r', password: bad }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toBe(false);
     expect(host.submitAdminPassword).not.toHaveBeenCalled();
-    expect(await call('native:submit-admin-password', { requestId: 'r', password: 'pw' }, phoneCtx({ nativeHost: host }))).toBe(true);
+    expect(await call('native:submit-admin-password', { requestId: 'r', password: 'pw' }, phoneCtx({ agy: NO_AGY, nativeHost: host }))).toBe(true);
     expect(host.submitAdminPassword).toHaveBeenCalledWith('r', 'pw');
   });
   it('never prints the password, even when the host throws', async () => {
     const host = { submitAdminPassword: vi.fn(() => { throw new Error('askpass closed'); }) };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await serveRemoteChannel(findChannel('native:submit-admin-password')!, { requestId: 'r', password: 'hunter2-secret' }, phoneCtx({ nativeHost: host }));
+    await serveRemoteChannel(findChannel('native:submit-admin-password')!, { requestId: 'r', password: 'hunter2-secret' }, phoneCtx({ agy: NO_AGY, nativeHost: host }));
     expect(JSON.stringify([...warn.mock.calls, ...log.mock.calls])).not.toContain('hunter2-secret');
   });
 });
@@ -249,15 +252,15 @@ describe('permission:respond', () => {
   it('the native broker answers first; otherwise the hook relay does; with neither the answer is false', async () => {
     const respond = vi.fn(() => true);
     bindPermissionHooks({ respond } as any);
-    expect(await call('permission:respond', { requestId: 'native-1', decision: { d: 1 } }, phoneCtx({ nativeHost: { respondPermission: () => true } }))).toBe(true);
+    expect(await call('permission:respond', { requestId: 'native-1', decision: { d: 1 } }, phoneCtx({ agy: NO_AGY, nativeHost: { respondPermission: () => true } }))).toBe(true);
     expect(respond).not.toHaveBeenCalled();
-    expect(await call('permission:respond', { requestId: 'hook-1', decision: { d: 2 } }, desktopCtx({ nativeHost: { respondPermission: () => false } }))).toBe(true);
+    expect(await call('permission:respond', { requestId: 'hook-1', decision: { d: 2 } }, desktopCtx({ agy: NO_AGY, nativeHost: { respondPermission: () => false } }))).toBe(true);
     expect(respond).toHaveBeenCalledWith('hook-1', { d: 2 });
     bindPermissionHooks(undefined);
     expect(await call('permission:respond', { requestId: 'hook-2', decision: {} }, phoneCtx(null))).toBe(false);
   });
   it('permissions:remove revokes through the host (live memory), never the disk-only store', async () => {
-    const rt: any = { nativeHost: { revokeRule: vi.fn(async () => true), revokeProject: vi.fn(async () => true) }, permissionStore: { list: vi.fn(async () => []), remove: vi.fn() } };
+    const rt: any = { agy: NO_AGY, nativeHost: { revokeRule: vi.fn(async () => true), revokeProject: vi.fn(async () => true) }, permissionStore: { list: vi.fn(async () => []), remove: vi.fn() } };
     await call('permissions:remove', { slug: 'p', rule: { tool: 'Bash', action: 'allow' } }, phoneCtx(rt));
     await call('permissions:remove-project', { slug: 'p' }, desktopCtx(rt));
     expect(rt.nativeHost.revokeRule).toHaveBeenCalledTimes(1);

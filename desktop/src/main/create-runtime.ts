@@ -65,6 +65,7 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
+import { AgyManager } from './agy/manager';
 
 export interface CreateRuntimeDeps {
   /** The profile folder (Electron's userData in the app). Every private file lives under it. */
@@ -90,7 +91,7 @@ export interface CreateRuntimeDeps {
 
 /** The slice of the runtime the phone door (RemoteServer) reads. */
 export type RemoteNativeRuntime = Pick<NativeRuntime,
-  'nativeHost' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
+  'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
   | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
   // WHY sessionState (2026-09-30 one-core R3-7): the artifact channels match a session's files to its conversation
@@ -125,6 +126,8 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
+  agy: AgyManager;
   modelManager: ModelManager;
   namingSettings: NamingSettings;
   sessionNamer: ReturnType<typeof createSessionNamer>;
@@ -687,10 +690,13 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // The Browser's form-submit ask is skipped only in Full Auto, so it reads the same live mode.
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
+  // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
+  const agy = new AgyManager({ rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
-    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, modelManager, namingSettings,
+    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
@@ -699,13 +705,15 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       // WHY: quit must wait for native transcript flush/MCP teardown as well as
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});
+      // WHY here: quit must leave no `agy acp` child behind.
+      const agyStopped = agy.destroyAll().catch(() => {});
       stopAdminPassword(); // refuse open password asks; final forget sweep
       // Awaited by the caller: never leave an orphaned llama-server on quit.
       const engineStopped = engineManager.stopAll().catch(() => {});
       sessionState.dispose();
       records.clear();
       fills.clear();
-      return Promise.all([nativeStopped, engineStopped]).then(() => {});
+      return Promise.all([nativeStopped, agyStopped, engineStopped]).then(() => {});
     },
   };
 }
