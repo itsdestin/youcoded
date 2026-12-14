@@ -195,8 +195,7 @@ export default function LibraryScreen({
       {!mp.loading && tab === 'themes' && <ScreenMark name="library/themes" />}
       {/* Pre-blurred wallpaper as a non-scrolling backdrop — pinned to the
           fixed outer wrapper so it stays put as content scrolls. */}
-      {/* On a phone the page surface (globals.css) is the one background every tab has; the wallpaper copy is the wide screens'. */}
-      {!phonePage && <WallpaperBackdrop />}
+      <WallpaperBackdrop />
       <ScreenBand
         settingsOpen={settingsOpen}
         onToggleSettings={onToggleSettings}

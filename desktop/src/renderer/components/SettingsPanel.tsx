@@ -2,6 +2,7 @@ declare const __APP_VERSION__: string;
 // Baked in by Vite from YOUCODED_BUILD_CHANNEL. '' for release builds, 'BETA'
 // for desktop-test-build.yml artifacts. See src/shared/version-line.ts.
 declare const __BUILD_CHANNEL__: string;
+import WallpaperBackdrop from './WallpaperBackdrop';
 import './SettingsDrawer.css';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { lastUsedText } from './remote/last-used';
@@ -344,7 +345,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
         data-tab-scope
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
-          phone ? `w-full phone-page-shell ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
+          phone ? `w-full phone-page-shell phone-page ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
         style={{ WebkitAppRegion: 'no-drag', willChange: 'transform' } as React.CSSProperties}
         onTransitionEnd={(e) => {
@@ -355,9 +356,10 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
           // WHY no right-hand line on a phone (Destin, 2026-12-10: Settings "has a visible margin/border on the right
           // side"): the line is the edge of the computer's side drawer; a phone's Settings fills the screen, so there
           // it was a stray line down the right edge.
-          className={`settings-drawer flex flex-col h-full ${phone ? 'phone-page' : 'border-r border-edge-dim'}`}
+          className={`settings-drawer flex flex-col h-full ${phone ? '' : 'border-r border-edge-dim'}`}
           data-animating={animating ? 'true' : undefined}
         >
+          {phone && <WallpaperBackdrop />}
           {/* Header — sits outside the scrolling body so it doesn't fade when
               content scrolls. `settings-drawer-header` adds extra top padding
               on macOS so the title clears the native traffic lights (which

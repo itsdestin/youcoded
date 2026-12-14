@@ -490,8 +490,7 @@ export default function MarketplaceScreen({
       {/* Pre-blurred wallpaper as a non-scrolling backdrop. Absolute-positioned
           inside the FIXED outer wrapper (not the inner scroll container) so it
           stays pinned to the viewport while content scrolls over it. */}
-      {/* On a phone the page surface (globals.css) is the one background every tab has; the wallpaper copy is the wide screens'. */}
-      {!phonePage && <WallpaperBackdrop />}
+      <WallpaperBackdrop />
       <ScreenBand
         settingsOpen={settingsOpen}
         onToggleSettings={onToggleSettings}

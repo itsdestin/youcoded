@@ -15,6 +15,7 @@
 // tabs are filled by later tasks. The project-deletion modal + project list stay
 // here (project-scoped). The "+ Add external file" affordance moved into
 // FilesTab (artifact-scoped) since it operates on the active project's artifacts.
+import WallpaperBackdrop from '../WallpaperBackdrop';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
@@ -890,6 +891,7 @@ export function ProjectView(props: ProjectViewProps) {
     // projects view. we will unify these separate page/menu styles").
     <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()}>
       <ScreenMark name="projects" />
+      {phonePage && <WallpaperBackdrop />}
       <ScreenBand
         settingsOpen={props.settingsOpen}
         onToggleSettings={props.onToggleSettings}

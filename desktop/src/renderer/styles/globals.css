@@ -2002,17 +2002,25 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell) *:not(.scroll-mask-x
   transition-duration: var(--phone-page-ms) !important;
   transition-timing-function: var(--phone-page-ease) !important;
 }
-/* ── The phone page surface (Destin, 2026-12-14: "each page seemingly has its own background styling and glass shade/blur,
-   even within the same setting (framed/floating/etc). each page should use the same background shade/styling as the
-   youcoded/sessions page"). One fill for every phone tab (Sessions' own, Settings, Projects, Pages, Marketplace, Library,
-   the first-session screen), so the tab bar rising over any of them finds the same thing under it. It is the Sessions
-   menu's fill in each layout: the panel colour (theme opacity over a wallpaper), and in Minimalist the menu's see-through
-   24%. !important and the layout prefix: the layouts restyle .screen-view (transparent sheets) and Settings paints its own
-   fill, and none of that may differ between tabs. The blur is the theme engine's (theme-engine.ts), never written here. */
-body { --phone-page-fill: var(--panel); }
-[data-wallpaper] body { --phone-page-fill: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent); }
-[data-wallpaper] [data-chrome-style='float'] { --phone-page-fill: color-mix(in srgb, var(--inset) 24%, transparent); }
-.phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--phone-page-fill) !important; }
+/* ── The phone page surface (Destin, 2026-12-14, round 2 of deck phone-page-surface: "marketplace has a real background
+   below the blur, while everything else has the chat behind. on mobile this should be consistent ... pre-blurred
+   backgrounds that exactly match the current marketplace background ... so chats are never visible in the background").
+   Every phone page (Sessions, Projects, Pages, Marketplace, Library, Settings, the first-session screen) has:
+     1. a SOLID base, the panel colour, so the chat is never seen through a page (nor through the drawer rising over it);
+     2. on a wallpaper theme, Marketplace's own pre-blurred wallpaper copy laid over it (WallpaperBackdrop, z-index -1,
+        painted once, never a live blur: no backdrop-filter anywhere on a phone page).
+   The page must be a stacking context (fixed + z-index) so the backdrop sits between its fill and its content.
+   !important: the layouts make .screen-view transparent and the Sessions menu see-through, and the theme engine blurs
+   every .glass-overlay / .settings-drawer; none of that may differ between tabs. */
+.phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--panel) !important; }
+.phone-page, .phone-page::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* The veil under the page's content, over its pre-blurred wallpaper (WallpaperBackdrop): only on a phone page, so the wide
+   Marketplace and Library keep the wallpaper as it was. 58% of the panel colour keeps the picture and the text legible. */
+.phone-page-veil { display: none; }
+.phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
+.phone-page::before { display: none !important; }
+/* Settings: the shell is the page; the drawer inside it paints nothing, so the backdrop shows through. */
+.phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 /* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
    2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
    The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */
