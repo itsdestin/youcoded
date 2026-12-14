@@ -19,6 +19,7 @@ import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
 import { PhonePlaceFoot } from './header/phone-place-nav';
+import { usePhoneNoChatYet } from './header/phone-first-session';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
@@ -274,6 +275,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   useEscClose(open, onClose);
   // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
   const phone = usePhoneLayout();
+  const noChatYet = usePhoneNoChatYet();
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -385,6 +387,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
             <CloseButton
               onClick={onClose}
               label={phone ? 'Back to chat' : 'Close settings'}
+              disabled={phone && noChatYet /* no chat yet to go back to (phone-first-session.tsx) */}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             />
           </div>

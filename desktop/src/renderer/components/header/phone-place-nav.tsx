@@ -11,6 +11,7 @@ import { CloseButton } from '../ui/CloseButton';
 import { ScreenMenuFooter, type PhoneTab } from '../OverflowMenu';
 import { goPhone } from './phone-tabs';
 import { releaseSpeed, trailPush } from './phone-session-menu';
+import { usePhoneNoChatYet } from './phone-first-session';
 
 const noop = () => {};
 import { useGameState } from '../../state/game-context';
@@ -23,6 +24,7 @@ export function usePhonePlaces(): boolean {
 /** The menu's head for a place: the title where the menu has its logo and the ✕ at right, back to the chat. A screen
  *  with steps of its own (Games: a game, then the list) passes onBack and gets Settings' ‹ before the title. */
 export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode }) {
+  const noChatYet = usePhoneNoChatYet();
   return (
     <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
       {/* WHY -my-0.5 with ‹ (Destin, 2026-12-10: "the top margin … is broken"): the 36px ‹ made this head 52px, 4px taller
@@ -35,7 +37,8 @@ export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {extra}
-        <CloseButton onClick={onClose} label="Back to chat" />
+        {/* Disabled until the first chat exists: there is nothing to go back to (phone-first-session.tsx). */}
+        <CloseButton onClick={onClose} label="Back to chat" disabled={noChatYet} />
       </div>
     </div>
   );

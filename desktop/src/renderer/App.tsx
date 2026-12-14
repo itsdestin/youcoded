@@ -14,6 +14,7 @@ import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './compone
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
+import { PhoneFirstSessionFrame, phoneNoChatYet, setPhoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -137,7 +138,8 @@ import { createRefillRetry } from './state/refill-retry';
 
 import FirstRunView from './components/FirstRunView';
 import { getCapabilities, getPlatform, isRemoteMode, onConnectionModeChange } from './platform';
-import { phoneTerminalLayout } from './device';
+import { inPhoneApp, phoneTerminalLayout } from './device';
+import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
@@ -3491,7 +3493,8 @@ function AppInner() {
     if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
     if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
     if (d === 'chat') return; // everything is closed: the chat is what is left
-    if (d === 'sessions') openPhoneMenuSoon();
+    // No chat yet: the first-session screen IS the Sessions tab (phone-first-session.tsx); the menu needs a chat.
+    if (d === 'sessions') { if (!phoneNoChatYet()) openPhoneMenuSoon(); }
     else if (d === 'settings') setSettingsOpen(true);
     else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
     else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
@@ -3541,11 +3544,16 @@ function AppInner() {
   // While the phone is about to open the last chat, the start page stays blank rather than flashing No active session.
   const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
   const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
+  // The phone apps' first session opens in the Sessions tab's look (components/header/phone-first-session.tsx).
+  const phoneFirstSession = firstTimeWelcome && inPhoneApp();
+  useEffect(() => { setPhoneNoChatYet(phoneFirstSession); }, [phoneFirstSession]);
 
   // One opener for the welcome form, shared by the New session button, the
   // first-time auto-open and the tour, so the defaults it loads cannot drift.
   const openWelcomeForm = useCallback(() => {
-    setWelcomeCwd(sessionDefaults.projectFolder || '');
+    // WHY "No folder" on a phone's first session (Destin, 2026-12-13: "project folder should be pre-filled with 'no
+    // folder' on first launch"): a new phone has no project yet, and "Select folder…" was a step before anything else.
+    setWelcomeCwd(sessionDefaults.projectFolder || (phoneFirstSession ? NO_FOLDER_CWD : ''));
     setWelcomeDangerous(sessionDefaults.skipPermissions || false);
     setWelcomeModel(sessionDefaults.model || 'sonnet');
     // The saved default, whatever provider it names. Routed through the
@@ -3555,7 +3563,7 @@ function AppInner() {
     // usePreset re-arms the heuristic itself on the welcomeFormOpen false→true
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
-  }, [sessionDefaults]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
   // ── Welcome back (design 2026-09-24) ─────────────────────────────────────
   // Asked ONCE per launch, strip empty, not while a phone catches up, and only
   // in the LEADER window (remote/Android never — S-phone; a non-leader WAITS).
@@ -4230,7 +4238,7 @@ function AppInner() {
                   if (args) void (createSession as any)(...args);
                 }}
               />
-            ) : firstTimeWelcome ? (
+            ) : phoneFirstSession ? null /* the phone draws its own first-session screen over this one (PhoneFirstSessionFrame); nothing animates under it */ : firstTimeWelcome ? (
               // Welcome deck WL-1 (Destin picked D1, the roomy form, with "the mascot to the
               // left of the start your first session text"). The tour's first stop still rings
               // the buddy here.
@@ -4265,8 +4273,10 @@ function AppInner() {
             <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || startingSession || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
               {welcomeFormOpen ? (
                 /* Expanded new-session form with toggles.
-                   data-guide-anchor: the tour's "sessions" stop rings the form. */
-                <div className="layer-surface w-full p-3 flex flex-col gap-2" data-guide-anchor="new-session-form">
+                   data-guide-anchor: the tour's "sessions" stop rings the form.
+                   phoneFirstSession: the same fields inside the Sessions tab's look (PhoneFirstSession). */
+                <PhoneFirstSessionFrame on={phoneFirstSession} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>
+                <div className={phoneFirstSession ? 'contents' : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
                   <div>
                     {/* WHY: field caption drops the spaced-caps eyebrow + sentence
@@ -4400,10 +4410,11 @@ function AppInner() {
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeDangerous && welcomeRuntime !== 'native' ? 'Create (dangerous)' : firstTimeWelcome ? 'Start session' : 'Create session'}
+                      {welcomeDangerous && welcomeRuntime !== 'native' ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
                     </Button>
                   </div>
                 </div>
+                </PhoneFirstSessionFrame>
               ) : (
                 /* Collapsed state: two side-by-side buttons */
                 <>

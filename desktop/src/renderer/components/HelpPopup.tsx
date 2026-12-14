@@ -7,6 +7,7 @@ import { Dialog, SectionLabel, SettingRow, Toggle } from './ui';
 import { AutoInstallRow, BetaChannelRow } from './BetaChannelToggle';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useGuideReset } from './guide/guide-events';
+import { guideOffHere } from './guide/guide-state';
 
 interface Props {
   open: boolean;
@@ -76,7 +77,8 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
     <Dialog screen="settings/help" open onClose={onClose} size="panel" title="Help & feedback">
       {/* data-guide-anchor: the tour's last stop rings this page. */}
       <div className="space-y-4" data-guide-anchor="help-popup">
-        <section>
+        {/* The phone has neither the tour nor tips (guide-state.ts guideOffHere): the section would be empty. */}
+        {!guideOffHere() && <section>
           <SectionLabel className="mb-2">Getting started</SectionLabel>
           <div className="space-y-2">
             {/* Only where a tour exists (desktop): a row that visibly does nothing
@@ -102,7 +104,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               }
             />
           </div>
-        </section>
+        </section>}
         <section>
           <SectionLabel className="mb-2">Questions and feedback</SectionLabel>
           <div className="space-y-2">
