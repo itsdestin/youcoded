@@ -154,3 +154,115 @@ describe('AgyHost tool calls and permissions', () => {
     expect(r.sent().find((m) => m.result && m.id === '1')?.result).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });
+
+describe('AgyHost mid-turn messages and stop', () => {
+  const S3 = { fixture: fixturePath('s3') };
+  const count = (r: Rig, type: string) => r.events.filter((e) => e.type === type).length;
+
+  it('delivers a message sent mid-turn as a steer, and only the last prompt ends the turn', async () => {
+    const r = rig([S3], { modelId: MODEL });
+    await r.host.start();
+    expect(await r.host.send('Run the shell command: sleep 12 && echo first-done')).toEqual({ status: 'delivered', steered: false });
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    r.host.respondPermission(r.asks[0].requestId, 'allow');
+    expect(r.host.currentState).toBe('running');
+    expect(await r.host.send('Also, add the word SECOND at the end.')).toEqual({ status: 'delivered', steered: true });
+    await vi.waitFor(() => expect(count(r, 'turn-complete')).toBe(1));
+    expect(count(r, 'user-message')).toBe(2);
+    expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(2);
+    await vi.waitFor(() => expect(r.host.currentState).toBe('idle'));
+    const text = r.events.filter((e) => e.type === 'assistant-text').map((e) => (e.data as { text: string }).text).join('');
+    expect(text).toContain('SECOND');
+  });
+
+  it('stop cancels the running turn as an interruption, closes the unfinished tool, and the next send works', async () => {
+    const r = rig([S3], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('first');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    r.host.respondPermission(r.asks[0].requestId, 'allow');
+    await r.host.send('steer');
+    await vi.waitFor(() => expect(count(r, 'turn-complete')).toBe(1));
+    await vi.waitFor(() => expect(r.host.currentState).toBe('idle'));
+    expect(r.host.stop()).toBe(false); // nothing running: nothing to cancel
+    await r.host.send('run a long command');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(2));
+    r.host.respondPermission(r.asks[1].requestId, 'allow');
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'tool-use')).toHaveLength(2));
+    expect(r.host.stop()).toBe(true);
+    await vi.waitFor(() => expect(count(r, 'user-interrupt')).toBe(1));
+    expect(r.events.filter((e) => e.type === 'tool-result' && (e.data as { isError?: boolean }).isError).length).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(r.host.currentState).toBe('idle'));
+    await r.host.send('are you alive');
+    await vi.waitFor(() => expect(count(r, 'turn-complete')).toBe(2));
+  });
+});
+
+describe('AgyHost process failure', () => {
+  const resumeThenReply = () => script(out('initialize', 1), res(1), out('session/resume', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3), res(3), out('session/prompt', 4), chunk('back again'), res(4, { stopReason: 'end_turn' }));
+
+  it('reports a crash mid-turn as exactly one session-error and goes dead', async () => {
+    // Dies right after the first tool_call has been written (the 10th `in` entry of s2).
+    const r = rig([{ fixture: fixturePath('s2'), env: { AGY_FAKE_CRASH_AFTER: '10' } }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.host.currentState).toBe('dead'));
+    const errors = r.events.filter((e) => e.type === 'session-error');
+    expect(errors).toHaveLength(1);
+    expect((errors[0].data as { text: string }).text).toMatch(/exit code 137/);
+    expect(r.events.some((e) => e.type === 'tool-result' && (e.data as { isError?: boolean }).isError)).toBe(true); // the open card stops spinning
+    expect(r.events.some((e) => e.type === 'turn-complete')).toBe(false);
+  });
+
+  it('restarts and resumes transparently on the next send after a crash', async () => {
+    const r = rig([{ fixture: fixturePath('s2'), env: { AGY_FAKE_CRASH_AFTER: '10' } }, { fixture: resumeThenReply() }], { modelId: MODEL });
+    await r.host.start();
+    const firstSession = r.host.agySessionId;
+    await r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.host.currentState).toBe('dead'));
+    expect(await r.host.send('try again')).toEqual({ status: 'delivered', steered: false });
+    expect(r.clients).toHaveLength(2);
+    expect(r.sent(1).find((m) => m.method === 'session/resume')!.params).toMatchObject({ sessionId: firstSession });
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    expect(r.events.filter((e) => e.type === 'session-error')).toHaveLength(1); // the new process added none
+    expect(r.host.currentState).toBe('idle');
+  });
+
+  it('settles a send as not-sent when the restart itself fails', async () => {
+    const dead = script(out('initialize', 1), fail(1, -32000, 'nope'));
+    const r = rig([{ fixture: fixturePath('s2'), env: { AGY_FAKE_CRASH_AFTER: '10' } }, { fixture: dead }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.host.currentState).toBe('dead'));
+    expect(await r.host.send('try again')).toMatchObject({ status: 'not-sent', reason: expect.stringContaining('-32000') });
+  });
+});
+
+describe('AgyHost resume', () => {
+  it('resumes a saved conversation with no replay and keeps talking', async () => {
+    const own = rig([{ fixture: script(out('initialize', 1), res(1), out('session/resume', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), chunk('hi'), res(3, { stopReason: 'end_turn' })) }]);
+    expect(await own.host.resume('S')).toEqual({ ok: true, via: 'resume' });
+    expect(own.host.agySessionId).toBe('S');
+    expect(own.host.currentState).toBe('idle');
+    await own.host.send('hello again');
+    await vi.waitFor(() => expect(types(own)).toContain('turn-complete'));
+  });
+
+  it('falls back to session/load and swallows its replay', async () => {
+    const file = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32601, 'no resume'), out('session/load', 3), replay('old question'), chunk('old answer'), res(3, { sessionId: 'S' }));
+    const r = rig([{ fixture: file }]);
+    expect(await r.host.resume('S')).toEqual({ ok: true, via: 'load' });
+    expect(r.events).toEqual([]); // the chat already shows its history
+    expect(r.host.currentState).toBe('idle');
+  });
+
+  it('reports needsReseed, with no process left, when agy has no such conversation', async () => {
+    const file = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32602, 'unknown session'), out('session/load', 3), fail(3, -32602, 'unknown session'));
+    const r = rig([{ fixture: file }]);
+    const result = await r.host.resume('gone');
+    expect(result).toMatchObject({ ok: false, needsReseed: true, reason: expect.stringContaining('unknown session') });
+    expect(r.host.currentState).toBe('dead');
+    expect(r.host.agySessionId).toBeNull();
+    await vi.waitFor(() => expect(r.clients[0].running).toBe(false));
+  });
+});
