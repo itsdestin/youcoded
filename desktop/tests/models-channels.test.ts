@@ -252,12 +252,13 @@ describe('provider:catalog carries the Antigravity rows', () => {
   });
   const agyOf = (data: any, probing = false, state = 'ready') => ({ modelsNow: async () => ({ data, probing }), status: () => ({ state, at: 1 }) });
 
-  it("appends one row per model agy named, in agy's own order, after the other rows", async () => {
-    const data = { models: [{ modelId: 'z', name: 'Zed' }, { modelId: 'a', name: 'Alpha' }], currentModelId: 'a', at: 1 };
+  it("appends one row per model FAMILY agy named (never per level), in agy's own order, with each family's levels, after the other rows", async () => {
+    const levels = [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }];
+    const data = { families: [{ id: 'z', name: 'Zed', levels: [] }, { id: 'a', name: 'Alpha', levels }], current: { family: 'a', level: 'high' }, at: 1 };
     const rows: any[] = await call('provider:catalog', undefined, desktopCtx(runtime(agyOf(data))));
     expect(rows.map((r) => r.label)).toEqual(['AB', 'Zed', 'Alpha']);
-    expect(rows[1]).toMatchObject({ id: 'z', providerId: 'antigravity', agy: { status: 'ready' } });
-    expect(rows[2].agy.current).toBe(true);
+    expect(rows[1]).toMatchObject({ id: 'z', providerId: 'antigravity', agy: { status: 'ready', levels: [] } });
+    expect(rows[2].agy).toMatchObject({ current: true, defaultLevel: 'high', levels });
     expect(rows[1].agy.current).toBeUndefined();
   });
   it('with no list yet it sends one stand-in row (agy\'s default) that says whether the one-time fetch is running', async () => {
@@ -265,7 +266,7 @@ describe('provider:catalog carries the Antigravity rows', () => {
     expect(rows[1]).toMatchObject({ id: '', providerId: 'antigravity', label: 'Antigravity', agy: { status: 'unknown', placeholder: true, probing: true } });
   });
   it('never puts the rows into the model catalog the native assistant searches', async () => {
-    const rt = runtime(agyOf({ models: [{ modelId: 'z', name: 'Zed' }], at: 1 }));
+    const rt = runtime(agyOf({ families: [{ id: 'z', name: 'Zed', levels: [] }], current: { family: 'z' }, at: 1 }));
     await call('provider:catalog', undefined, desktopCtx(rt));
     expect(rt.modelCatalog.get).toHaveBeenCalledTimes(1);
     expect(rt.modelCatalog.get.mock.results[0].value).toHaveLength(1);

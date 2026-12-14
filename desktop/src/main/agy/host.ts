@@ -266,9 +266,10 @@ export class AgyHost {
     }
   }
 
-  private async sendModel(client: Client, sessionId: string, modelId: string): Promise<void> {
-    if (this.isFamily(modelId)) this.noteConfig((await client.setConfigOption(sessionId, 'model', modelId)).configOptions);
-    else await client.setModel(sessionId, modelId); // an old saved chat whose model is a composite id
+  /** `adopted` runs in the SAME microtask turn as agy's answer: see setModel for why it must not wait. */
+  private async sendModel(client: Client, sessionId: string, modelId: string, adopted?: () => void): Promise<void> {
+    if (this.isFamily(modelId)) { const answer = await client.setConfigOption(sessionId, 'model', modelId); adopted?.(); this.noteConfig(answer.configOptions); }
+    else { await client.setModel(sessionId, modelId); adopted?.(); } // an old saved chat whose model is a composite id
   }
 
   /**
@@ -279,7 +280,9 @@ export class AgyHost {
    * A chat whose process has died has nothing to ask; the choice is kept and the next start (the next send) applies it.
    */
   async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    return this.change(async (client, sessionId) => { await this.sendModel(client, sessionId, modelId); }, () => this.adoptModel(modelId));
+    // WHY the choice is adopted inside the request's own continuation (not after change() returns): agy answers the switch and may end the running
+    // turn in the same chunk; the turn-complete line must already carry the new model, so no extra await may sit between agy's answer and adoption.
+    return this.change((client, sessionId) => this.sendModel(client, sessionId, modelId, () => this.adoptModel(modelId)), () => this.adoptModel(modelId), true);
   }
 
   /** Set the thinking level of the open conversation (ACP `session/set_config_option` thought_level). Same rules as setModel. */
@@ -290,7 +293,7 @@ export class AgyHost {
   /** The level the person chose for this chat, as agy now has it (a family switch may have reset it); undefined when they never chose one. */
   get chosenEffort(): string | undefined { return this.options.effort ? this.config?.level ?? this.options.effort : undefined; }
 
-  private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void): Promise<{ ok: true } | { ok: false; reason: string }> {
+  private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void, adoptedBySend = false): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
     const client = this.client;
     const sessionId = this.acpSessionId;
@@ -302,7 +305,7 @@ export class AgyHost {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
     // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's choice instead.
-    adopt();
+    if (!adoptedBySend) adopt();
     // WHY after adopt: a family switch can reset the level; the chosen level follows what agy now reports.
     if (this.options.effort && this.config?.level) this.options.effort = this.config.level;
     return { ok: true };

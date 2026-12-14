@@ -64,7 +64,7 @@ const OPENAI_COLOR = 'var(--brand-openai)';
 /** Anthropic's brand orange/terracotta — adaptive CSS variable. */
 const ANTHROPIC_COLOR = 'var(--brand-claude)';
 /** Antigravity's blue (its mark's dominant colour) — adaptive CSS variable. */
-export const ANTIGRAVITY_COLOR = 'var(--brand-antigravity)';
+const ANTIGRAVITY_COLOR = 'var(--brand-antigravity)';
 /** The one brand every Antigravity chat, row and chip takes — claude-* families inside Antigravity included (as 'Claude Code' rows are Claude Code rows, these are Antigravity rows). */
 export const ANTIGRAVITY_BRAND: { color: string; brandName: string; icon: ProviderIconKey } = { color: ANTIGRAVITY_COLOR, brandName: 'Antigravity', icon: 'antigravity' };
 /** Qwen's brand purple — adaptive CSS variable. */
