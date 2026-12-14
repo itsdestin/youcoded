@@ -72,6 +72,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-voice-remove', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Remove voice'], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-removed', 'dialog'), params: { readAloudDemo: 'removed' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-cloud', 'dialog'), params: { readAloudDemo: 'cloud' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-openrouter', 'dialog'), params: { readAloudDemo: 'openrouter' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),

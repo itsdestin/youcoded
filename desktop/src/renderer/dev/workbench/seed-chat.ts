@@ -275,6 +275,7 @@ export function buildHydratePayload(): SerializedChatState {
     'no-provider': { id: 'ma_wb4', kind: 'no-provider', media: 'picture', prompt: 'A quiet mountain valley at sunset', at: 0 },
     // Card #267 task 8: the same card for a sound (makers are the sound makers; the request is the text to be spoken), and its two notices.
     'approve-sound': { id: 'ma_wb6', kind: 'approve', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', makers: soundMakers, makerId: 'gemini-voice', shape: 'voice Kore', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
+    'approve-sound-openrouter': { id: 'ma_wb8', kind: 'approve', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', makers: soundMakers, makerId: 'openrouter-voice', shape: 'voice Kore', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
     'no-provider-sound': { id: 'ma_wb7', kind: 'no-provider', media: 'sound', prompt: 'Rain on a tin roof, soft and slow.', at: 0 },
     limit: { id: 'ma_wb5', kind: 'limit', media: 'picture', prompt: 'A quiet mountain valley at sunset', limit: { spentUsd: 5, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },
   };

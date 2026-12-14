@@ -12,7 +12,8 @@ const MAKERS: TtsStatus['makers'] = [
 ];
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' ? 'cloud' : 'builtin', makerId: null, voice: null };
+  // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : 'builtin', makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
   let removed = false;
   let handler: (e: TtsEvent | PhoneTtsEvent) => void = () => {};
   const status = async (): Promise<TtsStatus> => {
