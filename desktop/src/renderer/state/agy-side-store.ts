@@ -1,0 +1,70 @@
+// agy-side-store.ts — what an Antigravity chat's stream carries that is NOT a transcript line (shared/agy-side-update.ts), per chat.
+// WHY a small external store and not the chat reducer: usage, the command list and the mode are live facts several surfaces read (status bar,
+// context popup, command drawer), they change rarely and never belong in a saved transcript. Readers subscribe to ONE chat's slice
+// (performance.md rule 3: a selector store, never a whole-map context).
+import { useSyncExternalStore } from 'react';
+import type { AgySideUpdateEvent } from '../../shared/agy-side-update';
+import type { AcpCommand, AcpPlanEntry } from '../../main/agy/acp-types';
+
+export interface AgySideState {
+  /** Live context size from agy (tokens used / window). ACP gives NO per-turn token totals, so nothing else is kept. */
+  usage?: { used?: number; size?: number };
+  /** The agent's own slash commands (names without the slash). */
+  commands: AcpCommand[];
+  /** Antigravity's own mode id ('default', 'accept-edits', ...). */
+  modeId?: string;
+  plan: AcpPlanEntry[];
+  /** The last turn that ended for a reason other than end_turn (refusal, max_tokens, ...). */
+  abnormalStop?: string;
+}
+
+const EMPTY: AgySideState = Object.freeze({ commands: [], plan: [] }) as AgySideState;
+const states = new Map<string, AgySideState>();
+const listeners = new Set<() => void>();
+const notify = () => { for (const l of listeners) l(); };
+
+/** Antigravity's mode id in its own words ('accept-edits' -> 'Accept edits'). WHY derived, not looked up: the id is what agy sends on every change. */
+export function agyModeWords(id: string): string {
+  const spaced = id.replace(/[-_]+/g, ' ').trim();
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : id;
+}
+
+/** Fold one side update into the chat's state. Returns the new state, or the same object when nothing changed. Pure; exported for tests. */
+export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['update']): AgySideState {
+  switch (update.kind) {
+    case 'usage': {
+      const usage = { ...prev.usage, ...(update.used !== undefined ? { used: update.used } : {}), ...(update.size !== undefined ? { size: update.size } : {}) };
+      return prev.usage && prev.usage.used === usage.used && prev.usage.size === usage.size ? prev : { ...prev, usage };
+    }
+    case 'commands': return { ...prev, commands: update.commands };
+    case 'mode': return prev.modeId === update.currentModeId ? prev : { ...prev, modeId: update.currentModeId };
+    case 'plan': return { ...prev, plan: update.entries };
+    case 'abnormal-stop': return { ...prev, abnormalStop: update.stopReason };
+    // Not stored: context-restored becomes one note in the chat; config-options and unknown kinds have no surface yet.
+    case 'context-restored': case 'config-options': case 'unknown': return prev;
+  }
+}
+
+export function applyAgySideUpdate(e: AgySideUpdateEvent): void {
+  const prev = states.get(e.sessionId) ?? EMPTY;
+  const next = reduceAgySide(prev, e.update);
+  if (next === prev) return;
+  states.set(e.sessionId, next);
+  notify();
+}
+
+export function getAgySide(sessionId: string | null | undefined): AgySideState {
+  return (sessionId ? states.get(sessionId) : undefined) ?? EMPTY;
+}
+
+export function forgetAgySide(sessionId: string): void { if (states.delete(sessionId)) notify(); }
+
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+
+/** One chat's side state. A null id (a chat that is not Antigravity) reads the shared empty state and never re-renders for others. */
+export function useAgySide(sessionId: string | null | undefined): AgySideState {
+  return useSyncExternalStore(subscribe, () => getAgySide(sessionId), () => EMPTY);
+}
+
+/** Tests only. */
+export function resetAgySideForTests(): void { states.clear(); listeners.clear(); }

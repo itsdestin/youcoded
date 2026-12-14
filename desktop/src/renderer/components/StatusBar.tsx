@@ -13,6 +13,7 @@ import type { SyncWarning } from '../../main/sync-state';
 import { deriveWarningSeverity } from '../state/sync-display-state';
 import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDisplayTotals, widgetApplies, widgetUnavailableReason } from '../state/status-widgets';
 import { FastIcon } from './Icons';
+import { useAgySide, agyModeWords } from '../state/agy-side-store';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import OpenTasksChip from './OpenTasksChip';
@@ -978,8 +979,12 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // Runtime gate (spec §3, Rule 2): a widget that belongs to the OTHER runtime
   // never renders here, whatever the user's saved on/off choice says. The choice
   // itself is untouched and returns the moment they switch back.
-  // AGY-SILENT-DEFAULT: a missing provider is Claude here; slice 2 decides the Antigravity runtime.
+  // WHY the default is named: App always passes the session's own runtime; a missing one is the legacy Claude Code bar (a pending tab), never another provider.
   const runtime: SessionRuntime = provider ?? 'claude';
+  // Antigravity's own facts (agy:side-update): live context size and its mode in its own words. Nothing is derived beyond what agy sent.
+  const agySide = useAgySide(runtime === 'antigravity' ? sessionId ?? null : null);
+  const agyContextPct = runtime === 'antigravity' && agySide.usage?.used != null && agySide.usage.size
+    ? Math.max(0, Math.min(100, Math.round(100 - (agySide.usage.used / agySide.usage.size) * 100))) : null;
   // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
   // gate reserves for Claude Code apply again — fed with the ChatGPT windows
   // App put in `usage` for exactly this session.
@@ -1175,8 +1180,16 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
+      {/* Antigravity's own mode, in its own words (decision Q-5). The existing chip position and look; not a button, because agy's modes are changed
+          in agy, not cycled here (no invented cycle order). */}
+      {runtime === 'antigravity' && agySide.modeId && (
+        <Tooltip text="Antigravity's mode for this chat">
+          <span className="px-1.5 py-0.5 rounded-sm border border-edge-dim bg-panel text-fg-2">{agyModeWords(agySide.modeId)}</span>
+        </Tooltip>
+      )}
+
       {/* Permission mode chip — always second */}
-      {permissionMode && (
+      {permissionMode && runtime !== 'antigravity' && (
         <Tooltip text={permissionMode === 'unknown'
           ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
           : 'Click to cycle permission mode (Shift+Tab)'}>
@@ -1277,6 +1290,25 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           >
             <span>Context:</span>
             <span><RowStatus dotClassName={contextDot(contextPercent)}>{pill.value}</RowStatus></span>
+            {pill.suffix && <span>{pill.suffix}</span>}
+          </button>
+        );
+      })()}
+
+      {/* Antigravity context chip: agy reports the live context size (used / window), not per-turn tokens, so this is the only number shown for it.
+          Same chip markup as the two above; no percentage is invented when agy has not said a window. */}
+      {runtime === 'antigravity' && show('context') && agySide.usage?.used != null && agySide.usage.size != null && agySide.usage.size > 0 && (() => {
+        const pct = Math.max(0, Math.min(100, Math.round(100 - (agySide.usage!.used! / agySide.usage!.size!) * 100)));
+        const pill = formatContextPill(pct, agySide.usage!.used!, agySide.usage!.size!, contextDisplay);
+        return (
+          <button
+            onClick={() => setContextPopupOpen(true)}
+            aria-haspopup="dialog"
+            aria-label={`Context: ${pct}% remaining. Click to see details.`}
+            className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
+          >
+            <span>Context:</span>
+            <span><RowStatus dotClassName={contextDot(pct)}>{pill.value}</RowStatus></span>
             {pill.suffix && <span>{pill.suffix}</span>}
           </button>
         );
@@ -1817,14 +1849,14 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         open={contextPopupOpen}
         onClose={() => setContextPopupOpen(false)}
         sessionId={sessionId ?? null}
-        contextPercent={contextPercent ?? nativeChips?.contextPct ?? null}
+        contextPercent={contextPercent ?? nativeChips?.contextPct ?? agyContextPct}
         // Card #342: the ring needs both numbers. A Claude Code chat is told only the
         // window and the percent, so its used count is derived (approximate, like its chip).
-        usedTokens={contextPercent != null ? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
-        windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
-        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive.
-        provider={provider === 'native' ? 'native' : 'claude'}
-        contextSize={provider === 'native' ? nativeContextSize ?? null : null}
+        usedTokens={contextPercent != null ? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? agySide.usage?.used ?? null}
+        windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? agySide.usage?.size ?? null}
+        // WHY the runtime, not a native/else-Claude pair: the popup words who sets the size per provider (ContextPopup).
+        provider={runtime}
+        contextSize={runtime === 'native' ? nativeContextSize ?? null : null}
         onDispatch={onDispatch ?? (() => {})}
       />
     </div>

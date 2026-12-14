@@ -1153,6 +1153,22 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'AGY_NOTE': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const marker = { id: action.markerId, timestamp: action.timestamp, label: action.label, variant: 'info' as const };
+      const at = session.timeline.findIndex((e) => e.kind === 'system-marker' && e.marker.id === action.markerId);
+      if (at >= 0) {
+        if ((session.timeline[at] as { marker: { label: string } }).marker.label === action.label) return state;
+        const timeline = [...session.timeline];
+        timeline[at] = { kind: 'system-marker', marker };
+        next.set(action.sessionId, { ...session, timeline });
+        return next;
+      }
+      next.set(action.sessionId, { ...session, ...appendSystemMarker(session, marker) });
+      return next;
+    }
+
     case 'QUEUED_MESSAGE_ADDED': {
       const session = next.get(action.sessionId);
       if (!session) return state;

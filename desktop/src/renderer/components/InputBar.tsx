@@ -44,6 +44,7 @@ import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../
 import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
+import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
@@ -416,6 +417,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
 
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
@@ -779,6 +781,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);
   }, [insertRefs]);
 
+  // An Antigravity command chosen in the drawer. WHY here: the message box owns sending (bubble, queue strip, refusal handling) and its draft.
+  // A command that takes arguments only FILLS an empty box (a draft is never overwritten); one that does not is sent now, as `/name` prompt text.
+  useEffect(() => {
+    if (provider !== 'antigravity') return;
+    const listener = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId: string; text: string; send: boolean }>).detail;
+      if (!d || d.sessionId !== sessionId) return;
+      if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
+      if (!(inputRef.current?.value ?? '').trim() && attachmentsRef.current.length === 0) setText(d.text);
+    };
+    window.addEventListener(AGY_COMMAND_EVENT, listener);
+    return () => window.removeEventListener(AGY_COMMAND_EVENT, listener);
+  }, [provider, sessionId]);
+
   const removeAttachment = useCallback((path: string) => {
     setAttachments((prev) => prev.filter((a) => a.path !== path));
   }, []);
@@ -1058,6 +1074,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
   useEffect(() => { sendRef.current = send; }, [send]);
+  useEffect(() => { sendMessageRef.current = sendMessage; }, [sendMessage]);
 
   // Leaving a chat counts as your next action there: its "can't do that now" notice is gone when you
   // come back (Destin, K-3: "auto-dismiss ... on next command"). Held-back notices stay (independent review A2).

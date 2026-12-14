@@ -148,6 +148,7 @@ import type { ScreenNoticeData } from './components/ScreenNotice';
 import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words';
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
+import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
@@ -1450,6 +1451,12 @@ function AppInner() {
       dispatch({ type: 'SHELL_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
     });
 
+    // Antigravity side updates (usage, commands, mode, plan, context-restored). WHY flush first: a note dispatches immediately, its transcript lines may not have.
+    const agySideOff = window.claude.on.agySideUpdate?.((event) => {
+      flushTranscriptActions();
+      handleAgySideUpdate(event, dispatch);
+    });
+
     const hookHandler = window.claude.on.hookEvent((event) => {
       applyHookEvent(event, dispatch, (a) => {
         // T2 re-review (4): a desktop window must not say "Answered on the computer" — the
@@ -1769,6 +1776,7 @@ function AppInner() {
       // it silently unsubscribed nothing and the feed kept running per mount.
       specialistHandler();
       shellHandler();
+      agySideOff?.();
       window.claude.off('session:renamed', renamedHandler);
       if (movedHandler) window.claude.off('session:moved', movedHandler);
       window.claude.off('status:data', statusHandler);
@@ -2526,6 +2534,13 @@ function AppInner() {
       setDrawerFilter(undefined);
       inputBarRef.current?.clear();
 
+      // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
+      // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
+      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity') {
+        const hint = (entry as CommandEntry & { inputHint?: string }).inputHint;
+        window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: hint ? `${entry.name} ` : entry.name, send: !hint } }));
+        return;
+      }
       if (entry.source === 'youcoded') {
         const currentView = viewModes.get(sessionId) || 'chat';
         const result = dispatchSlashCommand({
@@ -4110,6 +4125,7 @@ function AppInner() {
                   onSelect={handleSelectSkill}
                   onSelectCommand={handleSelectCommand}
                   provider={currentSession?.provider}
+                  sessionId={sessionId}
                   onClose={handleCloseDrawer}
                   onOpenManager={() => openMarketplace('installed')}
                   onOpenMarketplace={() => openMarketplace()}
@@ -4152,9 +4168,11 @@ function AppInner() {
                   model={isPendingTab || (isPastTabId(sessionId) && modelChip?.kind === 'unknown') ? undefined : modelChip}
                   modelProviderType={activeProviderType}
                   usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
-                  // AGY-SILENT-DEFAULT: non-native => Claude runtime in the status bar; slice 2 must make this exhaustive.
-                  provider={isNativeSession ? 'native' : 'claude'}
-                  permissionMode={isPendingTab || isPastTabId(sessionId) ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
+                  // WHY three named runtimes (was: native, else Claude): an Antigravity bar gets its own chips (context, mode) and never Claude's subscription chips.
+                  // A shell session has no status bar of its own here, so the remaining arm is the legacy Claude Code bar.
+                  provider={currentSession?.provider === 'antigravity' ? 'antigravity' : isNativeSession ? 'native' : 'claude'}
+                  // WHY none for Antigravity: its mode is shown in agy's own words by the bar itself (agy:side-update); YouCoded's Claude/native cycle is not its mode.
+                  permissionMode={isPendingTab || isPastTabId(sessionId) || currentSession?.provider === 'antigravity' ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}
                   permissionPending={!!sessionId && modePending.has(`mode:${sessionId}`)}
                   fast={fastMode}

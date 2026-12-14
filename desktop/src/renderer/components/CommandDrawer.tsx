@@ -14,6 +14,8 @@ import { ScreenMark } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
 import { commandOfferedIn, skillUnavailableReason } from '../utils/drawer-availability';
+import { useAgySide } from '../state/agy-side-store';
+import { agyCommandEntries } from '../state/agy-side-feed';
 
 interface Props {
   open: boolean;
@@ -27,6 +29,8 @@ interface Props {
   onSelectCommand: (entry: CommandEntry) => void;
   /** The open chat's kind ('native' = a YouCoded-runtime chat). Commands that can't run there are left out and skills that can't start there are greyed (waiting-notice T5). */
   provider?: string;
+  /** The open chat's id: an Antigravity chat lists ITS OWN commands (from agy:side-update) instead of Claude Code's and YouCoded's. */
+  sessionId?: string | null;
   onClose: () => void;
   onOpenManager: () => void;
   onOpenMarketplace: () => void;
@@ -41,8 +45,13 @@ interface Props {
 const categoryChips = ['personal', 'work', 'development', 'admin', 'other'] as const;
 type CategoryChip = typeof categoryChips[number];
 
-function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, filterStore, onSelect, onSelectCommand, provider, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
-  const { drawerSkills, drawerCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, filterStore, onSelect, onSelectCommand, provider, sessionId, onClose, onOpenManager, onOpenMarketplace, onOpenLibrary, onOpenMarketplaceDetail }: Props) {
+  const { drawerSkills, drawerCommands: ownCommands, favorites, setFavorite, loadError, retryLoad, refreshCommands } = useSkills();
+  // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
+  // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
+  const agySide = useAgySide(provider === 'antigravity' ? sessionId ?? null : null);
+  const agyCommands = useMemo(() => agyCommandEntries(agySide.commands), [agySide.commands]);
+  const drawerCommands = provider === 'antigravity' ? agyCommands : ownCommands;
   // WHY: the command list was fetched once at app start, before any chat
   // existed, so project commands never showed. Re-fetch each time it opens.
   useEffect(() => { if (open) refreshCommands?.(); }, [open, refreshCommands]);

@@ -36,7 +36,8 @@ export type WidgetId =
 
 /** The session's runtime — NOT its provider type. Known the instant a session
  *  exists and never absent, which is why the gate below can never flicker. */
-export type SessionRuntime = 'claude' | 'native';
+// WHY antigravity is its own runtime: it has no Claude subscription windows (so the two Claude-only chips are off, as for native) and no harness totals.
+export type SessionRuntime = 'claude' | 'native' | 'antigravity';
 
 export interface RelevanceContext {
   runtime: SessionRuntime;

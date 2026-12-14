@@ -672,6 +672,15 @@ export type ChatAction =
       model: string;
     }
   | {
+      // Antigravity (slice 2b): one quiet system note in the existing divider-note shape (SystemMarker): the plan, or "context restored".
+      // A note with the same markerId is REPLACED in place (the plan updates as agy revises it), never repeated.
+      type: 'AGY_NOTE';
+      sessionId: string;
+      markerId: string;
+      timestamp: number;
+      label: string;
+    }
+  | {
       // Antigravity (slice 2b): a message sent while a turn is running waits in the existing queue strip, drawn from THIS screen (renderer-local,
       // like the legacy native FIFO rows: no sendEpoch). The recorded user line removes it by content (TRANSCRIPT_USER_MESSAGE) and the bubble
       // lands where the transcript puts it; a refused send removes it with QUEUED_MESSAGE_REMOVED.

@@ -62,7 +62,7 @@ export interface ContextPopupProps {
   /** The chat's whole window in tokens, when known. */
   windowTokens: number | null;
   /** Which runtime the chat runs on: a Claude Code chat's size is Claude Code's own. */
-  provider: 'native' | 'claude';
+  provider: 'native' | 'claude' | 'antigravity';
   /** Card #342: how a native chat's size is decided (from the host's session record). */
   contextSize: SessionContext['contextSize'];
   /** Dispatches a slash command through App.tsx's wrapper around dispatchSlashCommand. */
@@ -239,8 +239,8 @@ export default function ContextPopup({
       action={<Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }}>Change</Button>}
     />
   ) : (
-    // AGY-SILENT-DEFAULT: non-claude => "this model"; slice 2 decides Antigravity's wording.
-    <FixedSize window={windowTokens} note={provider === 'claude' ? 'Set by Claude Code' : 'Set by this model'} />
+    // WHY a named note per provider (was: Claude Code, else "this model"): Antigravity decides its own window, and says so.
+    <FixedSize window={windowTokens} note={provider === 'claude' ? 'Set by Claude Code' : provider === 'antigravity' ? 'Set by Antigravity' : 'Set by this model'} />
   );
 
   return createPortal(
@@ -286,7 +286,9 @@ export default function ContextPopup({
                   </Callout>
                 )}
                 {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
-                {customizing ? (
+                {/* WHY no Clear / Compact for Antigravity: both drive Claude Code's PTY or YouCoded's own harness (the dispatcher would clear the visible
+                    timeline for a reset agy never receives). Antigravity's own /compact is in the command drawer, sent as the agent's own command. */}
+                {provider === 'antigravity' ? null : customizing ? (
                   <div className="space-y-2">
                     <label htmlFor="compact-instructions" className="block text-xs font-medium text-fg-muted">
                       Keep these priorities (optional)
