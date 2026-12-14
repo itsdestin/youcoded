@@ -978,6 +978,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // Runtime gate (spec §3, Rule 2): a widget that belongs to the OTHER runtime
   // never renders here, whatever the user's saved on/off choice says. The choice
   // itself is untouched and returns the moment they switch back.
+  // AGY-SILENT-DEFAULT: a missing provider is Claude here; slice 2 decides the Antigravity runtime.
   const runtime: SessionRuntime = provider ?? 'claude';
   // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
   // gate reserves for Claude Code apply again — fed with the ChatGPT windows
@@ -1821,6 +1822,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // window and the percent, so its used count is derived (approximate, like its chip).
         usedTokens={contextPercent != null ? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
         windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
+        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive.
         provider={provider === 'native' ? 'native' : 'claude'}
         contextSize={provider === 'native' ? nativeContextSize ?? null : null}
         onDispatch={onDispatch ?? (() => {})}

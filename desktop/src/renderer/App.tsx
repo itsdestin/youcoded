@@ -2831,6 +2831,7 @@ function AppInner() {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
         name: 'New Session',
         cwd,
+        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive once Antigravity chats exist.
         runtime: provider === 'native' ? 'native' : 'claude',
         model: m,
         skipPermissions: dangerous,
@@ -2945,6 +2946,7 @@ function AppInner() {
           raiseResumeNotice('Finish the current conversation transfer, then try reopening this one again.', { tone: 'warn', durationMs: 8000 });
           return;
         }
+        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive (handoff admits only claude/native today).
         const started = attempt.begin(claudeSessionId, provider === 'native' ? 'native' : 'claude', {
           ...args, resumeSessionId: claudeSessionId,
         }, projectSlug, savedName, launchInNewWindow);
@@ -4108,6 +4110,7 @@ function AppInner() {
                   model={isPendingTab || (isPastTabId(sessionId) && modelChip?.kind === 'unknown') ? undefined : modelChip}
                   modelProviderType={activeProviderType}
                   usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
+                  // AGY-SILENT-DEFAULT: non-native => Claude runtime in the status bar; slice 2 must make this exhaustive.
                   provider={isNativeSession ? 'native' : 'claude'}
                   permissionMode={isPendingTab || isPastTabId(sessionId) ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}

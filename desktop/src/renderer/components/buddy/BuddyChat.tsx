@@ -110,6 +110,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: 'claude' | 'native', _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => {
     const info = await (window.claude.session.create as any)(buildSessionCreateArgs({
+      // AGY-SILENT-DEFAULT: the buddy form only offers claude/native in v1 (map §3.7); revisit if it ever offers Antigravity.
       name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : 'claude', model, skipPermissions: dangerous, binding, preset,
     }));
     if (info?.id) select(info.id);

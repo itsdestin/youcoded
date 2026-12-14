@@ -147,6 +147,7 @@ export function ConversationPreview({ session, onClose, onResume, defaultModel, 
         <div className="flex h-full min-h-0 flex-col preview-backdrop">
           <div className="min-h-0 flex-1">
             <SessionPreviewPane
+              // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive.
               provider={session.provider === 'native' ? 'native' : 'claude'}
               id={session.sessionId}
               title={name}

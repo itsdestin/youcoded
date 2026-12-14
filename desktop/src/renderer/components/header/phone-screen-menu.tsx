@@ -461,6 +461,7 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
  *  a chunk arriving redraws only new cards. */
 function shortModelName(id: string | undefined): string | undefined {
   if (!id) return undefined;
+  // AGY-SILENT-DEFAULT: provider inferred from the model id; an Antigravity model id would be labelled native. Slice 3 (picker) replaces this.
   const rt = sessionRuntimeLabel({ provider: claudeAliasForModelId(id) ? 'claude' : 'native', model: id });
   return rt.model ?? id.replace(/-\d{8}$/, '');
 }

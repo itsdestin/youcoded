@@ -2074,6 +2074,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                       <PreviewLayer
                         key={id}
                         id={id}
+                        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive.
                         provider={r.provider === 'native' ? 'native' : 'claude'}
                         title={r.name}
                         projectSlug={r.projectSlug || undefined}
