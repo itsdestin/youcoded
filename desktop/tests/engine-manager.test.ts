@@ -214,6 +214,59 @@ describe('EngineManager — on a temp home', () => {
       expect([...(mgr as any).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
     });
 
+    it('reads the heads from the FIRST part of a model downloaded in parts', async () => {
+      // PINS a case that already worked (checked 2026-12-13, card #358): the lab
+      // suspected a model split into -00001-of-00002 parts in the app's OWN download
+      // folder lost MTP, but the id is the part-1 file name, so it was found. Part 1
+      // carries the description (and the heads); the followers hold weights only,
+      // so reading any other part would find nothing. The case that really broke
+      // is the next test (a folder named differently from its file).
+      const cacheDir = path.join(root, 'cache');
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'qwen-split-UD-Q4_K_XL-00001-of-00002.gguf'), buildGguf([
+        { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
+        { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
+        { key: 'qwen35moe.nextn_predict_layers', type: T.u32, value: 1 },
+      ]));
+      fs.writeFileSync(path.join(cacheDir, 'qwen-split-UD-Q4_K_XL-00002-of-00002.gguf'), buildGguf([
+        { key: 'split.no', type: T.u32, value: 1 },
+        { key: 'split.count', type: T.u32, value: 2 },
+      ]));
+      await updateEngineConfig(home, { cacheDir });
+      const mgr = new EngineManager(home, userData, 9999, {});
+      await (mgr as any).refreshMtpModels();
+      (mgr as any).writeModelPresets();
+      expect([...(mgr as any).spawnConfig().mtpModelIds])
+        .toEqual(['qwen-split-UD-Q4_K_XL-00001-of-00002']);
+      expect(presetText()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+    });
+
+    it('finds the heads of a model that sits in a folder whose name is not its file name', async () => {
+      // The router names a folder's model by the FOLDER (cache-scan.ts), so the id
+      // is `my-qwen4` while the weights are `<file>-00001-of-00002.gguf` inside it.
+      // Rebuilding `<folder>/<id>.gguf` pointed at a file that is not there, and
+      // the catch swallowed it: MTP silently off. The path now comes from the scan.
+      const cacheDir = path.join(root, 'cache');
+      const folder = path.join(cacheDir, 'my-qwen4');
+      fs.mkdirSync(folder, { recursive: true });
+      const withHeads = buildGguf([
+        { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
+        { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
+        { key: 'qwen35moe.nextn_predict_layers', type: T.u32, value: 1 },
+      ]);
+      fs.writeFileSync(path.join(folder, 'Qwen4-UD-Q4_K_XL-00001-of-00002.gguf'), withHeads);
+      fs.writeFileSync(path.join(folder, 'Qwen4-UD-Q4_K_XL-00002-of-00002.gguf'), buildGguf([
+        { key: 'split.no', type: T.u32, value: 1 },
+      ]));
+      // And a single file in a folder of another name.
+      fs.mkdirSync(path.join(cacheDir, 'my-dense'), { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'my-dense', 'Dense-Q8_0.gguf'), withHeads);
+      await updateEngineConfig(home, { cacheDir });
+      const mgr = new EngineManager(home, userData, 9999, {});
+      await (mgr as any).refreshMtpModels();
+      expect([...(mgr as any).spawnConfig().mtpModelIds].sort()).toEqual(['my-dense', 'my-qwen4']);
+    });
+
     it('writes no MTP for a model it was remembered to stop from loading on this computer', async () => {
       await plantFiles();
       await updateModelSettings(home, 'qwen-heads-Q8_0', { noMtp: true });
