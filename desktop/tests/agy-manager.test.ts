@@ -289,6 +289,21 @@ describe('AgyManager permissions', () => {
     await vi.waitFor(() => expect(r.sent(0).find((m) => m.id === '1')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }));
   });
 
+  it('an ask whose handling throws is answered cancelled and logged, never left waiting', async () => {
+    const logs: string[] = [];
+    const rules = { rulesFor: async () => [], remember: async () => undefined };
+    let first = true;
+    const r = rig([askScript(ECHO)], {
+      rememberedAllowEnabled: () => true, rules, log: (m) => logs.push(m),
+      publish: { transcript: () => undefined, side: () => undefined, hook: (h) => { if (h.type === 'PermissionRequest' && first) { first = false; throw new Error('publisher broke'); } } },
+    });
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
+    expect(logs).toContain('agy permission ask failed; answered cancelled');
+    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+  });
+
   it('stop with a card open expires the card and answers agy cancelled', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());

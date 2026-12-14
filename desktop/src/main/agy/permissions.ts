@@ -100,6 +100,17 @@ export class AgyPermissions {
 
   /** A permission ask from the host: auto-answer from a remembered rule, else publish a card. */
   async onAsk(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
+    try {
+      await this.judge(sessionId, ask);
+    } catch (error) {
+      // WHY answer cancelled: the caller fires this and forgets it, so a throw (a verdict check, a publisher) left agy waiting on a card
+      // that was never drawn, forever. `cancelled` is the one reply that is always valid and allows nothing.
+      this.deps.log?.('agy permission ask failed; answered cancelled', { error: String(error instanceof Error ? error.message : error).slice(0, 200) });
+      if (!this.close(ask.requestId, 'cancelled', 'PermissionExpired')) this.deps.answer(sessionId, ask.requestId, 'cancelled');
+    }
+  }
+
+  private async judge(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
     const cwd = this.deps.cwdOf(sessionId) ?? os.homedir();
     const { floorStop, external } = floorFor(ask.toolName, ask.toolInput, cwd);
     const subject = subjectOf(ask.toolName, ask.toolInput);
