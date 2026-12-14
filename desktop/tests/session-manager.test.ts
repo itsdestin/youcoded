@@ -1244,10 +1244,12 @@ describe('provider launch paths', () => {
     expect(manager.getSession(info.id)?.provider).toBe('antigravity');
   });
 
-  it('refuses to resume an Antigravity chat until resume exists (never a fresh chat under an old id)', () => {
+  it('resumes an Antigravity chat under its own id with no PTY worker', () => {
     const manager = new SessionManager();
-    expect(() => manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity', resumeSessionId: 'old' })).toThrow(/not supported yet/);
-    expect(manager.listSessions()).toEqual([]);
+    mockWorker.send.mockClear();
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity', resumeSessionId: 'old' });
+    expect(info).toMatchObject({ id: 'old', provider: 'antigravity', status: 'active' });
+    expect(mockWorker.send).not.toHaveBeenCalled();
   });
 
   it('refuses a provider string it has never heard of instead of launching claude for it', () => {

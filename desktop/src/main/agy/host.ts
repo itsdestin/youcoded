@@ -9,6 +9,8 @@ import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type 
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
+/** agy's own "authentication required" answer (JSON-RPC -32000). The only error we call "signed out". */
+export const isSignedOut = (error: unknown): boolean => error instanceof AcpRpcError && error.code === -32000;
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
 type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
@@ -86,11 +88,11 @@ export class AgyHost {
   }
 
   /** Spawn agy, initialize, create a session and set the model. Throws what agy or the spawn said (never guesses a cause). */
-  async start(): Promise<AcpSessionSetup> {
+  async start(seedContext?: string): Promise<AcpSessionSetup> {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, this.options.modelId);
+      const setup = await client.newSession(this.options.cwd, this.options.modelId, seedContext);
       this.acpSessionId = setup.sessionId;
       this.setState('idle');
       return setup;
@@ -138,13 +140,15 @@ export class AgyHost {
       try {
         await client.resume(acpSessionId, this.options.cwd);
       } catch (first) {
-        if (first instanceof AgyProcessError) throw first;
+        if (first instanceof AgyProcessError || isSignedOut(first)) throw first;
         via = 'load';
         this.replaying = true;
         try { await client.load(acpSessionId, this.options.cwd); } finally { this.replaying = false; }
       }
     } catch (error) {
-      if (error instanceof AgyProcessError) { await this.discard(client); this.setState('dead'); throw error; }
+      // WHY signed-out is rethrown, not "needs reseed": agy answered -32000 (authentication required), so the conversation may well
+      // still exist; starting a new one would fail the same way and hide the one cause agy actually gave.
+      if (error instanceof AgyProcessError || isSignedOut(error)) { await this.discard(client); this.setState('dead'); throw error; }
       // WHY discard: a process with no session is no use to anyone; start() makes a fresh one.
       await this.discard(client);
       this.acpSessionId = null;

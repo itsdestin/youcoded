@@ -341,12 +341,12 @@ export class SessionManager extends EventEmitter {
     }
 
     // Antigravity branch (slice 2a-ii): like native, NO PTY worker. The record is minted here; ipc-handlers then starts the
-    // `agy acp` chat through AgyManager (SessionManager stays PTY-focused and never imports the ACP host). Resume is slice 2a-iii:
-    // refuse it here rather than mint a fresh chat under a resumed id, which would look like a resume that lost its history.
+    // `agy acp` chat through AgyManager (SessionManager stays PTY-focused and never imports the ACP host).
+    // WHY the resumed id IS the session id (as native does): our transcript lane is keyed by it, so history, search and the Resume row
+    // keep one identity across restarts. AgyManager.resume then finds the header, re-attaches (or re-seeds) agy.
     if (provider === 'antigravity') {
-      if (opts.resumeSessionId) throw new Error('SessionManager: resuming an Antigravity chat is not supported yet.');
       const agyInfo: SessionInfo = {
-        id: randomUUID(),
+        id: opts.resumeSessionId || randomUUID(),
         name: opts.name,
         cwd: resolvedCwd,
         permissionMode: 'normal',

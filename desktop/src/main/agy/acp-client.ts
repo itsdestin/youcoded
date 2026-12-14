@@ -175,8 +175,11 @@ export class AgyAcpClient extends EventEmitter {
   /** Browser sign-in: agy opens the browser itself; this resolves when it finishes. Never reads or stores a token. */
   authenticate(methodId = 'oauth-personal'): Promise<unknown> { return this.request('authenticate', { methodId }); }
 
-  async newSession(cwd: string, setModel?: string): Promise<AcpSessionSetup> {
-    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [] });
+  async newSession(cwd: string, setModel?: string, systemPromptAppend?: string): Promise<AcpSessionSetup> {
+    // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
+    // conversation, while the spec's own `systemPrompt` field is accepted and silently ignored. Used to re-seed a moved/lost chat.
+    const meta = systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } } : {};
+    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers: [], ...meta });
     // WHY a separate request: the recorded contract sets the model with session/set_model after session/new.
     if (setModel && created?.sessionId) {
       try {

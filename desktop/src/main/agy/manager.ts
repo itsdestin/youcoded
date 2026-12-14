@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
+import { buildReseed } from './reseed';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import type { AgyStore } from './store';
@@ -16,9 +17,9 @@ import type { HookEvent, TranscriptEvent } from '../../shared/types';
 /**
  * Why a chat could not start. `auth-required` ONLY when agy's own ACP answer said so (JSON-RPC -32000); a spawn or
  * handshake failure is `start-failed` with agy's own words, never a guessed cause. `not-installed` = no `agy` on this
- * computer's PATH (found before anything is spawned).
+ * computer's PATH (found before anything is spawned). `no-saved-chat` = resume found no saved copy of the chat in our lane.
  */
-export type AgyCreateErrorCode = 'not-installed' | 'auth-required' | 'start-failed';
+export type AgyCreateErrorCode = 'not-installed' | 'auth-required' | 'start-failed' | 'no-saved-chat';
 export class AgyCreateError extends Error {
   constructor(readonly code: AgyCreateErrorCode, message: string, readonly detail = '') {
     super(message);
@@ -26,12 +27,19 @@ export class AgyCreateError extends Error {
   }
 }
 
+/**
+ * What the manager publishes beside the host's own side updates. `context-restored`: agy no longer had the conversation, so a
+ * new one was started and seeded from OUR saved copy (`included` lines were handed over, `omitted` oldest ones were cut for size).
+ * The screen marks it once; the history is NOT sent again.
+ */
+export type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number };
+
 /** Where the manager's output goes. Every one is injected (the app wires them to the existing channels). */
 export interface AgyPublishers {
   transcript(sessionId: string, event: TranscriptEvent): void;
   /** A hook-shaped event: PermissionRequest / PermissionResolved / PermissionExpired (the shape native publishes). */
   hook(event: HookEvent): void;
-  side(sessionId: string, update: AgySideUpdate): void;
+  side(sessionId: string, update: AgyManagerSideUpdate): void;
   state?(sessionId: string, state: AgyHostState): void;
 }
 
@@ -115,6 +123,48 @@ export class AgyManager {
     if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was starting.');
     await this.persistHeader(sessionId, opts, host.agySessionId);
     return { agySessionId: host.agySessionId };
+  }
+
+  /**
+   * Re-open a saved chat under its own id (an app restart, the Resume list, destroy-then-resume). Order, from agy's own answers:
+   * session/resume, else session/load, else (agy no longer has the conversation) a NEW agy session seeded from our saved copy.
+   * Throws AgyCreateError; a signed-out answer is `auth-required`, never mistaken for "gone" (the conversation may still exist).
+   */
+  async resume(sessionId: string, opts: { modelId?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+    const store = this.deps.store;
+    if (this.hosts.has(sessionId)) throw new AgyCreateError('start-failed', 'This Antigravity chat is already open.');
+    const saved = store ? await store.locate(sessionId) : null;
+    if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
+    const agyPath = await this.resolveAgy();
+    const modelId = opts.modelId ?? saved.model;
+    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}) };
+    const host = this.makeHost(sessionId, create, agyPath);
+    this.hosts.set(sessionId, host);
+    this.cwds.set(sessionId, saved.cwd);
+    try {
+      let via: 'resume' | 'load' | 'reseed' = 'reseed';
+      if (saved.acpSessionId) {
+        const attached = await host.resume(saved.acpSessionId);
+        if (attached.ok) via = attached.via;
+      }
+      if (via === 'reseed') await this.reseed(host, sessionId, saved.cwd);
+      if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
+      this.lastAcpId.set(sessionId, host.agySessionId);
+      if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
+      return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
+    } catch (error) {
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); }
+      await host.destroy();
+      throw this.createError(error);
+    }
+  }
+
+  /** Start a new agy conversation and hand it our saved transcript (labelled, size-capped) as context. */
+  private async reseed(host: AgyHost, sessionId: string, cwd: string): Promise<void> {
+    const events = await this.deps.store!.readEvents(cwd, sessionId);
+    const seed = buildReseed(events);
+    await host.start(seed?.text);
+    if (seed) this.publish.side(sessionId, { kind: 'context-restored', included: seed.included, omitted: seed.omitted });
   }
 
   /**

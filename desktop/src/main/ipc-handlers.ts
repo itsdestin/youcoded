@@ -695,10 +695,11 @@ export function registerIpcHandlers(
       catch (e) { log('WARN', 'IPC', 'assignSession failed', { error: String(e) }); }
     }
     // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
-    // WHY no leases, welcome-back or conversation-store note yet: persistence/resume is slice 2a-iii; until then this chat lives only in memory.
+    // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
       try {
-        await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        if (opts.resumeSessionId) await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}) });
+        else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         checkWindow();
       } catch (e) {
         // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.

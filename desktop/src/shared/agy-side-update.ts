@@ -10,6 +10,8 @@ type AgySideUpdate =
   | { kind: 'mode'; currentModeId: string }
   | { kind: 'config-options'; configOptions: unknown[] }
   | { kind: 'plan'; entries: AcpPlanEntry[] }
+  /** Resume found agy no longer had the conversation: a new one was started and seeded from YouCoded's saved copy (`omitted` oldest lines were cut for size). Draw one "context restored" note; do NOT replay history. */
+  | { kind: 'context-restored'; included: number; omitted: number }
   /** A turn ended for a reason other than `end_turn` (refusal, max_tokens, ...): the unmissable copy of the turn-complete's stopReason. */
   | { kind: 'abnormal-stop'; stopReason: string }
   /** An update kind this build does not know, carried so drift is visible. */

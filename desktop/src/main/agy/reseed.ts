@@ -1,0 +1,52 @@
+// Re-seed text: what a NEW Antigravity conversation is told when agy no longer has the old one (lost on its side, or the chat
+// moved to another computer). Built only from OUR saved transcript (we never read agy's private store).
+// WHY the system-prompt-append form (not the first prompt): Phase 0 proved both work; the append form keeps the history out of
+// the visible first turn, so the user's next message is answered as a normal turn and nothing is re-sent to the screen.
+// WHY a cap that drops the OLDEST turns: the recent end is what the next message depends on, and agy's context is finite.
+import type { TranscriptEvent } from '../../shared/types';
+
+/** Default cap on the whole seed, in characters (about 15k tokens). A long chat keeps its newest turns and says so. */
+export const RESEED_MAX_CHARS = 60_000;
+const TOOL_INPUT_MAX = 300;
+
+export interface Reseed {
+  text: string;
+  /** Turns written into the seed. */
+  included: number;
+  /** Turns left out because of the cap (oldest first). */
+  omitted: number;
+}
+
+function line(event: TranscriptEvent): string | null {
+  const data = (event.data ?? {}) as Record<string, unknown>;
+  const text = typeof data.text === 'string' ? data.text.trim() : '';
+  switch (event.type) {
+    case 'user-message': return text ? `User: ${text}` : null;
+    case 'assistant-text': return text ? `Assistant: ${text}` : null;
+    case 'tool-use': {
+      const input = JSON.stringify(data.toolInput ?? {});
+      return `Assistant ran tool ${String(data.toolName ?? 'unknown')} with ${input.length > TOOL_INPUT_MAX ? `${input.slice(0, TOOL_INPUT_MAX)}...` : input}`;
+    }
+    default: return null; // thinking, tool results, turn markers: not needed to carry on the conversation
+  }
+}
+
+/** A labelled, size-capped transcript for `_meta.antigravity.systemPrompt.append`. Null when there is nothing worth restoring. */
+export function buildReseed(events: TranscriptEvent[], maxChars = RESEED_MAX_CHARS): Reseed | null {
+  const lines = events.map(line).filter((l): l is string => l !== null);
+  if (lines.length === 0) return null;
+  const header = 'This conversation is being restored from a saved copy. Below is what was said earlier, oldest first. Continue it naturally; do not repeat it back or mention this notice unless asked.';
+  const budget = Math.max(0, maxChars - header.length - 200);
+  const kept: string[] = [];
+  let used = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    // WHY a single over-long line is shortened, not skipped: skipping it would silently remove the turn the user most likely refers to.
+    const piece = lines[i].length > budget ? `${lines[i].slice(0, Math.max(0, budget - 20))}... [shortened]` : lines[i];
+    if (used + piece.length + 1 > budget && kept.length > 0) break;
+    kept.unshift(piece);
+    used += piece.length + 1;
+  }
+  const omitted = lines.length - kept.length;
+  const note = omitted > 0 ? `\n[${omitted} earlier lines are not shown here because of length.]` : '';
+  return { text: `${header}${note}\n--- saved conversation ---\n${kept.join('\n')}\n--- end of saved conversation ---`, included: kept.length, omitted };
+}
