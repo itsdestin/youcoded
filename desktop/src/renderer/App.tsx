@@ -1416,8 +1416,7 @@ function AppInner() {
       // WHY (R-4): a closed chat's "viewed" mark and a still-pending model switch used to outlive it.
       setViewedSessions((prev) => withoutSession(prev, id));
       setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
-      forgetAgySide(id); // WHY: same as the session:destroyed handler — a resumed chat reuses its id
-    markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
+      markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
       dispatch({ type: 'SESSION_REMOVE', sessionId: id });
       // WHY: free a closed session's file-pane entries. A resumed native chat reuses
       // its id, but its ChatView remounts and re-lists its files. (Not on ownership-
@@ -2916,6 +2915,9 @@ function AppInner() {
     setViewedSessions((prev) => withoutSession(prev, id)); // WHY (R-4): same two tidy-ups as the session:destroyed handler
     setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
     markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
+    // WHY here too: this is the path for a phone's confirmed close, the Moved Gate's Exit/Resume and a conversation that ended while the screen
+    // was away - none of them runs the session:destroyed handler, and a resumed Antigravity chat reuses its id.
+    forgetAgySide(id);
     dispatch({ type: 'SESSION_REMOVE', sessionId: id });
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
@@ -3072,6 +3074,10 @@ function AppInner() {
     // Antigravity resume: no PTY, no model pick (the agent is Antigravity's own), no Claude flags. Main re-attaches through AgyManager (resume,
     // load, then re-seed from our saved copy) and answers with a coded error (shared/agy-errors.ts) that `resume` below turns into the notice.
     if (provider === 'antigravity') {
+      // WHY before, not after: the resumed chat reuses its saved id, so anything still held under it belongs to an earlier open of it. Doing
+      // it after would also wipe the commands/mode main pushes while the chat is being re-attached.
+      // Not when that chat is already open here: resume then just returns the live one (`reused`) and its state is current.
+      if (!sessionsRef.current.some((x) => x.id === claudeSessionId)) forgetAgySide(claudeSessionId);
       const agySession = await resume(buildSessionCreateArgs({
         name: RESUMING_NATIVE, // WHY: a placeholder main's title feeder recognises, so the chat is still auto-titled
         cwd,

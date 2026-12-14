@@ -106,6 +106,61 @@ describe('the Antigravity side state of a chat', () => {
   });
 });
 
+describe('every way an Antigravity chat leaves the screen forgets its side state', () => {
+  const withSidePush = () => {
+    resetAgySideForTests();
+    const box = { push: (_e: any) => {}, moved: (_p: any) => {} };
+    const install = () => {
+      const on = window.claude.on;
+      window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { box.push = cb; return () => {}; } : k === 'sessionMoved' ? (cb: any) => { box.moved = cb; return () => {}; } : Reflect.get(t, k)) });
+    };
+    return { box, install };
+  };
+  const seed = (box: { push: (e: any) => void }, id = AGY_ID) => { act(() => box.push({ sessionId: id, update: { kind: 'mode', currentModeId: 'accept-edits' } })); expect(getAgySide(id).modeId).toBe('accept-edits'); };
+
+  it('Exit session on the Moved Gate', async () => {
+    const { box, install } = withSidePush();
+    await mountAgyApp({ beforeRender: install });
+    await screen.findByLabelText('Settings');
+    seed(box);
+    act(() => box.moved({ sessionId: AGY_ID, device: 'a laptop', provider: 'antigravity' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Exit session' }));
+    expect(getAgySide(AGY_ID).modeId).toBeUndefined();
+  });
+
+  it('a close confirmed on a phone (the computer\'s own closed notice never reaches that path)', async () => {
+    const { box, install } = withSidePush();
+    await mountAgyApp({ beforeRender: () => {
+      install();
+      localStorage.setItem('youcoded-close-prompt-disabled', '1'); // no prompt: the close goes straight to the computer
+      const api = window.claude.session;
+      // Answers true without the destroyed push, so only the phone's own finish step can clear anything.
+      window.claude.session = new Proxy(api, { get: (t, k) => (k === 'destroy' ? async () => true : Reflect.get(t, k)) });
+    } });
+    await screen.findByLabelText('Settings');
+    seed(box);
+    act(() => setConnectionMode('remote')); // act as a phone: App's close goes through the pending-action path
+    const chevron = () => [...document.querySelectorAll('button')].find((b) => b.querySelector('path[d="M19 9l-7 7-7-7"]'));
+    fireEvent.click(await waitFor(() => { const c = chevron(); expect(c).toBeTruthy(); return c!; })); // open the session list
+    // The row's X has no name of its own (a tooltip carries the words), so find it by its class.
+    fireEvent.click(await waitFor(() => { const x = document.querySelector('button[class*="hover:text-red-400"]'); expect(x).not.toBeNull(); return x!; }));
+    await waitFor(() => expect(getAgySide(AGY_ID).modeId).toBeUndefined());
+  });
+
+  it('reopening a saved Antigravity chat starts it clean', async () => {
+    const { box, install } = withSidePush();
+    await mountAgyApp({ beforeRender: () => {
+      install();
+      const api = window.claude.session;
+      window.claude.session = new Proxy(api, { get: (t, k) => (k === 'create' ? vi.fn().mockRejectedValue(new Error('no')) : Reflect.get(t, k)) });
+    } });
+    await screen.findByLabelText('Settings');
+    seed(box, 'saved-1');
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: { claudeSessionId: 'saved-1', projectSlug: 'p', projectPath: '/tmp/p', provider: 'antigravity' } })); });
+    await waitFor(() => expect(getAgySide('saved-1').modeId).toBeUndefined());
+  });
+});
+
 describe('a failed Antigravity start or resume keeps the computer\'s own words', () => {
   const refuse = (code: any, detail: string) => () => {
     const api = window.claude.session;
