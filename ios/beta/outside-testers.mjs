@@ -59,6 +59,8 @@ async function api(method, path, data) {
 }
 
 const say = (s) => console.log(s);
+// A tester's address, masked for these PUBLIC logs: enough for Destin to know who it is ("be***@i***.com"), not enough to email.
+const mask = (email) => { const [l = '', d = ''] = String(email).split('@'); const tld = d.includes('.') ? d.slice(d.lastIndexOf('.')) : ''; return `${l.slice(0, 2)}***@${d.slice(0, 1)}***${tld}`; };
 
 // Internal testers (Destin, 2026-12-13): people he trusts, invited into the Apple team with the limited Marketing
 // role and only this app visible, then put in their own internal group that is given PUBLIC builds only, so nobody
@@ -84,8 +86,12 @@ async function internalTesters(app, build) {
   for (const [n, line] of lines.entries()) {
     const [email, firstName = 'Tester', ...rest] = line.split(/\s+/);
     const lastName = rest.join(' ') || '-';
-    const who = `internal tester ${n + 1}`;
+    const who = `internal tester ${n + 1} (${mask(email)})`;
     const user = (await api('GET', `/v1/users?filter[username]=${encodeURIComponent(email)}`)).data[0];
+    // The state Apple holds for this person, said in every run (Destin, 2026-12-14: "idk how to see who is failing"): whether
+    // they are on the Apple team yet, which role, and whether TestFlight knows them as a tester of this app.
+    const known = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`).catch(() => ({ data: [] }))).data[0];
+    say(`${who}: ${user ? `on the Apple team (roles: ${(user.attributes.roles || []).join(', ') || 'none'})` : 'not on the Apple team yet'}; ${known ? `TestFlight tester, state ${known.attributes.state || 'unknown'}, invite ${known.attributes.inviteType || 'unknown'}` : 'not a TestFlight tester yet'}`);
     if (!user) {
       const pending = (await api('GET', `/v1/userInvitations?filter[email]=${encodeURIComponent(email)}`)).data[0];
       if (pending) { say(`${who}: invited, waiting for them to accept Apple's email`); continue; }
