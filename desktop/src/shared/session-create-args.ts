@@ -28,7 +28,7 @@
 export type SessionRuntime = 'claude' | 'native' | 'antigravity';
 
 /** A native provider/model pair. Mirrors RuntimeBinding's `Binding`. */
-export interface SessionBinding {
+interface SessionBinding {
   providerId: string;
   modelId: string;
 }

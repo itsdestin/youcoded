@@ -57,8 +57,6 @@ export function getAgySide(sessionId: string | null | undefined): AgySideState {
   return (sessionId ? states.get(sessionId) : undefined) ?? EMPTY;
 }
 
-export function forgetAgySide(sessionId: string): void { if (states.delete(sessionId)) notify(); }
-
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 
 /** One chat's side state. A null id (a chat that is not Antigravity) reads the shared empty state and never re-renders for others. */

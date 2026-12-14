@@ -1274,41 +1274,25 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           Renders as a percentage or as "used / window" per the contextDisplay pref;
           the aria-label always states the percentage so the accessible name stays
           stable and meaningful regardless of the visual mode. */}
-      {show('context') && contextPercent != null && (() => {
+      {/* Antigravity feeds this same chip: agy reports the live context size (used / window), not per-turn tokens, so that is the only number shown for it,
+          and no percentage is invented before agy has said a window. */}
+      {show('context') && (contextPercent ?? agyContextPct) != null && (() => {
+        const ctxPct = (contextPercent ?? agyContextPct)!;
         const pill = formatContextPill(
-          contextPercent,
-          derivedUsedTokens(contextPercent, sessionStats?.contextTokens),
-          sessionStats?.contextTokens,
+          ctxPct,
+          agyContextPct != null && contextPercent == null ? agySide.usage!.used! : derivedUsedTokens(ctxPct, sessionStats?.contextTokens),
+          agyContextPct != null && contextPercent == null ? agySide.usage!.size! : sessionStats?.contextTokens,
           contextDisplay,
         );
         return (
           <button
             onClick={() => setContextPopupOpen(true)}
             aria-haspopup="dialog"
-            aria-label={`Context: ${contextPercent}% remaining. Click to manage context.`}
+            aria-label={`Context: ${ctxPct}% remaining. Click to manage context.`}
             className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
           >
             <span>Context:</span>
-            <span><RowStatus dotClassName={contextDot(contextPercent)}>{pill.value}</RowStatus></span>
-            {pill.suffix && <span>{pill.suffix}</span>}
-          </button>
-        );
-      })()}
-
-      {/* Antigravity context chip: agy reports the live context size (used / window), not per-turn tokens, so this is the only number shown for it.
-          Same chip markup as the two above; no percentage is invented when agy has not said a window. */}
-      {runtime === 'antigravity' && show('context') && agySide.usage?.used != null && agySide.usage.size != null && agySide.usage.size > 0 && (() => {
-        const pct = Math.max(0, Math.min(100, Math.round(100 - (agySide.usage!.used! / agySide.usage!.size!) * 100)));
-        const pill = formatContextPill(pct, agySide.usage!.used!, agySide.usage!.size!, contextDisplay);
-        return (
-          <button
-            onClick={() => setContextPopupOpen(true)}
-            aria-haspopup="dialog"
-            aria-label={`Context: ${pct}% remaining. Click to see details.`}
-            className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
-          >
-            <span>Context:</span>
-            <span><RowStatus dotClassName={contextDot(pct)}>{pill.value}</RowStatus></span>
+            <span><RowStatus dotClassName={contextDot(ctxPct)}>{pill.value}</RowStatus></span>
             {pill.suffix && <span>{pill.suffix}</span>}
           </button>
         );
