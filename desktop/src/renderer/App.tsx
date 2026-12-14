@@ -3781,11 +3781,11 @@ function AppInner() {
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);
   // Send first, guarded — a refused send must not leave a stale pending "/sync"
-  // bubble in the timeline. Hidden for native sessions — no PTY to send to.
-  const handleRunSync = useMemo(() => (!pendingPromptActive && sessionId && !isNativeSession) ? () => {
+  // bubble in the timeline. Hidden for every provider but Claude Code (isClaudeCode, not `!== 'native'`): native and Antigravity have no PTY to send to.
+  const handleRunSync = useMemo(() => (!pendingPromptActive && sessionId && isClaudeCode(currentSession?.provider)) ? () => {
     if (!guardedPtySend(sessionId, '/sync\r')) return;
     dispatch({ type: 'USER_PROMPT', sessionId, content: '/sync', timestamp: Date.now() });
-  } : undefined, [pendingPromptActive, sessionId, isNativeSession, guardedPtySend, dispatch]);
+  } : undefined, [pendingPromptActive, sessionId, currentSession?.provider, guardedPtySend, dispatch]);
   const openModelPicker = useCallback(() => setModelPickerOpen(true), []);
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
@@ -4057,7 +4057,7 @@ function AppInner() {
                   olderPage={pastOlderPage}
                   visible={pastTab.tabId === sessionId}
                   sessionActive={pastTab.tabId === sessionId}
-                  provider={pastTab.chat.provider as "claude" | "native" | undefined} cwd={pastTab.chat.projectPath}
+                  provider={pastTab.chat.provider as SessionProvider | undefined} cwd={pastTab.chat.projectPath}
                   gamePane={pastTab.tabId === sessionId ? activeSidePane : null}
                   onOpenProviderSettings={chatViewHandlers.openProviderSettings}
                   onSwitchProviders={chatViewHandlers.switchProviders}
@@ -4166,7 +4166,7 @@ function AppInner() {
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as 'claude' | 'native' | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
