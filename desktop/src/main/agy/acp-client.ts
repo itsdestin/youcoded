@@ -356,7 +356,13 @@ export class AgyAcpClient extends EventEmitter {
     this.exited = true;
     this.closed = true;
     // WHY a sweep when agy is gone: its tool children keep running after agy exits by itself or crashes (the group outlives its leader).
-    if (process.platform !== 'win32' && this.child.pid) { try { process.kill(-this.child.pid, 'SIGKILL'); } catch { /* benign: no member left */ } }
+    // WHY the existence probe first: the leader is already reaped, so a pid number could be reused by a stranger's process. A process group
+    // id stays reserved while ANY member lives (the kernel never hands that number out as a new pid), so a group that still answers is
+    // ours; one that does not is gone and must not be signalled. (Not skipped after a clean exit: an agy that exits on its closed pipe
+    // can leave its tool children behind, which is exactly what this sweep is for - the probe is what makes that safe.)
+    if (process.platform !== 'win32' && this.child.pid) {
+      try { process.kill(-this.child.pid, 0); process.kill(-this.child.pid, 'SIGKILL'); } catch { /* benign: no member left */ }
+    }
     for (const { reject } of this.pending.values()) reject(reason);
     this.pending.clear();
     this.emit('exit', { code, signal, stderr: this.stderr } satisfies AgyExit);

@@ -325,6 +325,31 @@ describe('AgyAcpClient close', () => {
   });
 });
 
+describe('AgyAcpClient sweep after the leader is gone', () => {
+  it.skipIf(process.platform === 'win32')('signals the old group only while it still exists (a reused pid must never be hit)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-sweep-'));
+    const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, fixturePath('s1')], cwd: dir, closeGraceMs: 5000 });
+    const pid = (client as unknown as { child: { pid: number } }).child.pid;
+    const real = process.kill.bind(process);
+    const calls: Array<[number, string | number | undefined]> = [];
+    // The group is reported gone (ESRCH on the existence probe): a kill after that could only reach a stranger.
+    const spy = vi.spyOn(process, 'kill').mockImplementation(((target: number, signal?: string | number) => {
+      calls.push([target, signal]);
+      if (target === -pid && signal === 0) { const e = new Error('no such group') as NodeJS.ErrnoException; e.code = 'ESRCH'; throw e; }
+      return real(target, signal as never);
+    }) as typeof process.kill);
+    try {
+      await client.initialize();
+      await client.close();
+      expect(calls).toContainEqual([-pid, 0]);
+      expect(calls).not.toContainEqual([-pid, 'SIGKILL']);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+});
+
 describe('AgyAcpClient message kinds it does not know', () => {
   it('ignores unknown notifications, orphan responses and junk lines, and keeps working', async () => {
     const inject = [
