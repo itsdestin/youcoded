@@ -257,6 +257,27 @@ describe('AgyAcpClient handshake timeout', () => {
     }
   });
 
+  it('counts only silence: output from agy (a slow cold start, a long replay) restarts the limit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-hs-'));
+    const client = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, silent(dir)], cwd: dir, handshakeTimeoutMs: 30_000, closeGraceMs: 50 });
+    const heard = () => (client as unknown as { child: { stdout: { emit(event: string, chunk: Buffer): void } } }).child.stdout.emit('data', Buffer.from('{"jsonrpc":"2.0","method":"session/update","params":{}}\n'));
+    let outcome = 'pending';
+    try {
+      client.initialize().then(() => { outcome = 'answered'; }, () => { outcome = 'rejected'; });
+      await vi.advanceTimersByTimeAsync(20_000);
+      heard();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(outcome).toBe('pending'); // 40 s in, but only 20 s since agy last spoke
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(outcome).toBe('rejected'); // 30 s of true silence
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
   it('never times out a prompt: it stays open until agy answers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-hs-'));

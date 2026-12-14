@@ -94,7 +94,7 @@ export class AgyAcpClient extends EventEmitter {
   private input = '';
   private skippingOversizedLine = false;
   private nextId = 1;
-  private readonly pending = new Map<JsonRpcId, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private readonly pending = new Map<JsonRpcId, { resolve: (value: unknown) => void; reject: (error: Error) => void; rearm?: () => void }>();
   private stderr = '';
   private readonly stderrLimit: number;
   private readonly maxLineBytes: number;
@@ -127,7 +127,12 @@ export class AgyAcpClient extends EventEmitter {
       // (confirmed with the real agy). As group leader, a kill of -pid reaches the tools too, and never our own group. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
     });
-    this.child.stdout.on('data', (chunk: Buffer) => this.consume(this.decoder.write(chunk)));
+    this.child.stdout.on('data', (chunk: Buffer) => {
+      // WHY any output restarts the startup limit: a slow cold start or the replay of a long chat streams lines for longer than the
+      // limit; only true silence (nothing at all from agy for the whole limit) means it is not answering.
+      for (const waiting of this.pending.values()) waiting.rearm?.();
+      this.consume(this.decoder.write(chunk));
+    });
     this.child.stderr.on('data', (chunk: Buffer) => {
       const text = this.errDecoder.write(chunk);
       this.stderr = (this.stderr + text).slice(-this.stderrLimit);
@@ -164,17 +169,20 @@ export class AgyAcpClient extends EventEmitter {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      if (timeoutMs !== undefined) {
+      const arm = (): void => {
+        if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
           if (!this.pending.delete(id)) return;
           // WHY only what was observed: no answer within the limit is all we know; the cause is not guessed.
-          reject(new AgyProcessError(`agy did not answer ${method} in ${Math.round(timeoutMs / 1000)} s`, 'timed-out', this.stderr));
+          reject(new AgyProcessError(`agy did not answer ${method} in ${Math.round((timeoutMs ?? 0) / 1000)} s`, 'timed-out', this.stderr));
         }, timeoutMs);
         (timer as { unref?: () => void }).unref?.();
-      }
+      };
+      if (timeoutMs !== undefined) arm();
       this.pending.set(id, {
         resolve: (value) => { if (timer) clearTimeout(timer); resolve(value as T); },
         reject: (error) => { if (timer) clearTimeout(timer); reject(error); },
+        ...(timeoutMs !== undefined ? { rearm: arm } : {}),
       });
       this.write({ jsonrpc: '2.0', id, method, params }, (error) => {
         if (error && this.pending.delete(id)) { if (timer) clearTimeout(timer); reject(error); }
