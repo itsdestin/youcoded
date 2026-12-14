@@ -68,7 +68,9 @@ const say = (s) => console.log(s);
 // Apple's email (Apple only lets team members into an internal group).
 const INTERNAL_GROUP = 'Internal testers (public builds)';
 async function internalTesters(app, build) {
-  const lines = (process.env.INTERNAL_TESTERS || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  // WHY two secrets (Destin, 2026-12-14, adding one more tester): a secret cannot be read back, so appending to INTERNAL_TESTERS
+  // would mean rewriting the whole list blind and dropping the people already on it. INTERNAL_TESTERS_MORE holds additions.
+  const lines = `${process.env.INTERNAL_TESTERS || ''}\n${process.env.INTERNAL_TESTERS_MORE || ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return;
   const groups = (await api('GET', `/v1/apps/${app.id}/betaGroups?limit=200`)).data;
   let group = groups.find((g) => g.attributes.name === INTERNAL_GROUP);

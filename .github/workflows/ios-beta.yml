@@ -40,4 +40,6 @@ jobs:
           REVIEW_CONTACT_PHONE: ${{ secrets.REVIEW_CONTACT_PHONE }}
           # Private addresses of internal testers, one "email First Last" per line; never printed (public logs).
           INTERNAL_TESTERS: ${{ secrets.INTERNAL_TESTERS }}
+          # Further internal testers, added later (a secret cannot be read back to append to the list above). Same format.
+          INTERNAL_TESTERS_MORE: ${{ secrets.INTERNAL_TESTERS_MORE }}
         run: node ios/beta/outside-testers.mjs
