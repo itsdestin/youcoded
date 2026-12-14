@@ -1,4 +1,5 @@
-// tts.ts — read aloud (card 267 task 9, design §9/§11): tts:status / download / speak / stop / ack. The sound itself is pushed on tts:chunk to the
+// tts.ts — read aloud (card 267 task 9, design §9/§11): tts:status / download / speak / stop / ack. This device's own voice never comes here (the page
+// speaks it). The sound itself is pushed on tts:chunk to the
 // ONE window that asked (the built-in voice, computer only) or returned in the answer (a cloud voice, which is how a paired phone and a remote
 // browser get it: they can receive no pushed audio).
 //
@@ -45,8 +46,6 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
   const pick = await s.readAloud.choose(settings);
   return {
     settings,
-    // WHY a phone or remote browser is always cloud (owner, 2026-12-13): the built-in voice only runs on a computer.
-    route: desktop ? (settings.mode === 'cloud' ? 'cloud' : 'builtin') : (pick ? 'cloud' : 'none'),
     builtin: desktop ? getTtsService().builtinState() : null,
     cloud: pick
       ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
@@ -66,8 +65,16 @@ export const ttsChannels: MainChannelDef[] = [
       if (bad) return { ok: false, error: bad, kind: 'failed' };
       const s = support();
       const settings = (await s.prefs.get()).readAloud;
-      // The built-in voice only for the computer's own window, and only when that is what the person chose.
-      if (ctx.door === 'desktop' && settings.mode === 'builtin' && !p.sample) return getTtsService().speak(windowOf(ctx), p);
+      // WHY the page names the tier (rebuilt 2026-12-13; before, this read a saved computer-wide mode): each device keeps its own choice (a phone browser
+      // connected to this computer may pick differently from the computer), so the request carries it. WHY a missing tier is refused, never defaulted: a
+      // reading is paid only when the page SAYS cloud, so no old or odd caller can turn on a paid voice by omission.
+      const tier = p.sample ? 'cloud' : p.tier;
+      if (tier === 'builtin') {
+        // The built-in voice's audio is pushed to ONE window of this computer; a phone or browser can receive no pushed audio (see the top of this file).
+        if (ctx.door !== 'desktop') return { ok: false, error: 'The built-in voice only runs on the computer itself.', kind: 'failed' };
+        return getTtsService().speak(windowOf(ctx), p);
+      }
+      if (tier !== 'cloud') return { ok: false, error: 'No voice was chosen for this reading.', kind: 'failed' };
       const tooLong = validateCloud(p);
       if (tooLong) return { ok: false, error: tooLong, kind: 'failed' };
       return s.readAloud.speak(p, settings);

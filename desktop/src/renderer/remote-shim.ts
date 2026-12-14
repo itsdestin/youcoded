@@ -3421,7 +3421,7 @@ export function installShim(): void {
       prefsSet: (patch: Record<string, unknown>) => invoke('media:prefs-set', { readAloud: patch }),
     },
     // Read aloud (card 267 task 9): remote-tts-bridge.ts — the phone's own voice in the Android app, a cloud voice everywhere else.
-    tts: createRemoteTtsBridge({ invoke, addListener, removeListener, isPaired: () => targetUrl !== null }),
+    tts: createRemoteTtsBridge({ invoke, addListener, removeListener }),
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {

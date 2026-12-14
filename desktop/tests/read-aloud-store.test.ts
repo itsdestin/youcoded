@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { sentencesOf, speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
 import { createReadAloudStore, type ReadAloudPlayer } from '../src/renderer/components/read-aloud/store';
-import type { TtsBridge, TtsEvent, PhoneTtsEvent, TtsStatus, TtsSpeakResult } from '../src/shared/tts-types';
+import type { TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, TtsSpeakResult, ReadAloudSettings, DeviceVoiceStatus } from '../src/shared/tts-types';
+import type { DeviceVoice } from '../src/renderer/components/read-aloud/device-voice';
 
 describe('what is read out of a message', () => {
   it('splits into sentences and keeps short ones together with their neighbours’ endings', () => {
@@ -18,13 +19,15 @@ describe('what is read out of a message', () => {
   });
 });
 
+const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, ...over });
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
-  settings: { mode: 'builtin', makerId: null, voice: null }, route: 'builtin', builtin: { state: 'ready' },
+  settings: prefs(), builtin: { state: 'ready' },
   cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' }, makers: [], ...over,
 });
 
-function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>) {
-  let handler: (e: TtsEvent | PhoneTtsEvent) => void = () => {};
+function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opts: { prefs?: Partial<ReadAloudSettings>; device?: DeviceVoiceStatus } = {}) {
+  let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
+  let deviceHandler: (e: DeviceTtsEvent) => void = () => {};
   const bridge: TtsBridge = {
     status: vi.fn(async () => st),
     download: vi.fn(async () => ({ ok: true })),
@@ -39,8 +42,15 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>) {
     schedule: vi.fn(async (_b, onEnd, onNearEnd) => { played.push({ onEnd, onNearEnd }); }),
     pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
   };
-  const store = createReadAloudStore({ bridge, player });
-  return { store, bridge, player, played, emit: (e: TtsEvent | PhoneTtsEvent) => handler(e) };
+  const device: DeviceVoice = {
+    status: vi.fn(async () => opts.device ?? { available: true, voices: [{ id: 'v1', name: 'Voice One', lang: 'en-US' }] }),
+    speak: vi.fn(async () => ({ ok: true as const })),
+    stop: vi.fn(async () => {}),
+    prime: vi.fn(),
+    onEvent: (cb) => { deviceHandler = cb; return () => {}; },
+  };
+  const store = createReadAloudStore({ bridge, player, device, prefs: { get: async () => prefs(opts.prefs) } });
+  return { store, bridge, player, played, device, emit: (e: TtsEvent | DeviceTtsEvent) => handler(e), emitDevice: (e: DeviceTtsEvent) => deviceHandler(e) };
 }
 
 describe('the read-aloud store', () => {
@@ -130,7 +140,7 @@ describe('the read-aloud store', () => {
       { ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: false, voiceLabel: 'Kore' },
       { ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 1, to: 1, done: true, voiceLabel: 'Kore' },
     ];
-    const t = setup(status({ route: 'cloud', settings: { mode: 'cloud', makerId: null, voice: null }, cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!);
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' } }), async () => answers.shift()!, { prefs: { mode: 'cloud' } });
     await t.store.start('m1', 'One. Two.', 's1');
     await vi.waitFor(() => expect(t.played).toHaveLength(1));
     // the next part is not asked for (not paid for) until the one playing is nearly finished
@@ -139,27 +149,103 @@ describe('the read-aloud store', () => {
     t.played[0].onNearEnd!();
     await vi.waitFor(() => expect(t.played).toHaveLength(2));
     expect((t.bridge.speak as any).mock.calls.map((c: any) => c[0].from)).toEqual([0, 1]);
+    expect((t.bridge.speak as any).mock.calls.map((c: any) => c[0].tier)).toEqual(['cloud', 'cloud']); // every paid part says it is paid
     t.played[0].onEnd(); t.played[1].onEnd();
     expect(t.store.get().phase).toBe('idle');
   });
 
   it('a cloud voice that is not connected says so instead of reading', async () => {
-    const t = setup(status({ route: 'none', builtin: null }));
+    const t = setup(status(), undefined, { prefs: { mode: 'cloud' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('failed');
     expect(t.store.get().error).toContain('No cloud voice is connected');
+    expect(t.bridge.speak).not.toHaveBeenCalled();
   });
 
-  it('on the phone, the phone’s voice reads sentence by sentence and pause resumes from the sentence it was on', async () => {
-    const t = setup(status({ route: 'phone' }));
-    await t.store.start('m1', 'One. Two. Three.');
-    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
-    expect((t.bridge.speak as any).mock.calls[0][0].via).toBe('phone');
-    t.emit({ type: 'phone-sentence', readId: id, sentence: 1 });
-    t.store.toggle();
-    expect(t.bridge.stop).toHaveBeenCalledWith(id, 'phone');
-    t.store.toggle();
-    await vi.waitFor(() => expect((t.bridge.speak as any).mock.calls[1][0].from).toBe(1));
+  it('the built-in voice is asked for by name, with the speaker chosen on this device', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'builtin', builtinVoice: 9 } });
+    await t.store.start('m1', 'One.');
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'builtin', builtinVoice: 9 });
+  });
+
+  it('a device that never chose reads with the built-in voice on a computer, and with its own voice anywhere the built-in voice cannot run', async () => {
+    const onComputer = setup(status());
+    await onComputer.store.start('m1', 'One.');
+    expect((onComputer.bridge.speak as any).mock.calls[0][0].tier).toBe('builtin');
+    expect(onComputer.device.speak).not.toHaveBeenCalled();
+    const onPhone = setup(status({ builtin: null }));
+    await onPhone.store.start('m1', 'One.');
+    expect(onPhone.bridge.speak).not.toHaveBeenCalled();
+    expect(onPhone.device.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.'], from: 0, voice: null }));
+  });
+
+  it('a saved "built-in" on a device that cannot run it (the Android app) reads with the device voice instead of failing', async () => {
+    const t = setup(status({ builtin: null }), undefined, { prefs: { mode: 'builtin' } });
+    await t.store.start('m1', 'One.');
+    expect(t.device.speak).toHaveBeenCalled();
+  });
+
+  describe('this device\'s own voice', () => {
+    it('speaks through the device engine with the voice chosen here, never touching the backend or the cloud', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device', deviceVoice: 'v1' } });
+      await t.store.start('m1', 'One. Two.', 's1');
+      expect(t.store.get().phase).toBe('reading');
+      expect(t.device.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.', 'Two.'], from: 0, voice: 'v1' }));
+      expect(t.bridge.speak).not.toHaveBeenCalled();
+      expect(t.bridge.status).not.toHaveBeenCalled(); // a device voice needs nothing from the computer
+    });
+    it('pause stops the device voice and play resumes from the sentence it was on; Stop never calls the backend', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' } });
+      await t.store.start('m1', 'One. Two. Three.');
+      const id = (t.device.speak as any).mock.calls[0][0].readId;
+      t.emitDevice({ type: 'device-sentence', readId: id, sentence: 1 });
+      t.store.toggle();
+      expect(t.device.stop).toHaveBeenCalledWith(id);
+      expect(t.store.get().playing).toBe(false);
+      t.store.toggle();
+      await vi.waitFor(() => expect((t.device.speak as any).mock.calls[1][0].from).toBe(1));
+      await t.store.stop();
+      expect(t.store.get().phase).toBe('idle');
+      expect(t.bridge.stop).not.toHaveBeenCalled();
+    });
+    it('the host app\'s own events (pushed through the bridge) drive it too, and done ends the reading', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' } });
+      await t.store.start('m1', 'One. Two.');
+      const id = (t.device.speak as any).mock.calls[0][0].readId;
+      t.emit({ type: 'device-sentence', readId: id, sentence: 1 });
+      t.emit({ type: 'device-done', readId: id });
+      expect(t.store.get().phase).toBe('idle');
+    });
+    it('events of an older reading are ignored, and an error shows its words', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' } });
+      await t.store.start('m1', 'One.');
+      t.emitDevice({ type: 'device-done', readId: 'old' });
+      expect(t.store.get().phase).toBe('reading');
+      const id = (t.device.speak as any).mock.calls[0][0].readId;
+      t.emitDevice({ type: 'device-error', readId: id, message: 'The voice stopped.' });
+      expect(t.store.get().phase).toBe('failed');
+      expect(t.store.get().error).toBe('The voice stopped.');
+    });
+    it('says plainly when the device has no voice, and does not start', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' }, device: { available: false, reason: 'This device has no voices installed.', voices: [] } });
+      await t.store.start('m1', 'One.');
+      expect(t.store.get().phase).toBe('failed');
+      expect(t.store.get().error).toBe('This device has no voices installed.');
+      expect(t.device.speak).not.toHaveBeenCalled();
+    });
+    it('is primed at the click (before anything is awaited) so a phone browser lets it speak', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' } });
+      const p = t.store.start('m1', 'One.');
+      expect(t.device.prime).toHaveBeenCalledTimes(1); // synchronously, inside the click
+      await p;
+    });
+    it('reading another message with another voice kind stops the device voice first: one reading at a time', async () => {
+      const t = setup(status(), undefined, { prefs: { mode: 'device' } });
+      await t.store.start('m1', 'One.');
+      await t.store.start('m2', 'Two.');
+      expect(t.device.stop).toHaveBeenCalledTimes(1);
+      expect(t.store.readingKey()).toBe('m2');
+    });
   });
 
   it('stopping when the chat changes ends the reading', async () => {

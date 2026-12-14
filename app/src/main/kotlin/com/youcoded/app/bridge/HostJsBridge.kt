@@ -53,7 +53,7 @@ class HostJsBridge(
     private var micDenied = false
     // Read aloud's phone voice (card 267 task 9): Android's own TextToSpeech, made on first use.
     private var phoneVoice: PhoneVoice? = null
-    private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("tts:event", event) }.also { phoneVoice = it }
+    private fun phoneVoice(): PhoneVoice = phoneVoice ?: PhoneVoice(context) { event -> push("speech:event", event) }.also { phoneVoice = it }
 
     @JavascriptInterface
     fun invoke(id: String, type: String, payloadJson: String, token: String) {
@@ -166,14 +166,15 @@ class HostJsBridge(
             "recording:ensure-mic" -> main.post { ui.ensureMicPermission { granted -> reply(id, JSONObject().put("granted", granted == true)) } }
             "voice:stop" -> { main.post { voice?.stop() }; reply(id, JSONObject().put("ok", true)) }
             "voice:cancel" -> { main.post { voice?.cancel() }; reply(id, JSONObject().put("ok", true)) }
-            // Read aloud with the phone's own voice (owner, 2026-12-13). The page sends the sentences; progress comes back as tts:event pushes.
-            "tts:status" -> phoneVoice().status { reply(id, it) }
-            "tts:speak" -> {
+            // Read aloud with the device's own voice (owner, 2026-12-13): the platform-neutral speech:* contract (docs/android-runtime.md, "Device voice host contract"),
+            // which the iOS app answers the same way. The page sends the sentences; progress comes back as speech:event pushes.
+            "speech:status" -> phoneVoice().status { reply(id, it) }
+            "speech:speak" -> {
                 val list = p.optJSONArray("sentences") ?: JSONArray()
                 val sentences = (0 until list.length()).map { list.optString(it) }
-                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0)) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
+                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0), (if (p.isNull("voice")) null else p.optString("voice").ifEmpty { null })) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
             }
-            "tts:stop" -> { phoneVoice().stop(); reply(id, JSONObject().put("ok", true)) }
+            "speech:stop" -> { phoneVoice().stop(); reply(id, JSONObject().put("ok", true)) }
             else -> reply(id, null, "The phone has no '$type'.")
         }
     }
@@ -258,7 +259,7 @@ class HostJsBridge(
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
             "android:tailscale-status", "android:open-tailscale",
             "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel", "recording:ensure-mic",
-            "tts:status", "tts:speak", "tts:stop",
+            "speech:status", "speech:speak", "speech:stop",
         )
     }
 }

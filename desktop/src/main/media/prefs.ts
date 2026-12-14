@@ -3,24 +3,28 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import type { ReadAloudSettings } from '../../shared/tts-types';
+import { BUILTIN_VOICES, type ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
   v: 1;
   lastMaker: Partial<Record<MediaKind, string>>;
   voice: string | null;
-  /** The Read aloud voice (card 267 task 9): free built-in by default. */
+  /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a computer: the free built-in voice). */
   readAloud: ReadAloudSettings;
 }
-const defaultReadAloud = (): ReadAloudSettings => ({ mode: 'builtin', makerId: null, voice: null });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
-    // WHY anything unknown means built-in: a surprise value must never silently turn on a paid voice.
-    mode: j?.mode === 'cloud' ? 'cloud' : 'builtin',
+    // WHY anything unknown means "not chosen" (null), never cloud: a surprise value must never silently turn on a paid voice. null = the device's own default
+    // (computer: built-in; the Android app: the phone's voice).
+    mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' ? j.mode : null,
     makerId: typeof j?.makerId === 'string' ? j.makerId : null,
     voice: typeof j?.voice === 'string' ? j.voice : null,
+    // WHY the range check: only the model's eleven speakers exist; a stray number would fail every built-in reading.
+    builtinVoice: Number.isInteger(j?.builtinVoice) && j.builtinVoice >= 0 && j.builtinVoice < BUILTIN_VOICES.length ? j.builtinVoice : null,
+    deviceVoice: typeof j?.deviceVoice === 'string' && j.deviceVoice.length <= 500 ? j.deviceVoice : null,
   };
 }
 

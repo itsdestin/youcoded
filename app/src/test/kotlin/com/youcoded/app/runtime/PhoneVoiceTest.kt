@@ -71,4 +71,30 @@ class PhoneVoiceTest {
     @Test fun `a short sentence is one part`() {
         assertEquals(listOf("Hello there."), splitForSpeech("Hello there.", 4000))
     }
+
+    // The device-voice host contract (docs/android-runtime.md): the voices the phone lists, and the event words the page listens for.
+    @Test fun `the voice list is sorted by language then name, has no repeats, and carries the id the page sends back`() {
+        val out = deviceVoiceChoices(listOf(
+            RawVoice("en-gb-x-rjs-local", "English (United Kingdom)", "en-GB"),
+            RawVoice("en-us-x-tpd-local", "English (United States)", "en-US"),
+            RawVoice("en-gb-x-rjs-local", "English (United Kingdom)", "en-GB"),
+            RawVoice("de-de-x-nfh-local", "German (Germany)", "de-DE"),
+        ))
+        // sorted by the language name the person reads (English before German), not by its code
+        assertEquals(listOf("en-gb-x-rjs-local", "en-us-x-tpd-local", "de-de-x-nfh-local"), out.map { it.id })
+        assertEquals("English (United Kingdom) (en-gb-x-rjs-local)", out[0].name)
+        assertEquals("en-GB", out[0].lang)
+    }
+
+    @Test fun `a very long voice list is cut at a hundred so the answer stays small`() {
+        val many = (1..300).map { RawVoice("v$it", "Language", "xx") }
+        assertEquals(100, deviceVoiceChoices(many).size)
+    }
+
+    @Test fun `events use the device words the page listens for`() {
+        assertEquals("device-sentence", PhoneVoiceEvent.Sentence(0).wireType())
+        assertEquals("device-done", PhoneVoiceEvent.Done.wireType())
+        assertEquals("device-error", PhoneVoiceEvent.Error("x").wireType())
+        assertNull(PhoneVoiceEvent.None.wireType())
+    }
 }

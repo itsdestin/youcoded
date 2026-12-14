@@ -73,6 +73,15 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/general#read-aloud-voice-removed', 'dialog'), params: { readAloudDemo: 'removed' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-cloud', 'dialog'), params: { readAloudDemo: 'cloud' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-openrouter', 'dialog'), params: { readAloudDemo: 'openrouter' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  // Read-aloud tiers (2026-12-13): This device's own voice (with voices, and with none), the Android app (no Built-in tier, says why), and the phone-width card of each tier.
+  { ...settings('settings/assistant/general#read-aloud-voice-device', 'dialog'), params: { readAloudDemo: 'device' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-device-novoice', 'dialog'), params: { readAloudDemo: 'novoice' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-android', 'dialog'), params: { readAloudDemo: 'phone', platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  ...(['', '-device', '-cloud', '-android'] as const).map((k) => ({
+    ...settings(`settings/assistant/general#read-aloud-voice${k}-phone`, 'dialog', 'narrow'),
+    params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : {}) as Record<string, string>,
+    viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const,
+  })),
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),

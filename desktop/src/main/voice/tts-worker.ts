@@ -10,13 +10,14 @@
 import * as path from 'path';
 import { createRequire } from 'module';
 import { addonPath, wrapperEntryPath } from './voice-pin';
-import { TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, ttsModelDir } from './tts-pin';
+import { TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, TTS_VOICES_FILE, ttsModelDir } from './tts-pin';
+import { BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
 
 /** How many sentences of sound may be made beyond the last one the page finished playing. */
 export const TTS_AHEAD = 3;
 
 export type TtsWorkerIn =
-  | { type: 'speak'; readId: string; sentences: string[]; from: number }
+  | { type: 'speak'; readId: string; sentences: string[]; from: number; /** the speaker (Kokoro sid); absent = the default */ sid?: number }
   | { type: 'stop'; readId: string }
   | { type: 'ack'; readId: string; seq: number };
 
@@ -25,7 +26,7 @@ export type TtsWorkerOut =
   | { type: 'done'; readId: string }
   | { type: 'error'; readId: string; message: string };
 
-export interface TtsEngine { sampleRate: number; generate(text: string): Float32Array }
+export interface TtsEngine { sampleRate: number; generate(text: string, sid: number): Float32Array }
 
 export interface TtsWorkerDeps {
   create(): Promise<TtsEngine>;
@@ -75,7 +76,7 @@ export class TtsWorkerCore {
       this.wake = null;
       if (this.current !== readId) return;
       let samples: Float32Array;
-      try { samples = engine.generate(m.sentences[i]); }
+      try { samples = engine.generate(m.sentences[i], m.sid ?? BUILTIN_DEFAULT_VOICE); }
       catch (e) { if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); } return; }
       if (this.current !== readId) return;
       this.d.send({ type: 'chunk', readId, seq, sentence: i, sampleRate: engine.sampleRate, samples });
@@ -94,17 +95,18 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
   try { req(addon); sherpa = req(wrapperEntryPath(userDataPath)) as typeof sherpa; }
   catch (err) { return Promise.reject(new Error(`The speech engine could not be loaded: ${err instanceof Error ? err.message : String(err)}`)); }
   const dir = ttsModelDir(userDataPath);
-  // WHY this config: the shape sherpa-onnx's own VITS/Piper example uses (https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html);
-  // verified by a real synthesis on 2026-12-13. Two threads: a sentence in about 0.2 s without taking the whole machine.
+  // WHY this config: sherpa-onnx's own Kokoro example (https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html): model, voices.bin (the
+  // eleven speakers), tokens and the espeak-ng speech data. Two threads: a sentence in a fraction of its own length without taking the whole machine.
+  // Replaced the Piper (vits) config on 2026-12-13, card 267 read-aloud tiers.
   const tts = new sherpa.OfflineTts({
-    model: { vits: { model: path.join(dir, TTS_MODEL_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir: path.join(dir, TTS_DATA_DIR) }, numThreads: 2, provider: 'cpu', debug: false },
+    model: { kokoro: { model: path.join(dir, TTS_MODEL_FILE), voices: path.join(dir, TTS_VOICES_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir: path.join(dir, TTS_DATA_DIR) }, numThreads: 2, provider: 'cpu', debug: false },
     maxNumSentences: 1,
   });
   // WHY enableExternalBuffer:false: by default sherpa-onnx hands back samples in memory it owns (an
   // "external" buffer). Electron's V8 memory cage refuses those, so inside the app every reading failed with
   // "External buffers are not allowed" — plain Node (where the earlier synthesis check ran) accepts them.
   // false makes sherpa copy the samples into an ordinary buffer. Found on the first real run, 2026-12-13.
-  return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text) => tts.generate({ text, sid: 0, speed: 1, enableExternalBuffer: false }).samples });
+  return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text, sid) => tts.generate({ text, sid, speed: 1, enableExternalBuffer: false }).samples });
 }
 
 function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {

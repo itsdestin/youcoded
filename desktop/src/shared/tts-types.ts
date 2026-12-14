@@ -1,14 +1,42 @@
-// Read aloud (card 267 task 9, design §9/§11): the shapes the computer's backend, the phone's shim and the screen agree on.
-// The voice on the computer is the built-in one (sherpa-onnx, downloaded once); the Android app uses the phone's own voice
-// through the host call; a paired phone or remote browser, and anyone who picked "Cloud", uses a paid voice.
+// Read aloud (card 267 task 9, rebuilt as three tiers 2026-12-13): the shapes the computer's backend, the page and the host apps agree on.
+// Three voices, picked per device in Settings (owner: "offer tiers"):
+//  1. "device": this device's own speech engine, whatever its quality. The PAGE speaks it (the browser's speechSynthesis) or, in the phone apps,
+//     asks the app's host (Android TextToSpeech, iOS AVSpeechSynthesizer) through the speech:* host calls. No download, no cost, offline. Never touches the backend.
+//  2. "builtin": Kokoro, run on the computer (sherpa-onnx, downloaded once). Its audio is pushed to the window that asked.
+//  3. "cloud": a paid voice (Google, OpenAI, OpenRouter), charged per reading.
 
-/** What the setting card stores (media-prefs.json `readAloud`). `makerId`/`voice` matter only for Cloud. */
+/** The three tiers. */
+export type ReadAloudTier = 'device' | 'builtin' | 'cloud';
+
+/** What the setting card stores for ONE device: on a computer and in the Android app, media-prefs.json `readAloud`; in a phone/tablet browser connected to a computer,
+ *  that browser's own localStorage (so each device keeps its own choice). `makerId`/`voice` matter only for Cloud. */
 export interface ReadAloudSettings {
-  mode: 'builtin' | 'cloud';
+  /** The tier chosen on this device; null = never chosen, so the device's default applies (computer: built-in; everything else: this device's voice). */
+  mode: ReadAloudTier | null;
   /** A sound maker id from the catalog (e.g. 'openai-voice'); null = the default maker. */
   makerId: string | null;
   /** That maker's own spelling of a voice name; null = the maker's default voice. */
   voice: string | null;
+  /** The built-in voice's speaker (a BUILTIN_VOICES id); null = the default (Sarah). */
+  builtinVoice: number | null;
+  /** This device's own voice, as its engine names it (a speech:status voice id); null = the engine's own default. */
+  deviceVoice: string | null;
+}
+
+/** The eleven speakers of the built-in voice (Kokoro v0.19, sherpa-onnx speaker ids 0..10, in the model's own order). */
+export const BUILTIN_VOICES: ReadonlyArray<{ id: number; label: string }> = [
+  { id: 0, label: 'Default (American)' }, { id: 1, label: 'Bella (American)' }, { id: 2, label: 'Nicole (American)' }, { id: 3, label: 'Sarah (American)' },
+  { id: 4, label: 'Sky (American)' }, { id: 5, label: 'Adam (American)' }, { id: 6, label: 'Michael (American)' }, { id: 7, label: 'Emma (British)' },
+  { id: 8, label: 'Isabella (British)' }, { id: 9, label: 'George (British)' }, { id: 10, label: 'Lewis (British)' },
+];
+export const BUILTIN_DEFAULT_VOICE = 3;
+
+/** What the page needs to know about this device's own voice. `voices` may be empty while `available` is true (an engine with only its default). */
+export interface DeviceVoiceStatus {
+  available: boolean;
+  /** Plain words when not available ("This device has no voices installed."). */
+  reason?: string;
+  voices: Array<{ id: string; name: string; lang: string }>;
 }
 
 /** The built-in voice's own state, as the first-time card draws it (same phases as voice typing's download). */
@@ -32,10 +60,8 @@ interface TtsMakerOption {
 }
 
 export interface TtsStatus {
+  /** The backend's own saved settings (its cloud service and voice are the ones a cloud reading uses, on every door). */
   settings: ReadAloudSettings;
-  /** What choosing Read aloud on THIS screen does. The backend answers builtin / cloud / none; only the Android app's page turns a built-in
-   *  choice into 'phone' (the phone's own voice, through the app's host call). */
-  route: 'builtin' | 'cloud' | 'phone' | 'none';
   /** Null on a door that cannot run the built-in voice (a paired phone, a remote browser, the Android backend). */
   builtin: TtsBuiltinState | null;
   /** The cloud voice a read would use, or why there is none. */
@@ -60,6 +86,11 @@ export interface TtsSpeakRequest {
   sentences: string[];
   /** Start at this sentence (resuming after Pause). */
   from: number;
+  /** Which paid-or-free backend voice this reading is for. WHY explicit: a reading is charged only when the page SAYS cloud; a missing tier never turns on a paid voice.
+   *  (The device's own voice is never asked of the backend.) */
+  tier?: 'builtin' | 'cloud';
+  /** The built-in voice's speaker (BUILTIN_VOICES id); absent = the default. */
+  builtinVoice?: number;
   /** The setting card's "Play a sample": read with the cloud voice being shown, charged to no chat. */
   sample?: { makerId: string; voice: string };
 }
@@ -88,17 +119,22 @@ export interface TtsBridge {
   download: () => Promise<{ ok: boolean; error?: string }>;
   /** Take the built-in voice off this computer (the setting card's Remove voice). */
   remove: () => Promise<{ ok: boolean; error?: string }>;
-  speak: (req: TtsSpeakRequest & { via?: 'phone' }) => Promise<TtsSpeakResult>;
-  stop: (readId: string, via?: 'phone') => Promise<{ ok: true }>;
+  speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
+  stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;
-  onEvent: (cb: (e: TtsEvent | PhoneTtsEvent) => void) => () => void;
+  onEvent: (cb: (e: TtsEvent | DeviceTtsEvent) => void) => () => void;
 }
 
-/** The Android app's voice reports in sentence numbers; it makes no audio the page can see. */
-export type PhoneTtsEvent =
-  | { type: 'phone-sentence'; readId: string; sentence: number }
-  | { type: 'phone-done'; readId: string }
-  | { type: 'phone-error'; readId: string; message: string };
+/** What a phone app's own speech engine reports through the host (a `speech:event` push). It makes no audio the page can see, so it reports sentence numbers.
+ *  The web engine (speechSynthesis) reports the same shapes from the page itself. Contract documented in docs/android-runtime.md → "Device voice host contract". */
+export type DeviceTtsEvent =
+  | { type: 'device-sentence'; readId: string; sentence: number }
+  | { type: 'device-done'; readId: string }
+  | { type: 'device-error'; readId: string; message: string };
 
-/** About how big the built-in voice download is, in MB, for the first-time card's "under 100 MB". */
-export const READ_ALOUD_VOICE_LIMIT_MB = 100;
+/** About how big the built-in voice download is, in MB, for the first-time card ("about 103 MB"); the pinned archive must stay under this (tests/tts-assets.test.ts).
+ *  Was 100 ("under 100 MB") for Piper; Kokoro's archive is 103.2 MB, so the honest promise is "about 105 MB". */
+export const READ_ALOUD_VOICE_LIMIT_MB = 105;
+
+/** The size, in MB, the first-time card and the setting card tell the person the built-in voice download is (the archive is 103.2 MB). Pinned equal to tts-pin.ts's TTS_MODEL_MB by tests/tts-assets.test.ts. */
+export const READ_ALOUD_VOICE_DOWNLOAD_MB = 104;

@@ -11,7 +11,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // The other Read aloud states, each against the workbench's fake voice (tts-mock.ts): the first-time card, its download, the phone's own voice, no voice.
   { ...chat('chat#read-aloud-first-time', 'view'), session: 'wb-1', params: { readAloudDemo: 'offer' }, newIn: 'after' as const },
   { ...chat('chat#read-aloud-downloading', 'view'), session: 'wb-1', params: { readAloudDemo: 'downloading' }, newIn: 'after' as const },
-  { ...chat('chat#read-aloud-no-voice', 'view'), session: 'wb-1', params: { readAloudDemo: 'none' }, newIn: 'after' as const },
+  { ...chat('chat#read-aloud-no-voice', 'view'), session: 'wb-1', params: { readAloudDemo: 'none' }, sameAs: { name: 'dev/toast#none', why: 'with no voice anywhere the chip shows only the shared notice box, drawn off-screen at the corner' }, newIn: 'after' as const },
   { ...chat('chat#read-aloud-phone', 'view'), session: 'wb-1', params: { readAloudDemo: '1' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
   // UI-only queue review. Before preserves this branch's existing queue design, not old master.
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({

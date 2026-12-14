@@ -21,8 +21,8 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
-import { READ_ALOUD_VOICE_LIMIT_MB } from '../src/shared/tts-types';
-import { TTS_FILES, TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileUrl, ttsFileSet } from '../src/main/voice/tts-pin';
+import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
+import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet } from '../src/main/voice/tts-pin';
 
 const TAR_BIN = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 let tmp: string; let userData: string; let served: Map<string, Buffer>; let fetched: string[];
@@ -167,19 +167,85 @@ describe('VoiceAssets file sets: shared lock, disk space and removal', () => {
   });
 });
 
-describe('the pinned built-in voice', () => {
-  it('is under the approved "under 100 MB" with the runtime on top, every file fingerprinted', () => {
-    expect(TTS_MODEL_BYTES).toBeLessThan(READ_ALOUD_VOICE_LIMIT_MB * 1e6 - 12 * 1e6);
-    expect(TTS_MODEL_MB).toBeLessThan(READ_ALOUD_VOICE_LIMIT_MB);
-    expect(TTS_FILES.length).toBeGreaterThan(5);
-    for (const f of TTS_FILES) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(TTS_FILES.map((f) => f.rel)).toEqual(expect.arrayContaining(['en_US-ljspeech-medium.onnx', 'tokens.txt', 'espeak-ng-data/phontab']));
+describe('VoiceAssets file sets published as one .tar.bz2 (the Kokoro voice)', () => {
+  let arcSet: VoiceFileSet; let arcBytes: Buffer;
+  beforeEach(() => {
+    const stage = path.join(tmp, 'stage-voice'); fs.mkdirSync(path.join(stage, 'kv', 'espeak-ng-data'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'kv', 'model.int8.onnx'), 'model'); fs.writeFileSync(path.join(stage, 'kv', 'voices.bin'), 'voices');
+    fs.writeFileSync(path.join(stage, 'kv', 'tokens.txt'), 'tok'); fs.writeFileSync(path.join(stage, 'kv', 'espeak-ng-data', 'phontab'), 'tab');
+    fs.writeFileSync(path.join(stage, 'kv', 'LICENSE'), 'Apache');
+    const out = path.join(tmp, 'kv.tar.bz2'); execFileSync(TAR_BIN, ['-cjf', out, '-C', stage, 'kv']);
+    arcBytes = fs.readFileSync(out); served.set('https://m.test/kv.tar.bz2', arcBytes);
+    arcSet = {
+      id: 'kv-test', label: 'the read-aloud voice', rootDir: path.join(userData, 'voice', 'tts-model'), innerDir: 'kv', files: [],
+      archive: { url: 'https://m.test/kv.tar.bz2', digest: { algo: 'sha256', encoding: 'hex', digest: sha(arcBytes, 'sha256', 'hex') }, bytes: arcBytes.length, unpackedBytes: 1000,
+        requiredRelPaths: ['model.int8.onnx', 'voices.bin', 'tokens.txt', 'espeak-ng-data/phontab', 'LICENSE'] },
+    };
   });
-  it('builds its set under <userData>/voice/tts-model and encodes odd names in URLs', () => {
+  it('downloads the one archive, unpacks it in place, and counts as installed', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    const events: VoiceAssetProgress[] = [];
+    await assets.installFileSet(arcSet, (p) => events.push(p));
+    expect(fs.readFileSync(path.join(arcSet.rootDir, 'kv', 'espeak-ng-data', 'phontab'), 'utf8')).toBe('tab');
+    expect(assets.fileSetInstalled(arcSet)).toBe(true);
+    expect(fetched.filter((u) => u === 'https://m.test/kv.tar.bz2').length).toBe(1);
+    expect(events.map((e) => e.phase).indexOf('unpacking')).toBeLessThan(events.map((e) => e.phase).indexOf('ready'));
+    expect(fs.readdirSync(path.join(userData, 'voice')).sort()).toEqual(['runtime', 'tts-model']); // no archive or scratch left
+  });
+  it('refuses an archive whose fingerprint is wrong and installs nothing', async () => {
+    served.set('https://m.test/kv.tar.bz2', Buffer.from('tampered'));
+    const assets = new VoiceAssets(userData, fetchStub);
+    await expect(assets.installFileSet(arcSet, () => {})).rejects.toThrow(/did not download correctly/);
+    expect(fs.existsSync(arcSet.rootDir)).toBe(false);
+  });
+  it('fails plainly when the archive lacks a required file', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    await expect(assets.installFileSet({ ...arcSet, archive: { ...arcSet.archive!, requiredRelPaths: ['nope.bin'] } }, () => {})).rejects.toThrow(/did not contain/);
+    expect(fs.existsSync(arcSet.rootDir)).toBe(false);
+  });
+  it('says the disk is too full before downloading, counting the unpacked size too', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    (assets as any).freeBytes = async () => arcBytes.length + 10; // room for the download, not for unpacking it
+    await expect(assets.installFileSet(arcSet, () => {})).rejects.toThrow(/not enough free space/i);
+    expect(fetched.filter((u) => u.includes('kv.tar.bz2'))).toEqual([]);
+  });
+  it('Remove voice deletes it', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    await assets.installFileSet(arcSet, () => {});
+    await assets.removeFileSet(arcSet);
+    expect(assets.fileSetInstalled(arcSet)).toBe(false);
+  });
+});
+
+describe('the pinned built-in voice (Kokoro)', () => {
+  it('is one fingerprinted archive from the sherpa-onnx release, within the size the first-time card promises', () => {
+    const s = ttsFileSet('/u');
+    expect(s.archive!.url).toBe('https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2');
+    expect(s.archive!.digest).toEqual({ algo: 'sha256', encoding: 'hex', digest: 'c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd' });
+    expect(s.archive!.bytes).toBe(TTS_MODEL_BYTES);
+    expect(TTS_MODEL_MB).toBe(READ_ALOUD_VOICE_DOWNLOAD_MB); // the sentence the cards show
+    expect(TTS_MODEL_MB).toBe(104);
+    expect(TTS_MODEL_MB).toBeLessThanOrEqual(READ_ALOUD_VOICE_LIMIT_MB);
+    expect(s.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['model.int8.onnx', 'voices.bin', 'tokens.txt', 'LICENSE', 'espeak-ng-data/phontab']));
+  });
+  it('builds its set under <userData>/voice/tts-model, with the archive folder as the voice folder', () => {
     const s = ttsFileSet('/u');
     expect(s.rootDir).toBe(path.join('/u', 'voice', 'tts-model'));
-    expect(s.files.length).toBe(TTS_FILES.length);
-    expect(ttsFileUrl('a b/c!')).toContain('a%20b/c!');
+    expect(s.innerDir).toBe('kokoro-int8-en-v0_19');
+    expect(s.files).toEqual([]);
+  });
+  it('a leftover Piper install (another set id) is not mistaken for this voice, and is replaced whole when this installs', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    const old: VoiceFileSet = { ...set, id: 'vits-piper-en_US-ljspeech-medium@34f390d' };
+    await assets.installFileSet(old, () => {});
+    expect(assets.fileSetInstalled(old)).toBe(true);
+    const stage = path.join(tmp, 'stage-k'); fs.mkdirSync(path.join(stage, 'kv'), { recursive: true }); fs.writeFileSync(path.join(stage, 'kv', 'a.txt'), 'a');
+    const arc = path.join(tmp, 'k.tar.bz2'); execFileSync(TAR_BIN, ['-cjf', arc, '-C', stage, 'kv']);
+    const bytes = fs.readFileSync(arc); served.set('https://m.test/k.tar.bz2', bytes);
+    const next: VoiceFileSet = { ...set, id: 'kv', innerDir: 'kv', files: [], archive: { url: 'https://m.test/k.tar.bz2', digest: { algo: 'sha256', encoding: 'hex', digest: sha(bytes, 'sha256', 'hex') }, bytes: bytes.length, unpackedBytes: 10, requiredRelPaths: ['a.txt'] } };
+    expect(assets.fileSetInstalled(next)).toBe(false);
+    await assets.installFileSet(next, () => {});
+    expect(fs.readdirSync(next.rootDir).filter((n) => !n.startsWith('.'))).toEqual(['kv']); // the old voice's folder is gone
   });
   it('the pinned JS wrapper list requires the speech-making half, so a layout change fails at unpack', () => {
     expect(VOICE_WRAPPERS.requiredRelPaths).toContain('package/non-streaming-tts.js');

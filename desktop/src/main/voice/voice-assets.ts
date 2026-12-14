@@ -44,6 +44,7 @@
 import * as fs from 'fs';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
+import { unpackTarBz2 } from './tar-bz2';
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
@@ -106,6 +107,9 @@ export interface VoiceFileSet {
   /** The folder inside rootDir that holds the files (what the engine is pointed at). */
   innerDir: string;
   files: Array<{ rel: string; url: string; digest: DigestPin; bytes: number }>;
+  /** WHY (card 267, Kokoro): a voice that is published only as ONE .tar.bz2. Then `files` is empty, the archive is downloaded and checked against
+   *  its digest, unpacked in this program (tar-bz2.ts), and `requiredRelPaths` (inside `innerDir`) must all exist afterwards. */
+  archive?: { url: string; digest: DigestPin; bytes: number; /** the size once unpacked, for the free-space check */ unpackedBytes: number; requiredRelPaths: string[] };
 }
 
 interface CompleteMarker {
@@ -203,11 +207,13 @@ export class VoiceAssets {
     const partDir = `${set.rootDir}.download`;
     const partial = `${set.rootDir}.unpacking`;
     await fsp.mkdir(root, { recursive: true });
-    const totalBytes = (needRuntime ? runtime.bytes + VOICE_WRAPPERS.bytes : 0) + set.files.reduce((n, f) => n + f.bytes, 0);
+    const totalBytes = (needRuntime ? runtime.bytes + VOICE_WRAPPERS.bytes : 0) + set.files.reduce((n, f) => n + f.bytes, 0) + (set.archive?.bytes ?? 0);
     // WHY checked first (not found out at 90 percent): a full disk is the most common way this fails, and the person should hear it before waiting.
+    // WHY the unpacked size too for an archive: it sits on disk twice at the peak (the archive and what came out of it).
+    const needOnDisk = totalBytes + (set.archive?.unpackedBytes ?? 0);
     const free = await this.freeBytes(root).catch(() => Infinity);
-    if (free < totalBytes) {
-      const message = noSpaceMessage(totalBytes);
+    if (free < needOnDisk) {
+      const message = noSpaceMessage(needOnDisk);
       onProgress({ phase: 'error', message });
       throw new Error(message);
     }
@@ -229,6 +235,12 @@ export class VoiceAssets {
         await this.getVerified({ label: `${set.label}'s ${f.rel}`, url: f.url, digest: f.digest, bytes: f.bytes, requiredRelPaths: [] }, dest, report);
         carried += f.bytes;
       }
+      const archiveFile = path.join(partDir, 'voice.tar.bz2');
+      if (set.archive) {
+        await fsp.mkdir(partDir, { recursive: true });
+        await this.getVerified({ label: `${set.label}`, url: set.archive.url, digest: set.archive.digest, bytes: set.archive.bytes, requiredRelPaths: [] }, archiveFile, report);
+        carried += set.archive.bytes;
+      }
       report(0);
       onProgress({ phase: 'unpacking' });
       if (needRuntime) {
@@ -249,7 +261,12 @@ export class VoiceAssets {
         await fsp.mkdir(path.dirname(to), { recursive: true });
         await fsp.rename(path.join(partDir, ...f.rel.split('/')), to);
       }
-      const required = set.files.map((f) => `${set.innerDir}/${f.rel}`);
+      // The archive's top folder has the voice's own name; it is unpacked straight into `<partial>/<innerDir>`.
+      if (set.archive) {
+        await fsp.mkdir(partial, { recursive: true });
+        await unpackTarBz2(archiveFile, partial);
+      }
+      const required = [...set.files.map((f) => `${set.innerDir}/${f.rel}`), ...(set.archive?.requiredRelPaths ?? []).map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);
       writeMarkerAndRename(partial, set.rootDir, required, set.id);
       await fsp.rm(partDir, { recursive: true, force: true });

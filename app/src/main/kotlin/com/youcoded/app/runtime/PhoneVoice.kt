@@ -3,12 +3,15 @@ package com.youcoded.app.runtime
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-// Read aloud on the phone (card 267 task 9, owner's answer 2026-12-13: "the phone's own voice"): Android's TextToSpeech, offline, nothing to
-// download. The page sends the sentences; we queue one utterance each and tell the page which sentence is being spoken and when it is over.
-// The event shapes are the contract in desktop/src/shared/tts-types.ts (PhoneTtsEvent).
+// Read aloud with the device's own voice (card 267, read-aloud tiers, owner 2026-12-13: "their device's built-in tts engine, regardless of how good/bad"):
+// Android's TextToSpeech, offline, nothing to download. The page sends the sentences; we queue one utterance each and tell the page which sentence is
+// being spoken and when it is over. The host calls (speech:status / speech:speak / speech:stop) and the event shapes (DeviceTtsEvent in
+// desktop/src/shared/tts-types.ts) are platform-neutral so the iOS app answers the SAME calls with AVSpeechSynthesizer; the contract is written down in
+// docs/android-runtime.md -> "Device voice host contract".
 
 /** Utterance ids are "<reading>:<generation>:<sentence>:<part>". A reading id may contain colons, so the last three numbers are read from the END.
  *  WHY a generation: a phone's engine reports "done" for an utterance AFTER it was stopped; without it, the late report from a reading that was
@@ -44,7 +47,27 @@ sealed class PhoneVoiceEvent {
     data class Sentence(val index: Int) : PhoneVoiceEvent()
     object Done : PhoneVoiceEvent()
     data class Error(val message: String) : PhoneVoiceEvent()
+
+    /** The `type` the page expects in a speech:event push (DeviceTtsEvent), or null for an event that is not sent. */
+    fun wireType(): String? = when (this) {
+        is Sentence -> "device-sentence"
+        Done -> "device-done"
+        is Error -> "device-error"
+        None -> null
+    }
 }
+
+/** One voice as the engine reports it, before it is shaped for the page. */
+data class RawVoice(val name: String, val languageName: String, val languageTag: String)
+/** One voice as the page sees it (speech:status voices): `id` is what the page sends back in speech:speak. */
+data class VoiceChoice(val id: String, val name: String, val lang: String)
+
+/** The page's voice list: sorted by language then name, no repeats, at most 100 (an engine may list hundreds, and the answer crosses a bridge as text). */
+fun deviceVoiceChoices(raw: List<RawVoice>): List<VoiceChoice> =
+    raw.distinctBy { it.name }
+        .sortedWith(compareBy({ it.languageName }, { it.name }))
+        .take(100)
+        .map { VoiceChoice(it.name, "${it.languageName} (${it.name})", it.languageTag) }
 
 /** One reading's bookkeeping, pure so it is tested without a phone. Reports from any other reading or generation, or after Stop, mean nothing. */
 class PhoneReading(val readId: String, val generation: Int, private val lastId: String) {
@@ -66,24 +89,29 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
     private var waiting = mutableListOf<() -> Unit>()
     @Volatile private var reading: PhoneReading? = null
 
-    /** Whether the phone has a speaking voice it can use for the page's language, as {available, reason?}. */
+    /** Whether the phone has a speaking voice it can use for the page's language, as {available, reason?, voices}. */
     fun status(done: (JSONObject) -> Unit) = whenReady {
         val e = tts
         if (failed || e == null) {
-            done(JSONObject().put("available", false).put("reason", "This phone has no text-to-speech engine installed."))
+            done(JSONObject().put("available", false).put("reason", "This phone has no text-to-speech engine installed.").put("voices", JSONArray()))
         } else {
             val ok = e.isLanguageAvailable(Locale.getDefault()) >= TextToSpeech.LANG_AVAILABLE
-            done(JSONObject().put("available", ok).apply { if (!ok) put("reason", "This phone has no voice for its language installed.") })
+            // WHY the list: the person may pick among the voices the phone has (Settings -> Read-aloud voice -> This device). An engine may refuse to list them (null).
+            val voices = deviceVoiceChoices((try { e.voices } catch (_: Exception) { null } ?: emptySet()).map { RawVoice(it.name, it.locale.displayName, it.locale.toLanguageTag()) })
+            done(JSONObject().put("available", ok).put("voices", JSONArray(voices.map { JSONObject().put("id", it.id).put("name", it.name).put("lang", it.lang) }))
+                .apply { if (!ok) put("reason", "This phone has no voice for its language installed.") })
         }
     }
 
     private var generation = 0
 
-    fun speak(readId: String, sentences: List<String>, from: Int, done: (String?) -> Unit) = whenReady {
+    fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, done: (String?) -> Unit) = whenReady {
         val e = tts
         if (failed || e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
         reading?.stop()
         e.stop()
+        // WHY: the chosen voice if the phone still has it, else the engine's own default (a voice that was uninstalled must not stop a reading).
+        if (!voiceName.isNullOrEmpty()) { try { e.voices?.firstOrNull { it.name == voiceName }?.let { v -> e.voice = v } } catch (_: Exception) { } }
         val gen = ++generation
         // Every sentence becomes one or more utterances, the longest the engine takes at once at the most.
         val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(100)
@@ -115,13 +143,14 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
     fun release() { stop(); tts?.shutdown(); tts = null; ready = false }
 
     private fun emit(ev: PhoneVoiceEvent, readId: String) {
-        val o = JSONObject().put("readId", readId)
+        val type = ev.wireType() ?: return
+        val o = JSONObject().put("readId", readId).put("type", type)
         when (ev) {
-            is PhoneVoiceEvent.Sentence -> push(o.put("type", "phone-sentence").put("sentence", ev.index))
-            PhoneVoiceEvent.Done -> push(o.put("type", "phone-done"))
-            is PhoneVoiceEvent.Error -> push(o.put("type", "phone-error").put("message", ev.message))
-            PhoneVoiceEvent.None -> {}
+            is PhoneVoiceEvent.Sentence -> o.put("sentence", ev.index)
+            is PhoneVoiceEvent.Error -> o.put("message", ev.message)
+            else -> {}
         }
+        push(o)
     }
 
     /** TextToSpeech starts asynchronously; calls made before it is up wait for it. */

@@ -7,12 +7,13 @@ import { TtsWorkerCore, TTS_AHEAD, createTtsEngine, type TtsWorkerOut } from '..
 function setup(opts: { fail?: (text: string) => boolean } = {}) {
   const sent: TtsWorkerOut[] = [];
   const made: string[] = [];
+  const sids: Array<number | undefined> = [];
   const core = new TtsWorkerCore({
-    create: async () => ({ sampleRate: 22050, generate: (t: string) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); return new Float32Array([0.1, 0.2]); } }),
+    create: async () => ({ sampleRate: 22050, generate: (t: string, sid?: number) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); sids.push(sid); return new Float32Array([0.1, 0.2]); } }),
     send: (m) => sent.push(m),
     yieldTurn: () => Promise.resolve(),
   });
-  return { core, sent, made };
+  return { core, sent, made, sids };
 }
 const chunks = (s: TtsWorkerOut[]) => s.filter((m): m is Extract<TtsWorkerOut, { type: 'chunk' }> => m.type === 'chunk');
 
@@ -23,6 +24,15 @@ describe('TtsWorkerCore', () => {
     await core.settled();
     expect(chunks(sent).map((c) => [c.seq, c.sentence, c.sampleRate])).toEqual([[0, 0, 22050], [1, 1, 22050]]);
     expect(sent.filter((m) => m.type === 'done')).toEqual([{ type: 'done', readId: 'r1' }]);
+  });
+
+  it('speaks with the speaker the reading asked for, and the default speaker (Sarah, 3) when none was named', async () => {
+    const { core, sids } = setup();
+    core.handle({ type: 'speak', readId: 'r1', sentences: ['A.'], from: 0, sid: 9 });
+    await core.settled();
+    core.handle({ type: 'speak', readId: 'r2', sentences: ['B.'], from: 0 });
+    await core.settled();
+    expect(sids).toEqual([9, 3]);
   });
 
   it('starts at the sentence it is told to (resuming after Pause)', async () => {
@@ -91,14 +101,27 @@ const settleTurns = async () => { for (let i = 0; i < 20; i++) await Promise.res
 describe('the built-in voice engine loader', () => {
   // WHY: Electron's V8 memory cage refuses sherpa-onnx's default "external" sample buffers, so every reading
   // in the real app failed with "External buffers are not allowed" while plain-Node checks passed.
-  it('asks sherpa-onnx for ordinary (non-external) sample buffers, which Electron accepts', async () => {
+  it('asks sherpa-onnx for ordinary (non-external) sample buffers, which Electron accepts, and the speaker it was given', async () => {
     const requests: Array<Record<string, unknown>> = [];
+    const configs: any[] = [];
     class FakeOfflineTts {
-      sampleRate = 22050;
+      sampleRate = 24000;
+      constructor(c: unknown) { configs.push(c); }
       generate(r: Record<string, unknown>) { requests.push(r); return { samples: new Float32Array([0.5]) }; }
     }
     const engine = await createTtsEngine('/nowhere', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
-    expect(Array.from(engine.generate('Hello.'))).toEqual([0.5]);
-    expect(requests[0]).toMatchObject({ text: 'Hello.', enableExternalBuffer: false });
+    expect(Array.from(engine.generate('Hello.', 7))).toEqual([0.5]);
+    expect(requests[0]).toMatchObject({ text: 'Hello.', sid: 7, speed: 1, enableExternalBuffer: false });
+    expect(engine.sampleRate).toBe(24000);
+  });
+  it('loads Kokoro: its model, voices, tokens and speech data, on two threads', async () => {
+    const configs: any[] = [];
+    class FakeOfflineTts { sampleRate = 24000; constructor(c: unknown) { configs.push(c); } generate() { return { samples: new Float32Array(0) }; } }
+    await createTtsEngine('/u', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    const k = configs[0].model.kokoro;
+    expect(k.model).toMatch(/kokoro-int8-en-v0_19[\\/]model\.int8\.onnx$/);
+    expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
+    expect(configs[0].model.numThreads).toBe(2);
+    expect(configs[0].model.vits).toBeUndefined();
   });
 });

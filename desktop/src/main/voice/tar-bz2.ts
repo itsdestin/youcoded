@@ -1,0 +1,83 @@
+// Unpack a .tar.bz2 into a folder, a piece at a time (card 267, read-aloud tiers). The bzip2 half is bunzip2.ts; the tar half is the same
+// plain-file-and-folder subset voice-assets.ts's unpackTarGz reads, but streamed: the built-in voice unpacks to ~150 MB, which must never sit in
+// memory whole in the app's main process (performance rule 1), so each file is written out as its bytes arrive.
+// Everything the format allows and the voice archive does not contain (links, devices, sparse files) is REFUSED, so a changed archive fails loudly.
+import { promises as fsp } from 'fs';
+import * as path from 'path';
+import { bunzip2File } from './bunzip2';
+
+const BLOCK = 512;
+
+/** Join an archive name onto a folder, refusing any name that would land outside it (a downloaded file never chooses where it writes). */
+export function safeJoin(destDir: string, entryName: string): string {
+  const cleaned = entryName.replace(/\\/g, '/').replace(/^\/+/, '');
+  const target = path.resolve(destDir, cleaned);
+  const root = path.resolve(destDir);
+  if (target !== root && !target.startsWith(root + path.sep)) throw new Error(`Refusing to unpack "${entryName}": it points outside the folder being installed into.`);
+  return target;
+}
+
+export async function unpackTarBz2(archive: string, destDir: string): Promise<{ files: number }> {
+  let pending: Buffer = Buffer.alloc(0);
+  let longName: string | null = null;
+  let current: { fh: fsp.FileHandle; left: number; pad: number } | null = null;
+  let skipPad = 0;
+  let files = 0, ended = false;
+  const label = path.basename(archive);
+
+  const text = (b: Buffer, from: number, len: number) => { const raw = b.subarray(from, from + len); const nul = raw.indexOf(0); return raw.subarray(0, nul === -1 ? raw.length : nul).toString('utf8'); };
+  const octal = (b: Buffer, from: number, len: number) => { const t = text(b, from, len).trim(); return t ? parseInt(t, 8) : 0; };
+
+  async function feed(chunk: Buffer): Promise<void> {
+    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    for (;;) {
+      if (ended) return;
+      if (current) {
+        if (current.left > 0) {
+          if (pending.length === 0) return;
+          const n = Math.min(current.left, pending.length);
+          await current.fh.write(pending, 0, n);
+          current.left -= n; pending = pending.subarray(n);
+          if (current.left > 0) return;
+        }
+        await current.fh.close();
+        skipPad = current.pad; current = null;
+      }
+      if (skipPad > 0) {
+        const n = Math.min(skipPad, pending.length);
+        pending = pending.subarray(n); skipPad -= n;
+        if (skipPad > 0) return;
+      }
+      if (pending.length < BLOCK) return;
+      const header = pending.subarray(0, BLOCK);
+      if (header.every((x) => x === 0)) { ended = true; return; }
+      const size = octal(header, 124, 12);
+      const type = String.fromCharCode(header[156]) || '0';
+      const prefix = text(header, 345, 155);
+      const name = longName ?? (prefix ? `${prefix}/${text(header, 0, 100)}` : text(header, 0, 100));
+      const pad = (BLOCK - (size % BLOCK)) % BLOCK;
+      if (type === 'L' || type === 'x' || type === 'g') {
+        // Metadata entries are small; wait until all of it is here.
+        if (pending.length < BLOCK + size + pad) return;
+        if (type === 'L') longName = pending.subarray(BLOCK, BLOCK + size).toString('utf8').replace(/\0+$/, '');
+        pending = pending.subarray(BLOCK + size + pad);
+        continue;
+      }
+      longName = null;
+      pending = pending.subarray(BLOCK);
+      if (type === '5') { await fsp.mkdir(safeJoin(destDir, name), { recursive: true }); continue; }
+      if (type !== '0' && type !== '\0') throw new Error(`${label} contains "${name}", which is a kind of entry this app does not unpack (tar type "${type}"). The download was not installed.`);
+      const target = safeJoin(destDir, name);
+      await fsp.mkdir(path.dirname(target), { recursive: true });
+      current = { fh: await fsp.open(target, 'w'), left: size, pad };
+      files++;
+    }
+  }
+
+  try {
+    for await (const chunk of bunzip2File(archive)) await feed(chunk);
+    if (current) throw new Error(`${label} is truncated: a file in it ends before its stated size.`);
+  } finally { if (current) await (current as { fh: fsp.FileHandle }).fh.close().catch(() => {}); }
+  if (files === 0) throw new Error(`${label} contained no files.`);
+  return { files };
+}

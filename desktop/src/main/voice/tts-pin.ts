@@ -1,58 +1,51 @@
-// The built-in read-aloud voice, pinned (card 267 task 9, design §9). Same discipline as voice-pin.ts: a digest per file and the
-// exact paths that must exist, so a changed upstream fails loudly instead of installing a folder that cannot speak.
+// The built-in read-aloud voice, pinned (card 267, read-aloud tiers, design §9). Same discipline as voice-pin.ts: a digest and the exact paths that
+// must exist, so a changed upstream fails loudly instead of installing a folder that cannot speak.
 //
-// WHY this voice: Piper "en_US-ljspeech-medium" (a VITS model, run by the sherpa-onnx runtime voice typing already downloads).
-//  - Licence: the voice is trained on the LJ Speech recordings, which the Piper voices repo's model card states are "public domain"
-//    (https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ljspeech/medium/MODEL_CARD); Piper itself is MIT; sherpa-onnx is Apache-2.0.
-//    The other Piper voices checked (amy: "See URL", lessac: Blizzard 2013 licence) carry terms, so they were not chosen.
-//  - Size: the whole download is about 64 MB (63.5 MB model + 0.8 MB of speech data), under the approved "under 100 MB"
-//    (deck WB-choices "voice-size"); with the 11 MB runtime from voice typing, if that is not on the machine yet, still under 100 MB.
-//  - Files come from the Hugging Face mirror csukuangfj/vits-piper-en_US-ljspeech-medium at the pinned commit below
-//    (sherpa-onnx's own model list, https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html).
-//  - Only the English half of espeak-ng-data is pinned (en_dict, the shared phoneme tables, lang/gmw/en and en-US): measured 2026-12-13,
-//    this speaks identically to the full 359-file folder, and it turns 359 downloads into 10. Consequence: it reads English; other
-//    languages would be mispronounced.
-// Digests: each file downloaded at COMMIT and `sha256sum`-ed, 2026-12-13.
+// WHY this voice: Kokoro v0.19 (int8), 11 speakers, English, run by the sherpa-onnx runtime voice typing already downloads. It replaced Piper
+// "en_US-ljspeech-medium" on 2026-12-13 (owner: "our local ai voice model (kokoro)"): it sounds noticeably more natural and has eleven voices.
+//  - Licence: the archive's own LICENSE file is the Apache License 2.0 text (verified 2026-12-13, sha256 cfc7749b...3d30); its README points to the
+//    model card hexgrad/Kokoro-82M, which is Apache-2.0; sherpa-onnx is Apache-2.0 too. Free to use and ship, with the licence kept beside the files
+//    (it is: LICENSE is unpacked into the voice folder).
+//  - Where it comes from: the sherpa-onnx release asset below. It is published ONLY as this one .tar.bz2 (no per-file mirror of the int8 model exists),
+//    so the download is the archive, checked against its sha256 before it is unpacked in-app (tar-bz2.ts; no bzip2 program needed).
+//  - Size: the download is 103,248,205 bytes (about 103 MB; 98.5 MiB) and it unpacks to about 158 MB (134 MB model, 5.8 MB voices, 12 MB speech data).
+//    The earlier "under 100 MB" promise became "about 105 MB" with the voice change (READ_ALOUD_VOICE_LIMIT_MB); plus ~11 MB of runtime if voice typing
+//    has not already put it on the computer.
+//  - All of espeak-ng-data is kept (360 files, 12 MB): the British voices use en-GB phoneme tables, and trimming to English-US (as Piper's was) would
+//    mispronounce them.
+// Digest: the archive downloaded fresh from the URL below and `sha256sum`-ed, 2026-12-13. Inner files, same day: model.int8.onnx e0530c50...1641 (134,186,977 bytes),
+// voices.bin a372c67b...23ad (5,755,904), tokens.txt 4f31c712...7f7b.
 import * as path from 'path';
 import { voiceRoot } from './voice-pin';
 import type { VoiceFileSet } from './voice-assets';
 
-const TTS_MODEL_ID = 'vits-piper-en_US-ljspeech-medium';
-const TTS_VOICE_LABEL = 'Built-in voice';
-const COMMIT = '34f390d13b9edbaa30c339127de0f9c4c5948c90';
-const BASE_URL = `https://huggingface.co/csukuangfj/${TTS_MODEL_ID}/resolve/${COMMIT}`;
-
-export interface TtsFile { rel: string; bytes: number; sha256: string }
-export const TTS_FILES: TtsFile[] = [
-  { rel: 'en_US-ljspeech-medium.onnx', bytes: 63531507, sha256: '8ceba58a4b540d4e7e7e24ad079cf0d92762a4fd334e059f12940787c6c37b3d' },
-  { rel: 'tokens.txt', bytes: 940, sha256: 'ef3a7e4a8d1af0c9d4dc45aaae1a6242ebe24a7ed6f3d025a49eb29682784c6d' },
-  { rel: 'espeak-ng-data/en_dict', bytes: 166944, sha256: '71bd330ba8a2e3e8076e631508208ef49449d6147c17b7bd2b4b1e1468292e35' },
-  { rel: 'espeak-ng-data/intonations', bytes: 2040, sha256: '3f8af65fd3eda9759a10f021d61361c120871f463515229c925995c7f90918cc' },
-  { rel: 'espeak-ng-data/lang/gmw/en', bytes: 140, sha256: '4605d5330801de3641c6e366d15f129ea1f5ffbce8722642aba01ace07ab9c83' },
-  { rel: 'espeak-ng-data/lang/gmw/en-US', bytes: 257, sha256: '41534c2a22df5dd4f1052ff9e1a33a3ea7bff5a26b5c02bdad5ba8ddb7524704' },
-  { rel: 'espeak-ng-data/phondata', bytes: 550424, sha256: '4e0288957874029a8c3c9f41a8f517ad4bf18127046decbdd4b9d1d6807ce3a3' },
-  { rel: 'espeak-ng-data/phondata-manifest', bytes: 21821, sha256: '7b387af0702c7cf0b61f0bead68feded0bd8e1620729b0b252e76acbc30d3813' },
-  { rel: 'espeak-ng-data/phonindex', bytes: 39074, sha256: '3ca7b8fa3b42624e4b0f152707e7a39245fce569aa99ea47c055d9e622fcf0c4' },
-  { rel: 'espeak-ng-data/phontab', bytes: 55796, sha256: '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6' },
-];
-export const TTS_MODEL_BYTES = TTS_FILES.reduce((n, f) => n + f.bytes, 0);
-/** The size the first-time card is allowed to promise. */
+const TTS_MODEL_ID = 'kokoro-int8-en-v0_19';
+const ARCHIVE_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2';
+const ARCHIVE_SHA256 = 'c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd';
+/** The archive's size, and what it unpacks to (158,269,440 bytes of tar, rounded up), for the free-space check. */
+export const TTS_MODEL_BYTES = 103248205;
+const TTS_UNPACKED_BYTES = 158_300_000;
+/** The size the first-time card is allowed to promise (rounded up). */
 export const TTS_MODEL_MB = Math.ceil(TTS_MODEL_BYTES / 1e6);
 
-export const TTS_MODEL_FILE = 'en_US-ljspeech-medium.onnx';
+export const TTS_MODEL_FILE = 'model.int8.onnx';
+export const TTS_VOICES_FILE = 'voices.bin';
 export const TTS_TOKENS_FILE = 'tokens.txt';
 export const TTS_DATA_DIR = 'espeak-ng-data';
+/** What must exist after unpacking (inside the archive's top folder). */
+const TTS_REQUIRED = [TTS_MODEL_FILE, TTS_VOICES_FILE, TTS_TOKENS_FILE, 'LICENSE', `${TTS_DATA_DIR}/phontab`, `${TTS_DATA_DIR}/en_dict`, `${TTS_DATA_DIR}/lang/gmw/en-US`];
 
-export const ttsFileUrl = (rel: string): string => `${BASE_URL}/${rel.split('/').map(encodeURIComponent).join('/')}`;
 /** `<userData>/voice/tts-model` — beside voice typing's model, deleted with nothing else. */
 const ttsRoot = (userData: string): string => path.join(voiceRoot(userData), 'tts-model');
-/** The folder sherpa is told about: it holds the model, tokens.txt and espeak-ng-data. */
+/** The folder sherpa is told about: it holds the model, voices.bin, tokens.txt and espeak-ng-data. */
 export const ttsModelDir = (userData: string): string => path.join(ttsRoot(userData), TTS_MODEL_ID);
 
-/** The pinned voice as the downloader understands it (a set of files, folders kept). */
+/** The pinned voice as the downloader understands it: one archive, unpacked in place. */
 export function ttsFileSet(userData: string): VoiceFileSet {
   return {
-    id: `${TTS_MODEL_ID}@${COMMIT}`, label: 'the read-aloud voice', rootDir: ttsRoot(userData), innerDir: TTS_MODEL_ID,
-    files: TTS_FILES.map((f) => ({ rel: f.rel, url: ttsFileUrl(f.rel), digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: f.sha256 }, bytes: f.bytes })),
+    // WHY the id has the digest: a re-pinned archive is a different voice, so an old folder is replaced rather than served. A leftover Piper folder from
+    // before 2026-12-13 has another id, counts as "not downloaded", and is deleted when this installs (rootDir is replaced whole) or on Remove voice.
+    id: `${TTS_MODEL_ID}@${ARCHIVE_SHA256.slice(0, 12)}`, label: 'the read-aloud voice', rootDir: ttsRoot(userData), innerDir: TTS_MODEL_ID, files: [],
+    archive: { url: ARCHIVE_URL, digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: ARCHIVE_SHA256 }, bytes: TTS_MODEL_BYTES, unpackedBytes: TTS_UNPACKED_BYTES, requiredRelPaths: TTS_REQUIRED },
   };
 }

@@ -37,6 +37,18 @@ function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
 }
 const speak = (over: Record<string, unknown> = {}) => ({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, ...over });
 
+describe('TtsService speakers', () => {
+  it('passes the chosen built-in speaker to the voice, and falls back to Sarah for anything that is not one of the eleven', async () => {
+    const t = build();
+    await t.svc.speak(1, speak({ builtinVoice: 9 }));
+    expect(t.workers[0].sent[0]).toMatchObject({ sid: 9 });
+    await t.svc.speak(1, speak({ readId: 'r2', builtinVoice: 99 }));
+    expect(t.workers[0].sent[1]).toMatchObject({ sid: 3 });
+    await t.svc.speak(1, speak({ readId: 'r3', builtinVoice: -1 }));
+    expect(t.workers[0].sent[2]).toMatchObject({ sid: 3 });
+  });
+});
+
 describe('TtsService', () => {
   it('says needs-download (with the size) until the voice is on this computer, then ready', () => {
     const t = build({ installed: false });
@@ -82,7 +94,7 @@ describe('TtsService', () => {
     const t = build();
     expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
     expect(t.workers.length).toBe(1);
-    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0 });
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3 });
     const samples = new Float32Array([0.5]);
     t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
     t.workers[0].emit({ type: 'done', readId: 'r1' });

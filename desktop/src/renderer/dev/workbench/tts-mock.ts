@@ -1,7 +1,8 @@
 // window.claude.tts and the voice prefs for the workbench (card 267 task 9): a fake voice, so every Read aloud state can be drawn and photographed.
 // `?readAloudDemo=` picks the story: 1 (a reading part-way, frozen), offer (the voice is not downloaded), downloading (42 percent), ready (reads
-// silently), removed (voice not on this computer, nothing started), none (no voice at all), phone (the phone's own voice).
-import type { TtsBridge, TtsStatus, TtsEvent, PhoneTtsEvent, ReadAloudSettings } from '../../../shared/tts-types';
+// silently), removed (voice not on this computer, nothing started), none (no voice at all), phone (the Android app: no built-in tier), browser (a phone/tablet
+// browser connected to a computer: no built-in tier, its own saved choice), device (this device's voice chosen), builtin (Built-in chosen), cloud, openrouter.
+import type { TtsBridge, TtsStatus, TtsEvent, DeviceTtsEvent, ReadAloudSettings } from '../../../shared/tts-types';
 
 const story = () => (typeof location === 'undefined' ? '1' : new URLSearchParams(location.search).get('readAloudDemo') ?? '1');
 const MAKERS: TtsStatus['makers'] = [
@@ -11,17 +12,29 @@ const MAKERS: TtsStatus['makers'] = [
   { id: 'openrouter-voice', service: 'OpenRouter', label: 'OpenRouter Gemini voice', voices: ['Kore', 'Puck', 'Charon'], defaultVoice: 'Kore', hasAccount: true },
 ];
 
+/** WHY: the workbench browser has no speech engine of its own, so a fake one is put on the page: it lists three voices (or none, for `?readAloudDemo=novoice`) and
+ *  "speaks" nothing, so the device-voice card can be drawn in both states. Workbench only. */
+function installFakeSpeechEngine(): void {
+  if (typeof window === 'undefined') return;
+  const none = story() === 'novoice' || story() === 'none';
+  const voices = none ? [] : [{ voiceURI: 'wb-1', name: 'Samantha', lang: 'en-US' }, { voiceURI: 'wb-2', name: 'Daniel', lang: 'en-GB' }, { voiceURI: 'wb-3', name: 'Karen', lang: 'en-AU' }];
+  const fake = { speaking: false, getVoices: () => voices, speak: () => {}, cancel: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
+  Object.defineProperty(window, 'speechSynthesis', { value: fake, configurable: true });
+  if (!(window as any).SpeechSynthesisUtterance) (window as any).SpeechSynthesisUtterance = function (this: any, t: string) { this.text = t; };
+}
+
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : 'builtin', makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
   let removed = false;
-  let handler: (e: TtsEvent | PhoneTtsEvent) => void = () => {};
+  installFakeSpeechEngine();
+  let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
   const status = async (): Promise<TtsStatus> => {
     const s = story();
     return {
       settings,
-      route: s === 'none' ? 'none' : s === 'phone' ? 'phone' : settings.mode,
-      builtin: removed || s === 'removed' || s === 'offer' || s === 'downloading' ? { state: 'needs-download', sizeMb: 65 } : { state: 'ready' },
+      // WHY null on phone / browser: the built-in voice cannot run there, so the card hides that tier (same as the real backend's non-desktop answer).
+      builtin: s === 'phone' || s === 'browser' ? null : removed || s === 'removed' || s === 'offer' || s === 'downloading' ? { state: 'needs-download', sizeMb: 65 } : { state: 'ready' },
       cloud: s === 'none' ? { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' } : { ready: true, makerLabel: 'Google voice', service: 'Google', voice: 'Kore' },
       makers: MAKERS,
     };

@@ -17,7 +17,7 @@ let home: string; let ledger: MediaLedger; let asks: MediaAsks; let facts: Array
 let rows: Record<string, ProviderConfig[]>; let sound: ReturnType<typeof vi.fn>; let reader: CloudReadAloud;
 const S = 'sess1';
 const row = (id: string, type: ProviderConfig['type']): ProviderConfig => ({ id, type, label: id, enabled: true });
-const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, ...over });
+const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, builtinVoice: null, deviceVoice: null, ...over });
 const okSound = (cost = 0.01) => async () => ({ bytes: new Uint8Array([1, 2, 3]), mime: 'audio/wav', durationSec: 2, costUsd: cost, costComputed: true, approximate: false });
 const long = (n: number) => Array.from({ length: n }, (_, i) => `This is sentence number ${i} and it is a fairly ordinary one to read out.`);
 
@@ -328,7 +328,7 @@ describe('the page asks for a cloud reading the way the channel and the reader e
     const { installMediaSupport } = await import('../src/main/media/service');
     installMediaSupport({ prefs: { get: async () => ({ readAloud: settings() }) }, readAloud: reader } as any);
     const speak = ttsChannels.find((c) => c.name === 'tts:speak')!;
-    const status = { settings: settings(), route: 'cloud', builtin: null, cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' }, makers: [] };
+    const status = { settings: settings(), builtin: null, cloud: { ready: true, makerLabel: 'x', service: 'Google', voice: 'Kore' }, makers: [] };
     let handler: (e: any) => void = () => {};
     const scheduled: Array<() => void> = [];
     const bridge: any = {
@@ -337,7 +337,7 @@ describe('the page asks for a cloud reading the way the channel and the reader e
       // the real channel handler, called the way the phone's door would
       speak: (r: any) => speak.handler(r, { door: 'remote' } as any),
     };
-    const store = createReadAloudStore({ bridge, player: { schedule: async (_b: any, onEnd: () => void, onNearEnd?: () => void) => { scheduled.push(onEnd); void onNearEnd; }, pause() {}, resume() {}, stop() {} } as any });
+    const store = createReadAloudStore({ device: { status: async () => ({ available: false, voices: [] }), speak: async () => ({ ok: false as const, error: 'x' }), stop: async () => {}, prime() {}, onEvent: () => () => {} }, prefs: { get: async () => settings() }, bridge, player: { schedule: async (_b: any, onEnd: () => void, onNearEnd?: () => void) => { scheduled.push(onEnd); void onNearEnd; }, pause() {}, resume() {}, stop() {} } as any });
     await store.start('m1', long(40).join(' '), S);
     await vi.waitFor(() => expect(sound).toHaveBeenCalledTimes(1));
     expect(store.get().phase).toBe('reading');

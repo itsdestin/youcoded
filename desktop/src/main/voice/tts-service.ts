@@ -1,6 +1,7 @@
 // The computer's side of the built-in read-aloud voice (card 267 task 9). Owns: whether the voice is on this computer, its one-time
 // download, ONE speaking process (tts-worker.ts) started on first use and let go after ten idle minutes, and sending its sound to the window
 // that asked. The sound is for that window alone — never broadcast.
+import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
 import type { TtsBuiltinState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import type { VoiceAssetProgress, VoiceFileSet } from './voice-assets';
 import type { TtsWorkerIn, TtsWorkerOut } from './tts-worker';
@@ -70,7 +71,9 @@ export class TtsService {
     if (old && old.readId !== req.readId && old.windowId !== windowId) this.d.deliver(old.windowId, { type: 'done', readId: old.readId });
     this.reading = { readId: req.readId, windowId };
     this.armIdle();
-    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from });
+    // WHY the range check: the page sends the speaker; only the model's eleven are real, and anything else would make the engine fail mid-reading.
+    const sid = Number.isInteger(req.builtinVoice) && req.builtinVoice! >= 0 && req.builtinVoice! < BUILTIN_VOICES.length ? req.builtinVoice! : BUILTIN_DEFAULT_VOICE;
+    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid });
     return { ok: true, via: 'builtin' };
   }
 
