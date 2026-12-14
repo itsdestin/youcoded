@@ -94,6 +94,8 @@ export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet.
 export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** Resuming/handing off a chat when this device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
+/** An Antigravity chat opened on another device cannot be taken over here (cross-device Antigravity is a later slice). */
+export const AGY_HANDOFF_UNAVAILABLE = "A conversation with Antigravity can't be taken over from another device yet.";
 export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other computer. Close the conversation there, then try again.";
 /** R-fyi (approved row W-asked/fyi): a command ran but its attachments were not part of it. Short floating notice. */
 export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;

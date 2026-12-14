@@ -215,6 +215,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       onClose();
       return;
     }
+    // WHY inert: this popup never offers the Antigravity row (includeAntigravity is off here); a mid-chat model switch for agy is slice 3.
+    if (c.runtime === 'antigravity') { onClose(); return; }
     setNativeError(null);
     setNativeSwapping(true);
     // U11: the fit-checked switch. A chat the chosen model cannot hold is not

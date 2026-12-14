@@ -81,6 +81,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      // WHY ignored: the floater's picker never offers Antigravity (map §3.7, v1); a stray choice must not start a Claude or native chat.
     } else {
       setRuntime('native');
       nb.setBinding({ providerId: c.providerId, modelId: c.modelId });

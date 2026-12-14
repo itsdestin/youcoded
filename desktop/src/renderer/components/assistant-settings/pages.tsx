@@ -112,6 +112,7 @@ export function startChoice(defaults: AssistantDefaults): ModelChoice {
 export function startSummary(defaults: AssistantDefaults, labels?: Map<string, { provider: string; model: string }>): string {
   const c = startChoice(defaults);
   if (c.runtime === 'claude') return `Claude Code · ${CLAUDE_LABELS[c.alias] ?? 'Sonnet'}`;
+  if (c.runtime === 'antigravity') return 'Antigravity';
   // Stored at pick time first, then a caller-supplied map, then the raw id as a
   // last resort — which now only happens for a default saved by an older build.
   const stored = defaults.startModelLabel;

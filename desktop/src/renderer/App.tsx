@@ -17,7 +17,7 @@ import { PhonePlaceFoot } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
-import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
+import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand, stopClaudeTurn } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
@@ -654,16 +654,20 @@ function AppInner() {
   // shape as SessionStrip's — the runtime is DERIVED from the model the user
   // picks, so this form no longer asks "Runtime?" before "Model?". Kept as a
   // derived value + one setter so the createSession call below is untouched.
-  const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'native'
-    ? (welcomeNb.effectiveBinding
-        ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
-        : null)
-    : { runtime: 'claude', alias: welcomeModel };
+  const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'antigravity'
+    ? { runtime: 'antigravity' }
+    : welcomeRuntime === 'native'
+      ? (welcomeNb.effectiveBinding
+          ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
+          : null)
+      : { runtime: 'claude', alias: welcomeModel };
 
   const applyWelcomeModelChoice = (c: ModelChoice) => {
     if (c.runtime === 'claude') {
       setWelcomeRuntime('claude');
       setWelcomeModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      setWelcomeRuntime('antigravity');
     } else {
       setWelcomeRuntime('native');
       welcomeNb.setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -2810,7 +2814,7 @@ function AppInner() {
     return () => setGlobalShortcutsBlocked(false);
   }, [artifactState.pageViewOpen, artifactState.pagesViewOpen, settingsOpen, pageCreate]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
+  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
@@ -2832,8 +2836,9 @@ function AppInner() {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
         name: 'New Session',
         cwd,
-        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive once Antigravity chats exist.
-        runtime: provider === 'native' ? 'native' : 'claude',
+        // WHY the three named arms (was: native, else Claude): an Antigravity create must never take the Claude path. An absent provider is the
+        // form's own default, which is Claude Code.
+        runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude',
         model: m,
         skipPermissions: dangerous,
         binding,
@@ -2929,7 +2934,7 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
-    const resume = (args: ReturnType<typeof buildSessionCreateArgs>) => runLeaseTakeoverGate({
+    const resume = (args: ReturnType<typeof buildSessionCreateArgs<'claude' | 'native' | 'antigravity'>>) => runLeaseTakeoverGate({
       claudeSessionId,
       askTakeover: (...args) => epoch === sessionEpochRef.current ? askTakeover(...args) : Promise.resolve(false),
       onHandoff: async () => {
@@ -2947,9 +2952,11 @@ function AppInner() {
           raiseResumeNotice('Finish the current conversation transfer, then try reopening this one again.', { tone: 'warn', durationMs: 8000 });
           return;
         }
-        // AGY-SILENT-DEFAULT: non-native => Claude; slice 2 must make this exhaustive (handoff admits only claude/native today).
-        const started = attempt.begin(claudeSessionId, provider === 'native' ? 'native' : 'claude', {
-          ...args, resumeSessionId: claudeSessionId,
+        // WHY refused here (was: native, else Claude): a live handoff admits only Claude Code and native conversations; an Antigravity chat must
+        // never be handed off as a Claude one. Slice 5 (Mesh) decides cross-device Antigravity.
+        if (args.provider === 'antigravity') { raiseResumeNotice(AGY_HANDOFF_UNAVAILABLE, { tone: 'warn' }); return; }
+        const started = attempt.begin(claudeSessionId, args.provider, {
+          ...args, provider: args.provider, resumeSessionId: claudeSessionId,
         }, projectSlug, savedName, launchInNewWindow);
         const tab = attempt.active as PendingTab | null;
         if (tab) {
@@ -3026,6 +3033,23 @@ function AppInner() {
       }
       // Hydrate the chat view from disk — the most recent page only.
       void loadFirstPage(nativeSession.id);
+      return true;
+    }
+
+    // Antigravity resume: no PTY, no model pick (the agent is Antigravity's own), no Claude flags. Main re-attaches through AgyManager (resume,
+    // load, then re-seed from our saved copy) and answers with a coded error (shared/agy-errors.ts) that `resume` below turns into the notice.
+    if (provider === 'antigravity') {
+      const agySession = await resume(buildSessionCreateArgs({
+        name: RESUMING_NATIVE, // WHY: a placeholder main's title feeder recognises, so the chat is still auto-titled
+        cwd,
+        runtime: 'antigravity',
+        resumeSessionId: claudeSessionId,
+      }));
+      if (!agySession) return false;
+      if (launchInNewWindow && !agySession.reused) {
+        (window as any).claude?.detach?.openDetached?.({ sessionId: agySession.id });
+      }
+      void loadFirstPage(agySession.id);
       return true;
     }
 

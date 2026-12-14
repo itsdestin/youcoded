@@ -78,7 +78,8 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
   const select = (s: PastSession, c: ModelChoice) => {
     if (c.runtime === 'native') setBinding({ sessionId: s.sessionId, binding: { providerId: c.providerId, modelId: c.modelId } });
-    else setModel(c.alias);
+    else if (c.runtime === 'claude') setModel(c.alias);
+    // WHY nothing: the resume picker never offers the Antigravity row (includeAntigravity is off); an Antigravity chat resumes on its own agent.
   };
 
   // Turning Skip permissions ON goes through the first-time warning; Cancel

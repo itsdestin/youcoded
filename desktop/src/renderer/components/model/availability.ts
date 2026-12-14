@@ -84,6 +84,8 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
     // the fix for that one.
     return claudeUnavailableReason(d.claudeStatus);
   }
+  // WHY null: whether Antigravity can run is only learned by trying (the create answers with a coded error), so nothing is invented here.
+  if (choice.runtime === 'antigravity') return null;
   const p = d.providers.find((x) => x.id === choice.providerId);
   if (!p) return 'No longer set up';
   if (!p.ready) return providerReason(p);

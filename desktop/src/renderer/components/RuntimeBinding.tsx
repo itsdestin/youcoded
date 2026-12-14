@@ -75,7 +75,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // can hide ITS OWN Claude-alias model selector when the native runtime is chosen
 // (that selector's styling differs per form, so it stays form-local).
 
-export type Runtime = 'claude' | 'native';
+// WHY three: 'antigravity' is a chat run by Antigravity's own agent (no PTY, no YouCoded harness); the form carries no binding for it.
+export type Runtime = 'claude' | 'native' | 'antigravity';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }

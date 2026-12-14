@@ -132,8 +132,9 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
    *  chosen — that is the "never auto-launch a binding" rule, not an oversight. */
   const rowChoice = useCallback((s: PastSession): ModelChoice | null => {
     if (s.provider === 'native') return choice?.runtime === 'native' ? choice : null;
-    // AGY-SILENT-DEFAULT: non-native => Claude row choice; the buddy lists only claude/native rows in v1, slice 2 decides an Antigravity row.
-    return choice ?? { runtime: 'claude', alias: defaultAlias };
+    // WHY its own arm: an Antigravity row resumes on Antigravity's own agent and offers no model pick (the picker below is hidden for it).
+    if (s.provider === 'antigravity') return { runtime: 'antigravity' };
+    return choice?.runtime === 'claude' ? choice : { runtime: 'claude', alias: defaultAlias };
   }, [choice, defaultAlias]);
 
   const resume = useCallback(async (s: PastSession) => {
@@ -160,10 +161,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         // The RESUMING_* constants, not a bare literal: main's title feeder has
         // to RECOGNISE these as placeholders or auto-titling stays blocked for
         // the whole resumed conversation (shared/session-title.ts).
-        name: native ? RESUMING_NATIVE : RESUMING_CLAUDE,
+        name: picked.runtime === 'claude' ? RESUMING_CLAUDE : RESUMING_NATIVE,
         cwd: s.projectPath,
         runtime: picked.runtime,
-        model: native ? undefined : picked.alias,
+        model: picked.runtime === 'claude' ? picked.alias : undefined,
         skipPermissions: defaultDangerous,
         binding: native ? { providerId: picked.providerId, modelId: picked.modelId } : null,
         resumeSessionId: s.sessionId,
@@ -265,7 +266,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                 </div>
                 {expanded && !blocked && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 8px 8px' }}>
-                    <ModelPicker
+                    {/* WHY hidden for an Antigravity row: its model is Antigravity's own, so there is nothing to pick. */}
+                    {s.provider !== 'antigravity' && <ModelPicker
                       value={picked}
                       onSelect={setChoice}
                       // Opens on the model this conversation last ran with, when
@@ -277,7 +279,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       includeClaude={isClaudeCode(s.provider)}
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
-                    />
+                    />}
                     <Button
                       size="sm"
                       variant="primary"

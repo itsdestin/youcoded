@@ -153,7 +153,7 @@ interface Props {
   sessions: SessionEntry[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
+  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
   // WHY (2026-09-07): name is optional so the confirm prompt can show a real
   // session name for a "sessions in other windows" row — that session isn't
   // in the `sessions` array App.tsx uses to look names up by id.
@@ -495,11 +495,13 @@ export default function SessionStrip({
   // already threads through (runtime / newModel / binding). Kept as a derived
   // value + one setter so the create path below is untouched while the UI is
   // being iterated on.
-  const modelChoice: ModelChoice | null = runtime === 'native'
-    ? (nb.effectiveBinding
-        ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
-        : null)
-    : { runtime: 'claude', alias: newModel };
+  const modelChoice: ModelChoice | null = runtime === 'antigravity'
+    ? { runtime: 'antigravity' }
+    : runtime === 'native'
+      ? (nb.effectiveBinding
+          ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
+          : null)
+      : { runtime: 'claude', alias: newModel };
 
   // useCallback so the create path below can list it as a dependency: every
   // setter it touches is stable, so this identity never changes.
@@ -507,6 +509,8 @@ export default function SessionStrip({
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setNewModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      setRuntime('antigravity');
     } else {
       setRuntime('native');
       setBinding({ providerId: c.providerId, modelId: c.modelId });

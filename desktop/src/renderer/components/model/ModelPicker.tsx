@@ -57,7 +57,9 @@ import { getCapabilities } from '../../platform';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
-  | { runtime: 'native'; providerId: string; modelId: string };
+  | { runtime: 'native'; providerId: string; modelId: string }
+  // Antigravity (agy): the agent picks its own model; slice 3 lists agy's models here. Until then ONE row starts a chat on agy's default.
+  | { runtime: 'antigravity' };
 
 /** Labels for the shared alias list. The ALIASES are canonical in
  *  shared/model-ids.ts (StatusBar derives from the same place); only the
@@ -68,6 +70,7 @@ const CLAUDE_LABELS: Record<ClaudeAlias, string> = {
 const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABELS[alias] }));
 
 const CLAUDE_SOURCE = 'claude';
+const ANTIGRAVITY_SOURCE = 'antigravity';
 
 /** How much brand COLOUR the list carries. The company mark is always drawn in
  *  full colour at every level — the variable is how far the colour spreads into
@@ -118,11 +121,14 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
+  // WHY no mark: no Antigravity brand mark exists in provider-brand.ts; the row takes the neutral ModelIcon rather than a wrong company's mark.
+  if (e.choice.runtime === 'antigravity') return null;
   const brand = resolveModelBrand(e.choice.modelId, e.providerType);
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
 
 function choiceKey(c: ModelChoice): string {
+  if (c.runtime === 'antigravity') return 'antigravity:default';
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
 
@@ -155,6 +161,7 @@ function choiceKey(c: ModelChoice): string {
 const BAND_CLAUDE = 1;
 const BAND_PLAN = 2;
 const BAND_RECOMMENDED = 3;
+const BAND_ANTIGRAVITY = 4;
 
 /** The band a catalog row belongs to (plus the wildcard row's plan membership),
  *  or undefined for ordinary catalogue rows — including one a connected
@@ -273,6 +280,7 @@ export default function ModelPicker({
   value,
   onSelect,
   includeClaude = true,
+  includeAntigravity = false,
   includeNative: includeNativeWanted = true,
   runsOn = 'this-screen',
   onManageModels,
@@ -306,6 +314,9 @@ export default function ModelPicker({
    *  which is the create-time case. */
   includeClaude?: boolean;
   includeNative?: boolean;
+  /** Offer the one "Antigravity" row (a chat run by Antigravity's own agent, through the person's Gemini subscription). Default false: only the
+   *  create-time forms pass it - a resume cannot move a conversation onto another agent, and the model/naming/specialist pickers pick models. */
+  includeAntigravity?: boolean;
   /** WHERE the chosen model will run. 'this-screen' (the default: new-session forms, the default-model row) = the app's own
    *  engine on THIS screen, so native models are hidden on a screen that cannot run it. 'host' = the choice is saved or
    *  executed by the computer (naming model, specialist tiers, switching or resuming a native conversation that lives on the
@@ -705,8 +716,17 @@ export default function ModelPicker({
         });
       }
     }
+    if (includeAntigravity) {
+      // WHY always pickable (no `unavailable`): whether agy is installed or signed in is only known by trying; the create answers with a
+      // stable error code and the screen explains it (agy-error-copy.ts). Never an invented greyed-out reason.
+      const choice: ModelChoice = { runtime: 'antigravity' };
+      out.push({
+        key: choiceKey(choice), label: 'Antigravity', choice,
+        sourceId: ANTIGRAVITY_SOURCE, sourceLabel: 'Google', local: false, band: BAND_ANTIGRAVITY,
+      });
+    }
     return out;
-  }, [providers, catalog, includeClaude, includeNative, claudeStatus]);
+  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
 
   /** Nothing on this install can actually start a conversation. Drives the
    *  "You have not set up any model providers." block (P-3). */
@@ -841,6 +861,7 @@ export default function ModelPicker({
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
+    if (value.runtime === 'antigravity') return 'Antigravity';
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
@@ -856,6 +877,7 @@ export default function ModelPicker({
   const currentBrand = useMemo(() => {
     if (!value) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
+    if (value.runtime === 'antigravity') return null;
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
@@ -1303,6 +1325,16 @@ export default function ModelPicker({
                   return n;
                 })}
               >Claude Code</Chip>
+            )}
+            {includeAntigravity && (
+              <Chip
+                active={sources.has(ANTIGRAVITY_SOURCE)}
+                onClick={() => setSources((prev) => {
+                  const n = new Set(prev);
+                  if (n.has(ANTIGRAVITY_SOURCE)) n.delete(ANTIGRAVITY_SOURCE); else n.add(ANTIGRAVITY_SOURCE);
+                  return n;
+                })}
+              >Antigravity</Chip>
             )}
             {listedProviders.map((p) => (
               <Chip

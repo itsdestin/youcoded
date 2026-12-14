@@ -25,7 +25,7 @@
 /** Which engine runs the conversation. Mirrors RuntimeBinding's `Runtime`,
  *  restated here because this module is shared code and must not import from
  *  the renderer's component tree. */
-export type SessionRuntime = 'claude' | 'native';
+export type SessionRuntime = 'claude' | 'native' | 'antigravity';
 
 /** A native provider/model pair. Mirrors RuntimeBinding's `Binding`. */
 export interface SessionBinding {
@@ -70,17 +70,22 @@ export interface SessionCreateArgs {
   initialInput?: string;
 }
 
-export function buildSessionCreateArgs(req: SessionCreateRequest): SessionCreateArgs {
+// WHY generic: callers that pass a literal runtime keep that literal in `provider`, so the claude/native-only handoff types still accept the
+// result without a cast, and an 'antigravity' request cannot be handed to a handoff by accident.
+export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCreateRequest & { runtime: R }): SessionCreateArgs & { provider: R } {
   const native = req.runtime === 'native';
+  // WHY a third arm: Antigravity (agy) is neither a Claude PTY nor the native harness. Like native it has no PTY and no Claude alias; its model
+  // is agy's own (chosen in agy, slice 3 lists them), and it has no skip-permissions flag, binding or preset.
+  const agy = req.runtime === 'antigravity';
   return {
     name: req.name,
     cwd: req.cwd,
     // Native has no PTY permission flow — never send a true it cannot honour.
-    skipPermissions: native ? false : (req.skipPermissions ?? false),
-    provider: req.runtime,
+    skipPermissions: native || agy ? false : (req.skipPermissions ?? false),
+    provider: req.runtime as R,
     // A Claude alias is meaningless for a native session; omit it rather than
     // letting a value left over from an earlier Claude pick ride along.
-    model: native ? undefined : req.model,
+    model: native || agy ? undefined : req.model,
     binding: native ? (req.binding ?? undefined) : undefined,
     preset: native ? req.preset : undefined,
     resumeSessionId: req.resumeSessionId,
