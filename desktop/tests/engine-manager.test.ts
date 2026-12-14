@@ -215,10 +215,12 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('reads the heads from the FIRST part of a model downloaded in parts', async () => {
-      // The lab's report (local-ai-lab, app-shape NOTES, 2026-12-12): a model
-      // split into -00001-of-00002 parts in the app's OWN download folder loses
-      // MTP silently. Part 1 carries the description (and the heads); the
-      // followers hold weights only, so reading any other part finds nothing.
+      // PINS a case that already worked (checked 2026-12-13, card #358): the lab
+      // suspected a model split into -00001-of-00002 parts in the app's OWN download
+      // folder lost MTP, but the id is the part-1 file name, so it was found. Part 1
+      // carries the description (and the heads); the followers hold weights only,
+      // so reading any other part would find nothing. The case that really broke
+      // is the next test (a folder named differently from its file).
       const cacheDir = path.join(root, 'cache');
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.writeFileSync(path.join(cacheDir, 'qwen-split-UD-Q4_K_XL-00001-of-00002.gguf'), buildGguf([
