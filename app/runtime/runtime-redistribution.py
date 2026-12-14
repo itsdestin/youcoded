@@ -233,7 +233,8 @@ def finalize(output, cache, musl_archive, claude_archive):
         + ('Exact aports recipe/source checks passed; collection is NOT complete corresponding source.\n'
            + '\n'.join(manifest['residual']) + '\n' if ready else
            'DEVELOPMENT BUILD: automated source collection not run; redistribution incomplete.\n'))
-    version_match = re.search(r'versionName\s*=\s*"([^"]+)"', (repo / 'app/build.gradle.kts').read_text())
+    # WHY package.json: it is the one place the app's version lives (app/build.gradle.kts reads it too).
+    version_match = re.search(r'"version"\s*:\s*"([^"]+)"', (repo / 'desktop/package.json').read_text())
     if not version_match:
         raise ValueError('Cannot identify release-specific source asset name')
     (legal / 'SOURCE-CODE.txt').write_text(

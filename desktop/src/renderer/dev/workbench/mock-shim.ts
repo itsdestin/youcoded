@@ -1,4 +1,5 @@
 import type { NativePermissionMode } from '../../../shared/permission-types';
+import { APP_VERSION } from '../../app-version';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
@@ -98,7 +99,7 @@ const WORKBENCH_MARKDOWN_HEAD = [
 ].join('\n');
 const WORKBENCH_TEXT_HEADS: Record<string, string> = {
   txt: 'Call Sam about the venue\nOrder 40 chairs\nConfirm catering by Fri\nPrint name tags',
-  json: '{\n  "name": "youcoded",\n  "version": "1.3.0",\n  "private": true\n}',
+  json: `{\n  "name": "youcoded",\n  "version": "${APP_VERSION || '0.0.0'}",\n  "private": true\n}`,
   csv: 'item,qty,cost\nchairs,40,320\ntables,8,560\ncatering,1,1400',
   ts: 'interface Attachment {\n  path: string;\n  name: string;\n}',
 };
@@ -621,10 +622,10 @@ function updateStatusSwitch(): {
   };
   // ?update=none: up to date, so the chip opens the full release notes (no Update button).
   if (mode === 'none') return {
-    current: '1.3.4',
-    latest: '1.3.4',
+    current: APP_VERSION,
+    latest: APP_VERSION,
     update_available: false,
-    download_url: 'https://github.com/itsdestin/youcoded/releases/tag/v1.3.4',
+    download_url: `https://github.com/itsdestin/youcoded/releases/tag/v${APP_VERSION}`,
   };
   if (mode !== 'available') return null;
   return {
