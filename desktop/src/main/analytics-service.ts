@@ -91,12 +91,15 @@ export function analyticsSuppression(
 ): "smoke-test" | "switched-off" | "ci-machine" | "unofficial-build" | "test-build" | null {
   if (env.YOUCODED_SMOKE_TEST === "1") return "smoke-test";
   if (env.YOUCODED_NO_ANALYTICS === "1") return "switched-off";
-  // GITHUB_ACTIONS is set on every GitHub runner; CI=true by GitHub and most other CI services.
-  if (env.GITHUB_ACTIONS === "true" || env.CI === "true") return "ci-machine";
+  // GITHUB_ACTIONS is set on every GitHub runner. WHY not the generic CI=true: some
+  // people export it in a shell profile, and launching the app from that terminal
+  // would silently drop a real user. All our CI runs on GitHub.
+  if (env.GITHUB_ACTIONS === "true") return "ci-machine";
   if (!official) return "unofficial-build";
   // WHY: the Android releaseTest build type was removed 2026-11-10, but old "-releasetest" installs still exist
-  // in the wild and must keep being classed as test builds, so the pattern stays.
-  if (/-(dev|releasetest)(\.|$)/.test(version)) return "test-build";
+  // in the wild and must keep being classed as test builds, so the pattern stays. `-test` covers a
+  // hand-made test tag such as 1.3.3-test.1, which the release workflow stamps official (seen 2026-11).
+  if (/-(dev|releasetest|test)(\.|$)/.test(version)) return "test-build";
   return null;
 }
 
