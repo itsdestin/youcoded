@@ -3466,6 +3466,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // the same browser profile, and a review shot taken after one came back with
   // the tour over the surface it meant to photograph (2026-09-10).
   const guideFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('guide') : null;
+  // `?layout=default|floating|float` seeds the user's own Layout choice (Settings → Appearance: Framed, Floating bars,
+  // Minimalist) before the app boots, so one theme can be photographed in each layout (phone-page-surface review, 2026-12-14).
+  // With no flag the choice is cleared, as the guide flag above is, so a shot never inherits the last one.
+  const layoutFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('layout') : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (layoutFlag === 'default' || layoutFlag === 'floating' || layoutFlag === 'float') localStorage.setItem('youcoded-look-overrides', JSON.stringify({ chromeStyle: layoutFlag }));
+      else localStorage.removeItem('youcoded-look-overrides');
+    } catch { /* benign: a blocked storage just leaves the theme's own layout */ }
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       if (guideFlag === 'tour') localStorage.setItem('youcoded-guide-pending', '1');

@@ -2002,6 +2002,17 @@ html[data-phone-swipe] :is(.screen-view, .phone-page-shell) *:not(.scroll-mask-x
   transition-duration: var(--phone-page-ms) !important;
   transition-timing-function: var(--phone-page-ease) !important;
 }
+/* ── The phone page surface (Destin, 2026-12-14: "each page seemingly has its own background styling and glass shade/blur,
+   even within the same setting (framed/floating/etc). each page should use the same background shade/styling as the
+   youcoded/sessions page"). One fill for every phone tab (Sessions' own, Settings, Projects, Pages, Marketplace, Library,
+   the first-session screen), so the tab bar rising over any of them finds the same thing under it. It is the Sessions
+   menu's fill in each layout: the panel colour (theme opacity over a wallpaper), and in Minimalist the menu's see-through
+   24%. !important and the layout prefix: the layouts restyle .screen-view (transparent sheets) and Settings paints its own
+   fill, and none of that may differ between tabs. The blur is the theme engine's (theme-engine.ts), never written here. */
+body { --phone-page-fill: var(--panel); }
+[data-wallpaper] body { --phone-page-fill: color-mix(in srgb, var(--panel) calc(var(--panels-opacity, 1) * 100%), transparent); }
+[data-wallpaper] [data-chrome-style='float'] { --phone-page-fill: color-mix(in srgb, var(--inset) 24%, transparent); }
+.phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--phone-page-fill) !important; }
 /* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
    2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
    The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */

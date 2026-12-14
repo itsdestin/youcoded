@@ -48,7 +48,7 @@ function PhoneFirstSession({ children, settingsBadge, settingsDangerBadge }: {
   return (
     // data-tab-scope + data-tab-push (below): the pull-up tab bar hides the part of the page it rises over (PhoneTabBar
     // pushParts). Unmarked, the card showed straight through the bar's glass (Destin's iPhone, 2026-12-13).
-    <div data-tab-scope className="fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
+    <div data-tab-scope className="phone-page fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
       <ScreenMark name="welcome/phone-first-session" />
       {/* The shared phone head with the Sessions tab's logo; its ✕ is hidden while there is no chat (usePhoneNoChatYet). */}
       <PhonePlaceTop title={<ThemeWordmark className="text-2xl" />} onClose={() => {}} />

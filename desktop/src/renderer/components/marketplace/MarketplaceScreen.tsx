@@ -5,6 +5,7 @@
 //   discovery — no chips/search active → hero + rails + bottom grid
 //   search    — any chip or search active → filtered grid only
 
+import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { useChunkedReveal } from "../../hooks/use-chunked-reveal";
 import { useMarketplace } from "../../state/marketplace-context";
@@ -83,6 +84,8 @@ interface Props {
 export default function MarketplaceScreen({
   onExit, settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onOpenLibrary, onOpenShareSheet, onOpenThemeShare, initialTypeChip, initialDetailId, onDetailConsumed,
 }: Props) {
+  // The phone's one page surface (globals.css → "The phone page surface"), as every other tab.
+  const phonePage = usePhoneLayout();
   const mp = useMarketplace();
   // Card #134: the install / like / vote chips vanish when the community totals fail to load, which
   // read as "nobody has installed anything". `stats.error` is only reported when nothing is on screen to
@@ -478,7 +481,7 @@ export default function MarketplaceScreen({
     // while only the body below it scrolls, like Projects and Pages.
     // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
     // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
-    <div data-tab-scope className="fixed inset-0 z-40 flex flex-col">
+    <div data-tab-scope className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
       {/* Marked once the catalog has loaded, so a picture never shows the spinner. */}
       {!mp.loading && <ScreenMark name="marketplace" />}
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
@@ -487,7 +490,8 @@ export default function MarketplaceScreen({
       {/* Pre-blurred wallpaper as a non-scrolling backdrop. Absolute-positioned
           inside the FIXED outer wrapper (not the inner scroll container) so it
           stays pinned to the viewport while content scrolls over it. */}
-      <WallpaperBackdrop />
+      {/* On a phone the page surface (globals.css) is the one background every tab has; the wallpaper copy is the wide screens'. */}
+      {!phonePage && <WallpaperBackdrop />}
       <ScreenBand
         settingsOpen={settingsOpen}
         onToggleSettings={onToggleSettings}

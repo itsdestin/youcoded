@@ -638,7 +638,8 @@ const FLOAT_CHROME_GLASS = `
       .quick-chip, .quick-chip-edit,
       .status-bar > button, .status-bar .status-chip
     ),
-    [data-wallpaper] [data-chrome-style='float'] .session-menu.glass-overlay {
+    [data-wallpaper] [data-chrome-style='float'] .session-menu.glass-overlay,
+    [data-wallpaper] [data-chrome-style='float'] .phone-page {
       backdrop-filter: blur(6px) saturate(1.1) !important;
       -webkit-backdrop-filter: blur(6px) saturate(1.1) !important;
     }
@@ -964,6 +965,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     /* Popups / drawers / modals — independent of chrome style. */
     [data-wallpaper] .settings-drawer,
     [data-wallpaper] .glass-overlay,
+    [data-wallpaper] .phone-page,
     [data-wallpaper] .layer-surface,
     [data-wallpaper] .panel-glass {
       backdrop-filter: blur(${panelsBlur}px) saturate(1.2);

@@ -63,8 +63,12 @@ export function PhonePlaceFoot({ current, settingsBadge, settingsDangerBadge, fl
     return () => { ro.disconnect(); root.style.removeProperty('--place-foot-h'); };
   }, [floating]);
   return (
-    <div ref={ref} // bg-panel only when floating over a screen's content; in Settings it sits on the drawer's own glass.
-      className={`phone-place-foot shrink-0 flex flex-col ${floating ? 'phone-place-foot--floating bg-panel fixed inset-x-0 bottom-0 z-10' : ''}`}>
+    // WHY no fill of its own, floating or not (Destin, 2026-12-14: the drawer "has a solid background that stays where it
+    // is, and dragging up makes the top half see through"): a solid block here stayed put while the bar rose out of it.
+    // The screen leaves this foot its room (--place-foot-h), so nothing sits under it when it is down, and the page surface
+    // behind (globals.css → "The phone page surface") is the same one every tab has.
+    <div ref={ref}
+      className={`phone-place-foot shrink-0 flex flex-col ${floating ? 'phone-place-foot--floating fixed inset-x-0 bottom-0 z-10' : ''}`}>
       {/* The open/toggle handlers are unused here: every tile goes through the tab navigator (phone-tabs.ts). */}
       <ScreenMenuFooter current={current} activeSessionId={null} onToggleSettings={noop} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}
         onToggleGamePanel={noop} gamePanelOpen={game.panelOpen} gameConnected={game.connected} challengePending={game.challengeFrom !== null} />
