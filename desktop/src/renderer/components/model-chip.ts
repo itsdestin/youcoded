@@ -6,6 +6,7 @@
 // than being re-derived at each consumer.
 import type { ModelAlias, ModelChip } from './StatusBar';
 import { nativeModelLabel } from './native-model-label';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 /** Minimal shape needed off SessionInfo — keeps this module free of IPC types. */
 export interface ModelChipSession {
@@ -35,6 +36,9 @@ export function modelChipFor(
   // Claude Code alias matcher and render the red "Model unknown" error chip for
   // a session that is not missing a model — it is a terminal.
   if (session?.provider === 'shell') return undefined;
+  // WHY: Antigravity's model comes from ACP configOptions (slice 3). Falling through would label it with the
+  // Claude alias matcher — a red "Model unknown" chip or a wrong alias.
+  if (session?.provider === 'antigravity') return undefined;
   if (session?.provider === 'native') {
     if (!session.model) return undefined;
     return { kind: 'native', label: nativeModelLabel(session.model), modelId: session.model };
@@ -57,5 +61,5 @@ export function modelChipFor(
  * preference. Native model changes go through native.setBinding in the picker.
  */
 export function supportsAliasCycling(session: ModelChipSession | undefined): boolean {
-  return session?.provider !== 'native' && session?.provider !== 'shell';
+  return isClaudeCode(session?.provider); // WHY positive: Shift+Space types `/model <alias>` into a PTY only Claude Code has
 }

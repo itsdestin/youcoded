@@ -14,6 +14,7 @@
 // itself.
 import type React from 'react';
 import { getCapabilities } from '../platform';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import type { ChatAction } from './chat-types';
 import type { NativeSlashAction, DispatcherResult } from './slash-command-dispatcher';
 import type { SessionChatState } from './chat-types';
@@ -214,13 +215,13 @@ export type SlashRoute =
   | { via: 'passthrough' };
 
 export function routeSlashResult(provider: string | undefined, result: DispatcherResult): SlashRoute {
-  // Anything not explicitly native is treated as Claude Code. Routing to a
-  // harness a session may not have would strand the input entirely.
+  // Only native (and an absent provider = Claude Code) are routed by name. WHY: `anything not
+  // native is Claude Code` used to send every other provider's command text to a PTY it does not have.
   const isNative = provider === 'native';
   // A shell session is neither: it has a PTY, but the thing on the other end is
   // the user's shell, not Claude Code. It is grouped with native here so a
   // command's PTY text is REPORTED as unavailable rather than typed into it.
-  const noClaudeCode = isNative || provider === 'shell';
+  const noClaudeCode = isNative || !isClaudeCode(provider); // shell, antigravity and any future provider have no Claude Code PTY
 
   // BEFORE the `handled` check on purpose — see the WHY above.
   if (isNative && result.nativeAction) return { via: 'native', action: result.nativeAction };

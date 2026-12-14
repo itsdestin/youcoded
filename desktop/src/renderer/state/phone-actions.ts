@@ -7,6 +7,7 @@ import type { ChatAction, SessionChatState } from './chat-types';
 import { raiseNotice } from './raise-notice';
 import { STOP_OFFLINE, STOP_REFUSED, STOP_UNSURE } from '../utils/notice-words';
 import { stopClaudeTurn } from './claude-control';
+import type { SessionProvider } from '../../shared/types';
 import { runPending, optimisticScreen, connected } from './pending-action';
 
 /** A reply-less Stop waits this long for the record to show the turn ended before it asks the computer. */
@@ -20,11 +21,17 @@ export interface TurnWatch { running(): boolean; subscribe(notify: () => void): 
  * record's own end of the turn drops the mark and nothing is drawn twice, because the mark is not a timeline entry: the "Interrupted" line still comes only
  * from the transcript's interrupt event. If the turn is still running after STOP_SETTLE_MS (and a look at the record), the mark goes and the person is told.
  */
-export function stopTurn(o: { sessionId: string; provider: 'claude' | 'native' | undefined; turn?: TurnWatch | null }): void {
+export function stopTurn(o: { sessionId: string; provider: SessionProvider | undefined; turn?: TurnWatch | null }): void {
   const write = () => {
     // Native stays in-process; Claude uses an addressed Stop when supported, with a definite-unavailable fallback only.
-    if (o.provider === 'native') window.claude.native.interrupt(o.sessionId);
-    else stopClaudeTurn(o.sessionId);
+    // WHY a switch (was: native → interrupt, EVERYTHING ELSE → stopClaudeTurn): an Antigravity session's Stop is
+    // `session/cancel` through its ACP host (slice 2); sending it Claude's Escape would do nothing and look like it worked.
+    switch (o.provider) {
+      case 'native': window.claude.native.interrupt(o.sessionId); return;
+      case 'claude': case undefined: stopClaudeTurn(o.sessionId); return; // undefined = a legacy screen that never named its provider
+      case 'shell': return; // a terminal has no assistant turn to stop
+      case 'antigravity': throw new Error('Stopping an Antigravity turn is not supported yet.');
+    }
   };
   const turn = o.turn;
   if (!optimisticScreen() || !turn) { write(); return; }
