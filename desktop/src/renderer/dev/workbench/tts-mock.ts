@@ -7,6 +7,8 @@ const story = () => (typeof location === 'undefined' ? '1' : new URLSearchParams
 const MAKERS: TtsStatus['makers'] = [
   { id: 'openai-voice', service: 'OpenAI', label: 'OpenAI voice', voices: ['marin', 'nova', 'onyx', 'shimmer'], defaultVoice: 'marin', hasAccount: true },
   { id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck', 'Charon'], defaultVoice: 'Kore', hasAccount: true },
+  // WHY: so the picker can be drawn with OpenRouter in it (`?readAloudDemo=openrouter` selects it).
+  { id: 'openrouter-voice', service: 'OpenRouter', label: 'OpenRouter Gemini voice', voices: ['Kore', 'Puck', 'Charon'], defaultVoice: 'Kore', hasAccount: true },
 ];
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
@@ -19,7 +21,7 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
       settings,
       route: s === 'none' ? 'none' : s === 'phone' ? 'phone' : settings.mode,
       builtin: removed || s === 'removed' || s === 'offer' || s === 'downloading' ? { state: 'needs-download', sizeMb: 65 } : { state: 'ready' },
-      cloud: s === 'none' ? { ready: false, reason: 'No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.' } : { ready: true, makerLabel: 'Google voice', service: 'Google', voice: 'Kore' },
+      cloud: s === 'none' ? { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' } : { ready: true, makerLabel: 'Google voice', service: 'Google', voice: 'Kore' },
       makers: MAKERS,
     };
   };

@@ -207,6 +207,10 @@ const GEMINI_VOICES = ['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir', 'Leda', 'Or
 const SOUND_MAKERS: readonly SoundMaker[] = [
   { id: 'gemini-voice', label: 'Google Gemini voice', service: 'google', model: 'gemini-3.8-flash-tts', voices: GEMINI_VOICES, defaultVoice: 'Kore' },
   { id: 'openai-voice', label: 'OpenAI GPT-4o mini voice', service: 'openai', model: 'gpt-4o-mini-tts', voices: OPENAI_VOICES, defaultVoice: 'marin' },
+  // WHY listed last: pictures list OpenRouter's makers after Google's and OpenAI's. WHY Gemini TTS: OpenRouter's speech catalog
+  // (GET https://openrouter.ai/api/v1/audio/speech/models, public, read 2026-12-13) lists google/gemini-3.8-flash-tts with the very same 30
+  // voices and WAV output, and it is the only family that answers WAV (the app needs a WAV for the length and the AI label). gpt-4o-mini-tts is not listed there.
+  { id: 'openrouter-voice', label: 'OpenRouter Gemini voice', service: 'openrouter', model: 'google/gemini-3.8-flash-tts', voices: GEMINI_VOICES, defaultVoice: 'Kore' },
 ];
 /** Google's voice is the default sound maker (owner, 2026-12-13): OpenAI's speech models shut down 2027-01-06, so it is only used when chosen or when Google has no account. */
 export const DEFAULT_SOUND_MAKER_ID = 'gemini-voice';
@@ -267,6 +271,7 @@ function geminiRate(now: Date) {
 }
 
 /** Dollars for reading `text` aloud, from a known (or guessed) audio length, at the rates in force on `now` (Gemini's change on 2027-01-01). */
+/** `google` rates also stand in for OpenRouter's Gemini voice (same model, same listed prices). */
 export function computeSpeechCost(service: 'openai' | 'google', textChars: number, audioSec: number, now: Date = new Date()): number {
   const t = service === 'openai' ? { ...MEDIA_PRICE_TABLES.openaiSpeech } : { ...geminiRate(now), audioTokensPerSec: MEDIA_PRICE_TABLES.geminiSpeech.audioTokensPerSec };
   const textTokens = Math.ceil(textChars / 4);

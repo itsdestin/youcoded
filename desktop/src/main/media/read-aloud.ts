@@ -15,8 +15,9 @@ import type { MediaLedger } from './ledger';
 import type { MediaRunner } from './runner';
 import type { SoundRequest, SoundResult } from './types';
 
-const SERVICE_TYPE = { google: 'google', openai: 'openai' } as const;
-const SERVICE_WORDS = { google: 'Google', openai: 'OpenAI' } as const;
+const SERVICE_TYPE = { google: 'google', openai: 'openai', openrouter: 'openrouter' } as const;
+const SERVICE_WORDS = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' } as const;
+type SoundService = keyof typeof SERVICE_TYPE;
 /** WHY small first: the first sound should start quickly; later groups are larger so there are fewer paid requests. */
 const FIRST_GROUP_CHARS = 240;
 const LATER_GROUP_CHARS = 700;
@@ -64,7 +65,7 @@ export interface CloudReadDeps {
   runner: Pick<MediaRunner, 'reserveOrAskLimit' | 'failed'>;
   ledger: Pick<MediaLedger, 'init' | 'reserve' | 'markSent' | 'settle' | 'release' | 'markUnconfirmed'>;
   registry: { rowsOfType(type: ProviderConfig['type']): ProviderConfig[]; keyForRow(id: string): Promise<string | undefined> };
-  sound: (service: 'openai' | 'google', req: SoundRequest) => Promise<SoundResult>;
+  sound: (service: SoundService, req: SoundRequest) => Promise<SoundResult>;
   chatKeyOf(sessionId: string): string | null;
   idleMs?: number;
   log?: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
@@ -88,7 +89,7 @@ export class CloudReadAloud {
     for (const id of order) {
       const maker = id ? getSoundMaker(id) : undefined;
       if (!maker) continue;
-      const row = choosePayingRow(null, this.d.registry.rowsOfType(SERVICE_TYPE[maker.service as 'google' | 'openai']));
+      const row = choosePayingRow(null, this.d.registry.rowsOfType(SERVICE_TYPE[maker.service as SoundService]));
       const key = row ? await this.d.registry.keyForRow(row.id) : undefined;
       if (!row || !key) continue;
       // WHY the saved voice is used only for the saved maker: a voice name belongs to one service ("nova" is OpenAI's).
@@ -102,7 +103,7 @@ export class CloudReadAloud {
   async accounts(): Promise<Record<string, boolean>> {
     const out: Record<string, boolean> = {};
     for (const m of listSoundMakers()) {
-      const row = choosePayingRow(null, this.d.registry.rowsOfType(SERVICE_TYPE[m.service as 'google' | 'openai']));
+      const row = choosePayingRow(null, this.d.registry.rowsOfType(SERVICE_TYPE[m.service as SoundService]));
       out[m.id] = !!row && !!(await this.d.registry.keyForRow(row.id));
     }
     return out;
@@ -148,7 +149,7 @@ export class CloudReadAloud {
     const pick = req.sample
       ? await this.choose({ makerId: req.sample.makerId, voice: req.sample.voice })
       : await this.choose(settings);
-    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.', kind: 'no-account' };
+    if (!pick) return { ok: false, error: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.', kind: 'no-account' };
     let chatKey: string | null;
     if (req.sample) chatKey = SAMPLE_CHAT_KEY;
     else {
@@ -204,7 +205,7 @@ export class CloudReadAloud {
     const done = to >= r.sentences.length - 1;
     if (done || r.ended) await this.end(req.readId);
     else this.touch(req.readId, r);
-    return { ok: true, via: 'cloud', audio: { mime: sound.mime, base64: Buffer.from(sound.bytes).toString('base64') }, from, to, done, voiceLabel: `${SERVICE_WORDS[r.maker.service as 'google' | 'openai']} · ${r.voice}` };
+    return { ok: true, via: 'cloud', audio: { mime: sound.mime, base64: Buffer.from(sound.bytes).toString('base64') }, from, to, done, voiceLabel: `${SERVICE_WORDS[r.maker.service as SoundService]} · ${r.voice}` };
   }
 
   private async failedGroup(readId: string, r: Reading, e: unknown, text: string): Promise<TtsSpeakResult> {

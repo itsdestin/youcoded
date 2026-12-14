@@ -131,7 +131,7 @@ export default function ReadAloudVoice() {
             {sampleError && <p className="text-2xs text-fg-muted">{sampleError}</p>}
           </div>
         ) : (
-          <p className="text-2xs text-fg-muted">No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.</p>
+          <p className="text-2xs text-fg-muted">No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.</p>
         ))}
       </div>
     </section>

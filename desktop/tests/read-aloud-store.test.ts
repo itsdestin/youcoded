@@ -20,7 +20,7 @@ describe('what is read out of a message', () => {
 
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
   settings: { mode: 'builtin', makerId: null, voice: null }, route: 'builtin', builtin: { state: 'ready' },
-  cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.' }, makers: [], ...over,
+  cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' }, makers: [], ...over,
 });
 
 function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>) {

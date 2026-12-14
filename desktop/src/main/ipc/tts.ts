@@ -13,7 +13,7 @@ import { defineChannel, type MainChannelDef, type MainChannelCtx } from './chann
 
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('read aloud is not ready'); return s; };
 const windowOf = (ctx: MainChannelCtx): number => ctx.windowId ?? ctx.sender?.id ?? -1;
-const SERVICE_WORDS: Record<string, string> = { google: 'Google', openai: 'OpenAI' };
+const SERVICE_WORDS: Record<string, string> = { google: 'Google', openai: 'OpenAI', openrouter: 'OpenRouter' };
 /** WHY bounds: a phone can send this, and every sentence of a cloud read is paid text. */
 const MAX_SENTENCES = 4000;
 const MAX_CHARS = 120_000;
@@ -50,7 +50,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
     builtin: desktop ? getTtsService().builtinState() : null,
     cloud: pick
       ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
-      : { ready: false, reason: 'No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.' },
+      : { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' },
     makers: listSoundMakers().map((m) => ({ id: m.id, service: SERVICE_WORDS[m.service] ?? m.service, label: m.label, voices: [...m.voices], defaultVoice: m.defaultVoice, hasAccount: !!accounts[m.id] })),
   };
 }

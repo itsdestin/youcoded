@@ -82,7 +82,7 @@ export interface MediaRunnerDeps {
   providers: Record<'google' | 'openai' | 'openrouter', PictureProvider>;
   writeLabel: (file: string, kind: LabelKind, info: { maker: string; madeAt: string }) => Promise<LabelResult>;
   /** Sound (task 8): the one paid text-to-speech request, by service. Absent = make_sound says it is not available. */
-  sound?: (service: 'openai' | 'google', req: SoundRequest) => Promise<SoundResult>;
+  sound?: (service: 'openai' | 'google' | 'openrouter', req: SoundRequest) => Promise<SoundResult>;
   /** Video (task 7): the one paid POST, and the poller that finishes the job afterwards. Absent = make_video says it is not available. */
   video?: { startVideo(req: VideoStartRequest & { provider: VideoProvider }): Promise<VideoJob> };
   jobs?: Pick<MediaJobs, 'start' | 'reserve' | 'discard'>;
@@ -377,7 +377,7 @@ export class MediaRunner {
     let sound: SoundResult;
     try {
       // The ONE paid request, never retried (providers/sound.ts).
-      sound = await this.d.sound(offer.maker.service as 'openai' | 'google', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, now: (this.d.now ?? (() => new Date()))(), signal, fetch: this.d.fetch });
+      sound = await this.d.sound(offer.maker.service as 'openai' | 'google' | 'openrouter', { key, model: offer.maker.model, text: args.text, voice: offer.voice!, now: (this.d.now ?? (() => new Date()))(), signal, fetch: this.d.fetch });
     } catch (e) { return this.failed(chatKey, chargeId, offer, e); }
 
     // WHY the estimate's "about" flag is used only when the service gave no price: the estimate always guesses the spoken length; a stated or computed price carries its own flag.
@@ -440,7 +440,7 @@ export class MediaRunner {
     // WHY pictures only: the ChatGPT plan's image-generation note says nothing true about video.
     const chatgpt = chatType === 'chatgpt' && media === 'picture';
     this.d.asks.notice(req.sessionId, { kind: chatgpt ? 'chatgpt-only' : 'no-provider', media, prompt: args.prompt.slice(0, 300) });
-    if (media === 'sound') return notDone('Not done: no paid sound provider is connected (a Google or OpenAI key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the sound.');
+    if (media === 'sound') return notDone('Not done: no paid sound provider is connected (a Google, OpenAI or OpenRouter key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the sound.');
     if (media === 'video') return notDone('Not done: no paid video provider is connected (an OpenRouter or Google key is needed). Tell the user they need to connect one in Cloud providers, and offer free ways to get the video.');
     return notDone(chatgpt
       ? 'Not done: this chat runs on a ChatGPT plan, which only includes image generation on chatgpt.com, and no paid image provider is connected. Tell the user, and offer free ways to get the picture.'

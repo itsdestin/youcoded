@@ -40,10 +40,10 @@ describe('the Read-aloud voice card', () => {
     await screen.findByText('Service');
     expect(screen.getByText('Charged to your Google account.')).toBeTruthy();
   });
-  it('says to connect a key when no Google or OpenAI account is saved', async () => {
+  it('says to connect a key when no Google, OpenAI or OpenRouter account is saved', async () => {
     install('cloud', false);
     render(<ReadAloudVoice />);
-    await screen.findByText('No cloud voice is connected. Connect a Google or OpenAI key in Cloud providers.');
+    await screen.findByText('No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.');
   });
 
   it('offers Remove voice on the Built-in row when the voice is on this computer, and asks in place before deleting', async () => {

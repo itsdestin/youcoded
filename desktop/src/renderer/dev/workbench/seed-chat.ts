@@ -265,6 +265,7 @@ export function buildHydratePayload(): SerializedChatState {
   const soundMakers = [
     { id: 'gemini-voice', label: 'Gemini voice', service: 'Google', priceUsd: 0.001, priceKnown: true, approximate: true },
     { id: 'openai-voice', label: 'GPT-4o mini voice', service: 'OpenAI', priceUsd: 0.004, priceKnown: true, approximate: true },
+    { id: 'openrouter-voice', label: 'Gemini voice', service: 'OpenRouter', priceUsd: 0.001, priceKnown: true, approximate: true },
   ];
   const mediaAsks: Record<string, import('../../../shared/media-types').MediaAskFact> = {
     approve: { id: 'ma_wb1', kind: 'approve', media: 'picture', prompt: 'A quiet mountain valley at sunset, purple hills and a low orange sun', makers, makerId: 'nano-banana', shape: 'wide', limit: { spentUsd: 0, limitUsd: 5, options: [10, 15, 20, 25, 30] }, at: 0 },

@@ -719,6 +719,22 @@ describe('making a sound', () => {
     expect(spent().charges.map((c) => c.state)).toEqual(['settled']);
     expect(parseMediaLine(r.text)).toEqual({ kind: 'sound', charged: 'yes', id: r.mediaId, service: 'google' });
   });
+  it('with only an OpenRouter account the sound card offers OpenRouter\'s voice and the ONE paid call goes to the openrouter client', async () => {
+    rows.google = []; rows.openrouter = [row('r1', 'openrouter')]; runner = makeRunner({ sound: makeSound as any });
+    makeSound.mockImplementation(okSound({ costUsd: 0.02, costComputed: false, approximate: true }));
+    const p = callSound(); await waitCard();
+    expect(open()).toMatchObject({ makerId: 'openrouter-voice' });
+    expect(open().makers![0]).toMatchObject({ service: 'OpenRouter', label: 'Gemini voice', approximate: true });
+    await answer('approve'); const r = await p;
+    expect(makeSound.mock.calls[0][0]).toBe('openrouter');
+    expect(makeSound.mock.calls[0][1]).toMatchObject({ key: 'key-r1', model: 'google/gemini-3.8-flash-tts', voice: 'Kore' });
+    expect(r.text).toMatch(/cost about \$0\.02/);
+    expect(parseMediaLine(r.text)).toMatchObject({ kind: 'sound', charged: 'yes', service: 'openrouter' });
+  });
+  it('with no sound account at all the notice names Google, OpenAI and OpenRouter', async () => {
+    rows.google = []; runner = makeRunner({ sound: makeSound as any });
+    expect((await callSound()).text).toMatch(/a Google, OpenAI or OpenRouter key is needed/);
+  });
   it('an approximate cost (OpenAI) is settled at that figure and recorded as approximate, so the box can say "about"', async () => {
     rows.google = []; rows.openai = [row('o1', 'openai')]; runner = makeRunner({ sound: makeSound as any });
     makeSound.mockImplementation(okSound({ costUsd: 0.013, costComputed: false, approximate: true, mime: 'audio/wav' }));

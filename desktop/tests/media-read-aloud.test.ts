@@ -105,6 +105,26 @@ describe('a cloud reading', () => {
     expect(sound).toHaveBeenCalledTimes(1);
   });
 
+  it('OpenRouter reads aloud: used when it is the only account, charged to that account, labelled with the service, voice kept', async () => {
+    rows.google = []; rows.openai = []; rows.openrouter = [row('r1', 'openrouter')];
+    const r: any = await reader.speak(req(), settings({ makerId: 'openrouter-voice', voice: 'puck' }));
+    expect(r).toMatchObject({ ok: true, voiceLabel: 'OpenRouter · Puck' });
+    expect(sound.mock.calls[0][0]).toBe('openrouter');
+    expect(sound.mock.calls[0][1]).toMatchObject({ key: 'key-r1', model: 'google/gemini-3.8-flash-tts', voice: 'Puck' });
+    expect(ledger.view(S).charges.map((c) => c.state)).toEqual(['settled']);
+    expect(await reader.accounts()).toEqual({ 'gemini-voice': false, 'openai-voice': false, 'openrouter-voice': true });
+  });
+  it('the default stays Google even when OpenRouter is saved too', async () => {
+    rows.openrouter = [row('r1', 'openrouter')];
+    await reader.speak(req(), settings());
+    expect(sound.mock.calls[0][0]).toBe('google');
+  });
+  it('the no-account message names all three services', async () => {
+    rows.google = []; rows.openai = []; rows.openrouter = [];
+    const r: any = await reader.speak(req(), settings());
+    expect(r.error).toBe('No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.');
+  });
+
   it('over the chat\'s limit shows the limit card; Stop on it reads nothing and charges nothing', async () => {
     await ledger.init();
     const sentences = long(12);

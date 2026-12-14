@@ -5,7 +5,7 @@ import { getSoundMaker, getVideoMaker, soundMakerIds, videoMakerIds, estimateSou
 
 describe('sound and video catalog', () => {
   it('lists makers with voices and a default voice that exists', () => {
-    expect(soundMakerIds().sort()).toEqual(['gemini-voice', 'openai-voice']);
+    expect(soundMakerIds().sort()).toEqual(['gemini-voice', 'openai-voice', 'openrouter-voice']);
     for (const id of soundMakerIds()) { const m = getSoundMaker(id)!; expect(m.voices).toContain(m.defaultVoice); }
     expect(videoMakerIds().length).toBe(3);
   });
@@ -48,6 +48,16 @@ describe('sound and video catalog', () => {
     expect(estimateSound(m, 'x'.repeat(300), firstMoment).usd).toBeGreaterThan(estimateSound(m, 'x'.repeat(300), lastMoment).usd);
     // OpenAI has no dated change
     expect(computeSpeechCost('openai', 400, 10, firstMoment)).toBe(computeSpeechCost('openai', 400, 10, lastMoment));
+  });
+  it('OpenRouter reads aloud with Gemini TTS through its own speech service, listed after Google and OpenAI (as pictures do); Google stays the default', () => {
+    expect(listSoundMakers().map((m) => m.id)).toEqual(['gemini-voice', 'openai-voice', 'openrouter-voice']);
+    const m = getSoundMaker('openrouter-voice')!;
+    expect(m).toMatchObject({ service: 'openrouter', model: 'google/gemini-3.8-flash-tts', defaultVoice: 'Kore' });
+    expect(m.voices).toEqual(getSoundMaker('gemini-voice')!.voices); // OpenRouter publishes the same 30 Gemini voices for this model
+    expect(shortMakerName(m.label)).toBe('Gemini voice');
+    const t = new Date('2026-12-13T00:00:00Z');
+    expect(estimateSound(m, 'x'.repeat(300), t)).toMatchObject({ known: true, approximate: true });
+    expect(estimateSound(m, 'x'.repeat(300), t).usd).toBe(estimateSound(getSoundMaker('gemini-voice')!, 'x'.repeat(300), t).usd);
   });
   it('Google is the default sound maker, and each maker\'s name still means something once the service word is taken off', () => {
     expect(DEFAULT_SOUND_MAKER_ID).toBe('gemini-voice');
