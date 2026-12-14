@@ -8,7 +8,7 @@ import { returnToApp } from './headless/host-bridge';
 // two copies of these steps drifted and the newer one broke in the installed app).
 import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
-import { claudeBox, claudeBoxSetUp } from './claude-box';
+import { claudeBox, claudeBoxSetUp, onClaudeBoxProgress } from './claude-box';
 import {
   FirstRunState,
   FirstRunStep,
@@ -540,7 +540,14 @@ export class FirstRunManager extends EventEmitter {
     if (!present.installed) {
       this.updatePrereq('claude', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Claude Code...' });
-      const installed = await installClaude();
+      // iPhone: the box's first start reports its stage and download share, shown on the card (Destin picked the
+      // design on deck claude-install-progress, 2026-12-13). Nothing reports it elsewhere, so the card's spinner line
+      // stays as it was there. Throttled to the page's own once-a-second pace.
+      // WHY straight to the screen, not updateState: a passing progress figure is not worth saving, and updateState
+      // writes the setup file synchronously (performance rule 1) once a second for the whole download.
+      const stopProgress = onClaudeBoxProgress((p) => { this.state.claudeInstall = p; this.emitState(); });
+      let installed: Awaited<ReturnType<typeof installClaude>>;
+      try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });

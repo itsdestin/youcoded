@@ -24,9 +24,11 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 const ensure = vi.fn();
 let boxPresent = true;
 let setUpBefore = true;
+let progressListener: ((p: { stage: 'ready' | 'download'; ratio?: number; mb?: number }) => void) | null = null;
 vi.mock('../src/main/claude-box', () => ({
   claudeBox: () => (boxPresent ? { ensure } : null),
   claudeBoxSetUp: async () => setUpBefore,
+  onClaudeBoxProgress: (fn: typeof progressListener) => { progressListener = fn; return () => { progressListener = null; }; },
 }));
 
 import * as prereq from '../src/main/prerequisite-installer';
@@ -84,6 +86,22 @@ describe('setup on a device whose Claude Code runs in the box', () => {
     expect(m.detectNode).not.toHaveBeenCalled();
     expect(m.ensureNode).not.toHaveBeenCalled();
     expect(seen).not.toContain('claude:installing');
+  });
+
+  it("the box's first-start progress reaches setup's state while Claude Code installs, and is gone after", async () => {
+    // The installing card shows the stage and the measured download (deck claude-install-progress, owner's pick).
+    let finish!: () => void;
+    m.installClaude.mockReturnValue(new Promise((ok) => { finish = () => ok({ success: false, error: 'stop here' }); }));
+    const fr = new FirstRunManager();
+    await fr.run();
+    const login = fr.handleOAuthLogin().catch(() => { /* benign: the install is made to fail; only the progress matters */ });
+    await vi.waitFor(() => expect(progressListener).not.toBeNull());
+    progressListener!({ stage: 'download', ratio: 0.5, mb: 119 });
+    expect(fr.getState().claudeInstall).toEqual({ stage: 'download', ratio: 0.5, mb: 119 });
+    finish();
+    await login;
+    expect(progressListener).toBeNull();
+    expect(fr.getState().claudeInstall).toBeUndefined();
   });
 
   it('a box that fails to start does not break setup (the sign-in tries again)', async () => {

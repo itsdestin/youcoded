@@ -66,7 +66,11 @@ type Pair = { host?: WebSocket; box?: WebSocket; early: Held[]; late: Held[]; lo
 /** How long a session's thread may stay away after a cut before its program in the box is hung up. */
 const HOST_AWAY_MS = 25_000;
 
-export async function startBoxBridge(opts: { home: string; log?: (line: string) => void; onTunnel?: (name: string, connection: Duplex) => void; /** Tests only: a shorter wait for the page's return. */ awayMs?: number }): Promise<BoxBridge> {
+/** How far the box's first start has got (the page's `progress` messages): getting its tools, or downloading Claude
+ *  Code with `ratio` 0-1 of the program written so far. */
+export interface BoxProgress { stage: 'ready' | 'download'; ratio?: number; /** The download's own size, MB (shown as "X of N MB"). */ mb?: number }
+
+export async function startBoxBridge(opts: { home: string; log?: (line: string) => void; onTunnel?: (name: string, connection: Duplex) => void; onProgress?: (p: BoxProgress) => void; /** Tests only: a shorter wait for the page's return. */ awayMs?: number }): Promise<BoxBridge> {
   const log = opts.log ?? (() => { /* quiet unless asked */ });
   const token = randomBytes(24).toString('hex');
   let wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -200,6 +204,7 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
         log(`[bridge] the box is back (${held.length} request(s) waited)`);
         for (const text of held.splice(0)) ws.send(text);
       }
+      if (m.progress && opts.onProgress) { try { opts.onProgress(m.progress as BoxProgress); } catch { /* benign: a listener's own fault must not stop the start */ } }
       if (m.ready) { up = true; readyOk({ claude: m.claude ?? null, ...(m.claudeError ? { claudeError: String(m.claudeError) } : {}) }); }
       if (m.failed) readyNo(new Error(String(m.failed)));
       if (m.id && waiting.has(m.id)) {

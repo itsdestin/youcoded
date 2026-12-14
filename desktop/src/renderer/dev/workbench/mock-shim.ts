@@ -3536,6 +3536,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       // `?authMode=chatgpt|oauth|apikey` pins the sign-in screen's in-flight
       // state (design 2026-09-04: the ChatGPT round-trip has its own waiting copy).
       authMode: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('authMode')) || 'none',
+      // `?claudeStage=ready|download`: the iPhone box's first-start progress on the installing card (42% downloaded).
+      ...(firstRunParams.get('claudeStage') === 'ready' ? { claudeInstall: { stage: 'ready' } }
+        : firstRunParams.get('claudeStage') === 'download' ? { claudeInstall: { stage: 'download', ratio: 0.42, mb: 119 } } : {}),
       authComplete: true,
     }),
   };

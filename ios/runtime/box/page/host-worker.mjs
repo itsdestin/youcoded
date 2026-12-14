@@ -210,6 +210,12 @@ try {
   // engine's stand-in fetched a second Node into the SHARED home (the phone's Documents, backed up and slow); and
   // Claude Code reaches for Python constantly, which was simply missing. `/usr/bin/npm`, not `command -v npm`: the
   // stand-in is also called npm. npm is in Alpine's "community" list, which the box does not have turned on.
+  // Progress for setup's card (Destin, 2026-12-13, picked on deck claude-install-progress: one line naming the stage over
+  // setup's gradient bar, with MB while downloading). Only sent on a first start: a box that already has its tools and
+  // Claude Code is ready in under a second and says nothing.
+  const progress = (p) => tell({ progress: p });
+  const firstStart = (await sh('[ -x "$HOME/.local/bin/claude" ] && [ -x /usr/bin/npm ] && echo had', 20000)).out !== 'had';
+  if (firstStart) progress({ stage: 'ready' });
   const tools = await sh('command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo had || { grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null; sudo apk add --no-cache bash git curl nodejs npm python3 py3-pip >/dev/null 2>&1; command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo added || echo failed; }', 600000);
   log(`tools: ${tools.out || tools.err}`);
   // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
@@ -220,6 +226,28 @@ try {
   // travels to the backend as `claudeError`, which setup's "Show details" shows.
   const VERSION = /^\d+\.\d+\.\d+/;
   let cc = { code: null, out: '', err: '' };
+  // WHY the download is measured from the file it is written to: the engine's installer prints nothing while it
+  // downloads, but it unpacks as it goes into ~/.local/share/claude/versions/<version>.kw-part.<n>, whose finished size
+  // Anthropic's release manifest gives. A failed read just leaves the bar where it was.
+  let watch = null;
+  if (firstStart) {
+    // The manifest is spread over many lines: joined first, then the one platform's entry, then its "size".
+    const total = Number((await sh('v=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest) && curl -fsSL "https://downloads.claude.ai/claude-code-releases/$v/manifest.json" | tr -d "\\n " | grep -o \'"linux-arm64-musl":{[^}]*}\' | grep -o \'"size":[0-9]*\' | grep -o \'[0-9]*$\'', 20000).catch(() => ({ out: '' }))).out) || 0;
+    // The compressed download's own size (what "X of N MB" means to a person); the bar's ratio is of the unpacked
+    // program, which is what the file being measured grows to.
+    const mb = Math.round((Number((await sh('v=$(curl -fsSL https://downloads.claude.ai/claude-code-releases/latest) && curl -fsSIL "https://downloads.claude.ai/claude-code-releases/$v/linux-arm64-musl/claude.zst" | grep -i "^content-length" | tail -n 1 | tr -dc 0-9', 20000).catch(() => ({ out: '' }))).out) || 0) / 1e6) || undefined;
+    progress({ stage: 'download', ratio: 0, mb });
+    if (total > 0) {
+      let busy = false;
+      watch = setInterval(async () => {
+        if (busy) return; busy = true;
+        try {
+          const got = Number((await sh('stat -c %s $HOME/.local/share/claude/versions/*.kw-part.* 2>/dev/null | head -n 1', 5000)).out) || 0;
+          if (got > 0) progress({ stage: 'download', ratio: Math.min(1, got / total), mb });
+        } catch { /* benign: the next tick tries again */ } finally { busy = false; }
+      }, 1000);
+    }
+  }
   for (let attempt = 1; attempt <= 3; attempt++) {
     cc = await sh('claude --version 2>&1', 600000).catch((e) => ({ code: null, out: '', err: String(e && e.message || e) }));
     const last = cc.out.split('\n').pop() || '';
@@ -227,6 +255,7 @@ try {
     if (VERSION.test(last)) { cc.out = last; break; }
     if (attempt < 3) await new Promise((r) => setTimeout(r, 3000 * attempt));
   }
+  if (watch) clearInterval(watch);
   // WHY an "opener": when Claude Code wants a web page opened (its sign-in above all), it runs the program named in
   // BROWSER. This one hands the address to the app (over the socket ../register.ts opens), which opens it on the phone.
   const OPENER = '#!/bin/sh\nexec node -e \'const c=require("net").createConnection("/tmp/youcoded-open.sock",()=>c.end(process.argv[1]+"\\n"));c.on("error",()=>process.exit(1))\' "$1"\n';

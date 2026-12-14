@@ -48,6 +48,7 @@ function ProgressBar({ percent }: { percent: number }) {
 function AuthScreen({
   authMode,
   claudeInstalling,
+  claudeInstall,
   onOAuth,
   onChatGpt,
   onOpenRouter,
@@ -70,6 +71,8 @@ function AuthScreen({
   onApiKey: (key: string, service: KeyService) => void;
   // S-1: Claude Code installs after "Log in with Claude", not before the screen.
   claudeInstalling: boolean;
+  /** iPhone: the box's first-start stage and download share (FirstRunState.claudeInstall); absent elsewhere. */
+  claudeInstall?: FirstRunState['claudeInstall'];
   // The wait screen's way back (Destin, 2026-10-03): without it, changing your mind after
   // pressing a sign-in button meant restarting the app.
   onCancel: () => void;
@@ -79,6 +82,20 @@ function AuthScreen({
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
   // The way last pressed, so the offline notice's Try again repeats exactly that sign-in.
   const [lastWay, setLastWay] = useState<WayIn | null>(null);
+  // "Getting ready" has no measure (the box installing its tools, ~19 s on an iPhone): the bar creeps from 4% toward
+  // 28% on time alone, slowing as it goes, so it never looks frozen and never reaches the download's share. Ticks only
+  // while that stage is on screen and the page is visible (performance rule 2).
+  const readying = authMode === 'oauth' && claudeInstalling && claudeInstall?.stage === 'ready';
+  const [readyPct, setReadyPct] = useState(4);
+  useEffect(() => {
+    if (!readying) { setReadyPct(4); return; }
+    const t0 = Date.now();
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setReadyPct(4 + 24 * (1 - Math.exp(-(Date.now() - t0) / 12_000)));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [readying]);
 
   // The waiting line keeps the card around it (P-6): the screen does not
   // change shape between pressing a button and coming back from the browser.
@@ -86,6 +103,22 @@ function AuthScreen({
   // boxes the app opens onto.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
+  if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
+    // iPhone (Destin, deck claude-install-progress, 2026-12-13): "Setup's bar", plus "keep our braille spinner directly to
+    // the left of getting ready/downloading" and "you will be asked to sign in shortly". Getting ready has no measure:
+    // it holds the bar's first 30%, moved there at once, and the download fills the rest as it is measured.
+    const downloading = claudeInstall.stage === 'download';
+    const pct = downloading ? 30 + 70 * Math.min(1, Math.max(0, claudeInstall.ratio ?? 0)) : readyPct;
+    return (
+      <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
+        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{downloading ? 'Downloading Claude Code…' : 'Getting ready…'}</p>
+        <ProgressBar percent={pct} />
+        <p className="text-xs text-fg-muted">
+          {downloading && claudeInstall.mb ? `${Math.round(claudeInstall.mb * Math.min(1, claudeInstall.ratio ?? 0))} of ${claudeInstall.mb} MB · ` : ''}You will be asked to sign in shortly.
+        </p>
+      </div>
+    );
+  }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
       <div className={card}>
@@ -383,6 +416,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
+                claudeInstall={state.claudeInstall}
               />
             )}
 

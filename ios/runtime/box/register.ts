@@ -7,7 +7,7 @@
 import { EventEmitter } from 'events';
 import os from 'os';
 import { Worker } from 'worker_threads';
-import { setClaudeBox, hookInlet } from '../../../desktop/src/main/claude-box';
+import { setClaudeBox, hookInlet, publishClaudeBoxProgress } from '../../../desktop/src/main/claude-box';
 import { BOX_HOOK_SOCKET, BOX_OPEN_SOCKET } from './node-pty-box-names';
 import net from 'net';
 import fs from 'fs';
@@ -36,6 +36,8 @@ function ensure(): Promise<BoxBridge> {
   const attempt = (async () => {
     const bridge = await startBoxBridge({
       home: os.homedir(), log: (line) => log('INFO', 'box', line),
+      // A first start's stages and download share, for setup's card (claude-box.ts onClaudeBoxProgress).
+      onProgress: (p) => publishClaudeBoxProgress(p),
       // A hook script in the box dialled the app: hand its connection to the app's hook relay.
       onTunnel: (name, connection) => {
         if (name === 'open') return openFromBox(bridge, connection);

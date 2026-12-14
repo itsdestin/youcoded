@@ -35,6 +35,20 @@ let inlet: HookInlet | null = null;
 export function setHookInlet(fn: HookInlet | null): void { inlet = fn; }
 export function hookInlet(): HookInlet | null { return inlet; }
 
+// How far the box's first start has got (the page reports it; ios/runtime/box/register.ts publishes it here). WHY here:
+// setup (first-run.ts) shows it on the "Installing Claude Code" card, and setup must not import the iPhone-only code.
+export interface ClaudeBoxProgress { stage: 'ready' | 'download'; ratio?: number; mb?: number }
+const progressListeners = new Set<(p: ClaudeBoxProgress) => void>();
+/** Listen to the box's start progress; returns the stop function. */
+export function onClaudeBoxProgress(fn: (p: ClaudeBoxProgress) => void): () => void {
+  progressListeners.add(fn);
+  return () => { progressListeners.delete(fn); };
+}
+/** Called by the iPhone's box (register.ts) as its first start moves on. */
+export function publishClaudeBoxProgress(p: ClaudeBoxProgress): void {
+  for (const fn of progressListeners) { try { fn(p); } catch { /* benign: one listener's fault must not stop the others */ } }
+}
+
 let box: ClaudeBox | null = null;
 /** Called once by the iPhone backend at start-up. Nothing on desktop or Android calls it. */
 export function setClaudeBox(b: ClaudeBox | null): void { box = b ? gated(b) : null; }
