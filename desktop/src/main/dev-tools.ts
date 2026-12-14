@@ -233,7 +233,9 @@ function execProbe(cmd: string, args: string[]): Promise<DiagProbe> {
     execFile(command, args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: 256 * 1024, shell }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message || '').split('\n')[0].trim();
-        resolve({ ok: false, text: `${cmd}: not found / failed (${msg.slice(0, 120)})` });
+        // WHY redact BEFORE cutting to 120 chars: a long home folder (macOS temp/user paths) pushes a
+        // token across the cut, leaving a fragment too short for the final scrub to recognise.
+        resolve({ ok: false, text: `${cmd}: not found / failed (${redactLog(msg, os.homedir()).slice(0, 120)})` });
       } else {
         resolve({ ok: true, text: String(stdout).split('\n')[0].trim() });
       }
