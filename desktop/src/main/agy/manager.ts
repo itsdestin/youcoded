@@ -10,6 +10,7 @@ import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
+import type { AgyStore } from './store';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
 
 /**
@@ -41,6 +42,8 @@ export interface AgyManagerDeps {
   resolveCommand?: (command: string) => string;
   /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
+  /** Our own copy of every chat (header + events). Absent = nothing is persisted (unit tests of unrelated behaviour). */
+  store?: AgyStore;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
   rememberedAllowEnabled?: () => boolean;
   log?: AgyPermissionDeps['log'];
@@ -97,18 +100,7 @@ export class AgyManager {
   async create(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
     if (this.hosts.has(sessionId)) throw new AgyCreateError('start-failed', 'This Antigravity chat is already open.');
     const agyPath = await this.resolveAgy();
-    const host = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
-      onTranscriptEvent: (event) => this.publish.transcript(sessionId, event),
-      onSideUpdate: (update) => this.publish.side(sessionId, update),
-      onStateChange: (state) => {
-        // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
-        if (state === 'dead') this.permissions.cancelSession(sessionId);
-        this.publish.state?.(sessionId, state);
-      },
-      onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
-      ...this.deps.hostOptions?.(sessionId),
-    });
+    const host = this.makeHost(sessionId, opts, agyPath);
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, opts.cwd);
@@ -121,7 +113,56 @@ export class AgyManager {
       throw this.createError(error);
     }
     if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was starting.');
+    await this.persistHeader(sessionId, opts, host.agySessionId);
     return { agySessionId: host.agySessionId };
+  }
+
+  /**
+   * One AgyHost wired to the publishers AND to our own store. WHY the store sits here, between the host and the publish:
+   * every event the screen sees (the user's own line, streamed text, tools, turn ends) is written first, so what a restart
+   * reads back is what was shown. A write failure is logged, never thrown: the chat must keep working.
+   */
+  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string): AgyHost {
+    const host: AgyHost = new AgyHost({
+      sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
+      onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
+      onSideUpdate: (update) => { this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update); },
+      onStateChange: (state) => {
+        // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
+        if (state === 'dead') this.permissions.cancelSession(sessionId);
+        this.publish.state?.(sessionId, state);
+      },
+      onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
+      ...this.deps.hostOptions?.(sessionId),
+    });
+    return host;
+  }
+
+  private readonly lastAcpId = new Map<string, string | null>();
+
+  private persistHeader(sessionId: string, opts: AgyCreateOptions, acpSessionId: string | null): Promise<void> {
+    this.lastAcpId.set(sessionId, acpSessionId);
+    const store = this.deps.store;
+    if (!store) return Promise.resolve();
+    return store.create({ v: 1, provider: 'antigravity', sessionId, acpSessionId, cwd: opts.cwd, ...(opts.modelId ? { model: opts.modelId } : {}), createdAt: Date.now() })
+      .catch((e) => this.deps.log?.('antigravity chat header could not be saved', { sessionId, error: String(e) }));
+  }
+
+  private persistEvent(sessionId: string, cwd: string, event: TranscriptEvent, host: AgyHost): void {
+    const store = this.deps.store;
+    if (!store) return;
+    // WHY the id check on every event: a crash restart that had to start a NEW agy conversation changes the id; the header must follow or resume would look for the old one.
+    const acp = host.agySessionId;
+    if (acp && this.lastAcpId.has(sessionId) && this.lastAcpId.get(sessionId) !== acp) {
+      this.lastAcpId.set(sessionId, acp);
+      void store.updateHeader(cwd, sessionId, { acpSessionId: acp }).catch((e) => this.deps.log?.('antigravity session id could not be saved', { sessionId, error: String(e) }));
+    }
+    void store.append(cwd, event).catch((e) => this.deps.log?.('antigravity transcript line could not be saved', { sessionId, error: String(e) }));
+  }
+
+  private persistSide(sessionId: string, cwd: string, update: AgySideUpdate): void {
+    if (update.kind !== 'title' || !this.deps.store) return;
+    void this.deps.store.updateHeader(cwd, sessionId, { title: update.title }).catch((e) => this.deps.log?.('antigravity title could not be saved', { sessionId, error: String(e) }));
   }
 
   /** Name the failure from what agy or the spawn actually said. Only a -32000 answer is "signed out". */
@@ -158,11 +199,16 @@ export class AgyManager {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    const storeCwd = this.cwds.get(sessionId);
     this.cwds.delete(sessionId);
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;
     // the cards are then expired for the renderer (the dead-state hook already did it; this is the idempotent backstop).
     await host.destroy();
     this.permissions.cancelSession(sessionId);
+    // WHY after the host closed: its last streamed part is still merging in the store; write it before the chat is gone.
+    const cwd = storeCwd;
+    this.lastAcpId.delete(sessionId);
+    if (cwd && this.deps.store) await this.deps.store.flush(cwd, sessionId).catch(() => { /* benign: logged by the write itself on the next read; nothing more to do at close */ });
   }
 
   /** App quit: close every chat. One failure never skips the rest. */

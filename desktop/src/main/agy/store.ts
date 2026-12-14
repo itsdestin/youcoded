@@ -124,7 +124,10 @@ export class AgyStore {
       this.open.set(event.sessionId, { ...event, data: { ...event.data } } as TranscriptEvent);
       return flushed;
     }
-    return this.flush(cwd, event.sessionId).then(() => this.enqueue(file, () => this.appendLine(file, event)));
+    // WHY both enqueues happen synchronously: chaining the event behind flush()'s promise lets a later call's flush slip its part in first.
+    const flushed = this.flush(cwd, event.sessionId);
+    const written = this.enqueue(file, () => this.appendLine(file, event));
+    return flushed.then(() => written);
   }
 
   /** Write the open streaming part, if any. Call at turn end and before the chat closes. */
