@@ -153,7 +153,8 @@ describe('AgySkillsSync', () => {
     await new Promise((res) => setTimeout(res, 1200)); // the abandoned run ends (killed at 600 ms) and is recorded as failed
     expect(state(r).hash).toBe('');
     expect(state(r).lastError).toMatch(/timed out/);
-    expect(await r.sync.beforeChat()).toMatchObject({ ran: true, imported: ['alpha'] });
+    expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'backoff' }); // not hammered on every start
+    expect(await r.sync.sync({ force: true })).toMatchObject({ ran: true, imported: ['alpha'] });
     expect(state(r).hash).not.toBe('');
   });
 
@@ -271,6 +272,45 @@ describe('staging copies only what is inside the plugin', () => {
     expect(res.reason).toBeUndefined(); // too big is a note, not a failure to retry for ever
     expect(state(r).notConverted).toContainEqual({ name: 'beta', reason: expect.stringMatching(/larger than 64 MB/) });
     expect(fs.readdirSync(path.join(r.yc, 'agy-import-staging'))).toEqual([]);
+  });
+});
+
+describe('a failed sync is not retried on every chat start', () => {
+  it('a plugin with no manifest at all is skipped with a note, and fails nothing', async () => {
+    const r = rig({ alpha: 'standard', beta: 'root' });
+    fs.rmSync(path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'beta', 'plugin.json'));
+    const res = await r.sync.sync();
+    expect(res.reason).toBeUndefined();
+    expect(r.calls().some((c) => c.includes('agy-import-staging'))).toBe(false);
+    expect(state(r).hash).not.toBe('');
+    expect(state(r).notConverted).toContainEqual({ name: 'beta', reason: expect.stringMatching(/no plugin\.json/) });
+  });
+
+  it('after a failure the same fingerprint waits ten minutes, unless forced; a changed fingerprint retries at once', async () => {
+    let clock = 1_000_000;
+    let failing = true;
+    const calls: string[][] = [];
+    const run: NonNullable<ConstructorParameters<typeof AgySkillsSync>[0]['run']> = async (_p, args) => {
+      calls.push(args);
+      return failing ? { code: 1, stdout: '', stderr: 'boom' } : { code: 0, stdout: '', stderr: '' };
+    };
+    const r = rig({ alpha: 'standard' }, { run, now: () => clock });
+    expect((await r.sync.sync()).reason).toBe('failed');
+    expect(state(r).failedAt).toBe(1_000_000);
+    const n = calls.length;
+    clock += 5 * 60_000;
+    expect(await r.sync.sync()).toMatchObject({ ran: false, reason: 'backoff' });
+    expect(calls.length).toBe(n);
+    expect((await r.sync.sync({ force: true })).ran).toBe(true);
+    expect(calls.length).toBeGreaterThan(n);
+    const m = calls.length;
+    setEnabled(r, 'alpha@youcoded', false); // a changed fingerprint is a new situation
+    expect((await r.sync.sync()).ran).toBe(true);
+    expect(calls.length).toBeGreaterThan(m);
+    failing = false;
+    clock += 11 * 60_000;
+    expect((await r.sync.sync()).reason).toBeUndefined();
+    expect(state(r).failedAt).toBeUndefined();
   });
 });
 

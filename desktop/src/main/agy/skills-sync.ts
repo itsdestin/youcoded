@@ -29,11 +29,14 @@ export interface AgyImportState {
   notConverted: NotConverted[];
   /** Plain note about the last run that did not finish (timeout, agy error). Absent after a clean run. */
   lastError?: string;
+  /** When the last failed run ended, and the fingerprint it failed on: the same fingerprint is not retried for FAILURE_BACKOFF_MS. */
+  failedAt?: number;
+  failedHash?: string;
 }
 
 export interface SkillsSyncResult {
   ran: boolean;
-  reason?: 'no-agy' | 'settings-unreadable' | 'unchanged' | 'failed';
+  reason?: 'no-agy' | 'settings-unreadable' | 'unchanged' | 'failed' | 'backoff';
   imported?: string[];
   removed?: string[];
   error?: string;
@@ -68,12 +71,16 @@ export interface AgySkillsSyncOptions {
   commandTimeoutMs?: number;
   /** Quiet time after a skills change before syncing. */
   debounceMs?: number;
+  /** Clock (tests). */
+  now?: () => number;
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
 /** agy loads only this much of a skill's text (measured: `agy plugin validate` warns "only the first 24000 are loaded"). */
 const SKILL_BODY_LIMIT = 24_000;
 const MAX_SCANNED_FILES = 300;
+/** WHY: a plugin that fails every time (no manifest, wedged agy) must not re-run the import and all staging on every chat start. */
+const FAILURE_BACKOFF_MS = 10 * 60_000;
 
 export class AgySkillsSync {
   private inflight: Promise<SkillsSyncResult> | null = null;
@@ -101,6 +108,8 @@ export class AgySkillsSync {
         imported: Array.isArray(raw.imported) ? raw.imported.filter((n): n is string => typeof n === 'string') : [],
         notConverted: Array.isArray(raw.notConverted) ? raw.notConverted.filter((n): n is NotConverted => !!n && typeof n.name === 'string' && typeof n.reason === 'string') : [],
         ...(typeof raw.lastError === 'string' ? { lastError: raw.lastError } : {}),
+        ...(typeof raw.failedAt === 'number' ? { failedAt: raw.failedAt } : {}),
+        ...(typeof raw.failedHash === 'string' ? { failedHash: raw.failedHash } : {}),
       };
     } catch { return null; /* benign: no file = never used Antigravity; a torn file is rebuilt by the next sync */ }
   }
@@ -181,6 +190,8 @@ export class AgySkillsSync {
     }
   }
 
+  private now(): number { return this.opts.now?.() ?? Date.now(); }
+
   private cmdTimeout(): number { return this.opts.commandTimeoutMs ?? 20_000; }
 
   private async agyCommand(program: string, args: string[]): Promise<RunOutcome> {
@@ -197,6 +208,8 @@ export class AgySkillsSync {
     const hash = await computeSkillsHash(enabled);
     const state = await this.readState();
     if (state && state.hash === hash && !state.lastError && !force) return { ran: false, reason: 'unchanged' };
+    // WHY the same fingerprint only: a change in Claude's plugins is a new situation and retries at once; forced runs always go.
+    if (!force && state?.failedAt && state.failedHash === hash && this.now() - state.failedAt < FAILURE_BACKOFF_MS) return { ran: false, reason: 'backoff' };
     // WHY --force whenever the fingerprint moved (or on the first import): a plain import SKIPS plugins agy already has,
     // so an edited or upgraded plugin would never reach it. --force re-copies and leaves no duplicates (measured).
     const useForce = force || !state || state.hash !== hash;
@@ -215,6 +228,8 @@ export class AgySkillsSync {
     };
     take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
+      // WHY skipped, not failed: with no manifest there is nothing to import, and retrying cannot change that.
+      if (!plugin.rootManifest) { skippedBy.set(plugin.name, 'It has no plugin.json, so Antigravity cannot import it.'); continue; }
       const staged = await this.importStaged(agy, plugin, useForce);
       if ('skip' in staged) skippedBy.set(plugin.name, staged.skip); else take(staged, plugin.name);
     }
@@ -223,8 +238,8 @@ export class AgySkillsSync {
     const next: AgyImportState = {
       // WHY the old hash on failure: the same fingerprint must be retried next time, not recorded as done.
       hash: failures.length ? '' : hash,
-      importedAt: Date.now(), imported: [...imported].sort(), notConverted,
-      ...(failures.length ? { lastError: failures.join('; ').slice(0, 500) } : {}),
+      importedAt: this.now(), imported: [...imported].sort(), notConverted,
+      ...(failures.length ? { lastError: failures.join('; ').slice(0, 500), failedAt: this.now(), failedHash: hash } : {}),
     };
     await this.writeState(next);
     return failures.length

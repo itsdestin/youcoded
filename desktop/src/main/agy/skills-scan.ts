@@ -15,6 +15,8 @@ export interface EnabledPlugin {
   version: string;
   /** True when the plugin carries `.claude-plugin/plugin.json` (the only layout `agy plugin import claude` can see). */
   standardLayout: boolean;
+  /** True when the plugin has a root `plugin.json` (the layout that needs staging). A plugin with neither manifest cannot be imported at all. */
+  rootManifest: boolean;
   /** The name inside plugin.json, which may differ from the key's. */
   manifestName: string | null;
 }
@@ -47,7 +49,7 @@ export async function readEnabledPlugins(claudeDir: string): Promise<EnabledPlug
     const root = installPath && !dot ? await readJson(path.join(installPath, 'plugin.json')) : null;
     const manifest = dot ?? root;
     out.push({
-      key, name: key.split('@')[0]!, installPath, standardLayout: !!dot,
+      key, name: key.split('@')[0]!, installPath, standardLayout: !!dot, rootManifest: !!root,
       version: String(manifest?.version ?? entry?.version ?? ''),
       manifestName: typeof manifest?.name === 'string' ? manifest.name : null,
     });
