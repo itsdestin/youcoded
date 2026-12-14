@@ -32,7 +32,7 @@ import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
-import { isClaudeCode, hasNoPty } from '../shared/session-capabilities';
+import { isClaudeCode, hasNoPty, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -4726,7 +4726,8 @@ function AppInner() {
         // points (the composer and the status bar) are already gone for a shell
         // session; this closes the third — a /model typed into a command list
         // while Settings is open.
-        open={modelPickerOpen && !isShellSession}
+        // Antigravity's own model picker is a later slice; until then no popup at all (never the Claude one).
+        open={modelPickerOpen && hasModelPickerPopup(currentSession?.provider)}
         onClose={() => setModelPickerOpen(false)}
         sessionId={sessionId}
         // The popup only knows real ModelAlias values (highlights the active

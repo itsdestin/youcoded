@@ -81,3 +81,17 @@ export function sendsThroughNativeChannel(provider: string | undefined | null): 
 export function hasNoPty(provider: string | undefined | null): boolean {
   return isSessionProvider(provider) && !PROVIDER_CAPS[provider].usesPty;
 }
+
+/**
+ * Does the in-chat model popup (ModelPickerPopup) apply to this provider's chat? Claude Code (aliases, Effort, Fast) and native (its
+ * own bindings) do; a shell has no model; Antigravity's own picker is a later slice, so it must NOT get the Claude one.
+ * WHY an exhaustive switch: a provider added later must say here, at compile time, whether the popup is meant for it.
+ */
+export function hasModelPickerPopup(provider: string | undefined | null): boolean {
+  if (provider === undefined || provider === null) return true; // legacy record = Claude Code
+  if (!isSessionProvider(provider)) return false;
+  switch (provider) {
+    case 'claude': case 'native': return true;
+    case 'shell': case 'antigravity': return false;
+  }
+}

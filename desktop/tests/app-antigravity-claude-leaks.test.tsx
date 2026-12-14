@@ -11,6 +11,19 @@ vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
 
+// The two seams that let a test open the model popup in the real App without a click path: App hands its setter to
+// useChatViewHandlers, and the popup records the `open` prop it was given.
+const seam = vi.hoisted(() => ({ setOpen: null as null | ((o: boolean) => void), popupOpen: [] as boolean[] }));
+vi.mock('../src/renderer/hooks/use-chatview-handlers', async (importOriginal) => {
+  const real = await importOriginal<any>();
+  return { ...real, useChatViewHandlers: (setters: any) => { seam.setOpen = setters.setModelPickerOpen; return real.useChatViewHandlers(setters); } };
+});
+vi.mock('../src/renderer/components/ModelPickerPopup', async (importOriginal) => {
+  const real = await importOriginal<any>();
+  const Real = real.default;
+  return { ...real, default: (props: any) => { seam.popupOpen.push(!!props.open); return <Real {...props} />; } };
+});
+
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { mountAgyApp, agySession, AGY_ID } from './helpers/mount-agy-app';
 import { setConnectionMode } from '../src/renderer/platform';
@@ -48,5 +61,23 @@ describe('App with an Antigravity chat open', () => {
     await screen.findByLabelText('Settings');
     key({ shiftKey: true, key: 'Tab' });
     expect(sendInput).not.toHaveBeenCalledWith(AGY_ID, '\x1b[Z');
+  });
+});
+
+describe('the Claude model popup', () => {
+  const lastOpen = () => seam.popupOpen[seam.popupOpen.length - 1];
+  it('never opens for an Antigravity chat (it would offer Claude aliases and type /model into a session with no PTY)', async () => {
+    await mountAgyApp();
+    await screen.findByLabelText('Settings');
+    seam.popupOpen.length = 0;
+    act(() => seam.setOpen!(true));
+    expect(seam.popupOpen.length).toBeGreaterThan(0);
+    expect(lastOpen()).toBe(false);
+  });
+  it('still opens for a Claude Code chat', async () => {
+    await mountAgyApp({ sessions: [agySession({ provider: 'claude', model: 'sonnet' })] });
+    await screen.findByLabelText('Settings');
+    act(() => seam.setOpen!(true));
+    expect(lastOpen()).toBe(true);
   });
 });
