@@ -248,6 +248,40 @@ describe('native:submit-admin-password', () => {
   });
 });
 
+describe('an Antigravity chat on the native channels', () => {
+  // WHY these pin routing: native:send / native:interrupt / permission:respond are shared with the native host, and an Antigravity
+  // chat must reach AgyManager and never the native host (which would say not-live, or interrupt nothing).
+  const nativeHost = () => new Proxy({}, { get: (_t, name) => { throw new Error(`the native host must not be touched: ${String(name)}`); } });
+  const agy = (over: Record<string, unknown> = {}) => ({ has: (id: string) => id === 'agy-1', send: vi.fn(), stop: vi.fn(), respondPermission: vi.fn(() => true), ...over });
+
+  it('native:send goes to AgyManager: delivered is sent, not-sent is failed, and a send that may have landed rejects', async () => {
+    const noteSend = vi.fn();
+    const a = agy({ send: vi.fn().mockResolvedValueOnce({ status: 'delivered', steered: false }).mockResolvedValueOnce({ status: 'not-sent', reason: 'x' }).mockResolvedValueOnce({ status: 'uncertain', reason: 'died' }) });
+    const ctx = desktopCtx({ agy: a, nativeHost: nativeHost(), records: { noteSend } });
+    expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's1' }, ctx)).toEqual({ status: 'sent' });
+    expect(noteSend).toHaveBeenCalledWith('agy-1', 's1');
+    expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's2' }, ctx)).toEqual({ status: 'failed', reason: 'not-live' });
+    await expect(callAsync('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's3' }, ctx)).rejects.toThrow('died');
+    expect(noteSend).toHaveBeenCalledTimes(1); // only the delivered one is noted
+    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi');
+  });
+
+  it('native:interrupt is session/cancel for an Antigravity chat', async () => {
+    const a = agy();
+    await call('native:interrupt', { sessionId: 'agy-1' }, desktopCtx({ agy: a, nativeHost: nativeHost() }));
+    expect(a.stop).toHaveBeenCalledWith('agy-1');
+  });
+
+  it('permission:respond tries the native broker first, then AgyManager, and never the hook relay for an Antigravity card', async () => {
+    const respond = vi.fn(() => true);
+    bindPermissionHooks({ respond } as any);
+    const a = agy();
+    expect(await call('permission:respond', { requestId: 'agy-1', decision: { d: 1 } }, desktopCtx({ agy: a, nativeHost: { respondPermission: () => false } }))).toBe(true);
+    expect(a.respondPermission).toHaveBeenCalledWith('agy-1', { d: 1 });
+    expect(respond).not.toHaveBeenCalled();
+  });
+});
+
 describe('permission:respond', () => {
   it('the native broker answers first; otherwise the hook relay does; with neither the answer is false', async () => {
     const respond = vi.fn(() => true);

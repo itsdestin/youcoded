@@ -311,6 +311,9 @@ export class AgyHost {
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
     if (client !== this.client || this.destroyed) return Promise.resolve(permissionResult([], 'cancel'));
+    // WHY an ask proves a FIRST prompt was accepted (same reasoning as a streamed update in onNotification): agy can ask before it
+    // streams a single chunk, and without this send() would not resolve until the card is answered, leaving the composer waiting.
+    for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
     const params = request.params as unknown as AcpPermissionRequest;
     const translation = this.translator.permissionRequest(request.id, params);
     return new Promise<unknown>((resolve) => {
