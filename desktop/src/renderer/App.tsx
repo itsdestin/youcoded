@@ -4760,7 +4760,7 @@ function AppInner() {
         // points (the composer and the status bar) are already gone for a shell
         // session; this closes the third — a /model typed into a command list
         // while Settings is open.
-        // Antigravity's own model picker is a later slice; until then no popup at all (never the Claude one).
+        // Antigravity gets the popup too, but it shows only agy's own model list (ModelPickerPopup branches on the provider).
         open={modelPickerOpen && hasModelPickerPopup(currentSession?.provider)}
         onClose={() => setModelPickerOpen(false)}
         sessionId={sessionId}
@@ -4788,7 +4788,7 @@ function AppInner() {
         // Native model picker — the live bound modelId + a refresh callback so
         // the header reflects a mid-session swap (SessionInfo.model is the pill's
         // source; setBinding is in-memory, so we must update it here).
-        currentModelId={currentSession?.provider === 'native' ? currentSession?.model : undefined}
+        currentModelId={currentSession?.provider === 'native' || currentSession?.provider === 'antigravity' ? currentSession?.model : undefined}
         onNativeModelChanged={(modelId) => {
           if (!sessionId) return;
           setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, model: modelId } : s)));

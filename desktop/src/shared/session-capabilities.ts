@@ -84,14 +84,15 @@ export function hasNoPty(provider: string | undefined | null): boolean {
 
 /**
  * Does the in-chat model popup (ModelPickerPopup) apply to this provider's chat? Claude Code (aliases, Effort, Fast) and native (its
- * own bindings) do; a shell has no model; Antigravity's own picker is a later slice, so it must NOT get the Claude one.
+ * own bindings) do; a shell has no model; Antigravity gets the popup too but shows ONLY its own model list (no Effort, no Fast, no
+ * Claude aliases: ModelPickerPopup branches on the provider).
  * WHY an exhaustive switch: a provider added later must say here, at compile time, whether the popup is meant for it.
  */
 export function hasModelPickerPopup(provider: string | undefined | null): boolean {
   if (provider === undefined || provider === null) return true; // legacy record = Claude Code
   if (!isSessionProvider(provider)) return false;
   switch (provider) {
-    case 'claude': case 'native': return true;
-    case 'shell': case 'antigravity': return false;
+    case 'claude': case 'native': case 'antigravity': return true;
+    case 'shell': return false;
   }
 }

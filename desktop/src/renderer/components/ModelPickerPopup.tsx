@@ -48,7 +48,7 @@ interface Props {
   /** Runtime backend — native sessions get a provider-scoped model catalog
    *  (setBinding) instead of the Claude alias/effort/fast controls. */
   provider?: SessionProvider;
-  /** Native only — the session's current bound modelId (SessionInfo.model),
+  /** Native and Antigravity — the session's current modelId (SessionInfo.model),
    *  which App keeps current across swaps. Used to highlight the active row
    *  reliably even when the persisted session header (sessionsList) is stale
    *  (setBinding is an in-memory swap, not a header rewrite). */
@@ -102,7 +102,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // provider-scoped model catalog (grouped by provider) instead of the Claude
   // alias + effort + fast controls. Hooks live here unconditionally (before any
   // early return) to keep hook order stable across provider values.
-  const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string }>>([]);
+  const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean } }>>([]);
   const [providerLabels, setProviderLabels] = useState<Record<string, string>>({});
   const [nativeSearch, setNativeSearch] = useState('');
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
@@ -152,8 +152,9 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setSwitchPrompt(null);
   }, [open, provider]);
 
+  // WHY agy too: its rows come from the same catalog reply, and labelFor() names the current/target model in a failure sentence.
   useEffect(() => {
-    if (!open || provider !== 'native') return;
+    if (!open || (provider !== 'native' && provider !== 'antigravity')) return;
     Promise.all([
       window.claude.providers.catalog().catch(() => []),
       window.claude.providers.list().catch(() => []),
@@ -215,8 +216,23 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       onClose();
       return;
     }
-    // WHY inert: this popup never offers the Antigravity row (includeAntigravity is off here); a mid-chat model switch for agy is slice 3.
-    if (c.runtime === 'antigravity') { onClose(); return; }
+    if (c.runtime === 'antigravity') {
+      // WHY no choice to apply for the stand-in row: it means "agy's own default", which is what the chat already runs when no list is known.
+      if (!c.modelId || !sessionId) { onClose(); return; }
+      setNativeError(null);
+      setNativeSwapping(true);
+      // The same channel native uses (native:switch-model); main routes an Antigravity chat to session/set_model. Allowed mid-turn.
+      const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: c.modelId }, false)
+        .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
+      setNativeSwapping(false);
+      if (done.status === 'switched') { onNativeModelChanged?.(c.modelId); onClose(); return; }
+      setPickerEpoch((n) => n + 1); // the shared picker folded its list on the pick; reopen it under the message
+      // Never close on failure: closing reads as "changed", and it did not. Agy's own words ride in `detail`.
+      setNativeError(done.status === 'failed'
+        ? switchFailureMessage(done.reason, labelFor(currentModelId), labelFor(c.modelId), done.detail)
+        : switchFailureMessage('error', labelFor(currentModelId), labelFor(c.modelId)));
+      return;
+    }
     setNativeError(null);
     setNativeSwapping(true);
     // U11: the fit-checked switch. A chat the chosen model cannot hold is not
@@ -369,6 +385,11 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // native session would be a control that lies.
 
   const isNative = provider === 'native';
+  // Antigravity shows ONLY its own model list here: no Effort, no Fast, no Claude aliases (those are Claude Code PTY commands).
+  const isAgy = provider === 'antigravity';
+  // WHY agy's own default row when the chat never chose: the chat is running agy's default model, which agy's list marks `current`.
+  const agyModelId = currentModelId ?? catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current)?.id;
+  const agyValue: ModelChoice = agyModelId ? { runtime: 'antigravity', modelId: agyModelId } : { runtime: 'antigravity' };
 
   /** What the picker should show as the session's current model.
    *
@@ -412,7 +433,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         layer={2}
         role="dialog"
         aria-modal={true}
-        aria-label={isNative ? 'Model' : 'Model and effort'}
+        aria-label={isNative || isAgy ? 'Model' : 'Model and effort'}
         className="fixed flex flex-col rounded-lg"
         style={{ ...menuPos, width: 'min(24rem, 92vw)' }}
       >
@@ -424,10 +445,11 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
             <div className="p-3 pb-2">
               <ModelPicker
                 key={pickerEpoch}
-                value={isNative ? nativeValue : (currentModel ? { runtime: 'claude', alias: currentModel } : null)}
+                value={isAgy ? agyValue : isNative ? nativeValue : (currentModel ? { runtime: 'claude', alias: currentModel } : null)}
                 onSelect={(c) => { void applyChoice(c); }}
-                includeClaude={!isNative}
+                includeClaude={!isNative && !isAgy}
                 includeNative={isNative}
+                includeAntigravity={isAgy}
                 runsOn="host" // the conversation lives on the computer; a phone switching its model is executed there
                 defaultOpen
                 layout="flat"
@@ -446,7 +468,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 heading straight on the menu, the same weight for both, like the
                 rows above them. Fast mode keeps the shared switch row (its plain
                 `header` form, no icon) so its switch sits where every switch does. */}
-            {!isNative && (
+            {!isNative && !isAgy && (
               <div className="px-3 pt-1 pb-3 space-y-2">
                 <div className="space-y-1.5">
                   <span className="block text-xs font-medium text-fg">Effort</span>

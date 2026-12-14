@@ -63,8 +63,8 @@ describe('supportsAliasCycling', () => {
 });
 
 describe('Antigravity sessions are neither Claude aliases nor native bindings', () => {
-  it('draws no model chip rather than the Claude alias matcher\'s red "Model unknown"', () => {
-    expect(modelChipFor({ provider: 'antigravity', model: 'gemini-4-hydrogen-low' }, 'unknown')).toBeUndefined();
+  it('draws agy\'s own model, never the Claude alias matcher\'s red "Model unknown"', () => {
+    expect(modelChipFor({ provider: 'antigravity', model: 'gemini-4-hydrogen-low' }, 'unknown')).toMatchObject({ kind: 'native', neutral: true });
   });
   it('never cycles Claude aliases, which would type /model into a session with no terminal', () => {
     expect(supportsAliasCycling({ provider: 'antigravity' })).toBe(false);

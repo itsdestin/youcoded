@@ -110,7 +110,7 @@ const MODEL_DISPLAY: Record<ModelAlias | 'unknown', { label: string; color: stri
  */
 export type ModelChip =
   | { kind: 'alias'; alias: ModelAlias }
-  | { kind: 'native'; label: string; modelId: string }
+  | { kind: 'native'; label: string; modelId: string; /** Antigravity's model: never branded from its id */ neutral?: true }
   | { kind: 'unknown' };
 
 /** MODEL_DISPLAY row for the two Claude Code chip states. */
@@ -1118,7 +1118,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // shows an error state. The full id goes in the title because the label
         // is a best-effort prettification (and CSS-truncated when long).
         (() => {
-          const nStyle = nativeChipStyle(model.modelId, modelProviderType);
+          const nStyle = model.neutral ? nativeChipStyle('', null) : nativeChipStyle(model.modelId, modelProviderType);
           return (
             <Tooltip text={`${model.modelId} — click to change model`}>
             <button
