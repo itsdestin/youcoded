@@ -106,7 +106,13 @@ export class AgyPermissions {
       // WHY answer cancelled: the caller fires this and forgets it, so a throw (a verdict check, a publisher) left agy waiting on a card
       // that was never drawn, forever. `cancelled` is the one reply that is always valid and allows nothing.
       this.deps.log?.('agy permission ask failed; answered cancelled', { error: String(error instanceof Error ? error.message : error).slice(0, 200) });
-      if (!this.close(ask.requestId, 'cancelled', 'PermissionExpired')) this.deps.answer(sessionId, ask.requestId, 'cancelled');
+      // WHY a second guard: the same broken publisher can throw again from close()'s expiry event; close() has already removed the ask
+      // and answered agy by then, so the failure only needs logging - an escape here would be an unhandled rejection (the caller is `void`).
+      try {
+        if (!this.close(ask.requestId, 'cancelled', 'PermissionExpired')) this.deps.answer(sessionId, ask.requestId, 'cancelled');
+      } catch (again) {
+        this.deps.log?.('agy permission expiry could not be published', { error: String(again instanceof Error ? again.message : again).slice(0, 200) });
+      }
     }
   }
 

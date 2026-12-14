@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyManager, shouldTearDownAfterFailedStart, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyPermissions } from '../src/main/agy/permissions';
 import { AgyStore } from '../src/main/agy/store';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
@@ -500,5 +501,20 @@ describe('AgyManager persistence and resume', () => {
     // A program the operating system cannot start at all.
     const missing = rig([freshChat()], { store, hostOptions: () => ({ clientFactory: (options) => new AgyAcpClient({ ...options, binaryPath: path.join(tmp, 'no-such-program'), closeGraceMs: 5000 }) }) });
     await expect(missing.manager.create('yc-3', { cwd: tmp })).rejects.toMatchObject({ code: 'spawn-failed' });
+  });
+});
+
+describe('AgyPermissions when the publisher keeps failing', () => {
+  it('answers agy cancelled and never lets the failure escape as a rejection', async () => {
+    const answers: unknown[] = [];
+    const logs: string[] = [];
+    const perms = new AgyPermissions({
+      answer: (_s, _r, a) => { answers.push(a); return true; }, hook: () => { throw new Error('publisher broke'); },
+      cwdOf: () => tmp, rulesFor: async () => [], remember: async () => undefined, log: (m) => logs.push(m),
+    });
+    const ask = { requestId: 'agy:yc-1:1', toolName: 'Bash', toolInput: { command: 'echo hi' }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow' }] };
+    await expect(perms.onAsk('yc-1', ask as never)).resolves.toBeUndefined();
+    expect(answers).toEqual(['cancelled']);
+    expect(logs).toContain('agy permission ask failed; answered cancelled');
   });
 });
