@@ -271,6 +271,14 @@ export class AgyHost {
         },
         (error: unknown) => {
           if (client !== this.client) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); return; }
+          // WHY 'not-running' is not-sent: the client refuses before writing a byte, so agy never saw the line (unlike an exit mid-write,
+          // where we cannot know). Take the line back and say so, instead of leaving a possibly-lost message as "uncertain".
+          if (error instanceof AgyProcessError && error.kind === 'not-running') {
+            if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
+            pending.settle({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
+            this.turnEnded(client, () => this.translator.promptFailed(error));
+            return;
+          }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });

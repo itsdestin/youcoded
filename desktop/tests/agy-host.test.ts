@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
+import { AgyProcessError } from '../src/main/agy/acp-types';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySideUpdate } from '../src/main/agy/host';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
@@ -221,6 +222,26 @@ describe('AgyHost steering', () => {
     const refused = script(...begin, fail(3, -32603, 'nope'));
     const undelivered: Array<{ uuid: string; text: string }> = [];
     const r = rig([{ fixture: refused }], { onUndelivered: (info) => undelivered.push(info) });
+    await r.host.start();
+    expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent' });
+    const line = r.events.find((e) => e.type === 'user-message')!;
+    expect(undelivered).toEqual([{ uuid: line.uuid, text: 'hello' }]);
+  });
+});
+
+describe('AgyHost a message that was never written', () => {
+  it('is taken back and reported not-sent when the process was already gone at write time', async () => {
+    const quiet = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }));
+    const undelivered: Array<{ uuid: string; text: string }> = [];
+    const r = rig([{ fixture: quiet }], {
+      onUndelivered: (info) => undelivered.push(info),
+      clientFactory: (options) => {
+        const client = new AgyAcpClient({ ...options, binaryPath: process.execPath, args: [FAKE_AGY, quiet], closeGraceMs: 5000 });
+        // WHY patched: the request() guard that raises 'not-running' sits between the host's own running check and the write.
+        client.prompt = () => Promise.reject(new AgyProcessError('agy ACP process is not running', 'not-running'));
+        return client;
+      },
+    });
     await r.host.start();
     expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent' });
     const line = r.events.find((e) => e.type === 'user-message')!;
