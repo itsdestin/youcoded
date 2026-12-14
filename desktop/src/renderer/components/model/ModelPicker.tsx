@@ -58,8 +58,8 @@ import { getCapabilities } from '../../platform';
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
   | { runtime: 'native'; providerId: string; modelId: string }
-  // Antigravity (agy): the agent picks its own model; slice 3 lists agy's models here. Until then ONE row starts a chat on agy's default.
-  | { runtime: 'antigravity' };
+  // Antigravity (agy): `modelId` is agy's own model id (from its own list); missing = agy's default model.
+  | { runtime: 'antigravity'; modelId?: string };
 
 /** Labels for the shared alias list. The ALIASES are canonical in
  *  shared/model-ids.ts (StatusBar derives from the same place); only the
@@ -128,7 +128,7 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
 }
 
 function choiceKey(c: ModelChoice): string {
-  if (c.runtime === 'antigravity') return 'antigravity:default';
+  if (c.runtime === 'antigravity') return `antigravity:${c.modelId ?? 'default'}`;
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
 
@@ -717,13 +717,18 @@ export default function ModelPicker({
       }
     }
     if (includeAntigravity) {
-      // WHY always pickable (no `unavailable`): whether agy is installed or signed in is only known by trying; the create answers with a
-      // stable error code and the screen explains it (agy-error-copy.ts). Never an invented greyed-out reason.
-      const choice: ModelChoice = { runtime: 'antigravity' };
-      out.push({
-        key: choiceKey(choice), label: 'Antigravity', choice,
-        sourceId: ANTIGRAVITY_SOURCE, sourceLabel: 'Google', local: false, band: BAND_ANTIGRAVITY,
-      });
+      // One row per model agy itself named, its own name verbatim, in its own order (they arrive after the other catalog rows). While
+      // no list is known (the one-time fetch is running, or an older backend) the single stand-in row means agy's default.
+      // WHY `unavailable` only from an observed state (availability.ts): unknown is never greyed, so nothing is invented here.
+      const agyRows = catalog.filter((c) => c.providerId === 'antigravity');
+      for (const m of agyRows.length ? agyRows : [{ id: '', providerId: 'antigravity', label: 'Antigravity' } as CatalogRow]) {
+        const choice: ModelChoice = m.id ? { runtime: 'antigravity', modelId: m.id } : { runtime: 'antigravity' };
+        out.push({
+          key: choiceKey(choice), label: m.label, choice,
+          sourceId: ANTIGRAVITY_SOURCE, sourceLabel: 'Google', local: false, band: BAND_ANTIGRAVITY,
+          unavailable: unavailableReason(choice, data) ?? undefined,
+        });
+      }
     }
     return out;
   }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
@@ -861,7 +866,7 @@ export default function ModelPicker({
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
-    if (value.runtime === 'antigravity') return 'Antigravity';
+    if (value.runtime === 'antigravity') return value.modelId ?? 'Antigravity';
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);

@@ -3,7 +3,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, fireEvent, screen } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import ModelPicker from '../src/renderer/components/model/ModelPicker';
 import { AgyStartError } from '../src/renderer/components/AgyStartError';
 import { agyErrorCopy } from '../src/renderer/utils/agy-error-copy';
@@ -40,14 +40,85 @@ describe('the provider chooser offers Antigravity', () => {
   });
 });
 
+const agyRow = (id: string, label: string, status = 'ready', extra: Record<string, unknown> = {}) => ({ id, providerId: 'antigravity', label, agy: { status, ...extra } });
+const MODELS = [agyRow('gemini-4-neon-high', 'Gemini 4 Neon (High)', 'ready', { current: true }), agyRow('claude-opus-5-5-high', 'Claude Opus 5.5 (High)'), agyRow('gemini-4-carbon-medium', 'Gemini 4 Carbon (Medium)')];
+function bridgeWith(catalog: unknown[]) {
+  bridge();
+  (globalThis as any).window.claude.providers.catalog = vi.fn().mockResolvedValue(catalog);
+}
+const pickerRows = () => screen.getAllByRole('button').filter((b) => /· Google$/.test(b.textContent ?? ''));
+
+describe('the picker lists the models agy itself offers', () => {
+  it("one row per model, agy's own name verbatim and in agy's own order, and picking one chooses that model", async () => {
+    bridgeWith(MODELS);
+    const onSelect = vi.fn();
+    render(<ModelPicker value={null} onSelect={onSelect} includeAntigravity />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ });
+    expect(pickerRows().map((b) => b.textContent)).toEqual(['Gemini 4 Neon (High) · Google', 'Claude Opus 5.5 (High) · Google', 'Gemini 4 Carbon (Medium) · Google']);
+    expect(screen.queryByRole('button', { name: /^Antigravity ·/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ }));
+    expect(onSelect.mock.calls[0][0]).toEqual({ runtime: 'antigravity', modelId: 'claude-opus-5-5-high' });
+  });
+
+  it('the rows come after the Claude Code rows, and never take the Claude Code mark', async () => {
+    bridgeWith(MODELS);
+    const { container } = render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity includeClaude />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ });
+    const labels = screen.getAllByRole('button').map((b) => b.textContent ?? '');
+    expect(labels.findIndex((t) => t.startsWith('Sonnet'))).toBeLessThan(labels.findIndex((t) => t.startsWith('Gemini 4 Neon')));
+    const opus = screen.getByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ });
+    expect(opus.querySelector('svg[data-icon="claudecode"], [data-provider-icon="claudecode"]')).toBeNull();
+    expect(container).toBeTruthy();
+  });
+
+  it("the selected row is the chosen model, not just 'Antigravity'", async () => {
+    bridgeWith(MODELS);
+    render(<ModelPicker value={{ runtime: 'antigravity', modelId: 'claude-opus-5-5-high' }} onSelect={() => {}} includeAntigravity />);
+    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent('Claude Opus 5.5 (High)');
+  });
+
+  it("with no list yet (the one-time fetch is running) it keeps the single 'Antigravity' row, which means agy's default", async () => {
+    bridgeWith([agyRow('', 'Antigravity', 'unknown', { placeholder: true, probing: true })]);
+    const onSelect = vi.fn();
+    render(<ModelPicker value={null} onSelect={onSelect} includeAntigravity />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Antigravity/ }));
+    expect(onSelect.mock.calls[0][0]).toEqual({ runtime: 'antigravity' });
+  });
+
+  it('a definite signed-out greys every row with the reason; unknown never greys', async () => {
+    bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'signed-out' } })));
+    const out = render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await screen.findByText('Claude Opus 5.5 (High)', { exact: false });
+    expect(pickerRows().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    expect(screen.getAllByText('Sign in to use').length).toBe(3);
+    out.unmount();
+    bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'unknown' } })));
+    render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await screen.findByText('Claude Opus 5.5 (High)', { exact: false });
+    expect(pickerRows().some((b) => (b as HTMLButtonElement).disabled)).toBe(false);
+  });
+
+  it('not-installed greys the rows and says so', async () => {
+    bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'not-installed' } })));
+    render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await screen.findByText('Claude Opus 5.5 (High)', { exact: false });
+    expect(screen.getAllByText('Antigravity not installed').length).toBe(3);
+  });
+});
+
 describe('the create payload', () => {
-  it('an antigravity create carries no Claude alias, no skip-permissions, no binding and no preset', () => {
+  it("an antigravity create carries agy's own model id, no skip-permissions, no binding and no preset", () => {
     const args = buildSessionCreateArgs({
-      name: 'New Session', cwd: '/p', runtime: 'antigravity', model: 'sonnet', skipPermissions: true,
+      name: 'New Session', cwd: '/p', runtime: 'antigravity', model: 'claude-opus-5-5-high', skipPermissions: true,
       binding: { providerId: 'p', modelId: 'm' }, preset: 'coder',
     });
-    expect(args).toMatchObject({ provider: 'antigravity', skipPermissions: false });
-    expect(args.model).toBeUndefined();
+    expect(args).toMatchObject({ provider: 'antigravity', skipPermissions: false, model: 'claude-opus-5-5-high' });
     expect(args.binding).toBeUndefined();
     expect(args.preset).toBeUndefined();
   });
@@ -85,5 +156,36 @@ describe('each stable error code has its own accurate words and the right button
     render(<AgyStartError copy={agyErrorCopy(wrap('no-saved-chat'))!} onRetry={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.getByRole('button', { name: /report bug/i })).toBeInTheDocument();
+  });
+});
+
+describe('the new-session form hands the chosen Antigravity model to create', () => {
+  it("SessionStrip's Create passes agy's model id with the antigravity runtime (and an empty model for agy's default)", async () => {
+    const { default: SessionStrip } = await import('../src/renderer/components/SessionStrip');
+    const { ArtifactProvider } = await import('../src/renderer/state/ArtifactContext');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1200 });
+    (HTMLCanvasElement.prototype as any).getContext = () => ({ measureText: (t: string) => ({ width: t.length * 7 }), font: '' });
+    if (!document.getElementById('root')) { const r = document.createElement('div'); r.id = 'root'; document.body.appendChild(r); }
+    bridgeWith(MODELS);
+    Object.assign((globalThis as any).window.claude, {
+      tags: { list: async () => [] }, session: { getMeta: async () => ({ tags: [], flags: {}, note: '' }) }, on: { tagsChanged: () => () => {} },
+      platformFacts: { platform: 'linux', wayland: false },
+    });
+    const onCreateSession = vi.fn();
+    render(
+      <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
+        <SessionStrip sessions={[{ id: 'a', name: 'alpha', cwd: '/p', status: 'active', permissionMode: 'normal' } as any]} activeSessionId="a" onSelectSession={vi.fn()} onCreateSession={onCreateSession} onCloseSession={vi.fn()}
+          onOpenResumeBrowser={vi.fn()} onReorderSessions={vi.fn()} myWindowId={1} />
+      </ArtifactProvider>,
+    );
+    fireEvent.click(await screen.findByLabelText('All sessions'));
+    fireEvent.click(await screen.findByText('New session'));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5 \(High\)/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Create session/ }));
+    await waitFor(() => expect(onCreateSession).toHaveBeenCalled());
+    const call = onCreateSession.mock.calls[0];
+    expect(call[2]).toBe('claude-opus-5-5-high');
+    expect(call[3]).toBe('antigravity');
   });
 });

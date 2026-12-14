@@ -28,7 +28,15 @@ export interface ProviderRow {
   hasKey?: boolean;
 }
 
-export interface CatalogRow { id: string; providerId: string; label: string }
+/** `agy` rides only on Antigravity's own rows (main/agy/catalog-rows.ts): what main OBSERVED about agy, never a guess. */
+export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean } }
+
+/** The words on a greyed Antigravity row. Only a DEFINITE observation greys anything: `unknown` (or no answer) never does. */
+export function agyUnavailableReason(status: string | undefined): string | null {
+  if (status === 'signed-out') return 'Sign in to use';
+  if (status === 'not-installed') return 'Antigravity not installed';
+  return null;
+}
 
 export interface AvailabilityData {
   providers: ProviderRow[];
@@ -84,8 +92,9 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
     // the fix for that one.
     return claudeUnavailableReason(d.claudeStatus);
   }
-  // WHY null: whether Antigravity can run is only learned by trying (the create answers with a coded error), so nothing is invented here.
-  if (choice.runtime === 'antigravity') return null;
+  // WHY only observed states: main reports `signed-out` (agy's own -32000 answer) or `not-installed` (no runnable agy) on Antigravity's
+  // catalog rows; anything else, including no answer, stays pickable and the create explains a failure (agy-error-copy.ts).
+  if (choice.runtime === 'antigravity') return agyUnavailableReason(d.catalog.find((c) => c.providerId === 'antigravity')?.agy?.status);
   const p = d.providers.find((x) => x.id === choice.providerId);
   if (!p) return 'No longer set up';
   if (!p.ready) return providerReason(p);

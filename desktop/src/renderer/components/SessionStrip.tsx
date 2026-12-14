@@ -467,6 +467,8 @@ export default function SessionStrip({
   const [newCwd, setNewCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [newModel, setNewModel] = useState<string>('sonnet');
+  // Antigravity's own model id for this form (undefined = agy's default); never mixed with the Claude alias above.
+  const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   // Runtime (Claude Code vs YouCoded native harness) + native binding. The
   // whole control — Runtime toggle, provider/model picker, and all derivation —
   // now lives in the shared RuntimeBinding module so this form and the welcome/
@@ -496,7 +498,7 @@ export default function SessionStrip({
   // value + one setter so the create path below is untouched while the UI is
   // being iterated on.
   const modelChoice: ModelChoice | null = runtime === 'antigravity'
-    ? { runtime: 'antigravity' }
+    ? (agyModel ? { runtime: 'antigravity', modelId: agyModel } : { runtime: 'antigravity' })
     : runtime === 'native'
       ? (nb.effectiveBinding
           ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
@@ -511,6 +513,7 @@ export default function SessionStrip({
       setNewModel(c.alias);
     } else if (c.runtime === 'antigravity') {
       setRuntime('antigravity');
+      setAgyModel(c.modelId);
     } else {
       setRuntime('native');
       setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -949,7 +952,8 @@ export default function SessionStrip({
         // Hidden for native (see the gate on the toggle), so a value left over
         // from an earlier Claude pick must not ride along into the create.
         runtime === 'claude' ? dangerous : false,
-        newModel,
+        // '' = agy's own default model (the create drops an empty model)
+        runtime === 'antigravity' ? agyModel ?? '' : newModel,
         runtime,
         launchInNewWindow,
         nativeBinding ?? undefined,
@@ -980,7 +984,7 @@ export default function SessionStrip({
     });
     if (small) gateSmallModel(proceed);
     else proceed();
-  }, [newCwd, dangerous, newModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
+  }, [newCwd, dangerous, newModel, agyModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
 
   /* ── Pointer-event drag handlers ───────────────────────── */
 

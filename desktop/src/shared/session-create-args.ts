@@ -75,7 +75,7 @@ export interface SessionCreateArgs {
 export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCreateRequest & { runtime: R }): SessionCreateArgs & { provider: R } {
   const native = req.runtime === 'native';
   // WHY a third arm: Antigravity (agy) is neither a Claude PTY nor the native harness. Like native it has no PTY and no Claude alias; its model
-  // is agy's own (chosen in agy, slice 3 lists them), and it has no skip-permissions flag, binding or preset.
+  // is agy's own id (picked from agy's list), and it has no skip-permissions flag, binding or preset.
   const agy = req.runtime === 'antigravity';
   return {
     name: req.name,
@@ -85,7 +85,9 @@ export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCre
     provider: req.runtime as R,
     // A Claude alias is meaningless for a native session; omit it rather than
     // letting a value left over from an earlier Claude pick ride along.
-    model: native || agy ? undefined : req.model,
+    // WHY agy keeps `model`: for Antigravity it is agy's OWN model id (from its own list), never a Claude alias; the forms pass only that
+    // (missing = agy's default). Main hands it to agy as the chat's model.
+    model: native ? undefined : req.model,
     binding: native ? (req.binding ?? undefined) : undefined,
     preset: native ? req.preset : undefined,
     resumeSessionId: req.resumeSessionId,

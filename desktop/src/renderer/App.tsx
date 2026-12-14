@@ -655,6 +655,8 @@ function AppInner() {
   const [welcomeFormOpen, setWelcomeFormOpen] = useState(false);
   const [welcomeCwd, setWelcomeCwd] = useState('');
   const [welcomeModel, setWelcomeModel] = useState('sonnet');
+  // Antigravity's own model id for the welcome form (undefined = agy's default). Kept apart from the Claude alias above so neither can ride into the other's create.
+  const [welcomeAgyModel, setWelcomeAgyModel] = useState<string | undefined>(undefined);
   const [welcomeDangerous, setWelcomeDangerous] = useState(false);
   // Runtime (Claude Code vs YouCoded native harness) + native binding for the
   // welcome/app-open new-session form — mirrors the SessionStrip form via the
@@ -675,7 +677,7 @@ function AppInner() {
   // picks, so this form no longer asks "Runtime?" before "Model?". Kept as a
   // derived value + one setter so the createSession call below is untouched.
   const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'antigravity'
-    ? { runtime: 'antigravity' }
+    ? (welcomeAgyModel ? { runtime: 'antigravity', modelId: welcomeAgyModel } : { runtime: 'antigravity' })
     : welcomeRuntime === 'native'
       ? (welcomeNb.effectiveBinding
           ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
@@ -688,6 +690,7 @@ function AppInner() {
       setWelcomeModel(c.alias);
     } else if (c.runtime === 'antigravity') {
       setWelcomeRuntime('antigravity');
+      setWelcomeAgyModel(c.modelId);
     } else {
       setWelcomeRuntime('native');
       welcomeNb.setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -2854,7 +2857,8 @@ function AppInner() {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
-    const m = sessionModel || realModelAlias(currentModel);
+    // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
+    const m = provider === 'antigravity' ? sessionModel : sessionModel || realModelAlias(currentModel);
     // The projects tip's moment: the fifth session ever started (tips.ts).
     if (bumpCounter('sessions-started') === 5) triggerTip('projects');
     // A session started while the tour's form stop is up moves the tour on.
@@ -4452,7 +4456,7 @@ function AppInner() {
                           // Hidden for native (see the gate above), so a value left
                           // over from an earlier Claude pick must not ride along.
                           welcomeRuntime === 'claude' ? welcomeDangerous : false,
-                          welcomeModel,
+                          welcomeRuntime === 'antigravity' ? welcomeAgyModel : welcomeModel,
                           welcomeRuntime,
                           undefined, // welcome form has no launch-in-new-window toggle
                           welcomeRuntime === 'native' ? (welcomeNb.effectiveBinding ?? undefined) : undefined,
