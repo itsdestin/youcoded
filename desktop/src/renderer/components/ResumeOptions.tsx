@@ -73,6 +73,8 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
       const b = bindingFor(s);
       return b ? { runtime: 'native', providerId: b.providerId, modelId: b.modelId } : null;
     }
+    // WHY its own arm (was: everything else is Claude): an Antigravity row resumes on Antigravity's own agent; no Claude alias is chosen for it.
+    if (s.provider === 'antigravity') return { runtime: 'antigravity' };
     return model ? { runtime: 'claude', alias: model } : null;
   };
 
@@ -129,7 +131,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
       <div className="p-3 flex flex-col gap-2">
         {/* ONE model control for both runtimes, SCOPED to the row's own
             runtime — a resume cannot move a conversation across runtimes. */}
-        <div onClick={(e) => e.stopPropagation()}>
+        {/* WHY no model control for an Antigravity row: its model is Antigravity's own (the picker for it is slice 3), so there is nothing to choose. */}
+        {s.provider !== 'antigravity' && <div onClick={(e) => e.stopPropagation()}>
           {/* WHY: field captions drop the spaced-caps eyebrow (labels batch,
               guide: no spaced capitals). */}
           <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
@@ -146,7 +149,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             prefill={s.lastUsedModel}
             onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
           />
-        </div>
+        </div>}
 
         {/* Skip permissions is Claude-Code-only — a native session has no PTY
             permission flow. */}
