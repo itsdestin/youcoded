@@ -98,26 +98,28 @@ describe('App with an Antigravity chat open', () => {
   });
 });
 
-describe('the Claude model popup', () => {
+describe('the model popup', () => {
   const lastOpen = () => seam.popupOpen[seam.popupOpen.length - 1];
-  it('never opens for an Antigravity chat (it would offer Claude aliases and type /model into a session with no PTY)', async () => {
+  it('opens for an Antigravity chat but offers none of Claude Code\'s controls: no Effort, no Fast mode, no Claude aliases', async () => {
     await mountAgyApp();
     await screen.findByLabelText('Settings');
     seam.popupOpen.length = 0;
     act(() => seam.setOpen!(true));
-    expect(seam.popupOpen.every((o) => o === false)).toBe(true); // (the request is now refused at the setter, so the popup may not redraw at all)
+    expect(lastOpen()).toBe(true);
+    const dialog = await screen.findByRole('dialog', { name: 'Model' });
+    expect(dialog.textContent).not.toMatch(/Effort|Fast mode/);
+    expect(screen.queryByRole('button', { name: /^(Haiku|Sonnet|Opus|Fable)\b/ })).toBeNull();
   });
-  it('a request made on an Antigravity chat does not pop open when the person switches to a Claude Code tab', async () => {
+  it('an open model popup on an Antigravity chat closes when the person switches to a Claude Code tab', async () => {
     await mountAgyApp({ sessions: [agySession(), agySession({ id: 'claude-1', name: 'Claude chat', provider: 'claude', model: 'sonnet' })] });
     await screen.findByLabelText('Settings');
-    act(() => seam.setOpen!(true)); // on the Antigravity chat: refused
+    act(() => seam.setOpen!(true)); // on the Antigravity chat: opens
+    expect(lastOpen()).toBe(true);
     fireEvent.click([...document.querySelectorAll('button')].find((b) => b.querySelector('path[d="M19 9l-7 7-7-7"]'))!);
-    seam.popupOpen.length = 0;
     const rows = await screen.findAllByRole('button', { name: 'Claude chat' });
     fireEvent.click(rows[rows.length - 1]);
     await waitFor(() => expect(document.querySelector('[data-chat-session-id="claude-1"]:not([aria-hidden="true"])')).not.toBeNull());
-    act(() => { /* settle */ });
-    expect(seam.popupOpen.every((o) => o === false)).toBe(true);
+    await waitFor(() => expect(lastOpen()).toBe(false));
   });
   it('still opens for a Claude Code chat', async () => {
     await mountAgyApp({ sessions: [agySession({ provider: 'claude', model: 'sonnet' })] });
