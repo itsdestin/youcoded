@@ -13,6 +13,7 @@ import { LocalModelSetup } from './first-run/LocalModelSetup';
 import type { KeyService } from './first-run/recognise-key';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { getCapabilities } from '../platform';
+import { useEasedProgress } from '../hooks/use-eased-progress';
 
 // The ChatGPT kill switch (design §6): main sets `chatgpt.supported` false
 // under YOUCODED_CHATGPT=0, and the button must vanish with it — a button whose
@@ -28,7 +29,7 @@ function isChatGptSupported(): boolean {
 /*  ProgressBar                                                       */
 /* ------------------------------------------------------------------ */
 
-function ProgressBar({ percent }: { percent: number }) {
+function ProgressBar({ percent, eased = false }: { percent: number; eased?: boolean }) {
   const clamped = Math.min(100, Math.max(0, percent));
   // WHY no percentage (first-run deck L-1, "one line and a bar"): the step line says
   // where setup is; a number beside it only invited reading 23% as "stuck".
@@ -36,7 +37,30 @@ function ProgressBar({ percent }: { percent: number }) {
     <div className="brand-track w-full" role="progressbar" aria-valuenow={Math.round(clamped)} aria-valuemin={0} aria-valuemax={100}>
       {/* WHY a 4% floor: setup reports 0 while its first download starts, and an empty
           track read as "nothing is happening". */}
-      <div className="brand-bar-fill transition-all duration-500" style={{ width: `${Math.max(4, clamped)}%` }} />
+      <div className={`brand-bar-fill ${eased ? '' : 'transition-all duration-500'}`} style={{ width: `${Math.max(4, clamped)}%` }} />
+    </div>
+  );
+}
+
+/** The first start's progress card: a bar that moves steadily between the box's reports (use-eased-progress.ts). Its own
+ *  component because the bar's easing is a hook, and the card is only drawn while Claude Code installs. */
+function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+  const { stage, ratio, mb, toolsDone, toolsTotal } = install;
+  const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
+  const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
+  // How far the bar may creep while the box has nothing new to say: a tool's worth (at least 1.5%) in the tools step, a
+  // little in the download (it is measured, so the report is close), and never past the end of the stage.
+  const stageEnd = stage === 'download' ? 100 : stage === 'tools' ? 30 : 8;
+  const creepRoom = stage === 'tools' ? Math.max(1.5, 27 / Math.max(1, toolsTotal ?? 1)) : stage === 'download' ? 1 : 3;
+  const pct = useEasedProgress(reported, Math.min(stageEnd - 0.3, reported + creepRoom));
+  const title = stage === 'download' ? 'Downloading Claude Code…' : stage === 'tools' ? 'Installing tools…' : 'Getting ready…';
+  const detail = stage === 'download' && mb ? `${Math.round(mb * Math.min(1, ratio ?? 0))} of ${mb} MB · `
+    : stage === 'tools' && toolsTotal ? `${toolsDone ?? 0} of ${toolsTotal} · ` : '';
+  return (
+    <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
+      <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
+      <ProgressBar percent={pct} eased />
+      <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
     </div>
   );
 }
@@ -95,19 +119,7 @@ function AuthScreen({
     // iPhone (Destin, deck claude-install-progress, 2026-12-13): "Setup's bar", plus "keep our braille spinner directly to
     // the left of getting ready/downloading" and "you will be asked to sign in shortly". 2026-12-14: the tools step is
     // counted too, so the longest wait names what it is doing.
-    const { stage, ratio, mb, toolsDone, toolsTotal } = claudeInstall;
-    const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
-    const pct = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
-    const title = stage === 'download' ? 'Downloading Claude Code…' : stage === 'tools' ? 'Installing tools…' : 'Getting ready…';
-    const detail = stage === 'download' && mb ? `${Math.round(mb * Math.min(1, ratio ?? 0))} of ${mb} MB · `
-      : stage === 'tools' && toolsTotal ? `${toolsDone ?? 0} of ${toolsTotal} · ` : '';
-    return (
-      <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
-        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
-        <ProgressBar percent={pct} />
-        <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
-      </div>
-    );
+    return <ClaudeInstallCard install={claudeInstall} />;
   }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
