@@ -653,7 +653,10 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // WHY explicit host answers: the conservative defaults describe an old host,
     // not the current backend whose account/settings this fixture displays.
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
-      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES } : { ...DESKTOP_WINDOW_CAPABILITIES },
+      : getPlatform() === 'android'
+        // `?pages=0`: the iPhone's first App Store version, where Pages are hidden and Marketplace takes their tab.
+        ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
+        : { ...DESKTOP_WINDOW_CAPABILITIES },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {

@@ -19,7 +19,8 @@ function useFakeInstall(): { stage: Stage; percent: number; mb: number } {
   const [t, setT] = useState(0);
   useEffect(() => {
     const start = performance.now();
-    const id = window.setInterval(() => setT(((performance.now() - start) % LOOP_MS) / LOOP_MS), 120);
+    // Ticks only while the deck tab is showing (performance rule 2: hidden means idle).
+    const id = window.setInterval(() => { if (!document.hidden) setT(((performance.now() - start) % LOOP_MS) / LOOP_MS); }, 120);
     return () => window.clearInterval(id);
   }, []);
   // Getting ready takes the first 45% of the time but only 30% of the bar (nothing measures it); the download fills

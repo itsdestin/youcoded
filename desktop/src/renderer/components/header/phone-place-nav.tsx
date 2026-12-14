@@ -37,8 +37,9 @@ export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {extra}
-        {/* Disabled until the first chat exists: there is nothing to go back to (phone-first-session.tsx). */}
-        <CloseButton onClick={onClose} label="Back to chat" disabled={noChatYet} />
+        {/* Hidden until the first chat exists (Destin, 2026-12-13: "its confusing/misleading to have an X that doesnt
+            work"): there is no chat to go back to (phone-first-session.tsx). */}
+        {!noChatYet && <CloseButton onClick={onClose} label="Back to chat" />}
       </div>
     </div>
   );

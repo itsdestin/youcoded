@@ -3491,6 +3491,9 @@ function AppInner() {
     if (d !== 'sessions') closePhoneMenuNow();
     if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
     if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
+    // WHY (Destin's iPhone, 2026-12-13: Marketplace "gets stuck on top ... i cant easily switch back to sessions or other
+    // tabs"): the tab bar opened the Marketplace but no other tab ever closed it, so it stayed over every other screen.
+    if (d !== 'marketplace') setActiveView((v) => (v === 'marketplace' || v === 'library' ? 'chat' : v));
     if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
     if (d === 'chat') return; // everything is closed: the chat is what is left
     // No chat yet: the first-session screen IS the Sessions tab (phone-first-session.tsx); the menu needs a chat.

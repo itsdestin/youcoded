@@ -476,7 +476,9 @@ export default function MarketplaceScreen({
   return (
     // WHY flex column with the band on top (H-1/H-5): the band (ScreenBand) stays put
     // while only the body below it scrolls, like Projects and Pages.
-    <div className="fixed inset-0 z-40 flex flex-col">
+    // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
+    // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
+    <div data-tab-scope className="fixed inset-0 z-40 flex flex-col">
       {/* Marked once the catalog has loaded, so a picture never shows the spinner. */}
       {!mp.loading && <ScreenMark name="marketplace" />}
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
@@ -507,7 +509,7 @@ export default function MarketplaceScreen({
           hero and filter bar showed the wallpaper sharp through them on Meadow Mist). The fade
           here needs a masked wallpaper copy laid over the page (the chat's ChatEdgeFade) — an
           open question for Destin, not decided here. */}
-      <div ref={scrollRef} className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={scrollRef} data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* WHY no title or exit here any more (decisions "Full-screen titles", H-1, and
           "Way back to chat", H-5): the screen names itself in the band above, centred
           with its icon, and leaves by the band's light "Esc · Back to chat" (FV-6) — the same

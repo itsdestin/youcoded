@@ -384,12 +384,12 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
                 The ✕ goes back to the chat, as theirs do; the phone's back-swipe still returns to the menu. The header itself
                 stays (Change 50 above). */}
             <h2 className={phone ? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'}>Settings</h2>
-            <CloseButton
+            {/* Hidden on a phone until the first chat exists: no chat to go back to (phone-first-session.tsx). */}
+            {!(phone && noChatYet) && <CloseButton
               onClick={onClose}
               label={phone ? 'Back to chat' : 'Close settings'}
-              disabled={phone && noChatYet /* no chat yet to go back to (phone-first-session.tsx) */}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            />
+            />}
           </div>
           <ScreenMark name="settings" />
 
@@ -2729,7 +2729,8 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
             </svg>
           }
           title="Help & feedback"
-          description="Tour, tips, feedback, contributing"
+          // No tour or tips on a phone (guide-state.ts guideOffHere), so the line does not offer them.
+          description="Feedback, contributing"
           onClick={() => setShowHelp(true)}
           // data-guide-anchor (on the wrapper below): the tour's last stop
           // presses this row to open the page it talks about. SettingRow

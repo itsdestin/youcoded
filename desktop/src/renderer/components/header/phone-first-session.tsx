@@ -7,7 +7,7 @@
 // WHY z-20: it is the page itself, not a popup over one (z-30 and up is what Escape closes), and only needs to sit over
 // the empty welcome screen it replaces.
 // WHY its own piece, drawn by App over the welcome screen: the phone's Sessions tab is SessionStrip's menu, which only
-// exists once there is a chat to open it from. This draws the same head (the logo and the ✕, here disabled), the same
+// exists once there is a chat to open it from. This draws the same head (the logo, with no ✕ until there is a chat), the same
 // first-level card under the same heading the Sessions tab's new-session card has, and the same tab bar, around the
 // welcome form's own fields (App passes them in), so creating the first session is exactly the welcome form's Create.
 import React from 'react';
@@ -17,7 +17,7 @@ import { PhonePlaceFoot, PhonePlaceTop } from './phone-place-nav';
 import { ScreenMark } from '../../shoot-mode';
 
 // "No chat yet": true while the first-session screen is the phone's home. Every phone screen's ✕ ("Back to chat") reads
-// it and is disabled meanwhile, and the Sessions tab then simply shows this screen (App's phone navigator).
+// it and is hidden meanwhile, and the Sessions tab then simply shows this screen (App's phone navigator).
 let noChat = false;
 const noChatListeners = new Set<() => void>();
 export function setPhoneNoChatYet(v: boolean): void {
@@ -50,7 +50,7 @@ function PhoneFirstSession({ children, settingsBadge, settingsDangerBadge }: {
     // pushParts). Unmarked, the card showed straight through the bar's glass (Destin's iPhone, 2026-12-13).
     <div data-tab-scope className="fixed inset-0 z-20 flex flex-col bg-panel" style={{ paddingBottom: 'var(--kb-offset, 0px)' }}>
       <ScreenMark name="welcome/phone-first-session" />
-      {/* The shared phone head with the Sessions tab's logo; its ✕ is disabled while there is no chat (usePhoneNoChatYet). */}
+      {/* The shared phone head with the Sessions tab's logo; its ✕ is hidden while there is no chat (usePhoneNoChatYet). */}
       <PhonePlaceTop title={<ThemeWordmark className="text-2xl" />} onClose={() => {}} />
       {/* The card sits where the Sessions tab's new-session card does: at the foot, just above the tab bar. */}
       <div data-tab-push className="scroll-mask flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col justify-end">
