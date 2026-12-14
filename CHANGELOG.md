@@ -4,6 +4,13 @@ All notable changes to YouCoded are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.6] — 2026-12-14
+
+A fix for the iPhone app connecting to your computer.
+
+### Bug fixes and improvements
+- The iPhone app can connect to your computer again. YouCoded on the computer was turning it away, and the phone then wrongly told you to update YouCoded on your computer.
+
 ## [1.3.5] — 2026-12-13
 
 **Claude Code CLI baseline:** v2.1.346 (desktop review); Android bundles v2.1.346.
