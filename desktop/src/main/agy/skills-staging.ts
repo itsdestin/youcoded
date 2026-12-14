@@ -3,14 +3,15 @@
 // outside our own scratch folder.
 import fs from 'node:fs';
 import path from 'node:path';
+import { formatMbWhole } from '../../shared/format-bytes';
 
 /** A plugin name that may become a folder name and a command argument: starts with a letter or digit, so never `.`, `..`, `-x` or empty. */
 export const SAFE_PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-export const STAGING_DIR = 'agy-import-staging';
+const STAGING_DIR = 'agy-import-staging';
 
 /** True when `target` is strictly inside `root` (never equal to it, never above it, never on another drive). */
-export function isStrictlyInside(root: string, target: string): boolean {
+function isStrictlyInside(root: string, target: string): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(target));
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
@@ -53,8 +54,8 @@ export async function sweepStaging(youcodedDir: string): Promise<void> {
 }
 
 // ── copying a plugin into the stage ───────────────────────────────────────────────────────────────────────────────────
-export const MAX_STAGE_BYTES = 64 * 1024 * 1024; // the real messaging plugin is 24 MB
-export const MAX_STAGE_ENTRIES = 20_000;
+const MAX_STAGE_BYTES = 64_000_000; // the real messaging plugin is 24 MB
+const MAX_STAGE_ENTRIES = 20_000;
 const SKIPPED_NAMES = new Set(['.git', 'node_modules', 'tests']);
 
 /** Thrown when a plugin is too big to stage; the message is plain words for the "did not come across" list. */
@@ -98,7 +99,7 @@ async function copyDir(src: string, dst: string, b: CopyBudget): Promise<void> {
       b.visited.delete(real);
     } else if (st.isFile()) {
       b.bytes += st.size;
-      if (b.bytes > MAX_STAGE_BYTES) throw new StageLimitError(`This plugin is larger than ${MAX_STAGE_BYTES / 1024 / 1024} MB, so it was not copied to Antigravity.`);
+      if (b.bytes > MAX_STAGE_BYTES) throw new StageLimitError(`This plugin is larger than ${formatMbWhole(MAX_STAGE_BYTES)}, so it was not copied to Antigravity.`);
       await fs.promises.copyFile(real, to);
     }
   }

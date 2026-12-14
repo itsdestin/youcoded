@@ -13,7 +13,7 @@ import type { AgySkillsStatus } from '../../shared/agy-skills-status';
 import { runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
-import { copyPluginSafely, createStage, removeStage, SAFE_PLUGIN_NAME, StageLimitError, type Stage } from './skills-staging';
+import { copyPluginSafely, createStage, removeStage, SAFE_PLUGIN_NAME, StageLimitError, sweepStaging, type Stage } from './skills-staging';
 import {
   claudeOnlyToolsIn, computeSkillsHash, parseImportOutput, readEnabledPlugins, type EnabledPlugin,
 } from './skills-scan';
@@ -223,6 +223,8 @@ export class AgySkillsSync {
         if (line.warnings.length) warningsBy.set(line.name, [...(warningsBy.get(line.name) ?? []), ...line.warnings]);
       }
     };
+    // WHY swept first: a crash or a killed run mid-copy leaves its random scratch folder behind; nothing else would ever remove it.
+    await sweepStaging(this.opts.youcodedDir);
     take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
       // WHY skipped, not failed: with no manifest there is nothing to import, and retrying cannot change that.

@@ -262,11 +262,21 @@ describe('staging copies only what is inside the plugin', () => {
     expect(seen.some((f) => f.endsWith(path.join('skills', 's1', 'SKILL.md')))).toBe(true);
   });
 
+  it('a scratch folder left behind by a crashed run is swept at the next sync, and only direct s- folders of the staging root', async () => {
+    const r = rig({ alpha: 'standard' });
+    const root = path.join(r.yc, 'agy-import-staging');
+    fs.mkdirSync(path.join(root, 's-old', 'x'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'not-ours'), { recursive: true });
+    await r.sync.sync();
+    expect(fs.existsSync(path.join(root, 's-old'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'not-ours'))).toBe(true);
+  });
+
   it('a plugin past the size cap is skipped with a plain reason, and never imported', async () => {
     const seen: string[] = [];
     const r = rig({ beta: 'root' }, { run: spyRun(seen) });
     const dir = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'beta');
-    fs.writeFileSync(path.join(dir, 'big.bin'), Buffer.alloc(65 * 1024 * 1024));
+    fs.writeFileSync(path.join(dir, 'big.bin'), Buffer.alloc(65_000_000));
     const res = await r.sync.sync();
     expect(seen).toEqual([]);
     expect(res.reason).toBeUndefined(); // too big is a note, not a failure to retry for ever
