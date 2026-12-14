@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
-import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyManager, shouldTearDownAfterFailedStart, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyStore } from '../src/main/agy/store';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
@@ -117,6 +117,21 @@ describe('AgyManager lifecycle', () => {
     const broken = script(out('initialize', 1), { dir: 'in', msg: { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'boom' } } });
     const b = rig([broken]);
     await expect(b.manager.create('yc-1', { cwd: tmp })).rejects.toMatchObject({ code: 'start-failed' });
+  });
+
+  it('a duplicate create or resume is refused as already-open, leaves the live chat running, and is not a reason to tear anything down', async () => {
+    const r = rig([S1]);
+    await r.manager.create('yc-1', { cwd: tmp, modelId: MODEL });
+    const pid = pidOf(r.clients[0]);
+    const duplicate = await r.manager.create('yc-1', { cwd: tmp, modelId: MODEL }).catch((e) => e);
+    expect(duplicate).toMatchObject({ name: 'AgyAlreadyOpenError', code: 'start-failed', message: 'This Antigravity chat is already open.' });
+    expect(shouldTearDownAfterFailedStart(duplicate)).toBe(false);
+    const resumed = await r.manager.resume('yc-1').catch((e) => e);
+    expect(shouldTearDownAfterFailedStart(resumed)).toBe(false);
+    expect(r.manager.has('yc-1')).toBe(true);
+    expect(pidGone(pid)).toBe(false);
+    expect(await r.manager.send('yc-1', 'still there?')).toEqual({ status: 'delivered', steered: false });
+    expect(shouldTearDownAfterFailedStart(new Error('boom'))).toBe(true);
   });
 
   it('destroyAll closes every chat and leaves no child, and two chats stay independent', async () => {

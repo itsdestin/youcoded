@@ -46,7 +46,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
-import { AgyCreateError } from './agy/manager';
+import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
@@ -710,9 +710,12 @@ export function registerIpcHandlers(
         checkWindow();
       } catch (e) {
         // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
-        await runtime.agy.destroy(info.id);
-        sessionManager.destroySession(info.id);
-        windowRegistry?.endSession(info.id);
+        // WHY not for "already open": a duplicate create/resume reuses the live chat's id, so this teardown would kill the healthy chat.
+        if (shouldTearDownAfterFailedStart(e)) {
+          await runtime.agy.destroy(info.id);
+          sessionManager.destroySession(info.id);
+          windowRegistry?.endSession(info.id);
+        }
         log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: String(e) });
         // WHY re-thrown with the code in the message: the screen switches on the code (shared/agy-errors.ts), and it survives the invoke and the phone's socket.
         throw e instanceof AgyCreateError ? new Error(formatAgyError(e.code, e.message, e.detail)) : e;

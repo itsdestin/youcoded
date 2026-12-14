@@ -29,6 +29,17 @@ export class AgyCreateError extends Error {
 }
 
 /**
+ * A second create/resume for a chat that is already open. WHY its own class: the caller tears a failed start down, and tearing down
+ * for THIS failure would destroy the healthy chat that is already running under the same id.
+ */
+export class AgyAlreadyOpenError extends AgyCreateError {
+  constructor() { super('start-failed', 'This Antigravity chat is already open.'); this.name = 'AgyAlreadyOpenError'; }
+}
+
+/** Should the caller destroy the chat's host and record after a failed create/resume? Never for already-open (the live chat is not ours to kill). */
+export function shouldTearDownAfterFailedStart(error: unknown): boolean { return !(error instanceof AgyAlreadyOpenError); }
+
+/**
  * What the manager publishes beside the host's own side updates. `context-restored`: agy no longer had the conversation, so a
  * new one was started and seeded from OUR saved copy (`included` lines were handed over, `omitted` oldest ones were cut for size).
  * The screen marks it once; the history is NOT sent again.
@@ -125,7 +136,7 @@ export class AgyManager {
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
   async create(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
-    if (this.hosts.has(sessionId)) throw new AgyCreateError('start-failed', 'This Antigravity chat is already open.');
+    if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const agyPath = await this.resolveAgy();
     const host = this.makeHost(sessionId, opts, agyPath);
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
@@ -151,7 +162,7 @@ export class AgyManager {
    */
   async resume(sessionId: string, opts: { modelId?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
-    if (this.hosts.has(sessionId)) throw new AgyCreateError('start-failed', 'This Antigravity chat is already open.');
+    if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
     const agyPath = await this.resolveAgy();
