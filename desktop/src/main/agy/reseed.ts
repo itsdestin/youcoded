@@ -6,7 +6,7 @@
 import type { TranscriptEvent } from '../../shared/types';
 
 /** Default cap on the whole seed, in characters (about 15k tokens). A long chat keeps its newest turns and says so. */
-export const RESEED_MAX_CHARS = 60_000;
+const RESEED_MAX_CHARS = 60_000;
 const TOOL_INPUT_MAX = 300;
 
 export interface Reseed {

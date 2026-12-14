@@ -3,9 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
-import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
+import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyStore } from '../src/main/agy/store';
-import type { AgySideUpdate } from '../src/main/agy/host';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
 
@@ -41,7 +40,7 @@ function askScript(toolInput: Record<string, unknown>, kind = 'execute'): string
 
 interface Rig {
   manager: AgyManager;
-  events: TranscriptEvent[]; hooks: HookEvent[]; sides: AgySideUpdate[];
+  events: TranscriptEvent[]; hooks: HookEvent[]; sides: Array<Parameters<AgyPublishers['side']>[1]>;
   clients: AgyAcpClient[];
   /** The lines the client of spawn `n` wrote (the fake's own log of what really crossed the pipe). */
   sent(n?: number): Array<Record<string, any>>;
@@ -49,7 +48,7 @@ interface Rig {
 
 /** `fixtures` is one script/recording per chat, in the order chats are created (the last one repeats). */
 function rig(fixtures: string[], over: Partial<AgyManagerDeps> = {}): Rig {
-  const events: TranscriptEvent[] = []; const hooks: HookEvent[] = []; const sides: AgySideUpdate[] = [];
+  const events: TranscriptEvent[] = []; const hooks: HookEvent[] = []; const sides: Array<Parameters<AgyPublishers['side']>[1]> = [];
   const clients: AgyAcpClient[] = []; const logs: string[] = [];
   const manager = new AgyManager({
     publish: { transcript: (_id, e) => events.push(e), hook: (h) => hooks.push(h), side: (_id, u) => sides.push(u) },

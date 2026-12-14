@@ -39,11 +39,11 @@ function isDisplayOnly(event: TranscriptEvent): boolean {
 }
 
 /** One JSON value per non-blank line; a torn or foreign line is skipped (a crash can leave half a line at the end). */
-export function parseLaneLines(raw: string): unknown[] {
+function parseLaneLines(raw: string): unknown[] {
   const out: unknown[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* skipped: a torn line stays torn on disk; the next append starts on a fresh line */ }
+    try { out.push(JSON.parse(line)); } catch { /* benign: a torn line stays torn on disk and is skipped; the next append starts on a fresh line */ }
   }
   return out;
 }
@@ -73,7 +73,7 @@ export class AgyStore {
     const prev = this.chains.get(file) ?? Promise.resolve();
     const next = prev.then(task, task);
     // WHY a swallowed copy in the map: one failed write must not poison every later append; the caller still sees its own rejection.
-    this.chains.set(file, next.catch(() => undefined));
+    this.chains.set(file, next.catch(() => undefined /* benign: the caller already holds this write's rejection; the map copy only orders later writes */));
     return next;
   }
 
@@ -99,7 +99,8 @@ export class AgyStore {
   create(header: AgySessionHeader): Promise<void> {
     const file = this.pathFor(header.cwd, header.sessionId);
     return this.enqueue(file, async () => {
-      if (fs.existsSync(file)) return;
+      // WHY async access, not existsSync: the main process never blocks (performance rule 1).
+      if (await fs.promises.access(file).then(() => true, () => false)) return;
       await this.appendLine(file, header);
     });
   }
@@ -133,9 +134,10 @@ export class AgyStore {
   /** Write the open streaming part, if any. Call at turn end and before the chat closes. */
   flush(cwd: string, sessionId: string): Promise<void> {
     const open = this.open.get(sessionId);
-    if (!open) return Promise.resolve();
-    this.open.delete(sessionId);
     const file = this.pathFor(cwd, sessionId);
+    // WHY the queue tail is awaited even with no open part: callers (destroy, a read) rely on "flush returned" meaning every accepted write has landed.
+    if (!open) return (this.chains.get(file) ?? Promise.resolve()).then(() => undefined);
+    this.open.delete(sessionId);
     return this.enqueue(file, () => this.appendLine(file, open));
   }
 

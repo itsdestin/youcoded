@@ -10,7 +10,7 @@ import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
 /** agy's own "authentication required" answer (JSON-RPC -32000). The only error we call "signed out". */
-export const isSignedOut = (error: unknown): boolean => error instanceof AcpRpcError && error.code === -32000;
+const isSignedOut = (error: unknown): boolean => error instanceof AcpRpcError && error.code === -32000;
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
 type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];

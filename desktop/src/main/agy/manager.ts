@@ -33,7 +33,7 @@ export class AgyCreateError extends Error {
  * new one was started and seeded from OUR saved copy (`included` lines were handed over, `omitted` oldest ones were cut for size).
  * The screen marks it once; the history is NOT sent again.
  */
-export type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number };
+type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number };
 
 /** Where the manager's output goes. Every one is injected (the app wires them to the existing channels). */
 export interface AgyPublishers {
