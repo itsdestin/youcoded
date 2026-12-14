@@ -91,10 +91,15 @@ async function internalTesters(app, build) {
       say(`${who}: invited (Apple emails them; run again after they accept)`);
       continue;
     }
-    const tester = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`)).data[0];
-    if (tester) await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, [{ type: 'betaTesters', id: tester.id }]);
-    else await api('POST', '/v1/betaTesters', { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } });
-    say(`${who}: in "${INTERNAL_GROUP}" (TestFlight emails them the build)`);
+    // WHY caught per tester (2026-12-13): Apple answered 409 "Tester(s) cannot be assigned" for one tester, and the
+    // throw stopped the whole run before the build was sent for review. One tester Apple refuses must not hold up
+    // the build for everyone else; the line says so and the run goes on.
+    try {
+      const tester = (await api('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}&filter[apps]=${app.id}`)).data[0];
+      if (tester) await api('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, [{ type: 'betaTesters', id: tester.id }]);
+      else await api('POST', '/v1/betaTesters', { type: 'betaTesters', attributes: { email, firstName, lastName }, relationships: { betaGroups: { data: [{ type: 'betaGroups', id: group.id }] } } });
+      say(`${who}: in "${INTERNAL_GROUP}" (TestFlight emails them the build)`);
+    } catch (e) { say(`${who}: Apple would not add them to "${INTERNAL_GROUP}": ${String(e?.message ?? e).split('→').pop().trim().slice(0, 200)}`); /* only Apple's reason: the address before → can hold the tester's email, and these logs are public */ }
   }
 }
 
