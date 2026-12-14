@@ -76,7 +76,7 @@ export class AgyAcpClient extends EventEmitter {
   load(sessionId: string, cwd: string): Promise<unknown> { return this.request('session/load', { sessionId, cwd }); }
   async close(): Promise<void> {
     if (this.closed) return;
-    try { await this.request('shutdown', {}); } catch { /* child may already be exiting */ }
+    try { await this.request('shutdown', {}); } catch { /* benign: process exit is the fallback when ACP rejects shutdown */ }
     this.closed = true;
     this.child.stdin.end();
     this.child.kill();
