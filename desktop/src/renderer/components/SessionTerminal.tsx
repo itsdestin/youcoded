@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import TerminalView from './TerminalView';
 import type { SessionProvider } from '../../shared/types';
-import { isSessionProvider, capsOf } from '../../shared/session-capabilities';
+import { hasNoPty } from '../../shared/session-capabilities';
 
 // One session's terminal pane, mounted only when it can ever show anything.
 //
@@ -28,7 +28,6 @@ export function SessionTerminal({ sessionId, provider, visible }: {
   useEffect(() => { if (visible) setEverVisible(true); }, [visible]);
   // WHY caps, not `=== 'native'`: Antigravity also has no PTY, so an xterm + WebGL context from session start
   // would be a blank pane (performance.md rule 2). Unknown/absent provider = legacy Claude: mount at once.
-  const hasNoPty = isSessionProvider(provider) && !capsOf(provider).usesPty;
-  if (hasNoPty && !everVisible) return null;
+  if (hasNoPty(provider) && !everVisible) return null;
   return <TerminalView sessionId={sessionId} visible={visible} />;
 }

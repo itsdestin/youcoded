@@ -72,3 +72,12 @@ export function isClaudeCode(provider: string | undefined | null): boolean {
 export function sendsThroughNativeChannel(provider: string | undefined | null): provider is 'native' | 'antigravity' {
   return isSessionProvider(provider) && provider !== 'shell' && !PROVIDER_CAPS[provider].usesPty;
 }
+
+/**
+ * A KNOWN provider that owns no PTY (native, Antigravity): nothing to show in a terminal pane, no bytes to write.
+ * WHY false for absent/unknown: an absent provider is a legacy Claude record (it has a PTY); the renderer's PTY-touching
+ * paths used to name `shell` or `native` one at a time, which let each new provider fall into the PTY arm.
+ */
+export function hasNoPty(provider: string | undefined | null): boolean {
+  return isSessionProvider(provider) && !PROVIDER_CAPS[provider].usesPty;
+}

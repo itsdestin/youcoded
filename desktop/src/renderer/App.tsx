@@ -32,7 +32,7 @@ import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
-import { isClaudeCode } from '../shared/session-capabilities';
+import { isClaudeCode, hasNoPty } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -3200,7 +3200,10 @@ function AppInner() {
       if (!sessionId) return;
       // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
       // still lands here, so refuse rather than trust the callers.
-      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId) return;
+      // WHY hasNoPty too: native and Antigravity chats own no PTY, so a terminal view would be an empty pane (and, for
+      // Antigravity, an xterm mounted for nothing). The header hides the toggle; the shortcut must agree.
+      const toggled = sessionsRef.current.find((x) => x.id === sessionId)?.provider;
+      if (toggled === 'shell' || hasNoPty(toggled) || pendingRef.current?.active?.tabId === sessionId) return;
       setViewModes((prev) => new Map(prev).set(sessionId, mode));
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
@@ -3428,6 +3431,9 @@ function AppInner() {
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
     if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
+    // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. An Antigravity (or native) chat has no PTY; without
+    // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
+    if (!isClaudeCode(sessionsRef.current.find((x) => x.id === sessionId)?.provider)) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.
