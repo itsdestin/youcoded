@@ -591,6 +591,9 @@ export class FirstRunManager extends EventEmitter {
         this.emit('launch-wizard');
         this.advanceTo('COMPLETE');
       } else {
+        // WHY closed (iPhone, 2026-12-13): the sign-in page stayed open after the wait ran out; finishing it there
+        // sent the browser back to a phone address nothing listened on any more ("Safari can't open the page").
+        returnToApp();
         this.updateState({ authMode: 'none', lastError: 'Login timed out. Try again?' });
         this.updatePrereq('auth', { status: 'failed', error: 'Timed out' });
       }
@@ -864,6 +867,7 @@ export class FirstRunManager extends EventEmitter {
     this.activeSignIn = null;
     this.stopOAuth?.();
     this.stopOAuth = null;
+    returnToApp(); // the same reason as the timeout: a cancelled sign-in's page must not stay open to be finished
     this.updateState({ authMode: 'none', lastError: undefined, statusMessage: 'Sign in to continue' });
     this.updatePrereq('auth', { status: 'waiting' });
     log('INFO', 'first-run', 'Sign-in cancelled by the user', { mode });
