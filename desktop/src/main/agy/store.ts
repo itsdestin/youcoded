@@ -1,0 +1,218 @@
+// AgyStore: YouCoded's own, append-only copy of every Antigravity (`agy`) chat. Line 1 = header, lines 2+ = TranscriptEvents,
+// the same shape native's SessionStore writes, so the existing readers (history pager, search, Resume list) can read it.
+// WHY our own copy is the source of truth for display and search: agy's private store (SQLite / brain dir) has no
+// documented format and we never read it (Terms, design decision 2026-12-14). agy keeps the LIVE conversation; we keep
+// what the user sees. The header carries agy's session id so `session/resume` can re-attach it later.
+//
+// WHY a lane of its own: `~/.youcoded/antigravity-sessions/<slug>/<id>.jsonl`, a SIBLING of native's `~/.youcoded/sessions/`.
+// NativeHome.listSessionFiles() walks only `sessions/`, so an Antigravity file placed there would be listed as a native
+// session (isNativeSessionId true, Resume row opens the native runtime). A sibling directory cannot be mistaken for it, and
+// a future Mesh adapter finds the lane by `provider: 'antigravity'` in the header. Slug = nativeStoreSlug (the FROZEN
+// app-private rule), the same project grouping native uses.
+// Pure fs, root injected: tests hand it a temp dir.
+import fs from 'node:fs';
+import path from 'node:path';
+import { nativeStoreSlug } from '../slug-encoding';
+import type { TranscriptEvent } from '../../shared/types';
+
+export const AGY_LANE_DIR = 'antigravity-sessions';
+
+export interface AgySessionHeader {
+  v: 1;
+  provider: 'antigravity';
+  /** YouCoded's own chat id (also the file name). */
+  sessionId: string;
+  /** agy's id for the conversation: what `session/resume` takes. Null until the first handshake answers. */
+  acpSessionId: string | null;
+  cwd: string;
+  model?: string;
+  createdAt: number;
+  title?: string;
+}
+
+export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
+
+/** Display-only events are never written (a stale error banner on resume would describe a failure that is over). */
+function isDisplayOnly(event: TranscriptEvent): boolean {
+  if (event.type === 'session-error') return true;
+  return event.type === 'assistant-thinking' && !event.data?.text && !event.data?.partId;
+}
+
+/** One JSON value per non-blank line; a torn or foreign line is skipped (a crash can leave half a line at the end). */
+export function parseLaneLines(raw: string): unknown[] {
+  const out: unknown[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch { /* skipped: a torn line stays torn on disk; the next append starts on a fresh line */ }
+  }
+  return out;
+}
+
+function asHeader(value: unknown, sessionId?: string): AgySessionHeader | null {
+  const h = value as Partial<AgySessionHeader> | null;
+  if (!h || typeof h !== 'object' || h.v !== 1 || h.provider !== 'antigravity') return null;
+  if (typeof h.sessionId !== 'string' || typeof h.cwd !== 'string') return null;
+  if (sessionId !== undefined && h.sessionId !== sessionId) return null;
+  return { ...h, acpSessionId: typeof h.acpSessionId === 'string' ? h.acpSessionId : null } as AgySessionHeader;
+}
+
+export class AgyStore {
+  /** Per-file write queue: appends and the header rewrite never interleave. */
+  private readonly chains = new Map<string, Promise<unknown>>();
+  /** The streaming part still being merged, per chat (flushed at any other event, so disk order matches screen order). */
+  private readonly open = new Map<string, TranscriptEvent>();
+
+  /** `homeRoot` is the user's home (like NativeHome); the lane sits in `<home>/.youcoded/`. */
+  constructor(homeRoot: string) { this.dir = path.join(homeRoot, '.youcoded', AGY_LANE_DIR); }
+  private readonly dir: string;
+
+  get root(): string { return this.dir; }
+  pathFor(cwd: string, sessionId: string): string { return path.join(this.dir, nativeStoreSlug(cwd), `${sessionId}.jsonl`); }
+
+  private enqueue<T>(file: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.chains.get(file) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    // WHY a swallowed copy in the map: one failed write must not poison every later append; the caller still sees its own rejection.
+    this.chains.set(file, next.catch(() => undefined));
+    return next;
+  }
+
+  /** Append one raw line. Crash-torn-tail guard (same as NativeHome): a file that ends without a newline gets one first, so this line cannot fuse onto the fragment. */
+  private async appendLine(file: string, value: unknown): Promise<void> {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    let prefix = '';
+    try {
+      const fh = await fs.promises.open(file, 'r');
+      try {
+        const { size } = await fh.stat();
+        if (size > 0) {
+          const buf = Buffer.alloc(1);
+          await fh.read(buf, 0, 1, size - 1);
+          if (buf[0] !== 0x0a) prefix = '\n';
+        }
+      } finally { await fh.close(); }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    await fs.promises.appendFile(file, prefix + JSON.stringify(value) + '\n', 'utf8');
+  }
+
+  /** Write line 1. Refuses to overwrite an existing chat file (resume keeps its header; use updateHeader to change it). */
+  create(header: AgySessionHeader): Promise<void> {
+    const file = this.pathFor(header.cwd, header.sessionId);
+    return this.enqueue(file, async () => {
+      if (fs.existsSync(file)) return;
+      await this.appendLine(file, header);
+    });
+  }
+
+  /**
+   * Persist one event. Streaming deltas of the same part merge into one line (a replay produces the same reducer state,
+   * about 50x smaller files); any other event first writes the open part, so disk order is screen order.
+   */
+  append(cwd: string, event: TranscriptEvent): Promise<void> {
+    const file = this.pathFor(cwd, event.sessionId);
+    if (isDisplayOnly(event)) return Promise.resolve();
+    const partId = (event.data as { partId?: unknown } | undefined)?.partId;
+    if ((event.type === 'assistant-text' || event.type === 'assistant-thinking') && partId) {
+      const open = this.open.get(event.sessionId);
+      if (open && open.type === event.type && (open.data as { partId?: unknown }).partId === partId) {
+        const data = open.data as { text?: string };
+        data.text = `${data.text ?? ''}${(event.data as { text?: string }).text ?? ''}`;
+        return Promise.resolve();
+      }
+      const flushed = this.flush(cwd, event.sessionId);
+      // WHY a clone: the caller keeps its event; later merges must not reach into it.
+      this.open.set(event.sessionId, { ...event, data: { ...event.data } } as TranscriptEvent);
+      return flushed;
+    }
+    return this.flush(cwd, event.sessionId).then(() => this.enqueue(file, () => this.appendLine(file, event)));
+  }
+
+  /** Write the open streaming part, if any. Call at turn end and before the chat closes. */
+  flush(cwd: string, sessionId: string): Promise<void> {
+    const open = this.open.get(sessionId);
+    if (!open) return Promise.resolve();
+    this.open.delete(sessionId);
+    const file = this.pathFor(cwd, sessionId);
+    return this.enqueue(file, () => this.appendLine(file, open));
+  }
+
+  /**
+   * Change header fields (the agy session id after a fresh handshake, a title). ATOMIC: the whole file is rewritten to a
+   * temp file and renamed over the original, so a crash leaves the old file or the new one, never half of line 1.
+   */
+  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'title'>>): Promise<boolean> {
+    const file = this.pathFor(cwd, sessionId);
+    return this.enqueue(file, async () => {
+      let raw: string;
+      try { raw = await fs.promises.readFile(file, 'utf8'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+      const nl = raw.indexOf('\n');
+      const header = asHeader((() => { try { return JSON.parse(nl < 0 ? raw : raw.slice(0, nl)); } catch { return null; } })(), sessionId);
+      if (!header) return false;
+      const rest = nl < 0 ? '' : raw.slice(nl + 1);
+      const tmp = `${file}.${process.pid}.tmp`;
+      await fs.promises.writeFile(tmp, JSON.stringify({ ...header, ...patch }) + '\n' + rest, 'utf8');
+      await fs.promises.rename(tmp, file);
+      return true;
+    });
+  }
+  // ---- readers (tolerant: a torn line is skipped, a missing file is "no chat") ----
+
+  /** Every event line after the header, in order. WHY it flushes first: a history page asked mid-reply must include the part still being merged. */
+  async readEvents(cwd: string, sessionId: string): Promise<TranscriptEvent[]> {
+    await this.flush(cwd, sessionId);
+    const lines = await this.readLines(this.pathFor(cwd, sessionId));
+    return lines.slice(1).filter((l): l is TranscriptEvent => !!l && typeof (l as { type?: unknown }).type === 'string');
+  }
+
+  async readHeader(cwd: string, sessionId: string): Promise<AgySessionHeader | null> {
+    return asHeader((await this.readLines(this.pathFor(cwd, sessionId)))[0], sessionId);
+  }
+
+  private async readLines(file: string): Promise<unknown[]> {
+    // WHY wait on this file's queue: a read must see every write already accepted for it (restart-free round trips in tests, a history page right after a send).
+    await (this.chains.get(file) ?? Promise.resolve());
+    try { return parseLaneLines(await fs.promises.readFile(file, 'utf8')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  }
+
+  /** Find a chat by id alone (callers such as the Resume click know the id, not always the folder). Null when no such chat. */
+  async locate(sessionId: string): Promise<AgyStoreEntry | null> {
+    return (await this.list()).find((e) => e.sessionId === sessionId) ?? null;
+  }
+
+  /** Every chat with a valid header, newest first. Reads only line 1 of each file (a bounded head read). */
+  async list(): Promise<AgyStoreEntry[]> {
+    const out: AgyStoreEntry[] = [];
+    let slugs: string[];
+    try { slugs = await fs.promises.readdir(this.dir); } catch { return out; }
+    for (const slug of slugs) {
+      let files: string[];
+      try { files = await fs.promises.readdir(path.join(this.dir, slug)); } catch { continue; }
+      for (const name of files) {
+        if (!name.endsWith('.jsonl')) continue;
+        const file = path.join(this.dir, slug, name);
+        const entry = await this.entryFor(file, name.slice(0, -'.jsonl'.length));
+        if (entry) out.push(entry);
+      }
+    }
+    return out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  }
+
+  private async entryFor(file: string, sessionId: string): Promise<AgyStoreEntry | null> {
+    try {
+      const fh = await fs.promises.open(file, 'r');
+      try {
+        const st = await fh.stat();
+        const buf = Buffer.alloc(Math.min(st.size, 65536));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+        const head = buf.toString('utf8', 0, bytesRead);
+        const nl = head.indexOf('\n');
+        // WHY: a header line longer than the window (never in practice) is treated as "not ours" rather than parsed half.
+        if (nl < 0 && bytesRead < st.size) return null;
+        const header = asHeader(JSON.parse(nl < 0 ? head : head.slice(0, nl)), sessionId);
+        return header ? { ...header, mtimeMs: st.mtimeMs, sizeBytes: st.size, path: file } : null;
+      } finally { await fh.close(); }
+    } catch { return null; /* benign: a torn or foreign file is simply not a listed chat */ }
+  }
+}

@@ -1,0 +1,96 @@
+// AgyStore: the append-only lane for Antigravity chats (temp dirs, no agy involved).
+import { afterAll, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AgyStore, type AgySessionHeader } from '../src/main/agy/store';
+import type { TranscriptEvent } from '../src/shared/types';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-store-'));
+// WHY retries: a late write can raise ENOTEMPTY into a passing test (test-suite-hygiene).
+afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+let n = 0;
+const fresh = () => new AgyStore(path.join(tmp, `home-${n++}`));
+const header = (id: string, cwd = '/work/proj'): AgySessionHeader => ({ v: 1, provider: 'antigravity', sessionId: id, acpSessionId: 'ACP-1', cwd, createdAt: 1000 });
+let uuidCounter = 0;
+const ev = (type: string, data: Record<string, unknown>, sessionId = 'a') =>
+  ({ type, sessionId, uuid: `u${uuidCounter++}`, timestamp: 1, data }) as unknown as TranscriptEvent;
+
+describe('AgyStore', () => {
+  it('lives in its own lane beside, not inside, the native sessions folder', () => {
+    const p = fresh().pathFor('/work/proj', 'a');
+    expect(p).toContain(`${path.sep}.youcoded${path.sep}antigravity-sessions${path.sep}`);
+    expect(p).not.toContain(`${path.sep}.youcoded${path.sep}sessions${path.sep}`);
+  });
+
+  it('writes the header first, then events in order, and reads them back identically', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const events = [ev('user-message', { text: 'hi' }), ev('tool-use', { toolUseId: 't', toolName: 'x', toolInput: {} }), ev('turn-complete', {})];
+    for (const e of events) await store.append('/work/proj', e);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ provider: 'antigravity', sessionId: 'a', acpSessionId: 'ACP-1' });
+    expect(await store.readEvents('/work/proj', 'a')).toEqual(events);
+  });
+
+  it('merges streamed text of one part into one line, in screen order', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', ev('assistant-text', { text: 'Hel', partId: 'p' }));
+    await store.append('/work/proj', ev('assistant-text', { text: 'lo', partId: 'p' }));
+    await store.append('/work/proj', ev('turn-complete', {}));
+    const read = await store.readEvents('/work/proj', 'a');
+    expect(read.map((e) => e.type)).toEqual(['assistant-text', 'turn-complete']);
+    expect((read[0].data as { text: string }).text).toBe('Hello');
+  });
+
+  it('never writes display-only events', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', ev('session-error', { error: 'x' }));
+    await store.append('/work/proj', ev('assistant-thinking', {}));
+    expect(await store.readEvents('/work/proj', 'a')).toEqual([]);
+  });
+
+  it('survives a torn last line and the next append starts on a fresh line', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', ev('user-message', { text: 'one' }));
+    fs.appendFileSync(store.pathFor('/work/proj', 'a'), '{"type":"assistant-text","sessionId":"a","data":{"te');
+    expect((await store.readEvents('/work/proj', 'a')).map((e) => e.type)).toEqual(['user-message']);
+    await store.append('/work/proj', ev('user-message', { text: 'two' }));
+    const read = await store.readEvents('/work/proj', 'a');
+    expect(read.map((e) => (e.data as { text: string }).text)).toEqual(['one', 'two']);
+  });
+
+  it('updates the header atomically and keeps every event line', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', ev('user-message', { text: 'keep me' }));
+    expect(await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2', title: 'T' })).toBe(true);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-2', title: 'T', cwd: '/work/proj' });
+    expect(await store.readEvents('/work/proj', 'a')).toHaveLength(1);
+    expect(fs.readdirSync(path.dirname(store.pathFor('/work/proj', 'a'))).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    expect(await store.updateHeader('/work/proj', 'missing', { title: 'x' })).toBe(false);
+  });
+
+  it('lists chats newest first, and ignores torn or foreign files', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.create(header('b', '/other/proj'));
+    const dir = path.dirname(store.pathFor('/work/proj', 'a'));
+    fs.writeFileSync(path.join(dir, 'junk.jsonl'), '{"v":1,"provi');
+    fs.writeFileSync(path.join(dir, 'native.jsonl'), JSON.stringify({ v: 1, sessionId: 'native', harnessId: 'h', cwd: '/x' }) + '\n');
+    fs.utimesSync(store.pathFor('/work/proj', 'a'), new Date(1000), new Date(1000));
+    expect((await store.list()).map((e) => e.sessionId)).toEqual(['b', 'a']);
+    expect((await store.locate('a'))?.cwd).toBe('/work/proj');
+    expect(await store.locate('junk')).toBeNull();
+  });
+
+  it('an existing chat keeps its header when create is called again', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-9' });
+    await store.create(header('a'));
+    expect((await store.readHeader('/work/proj', 'a'))?.acpSessionId).toBe('ACP-9');
+  });
+});
