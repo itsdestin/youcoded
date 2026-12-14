@@ -32,7 +32,7 @@ export interface ProviderRow {
 export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean } }
 
 /** The words on a greyed Antigravity row. Only a DEFINITE observation greys anything: `unknown` (or no answer) never does. */
-export function agyUnavailableReason(status: string | undefined): string | null {
+function agyUnavailableReason(status: string | undefined): string | null {
   if (status === 'signed-out') return 'Sign in to use';
   if (status === 'not-installed') return 'Antigravity not installed';
   return null;

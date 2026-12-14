@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AcpSessionSetup } from './acp-types';
 
-export interface AgyModelRow { modelId: string; name: string }
+interface AgyModelRow { modelId: string; name: string }
 export interface AgyModelList { models: AgyModelRow[]; currentModelId?: string }
 export interface AgyModelCacheData extends AgyModelList { at: number }
 
@@ -27,7 +27,7 @@ function rowsOf(value: unknown): AgyModelRow[] {
 }
 
 /** The model list inside a `session/new` / resume answer, in agy's own order. Null when agy offered none. */
-export function parseAgyModels(setup: Pick<AcpSessionSetup, 'models'> | null | undefined): AgyModelList | null {
+export function parseAgyModels(setup: Partial<AcpSessionSetup> | null | undefined): AgyModelList | null {
   const models = rowsOf(setup?.models?.availableModels);
   if (models.length === 0) return null;
   const current = setup?.models?.currentModelId;
@@ -51,7 +51,7 @@ export class AgyModelCache {
   }
 
   /** Save the list a successful start/resume/probe answered. An answer with no models never replaces a good list. */
-  async record(setup: Pick<AcpSessionSetup, 'models'> | null | undefined): Promise<AgyModelCacheData | null> {
+  async record(setup: Partial<AcpSessionSetup> | null | undefined): Promise<AgyModelCacheData | null> {
     const list = parseAgyModels(setup);
     if (!list) return null;
     const data: AgyModelCacheData = { ...list, at: this.now() };

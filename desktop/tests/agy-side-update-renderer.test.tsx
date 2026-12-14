@@ -188,22 +188,23 @@ describe('the status bar for an Antigravity chat', () => {
 });
 
 describe('an Antigravity chat shows no PTY-only or Claude-only UI', () => {
-  it('renders no Claude model chip and no Claude permission chip, where a Claude Code chat draws both', () => {
-    // WHY modelChipFor: App builds StatusBar's `model` prop with it, so the chip's absence is decided there plus in StatusBar's own gates.
-    const claudeProps = (provider: string) => ({ provider, permissionMode: 'normal', onCyclePermission: vi.fn(), onOpenModelPicker: vi.fn(), model: modelChipFor({ provider, model: 'sonnet' }, 'sonnet') });
+  it("draws agy's own model as the chip (no Claude alias, no effort word) and no Claude permission chip, where a Claude Code chat draws both", () => {
+    // WHY modelChipFor: App builds StatusBar's `model` prop with it, so the chip is decided there plus in StatusBar's own gates.
+    const claudeProps = (provider: string) => ({ provider, permissionMode: 'normal', onCyclePermission: vi.fn(), onOpenModelPicker: vi.fn(), model: modelChipFor({ provider, model: provider === 'antigravity' ? 'gemini-4-neon-high' : 'sonnet' }, 'sonnet') });
     bar(claudeProps('antigravity'));
-    expect(document.querySelector('[data-model-chip]')).toBeNull();
+    expect(document.querySelector('[data-model-chip]')).toHaveTextContent('Gemini 4 Neon High');
+    expect(document.querySelector('[data-model-chip]')).not.toHaveTextContent(/effort/i);
     expect(screen.queryByText('NORMAL')).toBeNull();
     cleanup();
     bar(claudeProps('claude'));
     expect(document.querySelector('[data-model-chip]')).not.toBeNull(); // the control: a Claude Code chat does draw them
     expect(screen.getAllByText('NORMAL').length).toBeGreaterThan(0);
   });
-  it('is not Claude Code, has no alias cycling, no Claude model chip, no Claude-only commands', () => {
+  it('is not Claude Code, has no alias cycling, no Claude alias chip, no Claude-only commands', () => {
     expect(isClaudeCode('antigravity')).toBe(false);
     expect(PROVIDER_CAPS.antigravity.usesPty).toBe(false);
     expect(supportsAliasCycling({ provider: 'antigravity' })).toBe(false); // /model via PTY
-    expect(modelChipFor({ provider: 'antigravity', model: 'sonnet' }, 'sonnet')).toBeUndefined();
+    expect(modelChipFor({ provider: 'antigravity', model: 'sonnet' }, 'sonnet')).toMatchObject({ kind: 'native', neutral: true }); // agy's model, never the alias matcher's
     expect(commandOfferedIn({ name: '/x', description: '', source: 'cc-builtin', clickable: true, runsIn: 'claude-code' }, 'antigravity')).toBe(false);
   });
   it('is labelled exactly "Antigravity" in the strip and in the Resume list, and previews its own lane', () => {

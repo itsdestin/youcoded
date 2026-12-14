@@ -14,7 +14,7 @@ export interface AgyCatalogRow {
 }
 
 /** A stand-in row has this id; a chosen model's row has agy's own modelId. */
-export const AGY_PLACEHOLDER_ID = '';
+const AGY_PLACEHOLDER_ID = '';
 
 export function agyCatalogRows(data: AgyModelCacheData | null, status: AgyStatus, probing: boolean): AgyCatalogRow[] {
   if (!data) return [{ id: AGY_PLACEHOLDER_ID, providerId: 'antigravity', label: 'Antigravity', agy: { status: status.state, placeholder: true, ...(probing ? { probing: true } : {}) } }];
