@@ -4,10 +4,17 @@
 // removes from the manifest. Every call is appended to <HOME>/calls.log. A file <HOME>/hang makes it never answer.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 const home = process.env.HOME;
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(home, 'calls.log'), args.join(' ') + '\n');
-if (fs.existsSync(path.join(home, 'hang'))) setInterval(() => {}, 1000);
+// A file <HOME>/hang-stubborn makes it ignore SIGTERM and start a grandchild; both pids go to <HOME>/pids.log (kill-tree tests).
+if (fs.existsSync(path.join(home, 'hang-stubborn'))) {
+  process.on('SIGTERM', () => {});
+  const kid = spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  fs.appendFileSync(path.join(home, 'pids.log'), `${process.pid}\n${kid.pid}\n`);
+  setInterval(() => {}, 1000);
+} else if (fs.existsSync(path.join(home, 'hang'))) setInterval(() => {}, 1000);
 else main();
 function main() {
   const cfg = path.join(home, '.gemini', 'config');

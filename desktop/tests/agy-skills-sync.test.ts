@@ -314,6 +314,46 @@ describe('a failed sync is not retried on every chat start', () => {
   });
 });
 
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+describe('a wedged agy is killed with everything it started, and the whole sync has one deadline', () => {
+  it('a command that ignores SIGTERM and has a child is gone (child included) once its time is up', async () => {
+    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 400, deadlineMs: 5000 });
+    fs.writeFileSync(path.join(r.home, 'hang-stubborn'), '');
+    const res = await r.sync.sync();
+    expect(res.reason).toBe('failed');
+    const pids = fs.readFileSync(path.join(r.home, 'pids.log'), 'utf8').split('\n').filter(Boolean).map(Number);
+    expect(pids.length).toBeGreaterThanOrEqual(2);
+    await vi.waitFor(() => { expect(pids.filter(alive)).toEqual([]); });
+  });
+
+  it('after the overall deadline no further command is started', async () => {
+    const r = rig({ alpha: 'standard', beta: 'root', gamma: 'root' }, { commandTimeoutMs: 10_000, deadlineMs: 500 });
+    fs.writeFileSync(path.join(r.home, 'hang'), '');
+    const t0 = Date.now();
+    const res = await r.sync.sync();
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(res.reason).toBe('failed');
+    expect(res.error).toMatch(/timed out/);
+    expect(r.calls()).toEqual(['plugin import claude --force']);
+  });
+});
+
+describe('Windows shell quoting', () => {
+  it('quotes every argument and the program when a .cmd shim runs through the shell, and nothing otherwise', async () => {
+    const { planSpawn } = await import('../src/main/agy/plugin-runner');
+    const spaced = 'C:\\Users\\Some One\\.youcoded\\agy-import-staging\\s-abc\\beta';
+    const cmd = planSpawn('C:\\Program Files\\agy\\agy.cmd', ['plugin', 'import', spaced, '--force'], 'win32');
+    expect(cmd.shell).toBe(true);
+    expect(cmd.file).toBe('"C:\\Program Files\\agy\\agy.cmd"');
+    expect(cmd.args).toEqual(['plugin', 'import', `"${spaced}"`, '--force']);
+    expect(planSpawn('x"y', ['a b'], 'win32').args).toEqual(['a b']); // not a shim: untouched
+    expect(planSpawn('C:\\a\\agy.cmd', ['say "hi"'], 'win32').args).toEqual(['"say ""hi"""']);
+    const posix = planSpawn('/usr/bin/agy', ['plugin', '/tmp/a b'], 'linux');
+    expect(posix).toEqual({ file: '/usr/bin/agy', args: ['plugin', '/tmp/a b'], shell: false });
+  });
+});
+
 describe('importer output and tool-name scan', () => {
   it('parses ok / skip lines and attaches warnings to the plugin above them', () => {
     const out = '  [ok]    a\n          ✔ skills : 1 installed (x)\n          ⚠ MCP server "d" skipped: the legacy SSE transport isn\'t supported\n  [skip]  b (already imported, use --force to re-import)\n';

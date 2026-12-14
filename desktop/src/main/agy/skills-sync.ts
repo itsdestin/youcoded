@@ -9,9 +9,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import type { AgySkillsStatus } from '../../shared/agy-skills-status';
-import { shouldUseShell } from '../prerequisite-installer';
+import { runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { copyPluginSafely, createStage, removeStage, SAFE_PLUGIN_NAME, StageLimitError, type Stage } from './skills-staging';
@@ -42,18 +41,7 @@ export interface SkillsSyncResult {
   error?: string;
 }
 
-interface RunOutcome { code: number | null; stdout: string; stderr: string }
-export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number) => Promise<RunOutcome>;
-
-/** The one real child-process call: shared shell rule for `.cmd` shims, hard timeout, bounded output, never rejects. */
-const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => new Promise((resolve) => {
-  execFile(program, args, { env, cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, shell: shouldUseShell(program, process.platform) },
-    (err, stdout, stderr) => {
-      const timedOut = !!err && (err as { killed?: boolean }).killed === true;
-      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0;
-      resolve({ code, stdout: String(stdout ?? ''), stderr: timedOut ? `timed out after ${timeoutMs} ms` : String(stderr ?? '').slice(0, 2000) });
-    });
-});
+export type { AgyRunner };
 
 export interface AgySkillsSyncOptions {
   /** The absolute path of `agy`, or null when it is not installed (the same lookup AgyManager uses). */
@@ -69,6 +57,8 @@ export interface AgySkillsSyncOptions {
   run?: AgyRunner;
   /** Limit for one agy command. */
   commandTimeoutMs?: number;
+  /** Limit for a whole sync (import, every staged plugin, every uninstall). */
+  deadlineMs?: number;
   /** Quiet time after a skills change before syncing. */
   debounceMs?: number;
   /** Clock (tests). */
@@ -183,6 +173,7 @@ export class AgySkillsSync {
   private rerunNeeded = false;
 
   private async runOnce(force: boolean): Promise<SkillsSyncResult> {
+    this.deadlineAt = this.now() + (this.opts.deadlineMs ?? 90_000);
     try { return await this.doSync(force); }
     catch (error) {
       this.opts.log?.('antigravity skills sync failed', { error: String(error) });
@@ -194,9 +185,15 @@ export class AgySkillsSync {
 
   private cmdTimeout(): number { return this.opts.commandTimeoutMs ?? 20_000; }
 
+  private deadlineAt = Infinity;
+
   private async agyCommand(program: string, args: string[]): Promise<RunOutcome> {
+    // WHY one deadline over the whole sync: each command may take its own limit, and a sync runs many in a row (import, each
+    // staged plugin, each uninstall) - without this a wedged agy could be waited on for minutes, command after command.
+    const remaining = this.deadlineAt - this.now();
+    if (remaining <= 0) return { code: 1, stdout: '', stderr: 'timed out: the whole sync ran past its time limit' };
     const env = buildAgyEnv(this.opts.parentEnv ?? process.env);
-    return this.run(program, [...(this.opts.argsPrefix ?? []), ...args], env, this.home, this.cmdTimeout());
+    return this.run(program, [...(this.opts.argsPrefix ?? []), ...args], env, this.home, Math.min(this.cmdTimeout(), remaining));
   }
 
   private async doSync(force: boolean): Promise<SkillsSyncResult> {

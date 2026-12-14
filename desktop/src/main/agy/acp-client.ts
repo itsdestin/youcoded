@@ -3,6 +3,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
+import { killTree } from './kill-tree';
 import type { AgyGroupRecorder } from './orphan-groups';
 import {
   AcpRpcError, AgyProcessError, isRecord,
@@ -273,18 +274,7 @@ export class AgyAcpClient extends EventEmitter {
   }
 
   /** Kill agy and everything it started. Never our own group: the child is its own group leader (detached), so -pid is its group alone. */
-  private killTree(): void {
-    const pid = this.child.pid;
-    if (!pid) return;
-    if (process.platform === 'win32') {
-      try {
-        const tk = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-        tk.on('error', () => { try { this.child.kill(); } catch { /* benign: already gone */ } });
-      } catch { try { this.child.kill(); } catch { /* benign: already gone */ } }
-      return;
-    }
-    try { process.kill(-pid, 'SIGKILL'); } catch { try { this.child.kill('SIGKILL'); } catch { /* benign: already gone */ } }
-  }
+  private killTree(): void { killTree(this.child); }
 
   private write(message: JsonRpcMessage, done?: (error?: Error | null) => void): void {
     this.child.stdin.write(`${JSON.stringify(message)}\n`, done);
