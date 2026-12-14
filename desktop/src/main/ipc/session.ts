@@ -139,6 +139,8 @@ const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>()
  *  noteFlagChanged / noteSessionNote, which defer the probe to flush time. */
 export async function sessionProviderFor(resolved: string): Promise<SessionProvider> {
   if (ops().nativeHost.isNativeSessionId(resolved)) return 'native';
+  // WHY a live check first: an open Antigravity chat's desktop id IS its record id, and its record may not be written yet (first turn still streaming).
+  if (ops().sessionManager.getSession(resolved)?.provider === 'antigravity') return 'antigravity';
   const store = getConversationStore();
   if (!store) return 'claude'; // boot window: the documented fallback above, Claude's bucket is the unprobed one
   // WHY every store-owned bucket is probed: a stored Antigravity row must not be read as Claude's.

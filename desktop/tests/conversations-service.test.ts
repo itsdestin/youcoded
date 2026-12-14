@@ -454,7 +454,8 @@ describe('conversations service composition root', () => {
     // get resolves the requested id; list (the sweep path) would return BOTH —
     // asserting a single materializeOut proves the ended path never full-scans.
     h.store.get.mockImplementation(async (_p: string, gid: string) => (gid === recA.id ? recA : recB) as any);
-    h.store.list.mockResolvedValue([recA, recB] as any);
+    // WHY per provider: the sweep lists every bucket; returning the same rows for all three would materialize each record three times.
+    h.store.list.mockImplementation(async (p: string) => (p === 'claude' ? [recA, recB] : []) as any);
 
     svc.noteSessionStarted(recA.id, dirA, 'claude');
     svc.noteSessionEnded(recA.id);
@@ -593,9 +594,10 @@ describe('conversations service composition root', () => {
     h.store.list.mockClear();
     fireSync({ type: 'synced', spaceId: 'personal', updated: true, pushed: false });
     await vi.waitFor(() => expect(h.store.list).toHaveBeenCalled());
-    expect(h.store.list).toHaveBeenCalledTimes(2);
+    expect(h.store.list).toHaveBeenCalledTimes(3);
     expect(h.store.list).toHaveBeenCalledWith('claude');
     expect(h.store.list).toHaveBeenCalledWith('native');
+    expect(h.store.list).toHaveBeenCalledWith('antigravity');
     // Exactly one periodic interval ⇒ one reconcile per 30-min tick.
     h.reconcile.mockClear();
     await vi.advanceTimersByTimeAsync(30 * 60_000);
@@ -773,14 +775,16 @@ describe('conversations service composition root', () => {
       for (const p of ['__test__', '', 'Claude', 'agy']) expect(() => svc.asSessionProvider(p)).toThrow(/Unsupported conversation provider/);
     });
 
-    it('localJsonlPath gives claude and native their own folders and refuses antigravity and shell instead of defaulting', async () => {
+    it('localJsonlPath gives claude, native and antigravity their own folders and refuses shell instead of defaulting', async () => {
       const home = path.join(tmpRoot, 'yc-home');
       const svc = await freshService({ ...startOpts(), nativeHomeRoot: home });
       const cwd = path.join(tmpRoot, 'proj');
       expect(svc.localJsonlPath(cwd, 'abc', 'claude')).toContain(path.join(tmpRoot, 'projects'));
       expect(svc.localJsonlPath(cwd, 'abc', 'native')).toContain(home); // under the native home, not Claude's projects folder
       expect(svc.localJsonlPath(cwd, 'abc', 'native')).not.toContain(path.join(tmpRoot, 'projects'));
-      expect(() => svc.localJsonlPath(cwd, 'abc', 'antigravity')).toThrow(/no local path yet/);
+      // The Antigravity lane is a SIBLING of native's `sessions/`, never inside it (NativeHome would list it as a native chat).
+      expect(svc.localJsonlPath(cwd, 'abc', 'antigravity')).toContain(path.join(home, '.youcoded', 'antigravity-sessions'));
+      expect(svc.localJsonlPath(cwd, 'abc', 'antigravity')).not.toContain(path.join(home, '.youcoded', 'sessions'));
       expect(() => svc.localJsonlPath(cwd, 'abc', 'shell')).toThrow(/do not have transcript/);
     });
 

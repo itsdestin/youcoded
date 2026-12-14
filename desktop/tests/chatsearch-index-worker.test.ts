@@ -58,14 +58,14 @@ describe('chatsearch worker output', () => {
     const store = createConversationStore(storeRoot);
     const localPath = (home: string, provider: string, rec: ConversationRecord) => provider === 'claude'
       ? path.join(home, '.claude', 'projects', ccProjectSlug(rec.originalPath), `${rec.id}.jsonl`)
-      : path.join(home, '.youcoded', 'sessions', nativeStoreSlug(rec.originalPath), `${rec.id}.jsonl`);
+      : path.join(home, '.youcoded', provider === 'antigravity' ? 'antigravity-sessions' : 'sessions', nativeStoreSlug(rec.originalPath), `${rec.id}.jsonl`);
     const transcript = (provider: string, id: string) => path.join(storeRoot, provider, 'transcripts', 'project', `${id}.jsonl`);
     const line = (provider: string, n: number) => JSON.stringify(provider === 'claude'
       ? { type: 'user', uuid: `u${n}`, promptId: `p${n}`, timestamp: stamp, message: { role: 'user', content: `searchable turn ${n}` } }
       : { type: 'user-message', timestamp: Date.parse(stamp), data: { text: `searchable turn ${n}` } }) + '\n';
     const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
     const records: ConversationRecord[] = [];
-    for (const provider of ['claude', 'native']) {
+    for (const provider of ['claude', 'native', 'antigravity']) {
       for (const id of ['synced', 'local-first', 'local-missing', 'missing', 'escape', 'wrong-lane', 'linked']) {
         if (id === 'linked' && process.platform === 'win32') continue;
         const rec: ConversationRecord = {
@@ -78,7 +78,7 @@ describe('chatsearch worker output', () => {
         };
         records.push(rec);
         write(path.join(storeRoot, provider, `${id}.json`), JSON.stringify(rec));
-        const header = provider === 'native' ? '{"version":1}\n' : '';
+        const header = provider !== 'claude' ? '{"version":1}\n' : '';
         if (id === 'synced' || id.startsWith('local-')) write(transcript(provider, id), header + line(provider, 0));
         if (id === 'local-first') for (const home of [coreHome, workerHome]) write(localPath(home, provider, rec), header + line(provider, 1) + line(provider, 2));
         if (id === 'linked') fs.symlinkSync('synced.jsonl', transcript(provider, id));
@@ -100,7 +100,7 @@ describe('chatsearch worker output', () => {
       }));
     };
     const parity = async (root: string | null = tagsRoot) => {
-      const lanes = await Promise.all((['claude', 'native'] as const).map(async provider => ({
+      const lanes = await Promise.all((['claude', 'native', 'antigravity'] as const).map(async provider => ({
         provider, lane: provider, records: await store.list(provider),
         resolveTranscriptPath: (rec: ConversationRecord) => resolveTranscriptPathTwoStep(rec, localPath(coreHome, provider, rec), storeRoot),
       })));
@@ -110,7 +110,7 @@ describe('chatsearch worker output', () => {
       expect(snapshot(workerHome)).toEqual(snapshot(coreHome));
     };
     await parity();
-    for (const provider of ['claude', 'native']) {
+    for (const provider of ['claude', 'native', 'antigravity']) {
       const data = snapshot(workerHome)[`${provider}-meta.json`];
       expect(data.conversations.synced.turnCount).toBe(1);
       expect(data.conversations.synced.tags).toEqual(['Folded label']);

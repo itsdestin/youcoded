@@ -9,12 +9,13 @@
 // never disagree about what a call is.
 import type { ToolCallState, TranscriptPageResult } from './types';
 
-export type ChatsearchProvider = 'claude' | 'native';
+export type ChatsearchProvider = 'claude' | 'native' | 'antigravity';
 
 /** Lane names are developer jargon; users see these. */
 export function providerLabel(p: string): string {
-  // AGY-SILENT-DEFAULT: non-native => "Claude Code"; ChatsearchProvider is claude|native, slice 2 adds the Antigravity lane label.
-  return p === 'native' ? 'YouCoded assistant' : 'Claude Code';
+  // WHY explicit: an Antigravity chat must never be labelled Claude Code. "Antigravity" is the product's own name (wording beyond it is slice 2b's deck).
+  if (p === 'native') return 'YouCoded assistant';
+  return p === 'antigravity' ? 'Antigravity' : 'Claude Code';
 }
 
 /** Every sentence this feature shows. Rendered in the workbench at the gate. */

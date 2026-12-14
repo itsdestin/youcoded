@@ -8,7 +8,7 @@ import { acquireBuildLock, atomicWriteFileSync, chatsearchDir, metaPath, refresh
 
 interface LaneInput {
   provider: string;
-  lane: 'claude' | 'native';
+  lane: 'claude' | 'native' | 'antigravity';
   records: ConversationRecord[];
   resolveTranscriptPath: (rec: ConversationRecord) => string;
 }

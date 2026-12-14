@@ -1,7 +1,7 @@
 {
   "main/chatsearch-index/index-store.ts": 1,
   "main/chatsearch-index/outbox-drain.ts": 2,
-  "main/chatsearch-index/refs-service.ts": 5,
+  "main/chatsearch-index/refs-service.ts": 1,
   "main/chatsearch-index/transcript-reader.ts": 1,
   "main/conversations/handoff-attempt.ts": 1,
   "main/conversations/handoff-receipt.ts": 1,

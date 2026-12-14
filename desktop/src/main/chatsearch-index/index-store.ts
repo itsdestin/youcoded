@@ -107,7 +107,7 @@ export interface RefreshTurnsOpts {
   dir: string;
   provider: string;
   /** Which extractor to use. Defaults to the CC one. */
-  lane?: 'claude' | 'native';
+  lane?: 'claude' | 'native' | 'antigravity';
   conversations: Array<{ id: string; transcriptPath: string }>;
 }
 
@@ -216,7 +216,8 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
     const chunk = readChunk(conv.transcriptPath, from, Math.min(MAX_CHUNK_BYTES, Math.max(0, st.size - from)));
     const isStartOfFile = from === 0;
     const { turns, consumedBytes } =
-      opts.lane === 'native'
+      // WHY antigravity shares native's extractor: AgyStore writes native-format lines (header, then TranscriptEvents).
+      opts.lane === 'native' || opts.lane === 'antigravity'
         ? extractNativeUserTurns(chunk, conv.id, startTurn, isStartOfFile)
         : extractCcUserTurns(chunk, conv.id, startTurn);
 

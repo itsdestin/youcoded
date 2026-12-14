@@ -18,7 +18,7 @@
 // not 42. "Older" is another page ending where this one began.
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ChatsearchReadRequest, ChatsearchReadResponse } from '../../shared/chatsearch-refs';
+import type { ChatsearchProvider, ChatsearchReadRequest, ChatsearchReadResponse } from '../../shared/chatsearch-refs';
 import { COPY, previewSessionKey } from '../../shared/chatsearch-refs';
 import { readTranscriptPage } from '../transcript-page';
 
@@ -88,8 +88,8 @@ type Entry = { transcriptPath: string; tombstone: boolean };
 type MaybeAsync<T> = T | Promise<T>;
 
 export interface ReadDeps {
-  entryFor: (provider: 'claude' | 'native', id: string) => MaybeAsync<Entry | null>;
-  localPathFor: (provider: 'claude' | 'native', id: string) => MaybeAsync<string | null>;
+  entryFor: (provider: ChatsearchProvider, id: string) => MaybeAsync<Entry | null>;
+  localPathFor: (provider: ChatsearchProvider, id: string) => MaybeAsync<string | null>;
   /** Legal roots, resolved at call time — the space root is user-configurable. */
   roots: string[];
   /** Answered pages, keyed by real path + mtime + size + where the page ends —
@@ -128,8 +128,8 @@ export async function readTranscriptSlice(req: ChatsearchReadRequest, deps: Read
 
   try {
     const head = await readHead(chosen, st.size);
-    // AGY-SILENT-DEFAULT: non-native => Claude sidechain test; the request provider is validated to claude|native upstream (refs-service).
-    if (req.provider === 'native' ? isNativeSpecialist(head) : isClaudeSidechain(head)) {
+    // WHY per provider: a Claude subagent file, a native specialist child; an Antigravity chat has no child sessions (its lane holds conversations only).
+    if (req.provider === 'native' ? isNativeSpecialist(head) : req.provider === 'claude' ? isClaudeSidechain(head) : false) {
       return { ok: false, error: COPY.errNotAConversation };
     }
     // Before byte 0 there is nothing: answer the empty first page rather than
@@ -140,7 +140,8 @@ export async function readTranscriptSlice(req: ChatsearchReadRequest, deps: Read
         jsonlPath: chosen,
         sessionId: previewSessionKey(req.id),
         endOffset: before,
-        format: req.provider,
+        // WHY the mapping: an Antigravity lane file is written in native's line format (agy/store.ts), so the native page reader reads it.
+        format: req.provider === 'claude' ? 'claude' : 'native',
         // Claude Code keeps a conversation's helper transcripts beside it, in
         // <id>/subagents — the same place the live pager looks
         // (transcript-page-source.ts), so a helper's card fills in here too.
