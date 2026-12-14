@@ -108,6 +108,8 @@ export class AgyManager {
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private probing: Promise<AgyModelCacheData | null> | null = null;
   private probeFailedAt = 0;
+  /** Chats being created/resumed right now. WHY counted: a status re-check must never spawn a second agy beside a chat that is starting. */
+  private starting = 0;
   // WHY a swappable sink: output before the door binds is dropped, never thrown (a chat cannot exist before create() is called by that door).
   private publish: AgyPublishers;
 
@@ -192,6 +194,11 @@ export class AgyManager {
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
   async create(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
+    this.starting++;
+    try { return await this.createChat(sessionId, opts); } finally { this.starting--; }
+  }
+
+  private async createChat(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
     if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const agyPath = await this.resolveAgy();
     await this.syncSkills();
@@ -218,6 +225,11 @@ export class AgyManager {
    * Throws AgyCreateError; a signed-out answer is `auth-required`, never mistaken for "gone" (the conversation may still exist).
    */
   async resume(sessionId: string, opts: { modelId?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+    this.starting++;
+    try { return await this.resumeChat(sessionId, opts); } finally { this.starting--; }
+  }
+
+  private async resumeChat(sessionId: string, opts: { modelId?: string }): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
     if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const saved = store ? await store.locate(sessionId) : null;
@@ -351,10 +363,19 @@ export class AgyManager {
   async modelsNow(): Promise<{ data: AgyModelCacheData | null; probing: boolean }> {
     const cache = this.deps.modelCache;
     if (!cache) return { data: null, probing: false };
+    const now = (this.deps.now ?? Date.now)();
     const saved = await cache.read();
-    if (saved) return { data: saved, probing: false };
-    const failedRecently = this.probeFailedAt && (this.deps.now ?? Date.now)() - this.probeFailedAt < PROBE_RETRY_MS;
-    if (!this.probing && !failedRecently) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+    if (saved) {
+      // WHY a saved list no longer ends the story: signed-out / not-installed were only ever re-checked at app restart, so a person
+      // who signed in (or installed agy) kept seeing the old status. A read while the status is one of those asks again, at most
+      // once per PROBE_RETRY_MS (counted from the observation or the last probe), and never beside a chat that is starting.
+      const s = this.observed;
+      const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
+      if (stale && !this.probing && this.starting === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+      return { data: saved, probing: false };
+    }
+    const failedRecently = this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;
+    if (!this.probing && !failedRecently && this.starting === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
     return { data: null, probing: this.probing !== null };
   }
 
@@ -378,6 +399,9 @@ export class AgyManager {
       const setup = await client.newSession(os.tmpdir());
       this.observe('ready');
       const data = await cache.record(setup);
+      // WHY: an agy that answers with zero models records nothing; without this every picker open would spawn agy again and leave
+      // one more empty conversation in its history.
+      if (!data) this.probeFailedAt = (this.deps.now ?? Date.now)();
       // WHY closed before the process: otherwise agy keeps the empty conversation as a live one; a slow answer is not waited for.
       const closing = client.closeSession(setup.sessionId).catch(() => { /* benign: the process is killed next either way */ });
       await Promise.race([closing, new Promise<void>((resolve) => { const t = setTimeout(resolve, PROBE_CLOSE_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);

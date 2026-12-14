@@ -608,6 +608,61 @@ describe('AgyManager.modelsNow', () => {
   });
 });
 
+describe('AgyManager.modelsNow backoff and status decay', () => {
+  const dir = () => fs.mkdtempSync(path.join(tmp, 'decay-'));
+  const noModels = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [] } }), out('session/close', 3), res(3));
+  const signedOut = script(out('initialize', 1), res(1), out('session/new', 2),
+    { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } });
+  const good = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [{ modelId: 'm', name: 'M' }] } }), out('session/close', 3), res(3));
+
+  it('an agy that offers zero models is probed once, not on every picker open', async () => {
+    let clock = 1000;
+    const r = rig([noModels], { modelCache: new AgyModelCache(path.join(dir(), 'agy-models.json')), now: () => clock });
+    expect(await r.manager.models()).toBeNull();
+    expect(r.clients).toHaveLength(1);
+    clock += 1000;
+    expect(await r.manager.models()).toBeNull();
+    expect((await r.manager.modelsNow()).probing).toBe(false);
+    expect(r.clients).toHaveLength(1); // each extra probe would leave another empty conversation in agy
+    clock += 6 * 60_000;
+    await r.manager.models();
+    expect(r.clients).toHaveLength(2); // and it does look again after the backoff
+  });
+
+  it('a saved list does not stop a signed-out status from being re-checked, after the backoff and never while a chat starts', async () => {
+    let clock = 1000;
+    const modelCache = new AgyModelCache(path.join(dir(), 'agy-models.json'));
+    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'old', name: 'Old' }] } } as never);
+    const r = rig([signedOut, good], { modelCache, now: () => clock });
+    await expect(r.manager.create('a', { cwd: tmp })).rejects.toMatchObject({ code: 'auth-required' });
+    expect(r.manager.status().state).toBe('signed-out');
+    const started = r.clients.length;
+    clock += 1000;
+    await r.manager.modelsNow();
+    expect(r.clients).toHaveLength(started); // inside the backoff: nothing spawned
+    clock += 6 * 60_000;
+    await r.manager.modelsNow();
+    await vi.waitFor(() => expect(r.manager.status().state).toBe('ready'));
+    expect(r.clients).toHaveLength(started + 1);
+    await r.manager.modelsNow(); // ready: a saved list is read and nothing else happens
+    expect(r.clients).toHaveLength(started + 1);
+  });
+
+  it('a re-check never starts while a chat is starting', async () => {
+    let clock = 1000;
+    const modelCache = new AgyModelCache(path.join(dir(), 'agy-models.json'));
+    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'old', name: 'Old' }] } } as never);
+    const r = rig([signedOut, S1], { modelCache, now: () => clock });
+    await expect(r.manager.create('a', { cwd: tmp })).rejects.toMatchObject({ code: 'auth-required' });
+    clock += 6 * 60_000;
+    const creating = r.manager.create('b', { cwd: tmp });
+    await r.manager.modelsNow(); // the start is in flight
+    await creating;
+    expect(r.clients).toHaveLength(2); // the signed-out start and the good start; no probe in between
+    expect(r.manager.status().state).toBe('ready');
+  });
+});
+
 describe('AgyManager.setModel (live model switch)', () => {
   const idle = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3), res(3));
   const running = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3),
