@@ -278,8 +278,7 @@ export class SessionManager extends EventEmitter {
     // means Claude Code, but a present-and-unknown string used to pass straight through to the
     // Claude PTY arm below and launch `claude` for it. Now it throws here.
     const provider: SessionProvider = providerOrLegacyClaude(opts.provider);
-    // WHY refuse by capability: Antigravity sessions have no PTY and their ACP host arrives in
-    // slice 2. This is a deliberate not-yet-supported branch that fails loudly; it must never
+    // WHY refuse by capability: a provider whose `launchable` is false fails loudly here; it must never
     // fall through to the Claude worker below (see docs/active/plans/2026-12-14-agy-session-provider-build.md).
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
@@ -339,6 +338,28 @@ export class SessionManager extends EventEmitter {
       this.sessions.set(nativeId, { info: nativeInfo });
       this.emit('session-created', nativeInfo);
       return nativeInfo;
+    }
+
+    // Antigravity branch (slice 2a-ii): like native, NO PTY worker. The record is minted here; ipc-handlers then starts the
+    // `agy acp` chat through AgyManager (SessionManager stays PTY-focused and never imports the ACP host). Resume is slice 2a-iii:
+    // refuse it here rather than mint a fresh chat under a resumed id, which would look like a resume that lost its history.
+    if (provider === 'antigravity') {
+      if (opts.resumeSessionId) throw new Error('SessionManager: resuming an Antigravity chat is not supported yet.');
+      const agyInfo: SessionInfo = {
+        id: randomUUID(),
+        name: opts.name,
+        cwd: resolvedCwd,
+        permissionMode: 'normal',
+        skipPermissions: false,
+        status: 'active',
+        createdAt: Date.now(),
+        provider: 'antigravity',
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.initialInput !== undefined ? { initialInput: opts.initialInput } : {}),
+      };
+      this.sessions.set(agyInfo.id, { info: agyInfo });
+      this.emit('session-created', agyInfo);
+      return agyInfo;
     }
 
     // WHY explicit: everything below spawns a PTY child. Only Claude Code and the plain terminal
