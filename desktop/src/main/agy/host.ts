@@ -56,6 +56,7 @@ export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false
 export class AgyHost {
   private inFlight = 0;
   private replaying = false;
+  private hadAsks = false;
   private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, { options: AcpPermissionOption[]; resolve: (result: unknown) => void }>();
@@ -87,7 +88,7 @@ export class AgyHost {
   /** Spawn agy, initialize, create a session and set the model. Throws what agy or the spawn said (never guesses a cause). */
   async start(): Promise<AcpSessionSetup> {
     this.setState('starting');
-    const client = await this.connect();
+    const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
       const setup = await client.newSession(this.options.cwd, this.options.modelId);
       this.acpSessionId = setup.sessionId;
@@ -95,11 +96,12 @@ export class AgyHost {
       return setup;
     } catch (error) {
       await this.discard(client);
+      this.setState('dead');
       throw error;
     }
   }
 
-  /** Spawn a client, wire it, run `initialize`. The client is `this.client` only once the handshake worked. */
+  /** Spawn a client, wire it and run `initialize`. A failed handshake closes the client again before throwing. */
   private async connect(): Promise<Client> {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     if (this.client) await this.discard(this.client); // a second start/resume replaces, never leaks, the first process
@@ -130,7 +132,7 @@ export class AgyHost {
    */
   async resume(acpSessionId: string): Promise<AgyResumeResult> {
     this.setState('starting');
-    const client = await this.connect();
+    const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     let via: 'resume' | 'load' = 'resume';
     try {
       try {
@@ -180,7 +182,12 @@ export class AgyHost {
       for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'This chat was closed before Antigravity confirmed the message.' });
       const client = this.client;
       this.client = null;
-      if (client) { client.setRequestHandler(null); await client.close().catch(() => { /* benign */ }); }
+      if (client) {
+        // WHY one macrotask hop: the client writes each ask's answer on a later microtask; closing first would drop the
+        // 'cancelled' and leave agy waiting on a card nobody can press (not a sleep: it ends as soon as the answers are written).
+        if (this.hadAsks) await new Promise<void>((resolve) => setImmediate(resolve));
+        client.setRequestHandler(null);
+        await client.close().catch(() => { /* benign */ }); }
       this.setState('dead');
     })();
     return this.destroying;
@@ -330,6 +337,7 @@ export class AgyHost {
 
   /** Answer every open ask `cancelled` (destroy, crash): agy must never be left waiting on a card nobody can press. */
   private cancelAsks(): void {
+    this.hadAsks = this.asks.size > 0;
     for (const [id, ask] of [...this.asks]) { this.asks.delete(id); ask.resolve(permissionResult(ask.options, 'cancel')); }
   }
 }
