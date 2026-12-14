@@ -311,6 +311,21 @@ describe('AgyHost process failure', () => {
   });
 });
 
+describe('AgyHost a lost conversation whose re-seed failed', () => {
+  it('re-seeds again on the next send instead of starting an empty conversation', async () => {
+    const lost = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32602, 'unknown session'), out('session/load', 3), fail(3, -32602, 'unknown session'));
+    const broken = script(out('initialize', 1), res(1), out('session/new', 2), fail(2, -32603, 'boom'));
+    const good = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S2' }), out('session/prompt', 3), chunk('ok'), res(3, { stopReason: 'end_turn' }));
+    const r = rig([{ fixture: lost }, { fixture: broken }, { fixture: good }], { reseed: async () => ({ text: 'SAVED CONTEXT', included: 2, omitted: 0 }) });
+    expect(await r.host.resume('gone')).toMatchObject({ ok: false, needsReseed: true });
+    await expect(r.host.start('SAVED CONTEXT')).rejects.toThrow(/boom/); // the caller's own re-seed attempt fails
+    expect(await r.host.send('hello')).toEqual({ status: 'delivered', steered: false });
+    const created = r.sent(2).find((m) => m.method === 'session/new')!;
+    expect(created.params._meta.antigravity.systemPrompt.append).toBe('SAVED CONTEXT');
+    expect(r.host.agySessionId).toBe('S2');
+  });
+});
+
 describe('AgyHost resume', () => {
   it('resumes a saved conversation with no replay and keeps talking', async () => {
     const own = rig([{ fixture: script(out('initialize', 1), res(1), out('session/resume', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), chunk('hi'), res(3, { stopReason: 'end_turn' })) }]);

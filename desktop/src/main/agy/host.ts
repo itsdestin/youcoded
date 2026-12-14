@@ -68,6 +68,9 @@ export class AgyHost {
   private inFlight = 0;
   private replaying = false;
   private hadAsks = false;
+  // WHY: set when agy no longer has the conversation (resume said so). Until a start() succeeds, every restart must carry the saved
+  // copy: a bare start() would be an EMPTY conversation that persistEvent then writes into the header, losing the saved context.
+  private needsSeed = false;
   private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, { options: AcpPermissionOption[]; resolve: (result: unknown) => void }>();
@@ -103,6 +106,7 @@ export class AgyHost {
     try {
       const setup = await client.newSession(this.options.cwd, this.options.modelId, seedContext);
       this.acpSessionId = setup.sessionId;
+      this.needsSeed = false;
       this.setState('idle');
       return setup;
     } catch (error) {
@@ -163,6 +167,7 @@ export class AgyHost {
       // WHY discard: a process with no session is no use to anyone; start() makes a fresh one.
       await this.discard(client);
       this.acpSessionId = null;
+      this.needsSeed = true;
       this.setState('dead');
       return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -176,10 +181,14 @@ export class AgyHost {
   private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> {
     this.reviving ??= (async () => {
       try {
-        if (this.acpSessionId) {
-          const resumed = await this.resume(this.acpSessionId);
-          if (resumed.ok) return { ok: true as const };
-          if (!this.options.reseed) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
+        if (this.acpSessionId || this.needsSeed) {
+          if (this.acpSessionId) {
+            const resumed = await this.resume(this.acpSessionId);
+            if (resumed.ok) return { ok: true as const };
+            if (!this.options.reseed) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
+          } else if (!this.options.reseed) {
+            return { ok: false as const, reason: 'Antigravity no longer has this conversation.', needsReseed: true as const };
+          }
           // agy lost the conversation: start a new one carrying our saved copy, exactly as manager.resume does.
           const seed = await this.options.reseed();
           await this.start(seed?.text);
