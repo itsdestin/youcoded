@@ -10,7 +10,7 @@
 // visual jank." The menu row has room and is read at rest, so the runtime and
 // the model both go there, with the same brand icon the status bar's model
 // chip uses — one vocabulary for "which model" across the app.
-import { resolveModelBrand, type ProviderIconKey } from '../provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { nativeModelLabel } from '../native-model-label';
 import { claudeAliasForModelId, type ClaudeAlias } from '../../../shared/model-ids';
 import { isClaudeCode } from '../../../shared/session-capabilities';
@@ -74,7 +74,7 @@ export function sessionRuntimeLabel(s: {
   }
   // Antigravity (Destin, Q-12: the name is exactly "Antigravity"). No model line: its model picker is slice 3, and nothing is invented here.
   if (s.provider === 'antigravity') {
-    return { runtime: 'Antigravity', model: null, text: 'Antigravity', color: UNBRANDED };
+    return { runtime: 'Antigravity', model: null, text: 'Antigravity', icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
   }
   // WHY a guard (was: everything else is Claude Code): only Claude Code, or a legacy row naming no provider, is labelled Claude Code.
   if (!isClaudeCode(s.provider)) {

@@ -25,7 +25,7 @@ import SpecialistsChip from './SpecialistsChip';
 import WorkflowChip from './WorkflowChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
 import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
-import { resolveModelBrand, type ProviderIconKey } from './provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import type { SessionTotals } from '../state/session-totals';
 import { selectCacheReuse, selectReuseDisplay } from '../state/cache-reuse';
@@ -1119,7 +1119,10 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // shows an error state. The full id goes in the title because the label
         // is a best-effort prettification (and CSS-truncated when long).
         (() => {
-          const nStyle = model.neutral ? nativeChipStyle('', null) : nativeChipStyle(model.modelId, modelProviderType);
+          // WHY the Antigravity mark and colour for the neutral chip: every Antigravity chip is Antigravity's, whichever family it runs (never the Claude Code mark).
+          const nStyle = model.neutral
+            ? { color: ANTIGRAVITY_BRAND.color, borderColor: `color-mix(in srgb, ${ANTIGRAVITY_BRAND.color} 35%, transparent)`, icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey | undefined }
+            : nativeChipStyle(model.modelId, modelProviderType);
           // WHY only for the neutral (Antigravity) chip: its words are agy's own report from the side store, never derived from SessionInfo.model.
           const agyWords = model.neutral ? agyChipWords(agySide.config) : undefined;
           return (

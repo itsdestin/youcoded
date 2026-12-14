@@ -49,7 +49,7 @@ import { matchesQuery } from '../../../shared/text-match';
 // consolidation 2026-09-18).
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
-import { resolveModelBrand, type ProviderIconKey } from '../provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { ProviderIcon } from '../ProviderIcon';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
 
@@ -121,8 +121,9 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
-  // WHY no mark: no Antigravity brand mark exists in provider-brand.ts; the row takes the neutral ModelIcon rather than a wrong company's mark.
-  if (e.choice.runtime === 'antigravity') return null;
+  // WHY one Antigravity mark for every row: a 'claude-opus-5-5' family inside Antigravity is an Antigravity row (as a Claude Code row is Claude Code's),
+  // never the Claude Code mark.
+  if (e.choice.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
   const brand = resolveModelBrand(e.choice.modelId, e.providerType);
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
@@ -883,7 +884,7 @@ export default function ModelPicker({
   const currentBrand = useMemo(() => {
     if (!value) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
-    if (value.runtime === 'antigravity') return null;
+    if (value.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey, color: ANTIGRAVITY_BRAND.color };
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
