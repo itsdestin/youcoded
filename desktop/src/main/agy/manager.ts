@@ -9,6 +9,7 @@ import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { AcpRpcError, AgyProcessError } from './acp-types';
+import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
 
 /**
@@ -37,6 +38,11 @@ export interface AgyManagerDeps {
   publish: AgyPublishers;
   /** Default: the app's PATH lookup (`prerequisite-installer.resolveCommand`). Returns the bare name when not found. */
   resolveCommand?: (command: string) => string;
+  /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
+  rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
+  /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
+  rememberedAllowEnabled?: () => boolean;
+  log?: AgyPermissionDeps['log'];
   /** Extra host options per chat — tests use it to run the fake agy. Never set in the app. */
   hostOptions?: (sessionId: string) => Partial<AgyHostOptions>;
 }
@@ -45,9 +51,21 @@ export interface AgyCreateOptions { cwd: string; modelId?: string }
 
 export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
+  private readonly cwds = new Map<string, string>();
+  private readonly permissions: AgyPermissions;
   private agyPath: Promise<string> | null = null;
 
-  constructor(private readonly deps: AgyManagerDeps) {}
+  constructor(private readonly deps: AgyManagerDeps) {
+    this.permissions = new AgyPermissions({
+      answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
+      hook: (event) => deps.publish.hook(event),
+      cwdOf: (sessionId) => this.cwds.get(sessionId),
+      rulesFor: deps.rules?.rulesFor ?? (async () => []),
+      remember: deps.rules?.remember ?? (async () => undefined),
+      ...(deps.rememberedAllowEnabled ? { enabled: deps.rememberedAllowEnabled } : {}),
+      ...(deps.log ? { log: deps.log } : {}),
+    });
+  }
 
   /** True while this session id is an Antigravity chat the manager owns (an in-memory check, safe per event). */
   has(sessionId: string): boolean { return this.hosts.has(sessionId); }
@@ -76,16 +94,22 @@ export class AgyManager {
       sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
       onTranscriptEvent: (event) => this.deps.publish.transcript(sessionId, event),
       onSideUpdate: (update) => this.deps.publish.side(sessionId, update),
-      onStateChange: (state) => this.deps.publish.state?.(sessionId, state),
-      onPermissionRequest: () => { /* wired in the permissions step */ },
+      onStateChange: (state) => {
+        // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
+        if (state === 'dead') this.permissions.cancelSession(sessionId);
+        this.deps.publish.state?.(sessionId, state);
+      },
+      onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       ...this.deps.hostOptions?.(sessionId),
     });
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
+    this.cwds.set(sessionId, opts.cwd);
     try {
       await host.start();
     } catch (error) {
       this.hosts.delete(sessionId);
+      this.cwds.delete(sessionId);
       await host.destroy();
       throw this.createError(error);
     }
@@ -110,6 +134,12 @@ export class AgyManager {
     return host.send(text);
   }
 
+  /** permission:respond for an Antigravity card. False when the id is not an open Antigravity ask (the caller tries the next router). */
+  respondPermission(requestId: string, decision: Record<string, unknown>): boolean { return this.permissions.respond(requestId, decision); }
+
+  /** Cards still waiting for this chat (a screen that opens later). */
+  pendingPermissionEvents(sessionId: string): HookEvent[] { return this.permissions.pendingEventsFor(sessionId); }
+
   /** Ask agy to stop the running turn (ACP cancel). False when nothing was running. */
   stop(sessionId: string): boolean { return this.hosts.get(sessionId)?.stop() ?? false; }
 
@@ -118,7 +148,11 @@ export class AgyManager {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    this.cwds.delete(sessionId);
+    // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;
+    // the cards are then expired for the renderer (the dead-state hook already did it; this is the idempotent backstop).
     await host.destroy();
+    this.permissions.cancelSession(sessionId);
   }
 
   /** App quit: close every chat. One failure never skips the rest. */
