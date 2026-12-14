@@ -71,6 +71,13 @@ describe('the Read-aloud voice card: three tiers', () => {
     fireEvent.click(await screen.findByText('Bob (en-GB)'));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ deviceVoice: 'v-b' }));
   });
+  it('draws the tabs and the built-in picker without waiting for the device engine to answer (it can take over a second on Linux)', async () => {
+    engine.status = new Promise(() => {}) as any; // never answers
+    install();
+    render(<ReadAloudVoice />);
+    await screen.findByLabelText('Built-in voice speaker');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['This device', 'Built-in', 'Cloud']);
+  });
   it('says plainly when this device has no voice at all', async () => {
     engine.status = { available: false, reason: 'This device has no voices installed.', voices: [] };
     install({ mode: 'device' });

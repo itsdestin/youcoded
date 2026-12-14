@@ -91,6 +91,14 @@ class PhoneVoiceTest {
         assertEquals(100, deviceVoiceChoices(many).size)
     }
 
+    // A reading with no chosen voice (or one the phone no longer has) must use the engine's default, not whatever the last reading left set.
+    @Test fun `no chosen voice, or one the phone lost, means go back to the default voice`() {
+        assertEquals(VoicePick.Use("a"), voiceToUse(listOf("a", "b"), "a"))
+        assertEquals(VoicePick.Default, voiceToUse(listOf("a", "b"), null))
+        assertEquals(VoicePick.Default, voiceToUse(listOf("a", "b"), ""))
+        assertEquals(VoicePick.Default, voiceToUse(listOf("a", "b"), "gone"))
+    }
+
     @Test fun `events use the device words the page listens for`() {
         assertEquals("device-sentence", PhoneVoiceEvent.Sentence(0).wireType())
         assertEquals("device-done", PhoneVoiceEvent.Done.wireType())

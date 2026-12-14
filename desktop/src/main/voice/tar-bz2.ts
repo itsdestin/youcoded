@@ -7,6 +7,8 @@ import * as path from 'path';
 import { bunzip2File } from './bunzip2';
 
 const BLOCK = 512;
+/** WHY a cap: a long-name or extended-header entry is held whole in memory; real ones are a few hundred bytes, so anything larger is a damaged or hostile file. */
+const MAX_META_BYTES = 64 * 1024;
 
 /** Join an archive name onto a folder, refusing any name that would land outside it (a downloaded file never chooses where it writes). */
 export function safeJoin(destDir: string, entryName: string): string {
@@ -26,7 +28,14 @@ export async function unpackTarBz2(archive: string, destDir: string): Promise<{ 
   const label = path.basename(archive);
 
   const text = (b: Buffer, from: number, len: number) => { const raw = b.subarray(from, from + len); const nul = raw.indexOf(0); return raw.subarray(0, nul === -1 ? raw.length : nul).toString('utf8'); };
-  const octal = (b: Buffer, from: number, len: number) => { const t = text(b, from, len).trim(); return t ? parseInt(t, 8) : 0; };
+  const octal = (b: Buffer, from: number, len: number) => {
+    // WHY explicit: tar stores a size above 8 GB as a binary number (high bit set), which parseInt would turn into NaN and silently treat as 0.
+    if (b[from] & 0x80) throw new Error(`${label} has an entry size this app does not unpack. The download was not installed.`);
+    const t = text(b, from, len).trim();
+    const n = t ? parseInt(t, 8) : 0;
+    if (!Number.isFinite(n) || n < 0) throw new Error(`${label} has an entry with an unreadable size. The download was not installed.`);
+    return n;
+  };
 
   async function feed(chunk: Buffer): Promise<void> {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
@@ -58,6 +67,7 @@ export async function unpackTarBz2(archive: string, destDir: string): Promise<{ 
       const pad = (BLOCK - (size % BLOCK)) % BLOCK;
       if (type === 'L' || type === 'x' || type === 'g') {
         // Metadata entries are small; wait until all of it is here.
+        if (size > MAX_META_BYTES) throw new Error(`${label} has a name or header entry larger than expected. The download was not installed.`);
         if (pending.length < BLOCK + size + pad) return;
         if (type === 'L') longName = pending.subarray(BLOCK, BLOCK + size).toString('utf8').replace(/\0+$/, '');
         pending = pending.subarray(BLOCK + size + pad);

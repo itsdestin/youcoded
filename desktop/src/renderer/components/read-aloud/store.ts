@@ -44,6 +44,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   const listeners = new Set<() => void>();
   let readId = '';
   let route: ReadAloudTier = 'builtin';
+  let lastTier: ReadAloudTier | null = null;
   let builtinVoice: number | undefined;
   let deviceVoice: string | null = null;
   let sentences: string[] = [];
@@ -65,6 +66,10 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       return;
     }
     if (!readId || (e as { readId?: string }).readId !== readId) return; // an older reading's leftovers
+    // WHY the route check: this device's engine and the computer's built-in/cloud voice report through one handler. An event from the engine that is NOT speaking this reading
+    // (a device-engine failure during a Built-in reading) must never end it, nor a built-in sound chunk touch a device reading.
+    const deviceEvent = e.type === 'device-sentence' || e.type === 'device-done' || e.type === 'device-error';
+    if (deviceEvent !== (route === 'device')) return;
     if (e.type === 'chunk') {
       scheduled++;
       const seq = e.seq, id = readId;
@@ -134,7 +139,9 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     async start(key: string, text: string, sessionId: string | null = null) {
       lastAsk = { key, text, sessionId };
       // WHY first and synchronous: some browsers (iPhone Safari) only let a page speak when a tap has asked for speech, and everything below awaits.
-      device.prime();
+      // WHY only until the choice is known: the warm-up is for the device's own voice (and only iPhone Safari acts on it); once this window knows the choice is
+      // Built-in or Cloud, the device engine is not touched at all.
+      if (lastTier === null || lastTier === 'device') device.prime();
       await self.stop();
       const list = sentencesOf(text);
       if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
@@ -147,6 +154,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       }
       route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, !!st?.builtin);
+      lastTier = route;
       if (route === 'device') {
         const ds = await device.status();
         if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: ds.reason ?? 'This device has no voice the app can use.' }); return; }

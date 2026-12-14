@@ -58,6 +58,12 @@ sealed class PhoneVoiceEvent {
 }
 
 /** One voice as the engine reports it, before it is shaped for the page. */
+/** Which voice a reading should use. WHY a Default case: the engine keeps the last voice set, so a reading with no choice (or a lost voice) must
+ *  reset to the engine's own default, or it would speak in the previous reading's voice. */
+sealed class VoicePick { data class Use(val name: String) : VoicePick(); object Default : VoicePick() }
+fun voiceToUse(available: List<String>, wanted: String?): VoicePick =
+    if (!wanted.isNullOrEmpty() && available.contains(wanted)) VoicePick.Use(wanted) else VoicePick.Default
+
 data class RawVoice(val name: String, val languageName: String, val languageTag: String)
 /** One voice as the page sees it (speech:status voices): `id` is what the page sends back in speech:speak. */
 data class VoiceChoice(val id: String, val name: String, val lang: String)
@@ -110,8 +116,15 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
         if (failed || e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
         reading?.stop()
         e.stop()
-        // WHY: the chosen voice if the phone still has it, else the engine's own default (a voice that was uninstalled must not stop a reading).
-        if (!voiceName.isNullOrEmpty()) { try { e.voices?.firstOrNull { it.name == voiceName }?.let { v -> e.voice = v } } catch (_: Exception) { } }
+        // WHY: the chosen voice if the phone still has it, else the engine's own default (a voice that was uninstalled must not stop a reading,
+        // and a reading with no choice must not inherit the previous reading's voice).
+        try {
+            val voices = e.voices?.toList() ?: emptyList()
+            when (val pick = voiceToUse(voices.map { it.name }, voiceName)) {
+                is VoicePick.Use -> voices.firstOrNull { it.name == pick.name }?.let { v -> e.voice = v }
+                VoicePick.Default -> e.defaultVoice?.let { d -> e.voice = d }
+            }
+        } catch (_: Exception) { }
         val gen = ++generation
         // Every sentence becomes one or more utterances, the longest the engine takes at once at the most.
         val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(100)

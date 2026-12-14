@@ -99,7 +99,9 @@ function makeTable(lengths: Uint8Array, alphaSize: number): HuffTable {
 }
 
 /** One block's text after the inverse transform and the first run-length pass. */
-function decodeBlock(bits: Bits, level: number): Buffer {
+/** One decoded block and its CRC (already checked against the file's own, so the caller never recomputes it). */
+interface Block { data: Buffer; crc: number }
+function decodeBlock(bits: Bits, level: number): Block {
   const blockCrc = bits.bits(32);
   if (bits.bit()) throw new Error('This voice file uses a bzip2 option (randomised blocks) the app does not read.');
   const origPtr = bits.bits(24);
@@ -204,12 +206,18 @@ function decodeBlock(bits: Bits, level: number): Buffer {
   for (let i = 0; i < n; i++) { const b = tt[i] & 0xff; tt[cf[b]++] |= i << 8; }
 
   // Walk the chain and undo the first run-length pass (4 equal bytes are followed by a count of further copies).
-  const out = Buffer.allocUnsafe(Math.min(n * 255 / 4 + n + 1024, 64 * 1024 * 1024));
+  // WHY sized to need, grown on demand: the worst case (every byte a 255-long run) is ~58 MB per block, but real data is a few hundred KB over `n`.
+  let out = Buffer.allocUnsafe(n + 1024);
+  const OUT_CAP = 64 * 1024 * 1024;
   let o = 0, crc = 0xffffffff;
   let tPos = n === 0 ? 0 : tt[origPtr] >>> 8;
   let prev = -1, same = 0;
   const put = (b: number, times: number) => {
-    if (o + times > out.length) throw new Error('A block of the voice file is malformed (the download is damaged).');
+    if (o + times > out.length) {
+      if (o + times > OUT_CAP) throw new Error('A block of the voice file is malformed (the download is damaged).');
+      const bigger = Buffer.allocUnsafe(Math.min(OUT_CAP, Math.max(out.length * 2, o + times)));
+      out.copy(bigger, 0, 0, o); out = bigger;
+    }
     for (let i = 0; i < times; i++) { out[o++] = b; crc = ((crc << 8) ^ CRC_TABLE[((crc >>> 24) ^ b) & 0xff]) >>> 0; }
   };
   for (let i = 0; i < n; i++) {
@@ -222,7 +230,7 @@ function decodeBlock(bits: Bits, level: number): Buffer {
   }
   crc = (~crc) >>> 0;
   if (crc !== blockCrc) throw new Error('A block of the voice file did not check out (the download is damaged).');
-  return Buffer.from(out.subarray(0, o));
+  return { data: out.subarray(0, o), crc: blockCrc };
 }
 
 /** Decompress a .bz2 file, a block at a time. One or several concatenated streams. */
@@ -246,10 +254,9 @@ export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
         const hi = bits.bits(24), lo = bits.bits(24);
         if (hi === BLOCK_MAGIC_HI && lo === BLOCK_MAGIC_LO) {
           const block = decodeBlock(bits, level);
-          // The block's own CRC was checked inside; fold it into the stream's.
-          const bc = blockCrcOf(block);
-          combined = (((combined << 1) | (combined >>> 31)) ^ bc) >>> 0;
-          yield block;
+          // The block's own CRC was checked inside (once); fold it into the stream's.
+          combined = (((combined << 1) | (combined >>> 31)) ^ block.crc) >>> 0;
+          yield block.data;
           // WHY: lets every window and the rest of the app run between two blocks.
           await new Promise<void>((r) => setImmediate(r));
         } else if (hi === END_MAGIC_HI && lo === END_MAGIC_LO) {
@@ -262,10 +269,4 @@ export async function* bunzip2File(file: string): AsyncGenerator<Buffer> {
       streams++;
     }
   } finally { await fh.close(); }
-}
-
-function blockCrcOf(block: Buffer): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < block.length; i++) c = ((c << 8) ^ CRC_TABLE[((c >>> 24) ^ block[i]) & 0xff]) >>> 0;
-  return (~c) >>> 0;
 }

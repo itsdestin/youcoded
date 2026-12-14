@@ -1,6 +1,6 @@
 // Card 267 (read-aloud tiers): the ~10 s bzip2 decode of the 103 MB voice archive must never run on the main thread
 // (performance rule 1: one thread serves every window). Only the worker file may import the decoder; everything else asks the service.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
 import { createUnpackService, type UnpackWorkerLike } from '../src/main/voice/unpack-service';
@@ -52,6 +52,16 @@ describe('createUnpackService', () => {
     w.emit('message', { ok: false, message: 'a.tar.bz2 does not unpack: bad block checksum' });
     await expect(p).rejects.toThrow(/does not unpack/);
     expect(w.terminated()).toBe(1);
+  });
+  it('gives up after its time limit with a plain line, and lets the worker go', async () => {
+    vi.useFakeTimers();
+    const w = fakeWorker();
+    const p = createUnpackService({ spawn: () => w, timeoutMs: 1000 })('/a', '/d');
+    const assertion = expect(p).rejects.toThrow(/took longer than expected/);
+    await vi.advanceTimersByTimeAsync(1001);
+    await assertion;
+    expect(w.terminated()).toBe(1);
+    vi.useRealTimers();
   });
   it('rejects when the worker dies without answering', async () => {
     const w = fakeWorker();

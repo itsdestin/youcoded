@@ -17,13 +17,19 @@ function nodeSpawn(job: UnpackJob): UnpackWorkerLike {
   return new Worker(path.join(__dirname, 'unpack-worker.js'), { workerData: job });
 }
 
-export function createUnpackService(opts: { spawn?: (job: UnpackJob) => UnpackWorkerLike } = {}): UnpackFn {
+/** WHY 5 minutes: the real archive unpacks in about 15 s here; a slow disk may take several times that, but a worker still going after five minutes is stuck. */
+const UNPACK_TIMEOUT_MS = 5 * 60_000;
+
+export function createUnpackService(opts: { spawn?: (job: UnpackJob) => UnpackWorkerLike; timeoutMs?: number } = {}): UnpackFn {
   const spawn = opts.spawn ?? nodeSpawn;
+  const timeoutMs = opts.timeoutMs ?? UNPACK_TIMEOUT_MS;
   return (archive, dest) => new Promise((resolve, reject) => {
     let settled = false;
     let worker: UnpackWorkerLike;
-    const finish = (fn: () => void) => { if (settled) return; settled = true; void worker?.terminate(); fn(); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); void worker?.terminate(); fn(); };
     try { worker = spawn({ archive, dest }); } catch (e) { reject(e); return; }
+    timer = setTimeout(() => finish(() => reject(new Error('Unpacking the download took longer than expected and was stopped. It was not installed; try again.'))), timeoutMs);
     worker.on('message', (r) => finish(() => (r.ok ? resolve({ files: r.files }) : reject(new Error(r.message)))));
     // WHY no invented cause: the worker's own message (a damaged file, a full disk) is passed on verbatim; only a worker that dies silently gets the plain line.
     worker.on('error', (e: unknown) => finish(() => reject(e instanceof Error ? e : new Error(String(e)))));

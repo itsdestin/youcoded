@@ -27,6 +27,27 @@ function fakeSynth(voices: any[]) {
 }
 afterEach(() => { delete (globalThis as any).speechSynthesis; delete (window as any).speechSynthesis; host.has = false; host.calls = []; host.answers = {}; });
 
+const ua = (v: string) => Object.defineProperty(navigator, 'userAgent', { value: v, configurable: true });
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+const LINUX_CHROME = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+describe('the silent warm-up utterance (prime)', () => {
+  it('is spoken only where the browser needs it (iPhone Safari), never on a Chrome/Electron page', () => {
+    const synth = fakeSynth([]);
+    ua(LINUX_CHROME); createWebDeviceVoice().prime();
+    expect(synth.speak).not.toHaveBeenCalled();
+    ua(IPHONE); createWebDeviceVoice().prime();
+    expect(synth.speak).toHaveBeenCalledTimes(1);
+  });
+  it('is not cancelled by the reading that follows it straight away', async () => {
+    const synth = fakeSynth([{ voiceURI: 'a', name: 'A', lang: 'en' }]);
+    ua(IPHONE);
+    const dv = createWebDeviceVoice(); dv.prime();
+    (synth as any).speaking = true; // the silent utterance is still pending
+    await dv.speak({ readId: 'r1', sentences: ['Hello.'], from: 0, voice: null });
+    expect(synth.cancel).not.toHaveBeenCalled();
+  });
+});
+
 describe('the page\'s own engine (speechSynthesis)', () => {
   it('lists the voices the engine has, by name and language', async () => {
     fakeSynth([{ voiceURI: 'uri-a', name: 'Alice', lang: 'en-US' }, { voiceURI: 'uri-b', name: 'Bob', lang: 'en-GB' }]);

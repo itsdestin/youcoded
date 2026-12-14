@@ -34,6 +34,15 @@ describe('unpackTarBz2', () => {
     const arc = path.join(tmp, 'b.tar.bz2'); execFileSync('tar', ['-cjf', arc, '-C', src, '.']);
     await expect(unpackTarBz2(arc, path.join(tmp, 'out2'))).rejects.toThrow(/does not unpack/);
   });
+  it('refuses an oversized long-name entry and a size it cannot read, instead of holding it or treating it as zero', async () => {
+    const hdr = (name: string, size: Buffer, type: string) => { const h = Buffer.alloc(512); h.write(name); size.copy(h, 124); h.write(type, 156); h.write('ustar', 257); return h; };
+    const sizeOct = (n: number) => Buffer.from(n.toString(8).padStart(11, '0') + ' ');
+    const bz = (buf: Buffer, name: string) => { const raw = path.join(tmp, name + '.tar'); fs.writeFileSync(raw, buf); execFileSync('bzip2', ['-kf', raw]); return raw + '.bz2'; };
+    const bigMeta = Buffer.concat([hdr('././@LongLink', sizeOct(200000), 'L'), Buffer.alloc(200000 + 312), Buffer.alloc(1024)]);
+    await expect(unpackTarBz2(bz(bigMeta, 'bigmeta'), path.join(tmp, 'o3'))).rejects.toThrow(/larger than expected/);
+    const b256 = Buffer.alloc(12); b256[0] = 0x80; b256[11] = 5;
+    await expect(unpackTarBz2(bz(Buffer.concat([hdr('f', b256, '0'), Buffer.alloc(1024)]), 'b256'), path.join(tmp, 'o4'))).rejects.toThrow(/size/);
+  });
   it('safeJoin refuses a name that climbs out', () => {
     expect(() => safeJoin('/a/b', '../../etc/passwd')).toThrow(/outside/);
     expect(safeJoin('/a/b', 'c/d')).toBe('/a/b/c/d');

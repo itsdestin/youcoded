@@ -37,6 +37,12 @@ const NO_VOICES = 'This device has no voices installed.';
 /** WHY 250: some engines (Chrome's, Android's) stop partway through a very long utterance; a sentence is nearly always shorter. */
 const MAX_PART = 250;
 
+/** iPhone, iPad and iPadOS-as-Mac Safari: the browsers that want a tap-time speech request before they will speak. */
+function needsWarmUp(): boolean {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && /Safari/.test(ua) && !/Chrome|Chromium|Edg|Electron/.test(ua) && typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 1);
+}
+
 /** The page's engine. `waitMs` is how long to wait for a browser that loads its voice list late (Chrome fills it a moment after load). */
 export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoice {
   const listeners = new Set<(e: DeviceTtsEvent) => void>();
@@ -44,6 +50,7 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
   // WHY a held list: Chrome drops an utterance's events once the object is garbage collected, which cut readings off mid-sentence.
   let live: unknown[] = [];
   let current: { readId: string } | null = null;
+  let priming = false;
   const synth = (): SpeechSynthesis | null => (typeof window !== 'undefined' && (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis) || null;
   const waitMs = opts.waitMs ?? 1500;
 
@@ -73,7 +80,8 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
     async speak(req) {
       const s = synth();
       if (!s) return { ok: false, error: NO_ENGINE };
-      s.cancel();
+      // WHY not when only the silent warm-up is pending: on iPhone Safari a cancel straight after it throws the permission away, and the reading is then silent.
+      if (current || (s.speaking && !priming)) s.cancel();
       const me = { readId: req.readId };
       current = me; live = [];
       const picked = req.voice ? (await voices(s)).find((v) => (v.voiceURI || v.name) === req.voice) ?? null : null; // a voice that is gone = the default
@@ -107,8 +115,16 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
     },
     prime() {
       const s = synth();
-      // WHY a silent utterance: iPhone Safari lets a page speak only after a tap has asked for speech; the empty one is that ask, and says nothing.
-      try { if (s && !s.speaking) s.speak(new SpeechSynthesisUtterance('')); } catch { /* no engine: status() says so later */ }
+      // WHY only iPhone/iPad Safari: it lets a page speak only after a tap has asked for speech, and the empty utterance is that ask. Every other engine needs nothing,
+      // and on a computer with no voices the ask itself can raise an error that has nothing to do with the voice being used.
+      if (!s || !needsWarmUp()) return;
+      try {
+        const u = new SpeechSynthesisUtterance('');
+        priming = true;
+        const done = () => { priming = false; };
+        u.onend = done; u.onerror = done;
+        if (!s.speaking) s.speak(u); else priming = false;
+      } catch { priming = false; /* no engine: status() says so later */ }
     },
     onEvent(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };

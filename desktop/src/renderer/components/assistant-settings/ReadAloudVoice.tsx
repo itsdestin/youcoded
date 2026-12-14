@@ -48,9 +48,13 @@ export default function ReadAloudVoice() {
     setError(null);
     // WHY the guard: a page whose bridge lacks the voice calls (an older shim, a test) shows no card instead of crashing Settings.
     if (!window.claude.tts) return;
-    Promise.all([readAloudPrefs.get(), window.claude.tts.status().catch(() => null), deviceVoiceEngine().status()])
-      .then(([p, s, d]) => { if (!mounted.current) return; setSettings(p); setStatus(s); setDevice(d); })
+    // WHY two answers, not one: the device engine can take over a second to list its voices (Linux speech-dispatcher), and the tabs only need the
+    // saved choice and the backend status. So the card is drawn as soon as those two are in, and the device's voices fill in when they arrive.
+    Promise.all([readAloudPrefs.get(), window.claude.tts.status().catch(() => null)])
+      .then(([p, s]) => { if (!mounted.current) return; setSettings(p); setStatus(s); })
       .catch(() => { if (mounted.current) setError('The read-aloud voice settings could not be loaded.'); });
+    deviceVoiceEngine().status().then((d) => { if (mounted.current) setDevice(d); })
+      .catch(() => { if (mounted.current) setDevice({ available: false, reason: 'This device has no voice the app can use.', voices: [] }); });
   };
   useEffect(load, []);
 
@@ -63,7 +67,7 @@ export default function ReadAloudVoice() {
   };
 
   if (error && !settings) return <section className={`${CARD_LEVEL_1} px-3 py-2.5`} aria-label="Read-aloud voice"><ErrorState message={error} onRetry={load} /></section>;
-  if (!settings || !device) return null;
+  if (!settings) return null;
 
   const owner = !!getCapabilities().mediaOwner;
   const builtinPossible = !!status?.builtin;
@@ -118,7 +122,7 @@ export default function ReadAloudVoice() {
         {status && !builtinPossible && <p className="text-2xs text-fg-muted">{owner ? NO_BUILTIN.phoneApp : NO_BUILTIN.browser}</p>}
         {error && <ErrorState message={error} onRetry={load} />}
 
-        {tier === 'device' && (device.available ? (
+        {tier === 'device' && (!device ? null : device.available ? (
           <div className="space-y-2">
             {device.voices.length > 0 && (
               <div className="space-y-1">

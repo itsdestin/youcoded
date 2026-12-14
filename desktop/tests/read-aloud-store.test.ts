@@ -283,3 +283,36 @@ describe('the read-aloud store', () => {
     expect(t.player.stop).toHaveBeenCalled();
   });
 });
+
+describe('a Built-in reading is never ended by the device engine (owner run, Linux without speech voices)', () => {
+  const noVoices: DeviceVoiceStatus = { available: false, reason: 'This device has no voices installed.', voices: [] };
+  it('plays with the built-in voice after the first-time download even though the device engine has no voices', async () => {
+    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 104 } }), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    await t.store.start('m1', 'One.');
+    await t.store.download();
+    expect(t.store.get().phase).toBe('reading');
+    expect(t.bridge.speak).toHaveBeenCalledWith(expect.objectContaining({ tier: 'builtin' }));
+    expect(t.device.status).not.toHaveBeenCalled();
+  });
+  it('ignores a device-engine failure that arrives during a Built-in reading', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    await t.store.start('m1', 'One.');
+    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
+    t.emitDevice({ type: 'device-error', readId: id, message: "This device's voice stopped." });
+    t.emit({ type: 'device-error', readId: id, message: "This device's voice stopped." } as any);
+    expect(t.store.get().phase).toBe('reading');
+  });
+  it('warms the device engine only when the device voice may be the one used (not once a Built-in or Cloud choice is known)', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    await t.store.start('m1', 'One.');
+    await t.store.start('m2', 'Two.');
+    expect(t.device.prime).toHaveBeenCalledTimes(1); // only the very first tap, before the choice is known
+  });
+  it('a device-engine event is ignored on a Cloud reading too', async () => {
+    const t = setup(status({ cloud: { ready: true, makerLabel: 'G', service: 'Google', voice: 'Kore' } }), async () => ({ ok: true as const, via: 'cloud' as const, audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: false, voiceLabel: 'Kore' }), { prefs: { mode: 'cloud' } });
+    await t.store.start('m1', 'One.');
+    const id = (t.bridge.speak as any).mock.calls[0][0].readId;
+    t.emitDevice({ type: 'device-done', readId: id });
+    expect(t.store.get().phase).toBe('reading');
+  });
+});

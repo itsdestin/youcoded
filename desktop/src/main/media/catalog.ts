@@ -270,8 +270,8 @@ function geminiRate(now: Date) {
   return now.getTime() >= Date.parse(t.doublesOn) ? t.after : t.before;
 }
 
-/** Dollars for reading `text` aloud, from a known (or guessed) audio length, at the rates in force on `now` (Gemini's change on 2027-01-01). */
-/** `google` rates also stand in for OpenRouter's Gemini voice (same model, same listed prices). */
+/** Dollars for reading `text` aloud, from a known (or guessed) audio length, at the rates in force on `now` (Gemini's change on 2027-01-01).
+ *  `google` rates also stand in for OpenRouter's Gemini voice (same model, same listed prices). */
 export function computeSpeechCost(service: 'openai' | 'google', textChars: number, audioSec: number, now: Date = new Date()): number {
   const t = service === 'openai' ? { ...MEDIA_PRICE_TABLES.openaiSpeech } : { ...geminiRate(now), audioTokensPerSec: MEDIA_PRICE_TABLES.geminiSpeech.audioTokensPerSec };
   const textTokens = Math.ceil(textChars / 4);
