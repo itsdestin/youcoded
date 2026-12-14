@@ -511,6 +511,9 @@ process.on('message', (msg) => {
       // which is how a provider with no launch path of its own would silently become Claude. Every real
       // caller (session-manager, prerequisite-installer) names its command; refuse the rest as a failed start.
       if (!msg.command) {
+        // WHY stderr: the parent drains this pipe into its log ("Worker stderr"), so a refused start leaves a reason there
+        // instead of a bare exit code 1 that looks like the program crashed.
+        try { process.stderr.write('pty-worker: refusing to start — the spawn message named no command\n'); } catch { /* stderr gone */ }
         try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
         break;
       }

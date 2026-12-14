@@ -31,6 +31,18 @@ describe('Claude Code specialist model launch default', () => {
   });
 });
 
+describe('a spawn message that names no command', () => {
+  it('is refused as a failed start, logs why, and launches nothing — it never falls back to Claude Code', () => {
+    const w = loadWorker();
+    const programsBefore = w.spawnedPrograms.length;
+    const sentBefore = w.fakeProcess.send.mock.calls.length;
+    w.deliver({ type: 'spawn', args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'no-command' }); // no `command`
+    expect(w.spawnedPrograms.length).toBe(programsBefore);
+    expect(w.fakeProcess.send.mock.calls.slice(sentBefore).map((c: any[]) => c[0])).toEqual([{ type: 'exit', exitCode: 1 }]);
+    expect(w.fakeProcess.stderr.write).toHaveBeenCalledWith(expect.stringContaining('named no command'));
+  });
+});
+
 describe('Claude control environment isolation', () => {
   const inherited = { YOUCODED_CC_CONTROL_URL: 'http://old-host', YOUCODED_CC_CONTROL_TOKEN: 'old-secret' };
   it('uses only this session\'s allowlisted bridge fields', () => {

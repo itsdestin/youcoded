@@ -27,6 +27,7 @@ const WORKER_SRC = fs
 export function loadWorker(subagentModel?: string, extraEnv: Record<string, string> = {}, platform: string = process.platform, spawnFields: { sessionId?: string; controlEnv?: Record<string, string> } = {}, ptyFields: Record<string, unknown> = {}) {
   const writes: string[] = [];
   let spawnedEnv: Record<string, string | undefined> = {};
+  const spawnedPrograms: string[] = []; // every program node-pty was asked to start
   let onExit: ((result: { exitCode: number; signal?: number }) => void) | undefined;
   // Every onData listener the worker attaches (its own forwarder plus any echo-wait one), so a test can
   // feed output the way the real PTY would.
@@ -52,9 +53,11 @@ export function loadWorker(subagentModel?: string, extraEnv: Record<string, stri
     hrtime: process.hrtime,
     send: vi.fn(),
     exit: vi.fn(),
+    stderr: { write: vi.fn() },
   });
   const fakeRequire = (id: string) => {
-    if (id === 'node-pty') return { spawn: (_shell: string, _args: string[], opts: { env: Record<string, string | undefined> }) => {
+    if (id === 'node-pty') return { spawn: (shell: string, _args: string[], opts: { env: Record<string, string | undefined> }) => {
+      spawnedPrograms.push(shell);
       spawnedEnv = opts.env;
       return fakePty;
     } };
@@ -75,7 +78,7 @@ export function loadWorker(subagentModel?: string, extraEnv: Record<string, stri
   deliver({ type: 'spawn', command: '/bin/sh', args: [], cwd: '/tmp', cols: 120, rows: 30, sessionId: 'test-claude-session', ...spawnFields });
   writes.length = 0;   // drop anything the spawn itself wrote
   const emitData = (d: string) => { for (const cb of [...dataListeners]) cb(d); };
-  return { deliver, writes, spawnedEnv, fakePty, fakeProcess, emitData, exitPty: (result: { exitCode: number; signal?: number } = { exitCode: 0 }) => onExit?.(result) };
+  return { deliver, writes, spawnedEnv, spawnedPrograms, fakePty, fakeProcess, emitData, exitPty: (result: { exitCode: number; signal?: number } = { exitCode: 0 }) => onExit?.(result) };
 }
 
 /** Let the worker's promise-based input queue, and its inter-chunk timers, run
