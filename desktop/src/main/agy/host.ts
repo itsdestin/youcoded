@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
 import { AcpTranslator, permissionResult } from './acp-translator';
+import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
 import type { TranscriptEvent } from '../../shared/types';
 
@@ -17,13 +18,17 @@ type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
 /** A permission side update, as the card needs it (the translator's own ask shape). */
 export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'];
 /** Every non-permission side update (title, usage, commands, mode, plan, abnormal-stop, unknown). */
-export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }>;
+// WHY `config` is added here: the host (not the translator) reads config options, because it must keep them to validate choices.
+export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState);
 
 export interface AgyHostOptions {
   /** The YouCoded session id every emitted TranscriptEvent carries. */
   sessionId: string;
   cwd: string;
+  /** The family the person chose for this chat (or, in an older saved chat, a legacy composite id). Absent = agy's own default; nothing is set. */
   modelId?: string;
+  /** The thinking level the person chose, applied after the family. Absent = agy keeps its own level. */
+  effort?: string;
   /** Path to `agy`; resolved by the caller. Default: the client's own default (`agy` through the app's PATH lookup). */
   agyPath?: string;
   resolveCommand?: (command: string) => string;
@@ -36,7 +41,7 @@ export interface AgyHostOptions {
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
   /** Every successful start / resume hands over agy's own answer (it names the models agy offers). Never thrown into: a failing callback is ignored. */
-  onSetup?: (setup: AcpSessionSetup) => void;
+  onSetup?: (setup: AcpSessionSetup, via: 'new' | 'resume') => void;
   /**
    * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
    * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
@@ -82,6 +87,8 @@ export class AgyHost {
   private translator: AcpTranslator;
   private acpSessionId: string | null = null;
   private destroyed = false;
+  /** agy's latest model/thought_level options (from setup, every set answer and every config_option_update). */
+  private config: ConfigView | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
@@ -106,10 +113,18 @@ export class AgyHost {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, this.options.modelId, seedContext);
+      const setup = await client.newSession(this.options.cwd, undefined, seedContext);
+      try {
+        this.noteConfig(setup.configOptions);
+        await this.applyChoice(client, setup.sessionId);
+      } catch (error) {
+        // WHY close, then rethrow: the caller never receives `setup`, so it could not close the session itself and agy would keep an orphan.
+        await client.closeSession(setup.sessionId).catch(() => { /* benign: the choice's own error below is what the caller needs */ });
+        throw error;
+      }
       this.acpSessionId = setup.sessionId;
       this.needsSeed = false;
-      this.reportSetup(setup);
+      this.reportSetup(setup, 'new');
       this.setState('idle');
       return setup;
     } catch (error) {
@@ -119,8 +134,8 @@ export class AgyHost {
     }
   }
 
-  private reportSetup(setup: AcpSessionSetup | null | undefined): void {
-    try { if (setup) this.options.onSetup?.(setup); } catch { /* benign: observing agy's answer must never break the chat */ }
+  private reportSetup(setup: AcpSessionSetup | null | undefined, via: 'new' | 'resume'): void {
+    try { if (setup) this.options.onSetup?.(setup, via); } catch { /* benign: observing agy's answer must never break the chat */ }
   }
 
   /** Spawn a client, wire it and run `initialize`. A failed handshake closes the client again before throwing. */
@@ -180,14 +195,13 @@ export class AgyHost {
       return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
     }
     this.acpSessionId = acpSessionId;
-    this.reportSetup(attached);
-    // WHY set the model again: a resumed session keeps agy's last model; the user's choice for this chat wins.
-    // WHY reported, not swallowed: the person chose this model; silently answering from another one is a wrong answer they cannot see.
-    if (this.options.modelId) {
-      await client.setModel(acpSessionId, this.options.modelId).catch((error) => {
-        this.emit(this.translator.modelRefused(error instanceof Error ? error.message : String(error)));
-      });
-    }
+    this.noteConfig(attached?.configOptions);
+    this.reportSetup(attached, 'resume');
+    // WHY the family, then the level, again: a resumed session keeps agy's last choice; what the person chose for this chat wins.
+    // WHY reported, not swallowed: the person chose it; silently answering from another model is a wrong answer they cannot see.
+    await this.applyChoice(client, acpSessionId).catch((error) => {
+      this.emit(this.translator.modelRefused(error instanceof Error ? error.message : String(error)));
+    });
     this.setState('idle');
     return { ok: true, via };
   }
@@ -218,28 +232,79 @@ export class AgyHost {
     return this.reviving;
   }
 
+  // ── Model family and thinking level ────────────────────────────────────────
+  // Measured against the real agy (2026-12-14): `model` (a FAMILY) and `thought_level` are two separate ACP config options. Setting the
+  // family never touches the level (agy keeps or resets it itself); every set answers the FULL updated option list, and a
+  // `config_option_update` push carries the same, so the host's view (this.config) is always agy's own latest word.
+
+  /** Keep agy's latest options and tell the screen (only when what the screen shows actually changed). */
+  private noteConfig(configOptions: unknown): void {
+    const view = parseConfigOptions(configOptions);
+    if (!view) return;
+    this.config = view;
+    const state = configState(view);
+    const key = JSON.stringify(state);
+    if (key === this.lastConfigKey) return;
+    this.lastConfigKey = key;
+    this.options.onSideUpdate?.({ kind: 'config', ...state });
+  }
+  private lastConfigKey = '';
+
+  /** The family id when `id` is one agy listed. A composite id from an older saved chat is not (it goes through the legacy call). */
+  private isFamily(id: string): boolean {
+    // WHY false when agy listed no options: without its option list there is no config option to set, so the legacy call is the only one that can work.
+    return !!this.config?.modelOptions.some((o) => o.value === id);
+  }
+
+  /** Apply what the person chose for this chat, family first, then level. Nothing chosen = nothing sent (agy's own defaults stay). Throws agy's error. */
+  private async applyChoice(client: Client, sessionId: string): Promise<void> {
+    const { modelId, effort } = this.options;
+    if (modelId) await this.sendModel(client, sessionId, modelId);
+    // WHY only a level the family offers: a saved level may not exist on the family agy now reports (carbon has no 'xhigh').
+    if (effort && this.config?.levels.some((l) => l.value === effort)) {
+      this.noteConfig((await client.setConfigOption(sessionId, 'thought_level', effort)).configOptions);
+    }
+  }
+
+  private async sendModel(client: Client, sessionId: string, modelId: string): Promise<void> {
+    if (this.isFamily(modelId)) this.noteConfig((await client.setConfigOption(sessionId, 'model', modelId)).configOptions);
+    else await client.setModel(sessionId, modelId); // an old saved chat whose model is a composite id
+  }
+
   /**
-   * Switch the model of the open conversation (ACP `session/set_model`). Measured against the real agy: it succeeds mid-turn and the turn
-   * ends normally, so this never waits for idle. On success the choice also becomes the host's own model, so a revive or resume after a crash
-   * reuses it, and later turn-complete events carry it. Never throws: failure is agy's own words.
-   * WHY nothing here touches an open permission ask: the ask is agy's own pending request and is answered by id, independent of the
-   * model. Measured only for a switch mid-TURN (above); a switch while a card is open has NOT been measured against the real agy
-   * (agy may refuse it with an error, as it does for a steer then, which this returns as `reason`), so no test claims either outcome.
+   * Switch the FAMILY of the open conversation (ACP `session/set_config_option` model). Succeeds mid-turn and the turn ends normally, so this
+   * never waits for idle. The level is never sent: agy keeps or resets it, and the new options reach the screen. On success the choice becomes
+   * the host's own model, so a revive or resume after a crash reuses it. Never throws: failure is agy's own words.
+   * WHY nothing here touches an open permission ask: the ask is agy's own pending request, answered by id, independent of the model.
    * A chat whose process has died has nothing to ask; the choice is kept and the next start (the next send) applies it.
    */
   async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    return this.change(async (client, sessionId) => { await this.sendModel(client, sessionId, modelId); }, () => this.adoptModel(modelId));
+  }
+
+  /** Set the thinking level of the open conversation (ACP `session/set_config_option` thought_level). Same rules as setModel. */
+  async setEffort(level: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    return this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'thought_level', level)).configOptions); }, () => { this.options.effort = level; });
+  }
+
+  /** The level the person chose for this chat, as agy now has it (a family switch may have reset it); undefined when they never chose one. */
+  get chosenEffort(): string | undefined { return this.options.effort ? this.config?.level ?? this.options.effort : undefined; }
+
+  private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
     const client = this.client;
     const sessionId = this.acpSessionId;
-    if (this.state === 'dead' && !client) { this.adoptModel(modelId); return { ok: true }; }
+    if (this.state === 'dead' && !client) { adopt(); return { ok: true }; }
     if (!client || !sessionId || this.state === 'starting') return { ok: false, reason: 'Antigravity is still starting this chat. Try again in a moment.' };
     try {
-      await client.setModel(sessionId, modelId);
+      await send(client, sessionId);
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-    // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's model instead.
-    this.adoptModel(modelId);
+    // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's choice instead.
+    adopt();
+    // WHY after adopt: a family switch can reset the level; the chosen level follows what agy now reports.
+    if (this.options.effort && this.config?.level) this.options.effort = this.config.level;
     return { ok: true };
   }
 
@@ -376,6 +441,8 @@ export class AgyHost {
     if (n.method !== 'session/update' || !isRecord(n.params)) return;
     // A streamed update proves a FIRST prompt (not a steer) was accepted.
     for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
+    const u = isRecord(n.params.update) ? n.params.update : null;
+    if (u?.sessionUpdate === 'config_option_update') this.noteConfig(u.configOptions);
     this.emit(this.translator.update(n.params as unknown as AcpSessionNotification));
   }
 

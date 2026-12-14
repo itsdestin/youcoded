@@ -28,7 +28,6 @@ type AgySideUpdate =
   | { kind: 'usage'; used?: number; size?: number; turnUsage?: AcpTurnUsage }
   | { kind: 'commands'; commands: AcpCommand[] }
   | { kind: 'mode'; currentModeId: string }
-  | { kind: 'config-options'; configOptions: unknown[] }
   | { kind: 'plan'; entries: AcpPlanEntry[] }
   | { kind: 'permission'; ask: AgyPermissionAsk }
   /** A turn ended for a reason other than `end_turn` (refusal, max_tokens, max_turn_requests, or one this build does not know). The turn-complete event carries the same `stopReason`; this is the unmissable copy for the host to surface. */
@@ -263,7 +262,9 @@ export class AcpTranslator {
         const mode = str((u as { currentModeId?: unknown }).currentModeId);
         return mode ? { events: [], side: [{ kind: 'mode', currentModeId: mode }] } : EMPTY;
       }
-      case 'config_option_update': return { events: [], side: [{ kind: 'config-options', configOptions: (u as { configOptions?: unknown[] }).configOptions ?? [] }] };
+      // WHY nothing here: the host reads config_option_update itself (it keeps the option lists to know which family/levels are valid) and
+      // publishes the `config` side update; the translator has no state for it.
+      case 'config_option_update': return EMPTY;
       case 'plan': return { events: [], side: [{ kind: 'plan', entries: (u as { entries?: AcpPlanEntry[] }).entries ?? [] }] };
       default: return { events: [], side: [{ kind: 'unknown', updateKind: String(u.sessionUpdate) }] };
     }

@@ -25,7 +25,10 @@ export interface AgySessionHeader {
   /** agy's id for the conversation: what `session/resume` takes. Null until the first handshake answers. */
   acpSessionId: string | null;
   cwd: string;
+  /** The family id the person chose (or, in an older chat, a legacy composite id). Absent = never chose: agy's own default. */
   model?: string;
+  /** The thinking level the person chose. Absent = never chose. */
+  effort?: string;
   createdAt: number;
   title?: string;
 }
@@ -146,7 +149,7 @@ export class AgyStore {
    * Change header fields (the agy session id after a fresh handshake, a title). ATOMIC: the whole file is rewritten to a
    * temp file and renamed over the original, so a crash leaves the old file or the new one, never half of line 1.
    */
-  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'title'>>): Promise<boolean> {
+  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>): Promise<boolean> {
     const file = this.pathFor(cwd, sessionId);
     return this.enqueue(file, async () => {
       let raw: string;

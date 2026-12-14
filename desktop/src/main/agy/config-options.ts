@@ -3,7 +3,7 @@
 // Measured live 2026-12-14: option `model` lists FAMILIES; option `thought_level` lists the levels of the CURRENT family (absent for the
 // Orchestrators, carbon has no xhigh). The older `models.availableModels` composite ids are a legacy view of the same pair.
 import { isRecord } from './acp-types';
-import type { AgyFamily, AgyLevel } from '../../shared/agy-model-types';
+import type { AgyConfigState, AgyFamily, AgyLevel } from '../../shared/agy-model-types';
 
 export interface ConfigView {
   /** The current family id. */
@@ -71,4 +71,11 @@ export function familiesFromLegacy(models: Array<{ modelId: string; name: string
     id, name: e.name,
     levels: LEGACY_LEVELS.filter((l) => e.levels.has(l)).map((l) => ({ value: l, name: legacyLevelName(l) })),
   }));
+}
+
+/** The renderer-facing state for a view: the current family's own name, the current level and the levels on offer. */
+export function configState(view: ConfigView): AgyConfigState {
+  const family = view.modelOptions.find((o) => o.value === view.model);
+  const level = view.levels.find((l) => l.value === view.level);
+  return { family: { id: view.model, name: family?.name ?? view.model }, ...(level ? { level } : {}), levels: view.levels };
 }

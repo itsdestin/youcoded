@@ -3,6 +3,7 @@
 // context popup, command drawer), they change rarely and never belong in a saved transcript. Readers subscribe to ONE chat's slice
 // (performance.md rule 3: a selector store, never a whole-map context).
 import { useSyncExternalStore } from 'react';
+import type { AgyConfigState } from '../../shared/agy-model-types';
 import type { AgySideUpdateEvent } from '../../shared/agy-side-update';
 import type { AcpCommand, AcpPlanEntry } from '../../main/agy/acp-types';
 
@@ -14,6 +15,8 @@ export interface AgySideState {
   /** Antigravity's own mode id ('default', 'accept-edits', ...). */
   modeId?: string;
   plan: AcpPlanEntry[];
+  /** The family and thinking level agy reports for this chat, and the levels that family offers (undefined until agy has reported). */
+  config?: AgyConfigState;
   /** The last turn that ended for a reason other than end_turn (refusal, max_tokens, ...). */
   abnormalStop?: string;
 }
@@ -39,9 +42,11 @@ export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['up
     case 'commands': return { ...prev, commands: update.commands };
     case 'mode': return prev.modeId === update.currentModeId ? prev : { ...prev, modeId: update.currentModeId };
     case 'plan': return { ...prev, plan: update.entries };
+    // WHY the whole state replaced: it is one fact (family + level + that family's levels) that always changes together.
+    case 'config': return { ...prev, config: { family: update.family, levels: update.levels, ...(update.level ? { level: update.level } : {}) } };
     case 'abnormal-stop': return { ...prev, abnormalStop: update.stopReason };
-    // Not stored: context-restored becomes one note in the chat; config-options and unknown kinds have no surface yet.
-    case 'context-restored': case 'config-options': case 'unknown': case 'message-undelivered': return prev;
+    // Not stored: context-restored becomes one note in the chat; unknown kinds have no surface yet.
+    case 'context-restored': case 'unknown': case 'message-undelivered': return prev;
   }
 }
 

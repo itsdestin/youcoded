@@ -67,7 +67,7 @@ describe('AcpTranslator', () => {
     const tr = make();
     const all = recordedUpdates('s1').map((u) => tr.update(u));
     const kinds = all.flatMap((t) => t.side.map((s) => s.kind));
-    expect(kinds).toEqual(expect.arrayContaining(['config-options', 'commands', 'usage', 'title']));
+    expect(kinds).toEqual(expect.arrayContaining(['commands', 'usage', 'title']));
     expect(all.flatMap((t) => t.side).find((s) => s.kind === 'title')).toEqual({ kind: 'title', title: 'Replying With The Word Pong' });
     expect(all.flatMap((t) => t.events).map((e) => e.type)).toEqual(['assistant-text']);
     expect(tr.update(note({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' })).side).toEqual([{ kind: 'mode', currentModeId: 'plan' }]);

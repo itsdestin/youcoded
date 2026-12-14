@@ -236,6 +236,14 @@ export class AgyAcpClient extends EventEmitter {
     }
     return created;
   }
+  /**
+   * ACP `session/set_config_option` (configId 'model' = a FAMILY id, 'thought_level' = a level). agy answers the FULL updated configOptions
+   * (measured 2026-12-14); a rejected value is a JSON-RPC error in agy's own words.
+   */
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<{ configOptions?: unknown[] }> {
+    return this.request('session/set_config_option', { sessionId, configId, value }, this.handshakeTimeoutMs);
+  }
+  /** Legacy composite-id switch (`gemini-4-neon-high`). Kept only for a saved chat whose model is such an id. */
   setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }, this.handshakeTimeoutMs); }
   /** Resolves when the turn ENDS (stop reason); output streams meanwhile as 'notification' events. A second call mid-turn steers the running turn. */
   prompt(sessionId: string, prompt: AcpContentBlock[]): Promise<AcpPromptResult> { return this.request<AcpPromptResult>('session/prompt', { sessionId, prompt }); }

@@ -2,13 +2,15 @@
 // transcript line (the translator's side updates, minus permission asks, which travel as hook:event cards, and the title,
 // which goes through the existing rename path). Types only: the renderer (slice 2b) draws them; main publishes them.
 // WHY a payload of its own: no existing push fits - session:live's kinds are Claude/native facts the renderer switches over exhaustively.
+import type { AgyConfigState } from './agy-model-types';
 import type { AcpCommand, AcpPlanEntry, AcpTurnUsage } from '../main/agy/acp-types';
 
 type AgySideUpdate =
   | { kind: 'usage'; used?: number; size?: number; turnUsage?: AcpTurnUsage }
   | { kind: 'commands'; commands: AcpCommand[] }
   | { kind: 'mode'; currentModeId: string }
-  | { kind: 'config-options'; configOptions: unknown[] }
+  /** The family and thinking level this chat is on, and the levels its family offers (sent after every start/resume and every switch). */
+  | ({ kind: 'config' } & AgyConfigState)
   | { kind: 'plan'; entries: AcpPlanEntry[] }
   /** Resume found agy no longer had the conversation: a new one was started and seeded from YouCoded's saved copy (`omitted` oldest lines were cut for size). Draw one "context restored" note; do NOT replay history. */
   | { kind: 'context-restored'; included: number; omitted: number }

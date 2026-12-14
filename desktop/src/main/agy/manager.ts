@@ -98,7 +98,11 @@ const PROBE_RETRY_MS = 5 * 60_000;
 /** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
 const PROBE_CLOSE_WAIT_MS = 2000;
 
-export interface AgyCreateOptions { cwd: string; modelId?: string }
+/** `modelId` = the family id the person chose; `effort` = the level they chose. Neither given = agy's own defaults, nothing is set. */
+/** The answer to a live model/effort switch: `detail` is agy's own message when it refused. */
+type SetResult = { status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
+
+export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string }
 
 export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
@@ -224,12 +228,12 @@ export class AgyManager {
    * session/resume, else session/load, else (agy no longer has the conversation) a NEW agy session seeded from our saved copy.
    * Throws AgyCreateError; a signed-out answer is `auth-required`, never mistaken for "gone" (the conversation may still exist).
    */
-  async resume(sessionId: string, opts: { modelId?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  async resume(sessionId: string, opts: { modelId?: string; effort?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     this.starting++;
     try { return await this.resumeChat(sessionId, opts); } finally { this.starting--; }
   }
 
-  private async resumeChat(sessionId: string, opts: { modelId?: string }): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string }): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
     if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const saved = store ? await store.locate(sessionId) : null;
@@ -237,7 +241,9 @@ export class AgyManager {
     const agyPath = await this.resolveAgy();
     await this.syncSkills();
     const modelId = opts.modelId ?? saved.model;
-    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}) };
+    // WHY the level is independent of the family: a person can choose only a level on agy's default family; resume re-applies just that.
+    const effort = opts.effort ?? saved.effort;
+    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
     const host = this.makeHost(sessionId, create, agyPath);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, saved.cwd);
@@ -274,7 +280,7 @@ export class AgyManager {
    */
   private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string): AgyHost {
     const host: AgyHost = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}),
+      sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => { this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update); },
       // WHY: the user's line is shown and saved when the message is sent; if agy then refuses it, take it back out of our copy and tell the screen.
@@ -289,7 +295,7 @@ export class AgyManager {
         this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
-      onSetup: (setup) => this.onSetup(setup),
+      onSetup: (setup, via) => this.onSetup(setup, via),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
       ...(this.deps.store ? {
         reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),
@@ -307,7 +313,7 @@ export class AgyManager {
     this.lastAcpId.set(sessionId, acpSessionId);
     const store = this.deps.store;
     if (!store) return Promise.resolve();
-    return store.create({ v: 1, provider: 'antigravity', sessionId, acpSessionId, cwd: opts.cwd, ...(opts.modelId ? { model: opts.modelId } : {}), createdAt: Date.now() })
+    return store.create({ v: 1, provider: 'antigravity', sessionId, acpSessionId, cwd: opts.cwd, ...(opts.modelId ? { model: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), createdAt: Date.now() })
       .catch((e) => this.deps.log?.('antigravity chat header could not be saved', { sessionId, error: String(e) }));
   }
 
@@ -349,9 +355,10 @@ export class AgyManager {
   status(): AgyStatus { return this.observed; }
 
   /** A successful start/resume: agy answered, so it is signed in and runnable; its answer also names the models it offers. */
-  private onSetup(setup: AcpSessionSetup): void {
+  private onSetup(setup: AcpSessionSetup, via: 'new' | 'resume'): void {
     this.observe('ready');
-    void this.deps.modelCache?.record(setup).catch((e) => this.deps.log?.('antigravity model list could not be saved', { error: String(e) }));
+    // WHY keepCurrent on a resume: a resumed chat reports ITS last choice, which is not agy's default (the cache's `current`).
+    void this.deps.modelCache?.record(setup, { keepCurrent: via === 'resume' }).catch((e) => this.deps.log?.('antigravity model list could not be saved', { error: String(e) }));
   }
 
   /**
@@ -428,17 +435,36 @@ export class AgyManager {
   }
 
   /**
-   * Switch this chat's model, live (allowed mid-turn: agy accepts it and the turn ends normally). On success the saved header follows,
-   * so a later resume opens on the model the person chose. `error` carries agy's own words.
+   * Switch this chat's model FAMILY, live (allowed mid-turn: agy accepts it and the turn ends normally). The level is left to agy (it keeps
+   * or resets it). On success the saved header follows (family, and the level agy now has if the person ever chose one), so a later resume
+   * opens on the same choice. `detail` carries agy's own words.
    */
-  async setModel(sessionId: string, modelId: string): Promise<{ status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string }> {
+  async setModel(sessionId: string, modelId: string): Promise<SetResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'failed', reason: 'not-live' };
     const result = await host.setModel(modelId);
     if (!result.ok) return { status: 'failed', reason: 'error', detail: result.reason };
-    const cwd = this.cwds.get(sessionId);
-    if (cwd && this.deps.store) await this.deps.store.updateHeader(cwd, sessionId, { model: modelId }).catch((e) => this.deps.log?.('antigravity model could not be saved', { sessionId, error: String(e) }));
+    await this.saveChoice(sessionId, host, { model: modelId });
     return { status: 'switched' };
+  }
+
+  /** Set this chat's thinking level, live. Same answer vocabulary as setModel; the level is saved only because the person chose it. */
+  async setEffort(sessionId: string, level: string): Promise<SetResult> {
+    const host = this.hosts.get(sessionId);
+    if (!host) return { status: 'failed', reason: 'not-live' };
+    const result = await host.setEffort(level);
+    if (!result.ok) return { status: 'failed', reason: 'error', detail: result.reason };
+    await this.saveChoice(sessionId, host, { effort: host.chosenEffort ?? level });
+    return { status: 'switched' };
+  }
+
+  private async saveChoice(sessionId: string, host: AgyHost, patch: { model?: string; effort?: string }): Promise<void> {
+    const cwd = this.cwds.get(sessionId);
+    if (!cwd || !this.deps.store) return;
+    // WHY the effort rewritten on a family switch: agy may have reset it (carbon has no 'xhigh'); the saved level must be one that chat really has.
+    const effort = patch.effort ?? host.chosenEffort;
+    await this.deps.store.updateHeader(cwd, sessionId, { ...patch, ...(effort ? { effort } : {}) })
+      .catch((e) => this.deps.log?.('antigravity model choice could not be saved', { sessionId, error: String(e) }));
   }
 
   /** permission:respond for an Antigravity card. False when the id is not an open Antigravity ask (the caller tries the next router). */
