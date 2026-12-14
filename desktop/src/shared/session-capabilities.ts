@@ -2,19 +2,65 @@ import type { SessionProvider } from './types';
 
 /** The mechanisms each session provider actually owns; consumers must not infer behavior from an `else`. */
 export interface ProviderCaps {
+  /** A PTY child process backs the session: terminal tab, PTY writes, screen reading. */
   usesPty: boolean;
   hasTranscriptFile: boolean;
   supportsPermissionCards: boolean;
   supportsQueue: boolean;
   supportsResume: boolean;
+  /** Our event store IS the transcript (native, antigravity) rather than the CLI's own file. */
   ownsStore: boolean;
+  /** How Stop reaches the running turn. 'none' = there is no assistant to stop. */
+  stopVia: 'escape-byte' | 'native-interrupt' | 'acp-cancel' | 'none';
+  /** Which reader/format the session's transcript file uses; null = no transcript. */
+  transcriptFormat: 'claude' | 'native' | null;
+  /**
+   * Can a live session of this provider be started TODAY? WHY: the Antigravity host is built
+   * in slice 2; until then every launch path must refuse it loudly instead of falling through
+   * to the Claude PTY arm.
+   */
+  launchable: boolean;
 }
 
 // WHY: provider behavior is orthogonal (a future agent may own its loop without a PTY);
 // a complete Record makes adding a provider a compile-time obligation.
 export const PROVIDER_CAPS = {
-  claude: { usesPty: true, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: false },
-  native: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: true },
-  shell: { usesPty: true, hasTranscriptFile: false, supportsPermissionCards: false, supportsQueue: false, supportsResume: false, ownsStore: false },
-  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true },
+  claude: { usesPty: true, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: false, stopVia: 'escape-byte', transcriptFormat: 'claude', launchable: true },
+  native: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: true, stopVia: 'native-interrupt', transcriptFormat: 'native', launchable: true },
+  shell: { usesPty: true, hasTranscriptFile: false, supportsPermissionCards: false, supportsQueue: false, supportsResume: false, ownsStore: false, stopVia: 'none', transcriptFormat: null, launchable: true },
+  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true, stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: false },
 } satisfies Record<SessionProvider, ProviderCaps>;
+
+export function isSessionProvider(value: unknown): value is SessionProvider {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(PROVIDER_CAPS, value);
+}
+
+/**
+ * The caps for a provider string off the wire or out of a store. Throws on an unknown value.
+ * WHY: the old code defaulted any unknown string to Claude (and launched `claude`); an
+ * unknown provider must stop where it is read, never take another provider's path.
+ */
+export function capsOf(provider: unknown): ProviderCaps {
+  if (!isSessionProvider(provider)) throw new Error(`Unknown session provider: ${String(provider)}`);
+  return PROVIDER_CAPS[provider];
+}
+
+/**
+ * A provider field that is legitimately ABSENT on older wire payloads and older stored
+ * records means Claude Code (the only provider that existed then). This is the ONE named
+ * place that default lives; a present-but-unknown value throws.
+ */
+export function providerOrLegacyClaude(provider: unknown): SessionProvider {
+  if (provider === undefined || provider === null || provider === '') return 'claude';
+  if (!isSessionProvider(provider)) throw new Error(`Unknown session provider: ${String(provider)}`);
+  return provider;
+}
+
+/**
+ * Claude Code, or a legacy record/payload that names no provider at all (which meant Claude Code).
+ * WHY a named predicate: UI/IPC sites used `!== 'native'` as "is Claude", which silently made every
+ * new provider Claude. An unknown or new provider answers false here — the safe direction.
+ */
+export function isClaudeCode(provider: string | undefined | null): boolean {
+  return provider === undefined || provider === null || provider === 'claude';
+}
