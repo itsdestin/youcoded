@@ -263,6 +263,9 @@ export class AgyHost {
     if (client !== this.client) return; // a dead process's late answer: processExited already reported it
     this.inFlight = Math.max(0, this.inFlight - 1);
     this.emit(translate());
+    // WHY asks are cancelled when no prompt is left: an ask still open once the turn has ended can no longer change anything, and the
+    // manager expires its card on the idle state change that follows.
+    if (this.inFlight === 0) this.cancelAsks();
     if (this.inFlight === 0 && this.state === 'running') this.setState('idle');
   }
 
@@ -270,6 +273,9 @@ export class AgyHost {
   stop(): boolean {
     const client = this.client;
     if (!client || !this.acpSessionId || this.state !== 'running') return false;
+    // WHY the open asks are answered `cancelled` here: ACP expects a pending request_permission to be answered when the turn is
+    // cancelled. Without it the turn ended but the card stayed open (confirmed against the real agy).
+    this.cancelAsks();
     return client.cancel(this.acpSessionId);
   }
 

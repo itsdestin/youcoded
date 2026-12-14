@@ -198,7 +198,8 @@ export class AgyManager {
       onSideUpdate: (update) => { this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update); },
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
-        if (state === 'dead') this.permissions.cancelSession(sessionId);
+        // WHY idle too: a turn that ended (or was stopped) with a card still open leaves a card nobody can use; expire it.
+        if (state === 'dead' || state === 'idle') this.permissions.cancelSession(sessionId);
         this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
@@ -265,7 +266,12 @@ export class AgyManager {
   pendingPermissionEvents(sessionId: string): HookEvent[] { return this.permissions.pendingEventsFor(sessionId); }
 
   /** Ask agy to stop the running turn (ACP cancel). False when nothing was running. */
-  stop(sessionId: string): boolean { return this.hosts.get(sessionId)?.stop() ?? false; }
+  stop(sessionId: string): boolean {
+    const stopped = this.hosts.get(sessionId)?.stop() ?? false;
+    // WHY at once, not at the turn's end: the host has answered agy `cancelled`; the card must not wait for the turn to wind down.
+    if (stopped) this.permissions.cancelSession(sessionId);
+    return stopped;
+  }
 
   /** Close one chat and its process. Idempotent. */
   async destroy(sessionId: string): Promise<void> {

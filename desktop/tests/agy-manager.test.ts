@@ -274,6 +274,31 @@ describe('AgyManager permissions', () => {
     await vi.waitFor(() => expect(r.sent(0).find((m) => m.id === '1')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }));
   });
 
+  it('stop with a card open expires the card and answers agy cancelled', async () => {
+    const r = await ask();
+    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
+    expect(r.manager.stop('yc-1')).toBe(true);
+    expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } });
+    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+    await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
+  });
+
+  it('a card still open when the host goes idle at turn end is expired, not left on screen', async () => {
+    // agy ends the turn (end_turn) while the ask is still unanswered: the card can no longer do anything.
+    const endsEarly = script(
+      out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 'S',
+        toolCall: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', kind: 'execute', title: 't', rawInput: ECHO },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } } },
+      res(3, { stopReason: 'cancelled' }),
+    );
+    const r = rig([endsEarly]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } }));
+    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+  });
+
   it('destroy with a card open expires the card and answers agy cancelled', async () => {
     const r = await ask();
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());

@@ -155,6 +155,19 @@ describe('AgyHost tool calls and permissions', () => {
   });
 });
 
+describe('AgyHost stop with a card open', () => {
+  it('answers the open ask cancelled when the turn is stopped (agy must not be left waiting on a card)', async () => {
+    const r = rig([{ fixture: fixturePath('s2') }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    expect(r.host.stop()).toBe(true);
+    await vi.waitFor(() => expect(r.sent().some((m) => m.result && m.id === '1')).toBe(true));
+    expect(r.sent().find((m) => m.result && m.id === '1')!.result).toEqual({ outcome: { outcome: 'cancelled' } });
+    expect(r.host.respondPermission(r.asks[0].requestId, 'allow')).toBe(false); // already closed
+  });
+});
+
 describe('AgyHost mid-turn messages and stop', () => {
   const S3 = { fixture: fixturePath('s3') };
   const count = (r: Rig, type: string) => r.events.filter((e) => e.type === type).length;
