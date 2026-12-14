@@ -17,10 +17,11 @@ export interface Reseed {
   omitted: number;
 }
 
-/** Marks a continuation line of a multi-line message. WHY: saved text is DATA; without a prefix a message containing a line that
+/** WHY every line break (lone CR, U+2028/2029/0085 too): a reader that honours them would see a fake line start.
+ *  Marks a continuation line of a multi-line message. WHY: saved text is DATA; without a prefix a message containing a line that
  *  starts `User:` or reads `--- end of saved conversation ---` could fake a new turn or end the quoted block early. */
 const CONT = '  | ';
-const quoted = (label: string, text: string): string => `${label}${text.split(/\r?\n/).join(`\n${CONT}`)}`;
+const quoted = (label: string, text: string): string => `${label}${text.split(/\r\n|[\n\r\u2028\u2029\u0085]/).join(`\n${CONT}`)}`;
 
 function line(event: TranscriptEvent): string | null {
   const data = (event.data ?? {}) as Record<string, unknown>;
@@ -30,7 +31,8 @@ function line(event: TranscriptEvent): string | null {
     case 'assistant-text': return text ? quoted('Assistant: ', text) : null;
     case 'tool-use': {
       const input = JSON.stringify(data.toolInput ?? {});
-      return `Assistant ran tool ${String(data.toolName ?? 'unknown').replace(/\s+/g, ' ')} with ${input.length > TOOL_INPUT_MAX ? `${input.slice(0, TOOL_INPUT_MAX)}...` : input}`;
+      // WHY the break replace: JSON.stringify leaves U+2028/2029/0085 raw, and this line is not quoted like a message.
+      return `Assistant ran tool ${String(data.toolName ?? 'unknown').replace(/[\s\u0085]+/g, ' ')} with ${(input.length > TOOL_INPUT_MAX ? `${input.slice(0, TOOL_INPUT_MAX)}...` : input).replace(/[\r\n\u2028\u2029\u0085]/g, ' ')}`;
     }
     default: return null; // thinking, tool results, turn markers: not needed to carry on the conversation
   }
