@@ -9,6 +9,7 @@ import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
+import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import type { AgyStore, AgyStoreEntry } from './store';
@@ -19,7 +20,7 @@ import type { HookEvent, TranscriptEvent } from '../../shared/types';
  * handshake failure is `start-failed` with agy's own words, never a guessed cause. `not-installed` = no `agy` on this
  * computer's PATH (found before anything is spawned). `no-saved-chat` = resume found no saved copy of the chat in our lane.
  */
-export type AgyCreateErrorCode = 'not-installed' | 'auth-required' | 'start-failed' | 'no-saved-chat';
+export type AgyCreateErrorCode = AgyErrorCode;
 export class AgyCreateError extends Error {
   constructor(readonly code: AgyCreateErrorCode, message: string, readonly detail = '') {
     super(message);
@@ -239,8 +240,12 @@ export class AgyManager {
     if (error instanceof AcpRpcError && error.code === -32000) {
       return new AgyCreateError('auth-required', 'Antigravity says you need to sign in.', error.message);
     }
-    const detail = error instanceof AgyProcessError ? error.stderrTail : '';
-    return new AgyCreateError('start-failed', error instanceof Error ? error.message : String(error), detail);
+    const message = error instanceof Error ? error.message : String(error);
+    // WHY by the process error's own kind: `spawn-failed` = the OS refused to start it; `exited` = it ran and left. Anything else agy ANSWERED, in its own words.
+    if (error instanceof AgyProcessError) {
+      return new AgyCreateError(error.kind === 'spawn-failed' ? 'spawn-failed' : error.kind === 'exited' ? 'crashed-on-start' : 'start-failed', message, error.stderrTail);
+    }
+    return new AgyCreateError('start-failed', message);
   }
 
   /** agy's own id for this chat (the stable conversation id 2a-iii will persist), or null when unknown. */
