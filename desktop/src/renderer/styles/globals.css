@@ -2038,13 +2038,6 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
    color/glass effect"): the tiles keep their usual glass, and since the page moves out of the way there is nothing
    under the raised bar to show through it. */
 .phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
-/* The drawer's surface: the theme's secondary tone (--inset, a step off the page's --panel in dark and light themes alike),
-   lifted off the page by a soft shadow above its top edge. Opaque enough that nothing of the page shows through. */
-.phone-tab-sheet {
-  background-color: color-mix(in srgb, var(--inset) 88%, var(--panel));
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  box-shadow: 0 -10px 24px -8px rgb(0 0 0 / 0.35), inset 0 1px 0 color-mix(in srgb, var(--edge) 70%, transparent);
-}
 @media (prefers-reduced-motion: reduce) {
   .session-menu, .screen-view { animation-duration: 1ms !important; }
   .phone-page-shell { transition-duration: 1ms !important; }

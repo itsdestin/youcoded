@@ -417,16 +417,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     <div className="phone-tab-bar relative z-20 shrink-0 pb-3" style={{ order: 1, touchAction: 'none' }} {...drag}>
       {/* A tap anywhere outside lowers the raised bar, as outside any popover. */}
       {open && <div aria-hidden className="fixed inset-0" onClick={() => setOpen(false)} />}
-      {/* isolate: the drawer's own surface (below) paints behind the tiles but above the page, and rises with them. */}
-      <div ref={lift} className="relative isolate pt-2 flex flex-col">
-        {/* The drawer's own surface (Destin, 2026-12-14, build 30: "now it looks like it fully blends with the background of
-            the main screen area when opened ... the drawer is supposed to keep its own secondary color so it looks like it sits
-            above the main window area"). It is part of the part that MOVES, so it rises with the tabs (the earlier solid block
-            stayed put while the bar rose out of it). It reaches a screen's height down; the bar's own clip cuts it at the
-            bar's bottom edge, so while the drawer is down only the tabs' strip shows and raised it covers the second row.
-            A colour, not a live blur: the bar is clipped (clip-path), and on an iPhone a clip around glass switches its blur
-            off. The page under it is already hidden by the bar's rise, so what it sits on is the page's own pre-blurred picture. */}
-        <div aria-hidden className="phone-tab-sheet absolute inset-x-0 top-0 -z-10" style={{ height: '100vh' }} />
+      <div ref={lift} className="relative pt-2 flex flex-col">
         {/* D-2 round 5: the tapered line above the tiles, 16px in from either side; it rises with them. */}
         <div className="tapered-rule" />
         {/* The handle: the grip, and a button for those who tap. A challenge shows on it while the row is hidden. */}
