@@ -78,7 +78,9 @@ export function toolShape(call: AcpToolCallFields): { toolName: string; toolInpu
   const path = str(raw.Path) ?? str(raw.path) ?? str(raw.AbsolutePath) ?? str(raw.TargetFile) ?? str(call.locations?.[0]?.path);
   switch (call.kind) {
     case 'execute':
-      return { toolName: 'Bash', toolInput: { command: str(raw.CommandLine) ?? str(raw.command) ?? call.title ?? '', description: str(raw.toolSummary), agyTool } };
+      // WHY never the title: it is agy's label for the step, not the command. A permission subject built from it could be saved as an
+      // "Always allow" rule and later approve a different command; with no real command the input is empty (and so never rememberable).
+      return { toolName: 'Bash', toolInput: { command: str(raw.CommandLine) ?? str(raw.command) ?? '', description: str(raw.toolSummary), agyTool } };
     case 'edit': {
       const diff = diffOf(call);
       const file = diff?.path ?? path ?? '';
@@ -261,7 +263,9 @@ export class AcpTranslator {
     const announced = this.toolUpdate(request.toolCall);
     const shape = toolShape(request.toolCall);
     const ask: AgyPermissionAsk = {
-      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: request.toolCall.toolCallId, toolName: shape.toolName, toolInput: shape.toolInput, options: request.options ?? [],
+      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: request.toolCall.toolCallId, toolName: shape.toolName,
+      // WHY rawInput too: the tool-use event keeps it, and the card/permission floor should see everything agy actually sent.
+      toolInput: { ...shape.toolInput, ...(request.toolCall.rawInput !== undefined ? { rawInput: request.toolCall.rawInput } : {}) }, options: request.options ?? [],
     };
     return { events: announced.events, side: [...announced.side, { kind: 'permission', ask }] };
   }

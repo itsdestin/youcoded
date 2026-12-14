@@ -20,7 +20,14 @@ import type { AgyPermissionAsk } from './host';
  * "Always allow". OFF: every ask goes to a card and no card offers "Always allow".
  * WHY client-side: agy offers only Allow / Deny (no "always" option in its own ACP), so a remembered grant can only live here.
  */
-const AGY_REMEMBERED_ALLOW_ENABLED = true;
+const AGY_REMEMBERED_ALLOW_ENABLED = false;
+
+/**
+ * WHY a bucket of their own: the permission store files rules by folder slug, shared with native chats. An Antigravity "Always allow"
+ * must not auto-approve in a native chat of the same folder (different agent, different tools), so its rules are keyed by
+ * `antigravity:<folder>`. The stored label (what Settings prints for the entry) reads as that scope.
+ */
+export const agyRuleScope = (cwd: string): string => `antigravity:${cwd}`;
 
 /** The marker the card sends back as `updatedPermissions[0]` when the person chose Always allow (CC-style suggestion). */
 const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
@@ -43,7 +50,7 @@ export interface AgyPermissionDeps {
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
-interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean }
+interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean }
 
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
@@ -58,7 +65,10 @@ function floorFor(toolName: string, input: Record<string, unknown>, cwd: string)
     if (secret) return { floorStop: secret.kind, external: false };
     return { floorStop: protectedConfigStop('Bash', command, cwd, true), external: false };
   }
-  if ((toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') && typeof input.file_path === 'string' && input.file_path !== '') {
+  if (toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') {
+    // WHY unknown target = outside the folder: agy named no path, so nothing can be checked against the folder or the secret guard.
+    // Treated as external (no Always allow, a plain card), never as "inside and fine".
+    if (typeof input.file_path !== 'string' || input.file_path === '') return { external: true };
     const guard = checkPathGuard(input.file_path, cwd);
     if (guard.kind === 'deny') return { floorStop: 'secret-path', external: false };
     const config = protectedConfigStop(toolName, input.file_path, cwd, false);
@@ -70,8 +80,9 @@ function floorFor(toolName: string, input: Record<string, unknown>, cwd: string)
 
 /** The permission-engine subject for a tool call, or undefined when the tool has none we can state exactly. */
 function subjectOf(toolName: string, input: Record<string, unknown>): string | undefined {
-  if (toolName === 'Bash') return typeof input.command === 'string' ? input.command : undefined;
-  if (toolName === 'Edit' || toolName === 'Write') return typeof input.file_path === 'string' ? input.file_path : undefined;
+  // WHY '' is no subject: an empty command or path names nothing, so a rule saved or matched on it would cover an unknown target.
+  if (toolName === 'Bash') return typeof input.command === 'string' && input.command.trim() !== '' ? input.command : undefined;
+  if (toolName === 'Edit' || toolName === 'Write') return typeof input.file_path === 'string' && input.file_path !== '' ? input.file_path : undefined;
   return undefined;
 }
 
@@ -91,13 +102,16 @@ export class AgyPermissions {
   async onAsk(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
     const cwd = this.deps.cwdOf(sessionId) ?? os.homedir();
     const { floorStop, external } = floorFor(ask.toolName, ask.toolInput, cwd);
-    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external };
-    this.open.set(ask.requestId, open);
     const subject = subjectOf(ask.toolName, ask.toolInput);
+    // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
+    // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
+    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, { cwd }).denyListed);
+    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed };
+    this.open.set(ask.requestId, open);
     const rememberable = this.enabled() && REMEMBERABLE.has(ask.toolName) && subject !== undefined && !floorStop && !external;
     if (rememberable) {
       let rules: PermissionRule[] = [];
-      try { rules = await this.deps.rulesFor(cwd); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: String(error) }); }
+      try { rules = await this.deps.rulesFor(agyRuleScope(cwd)); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: String(error) }); }
       // WHY the same engine and layers as native (no mode rules, the deny-list, then remembered rules on top): a remembered grant
       // beats the deny-list exactly as it does there, and no match is an ask. Floors were judged above and never reach this.
       const verdict = decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, { cwd });
@@ -116,7 +130,7 @@ export class AgyPermissions {
       sessionId: open.sessionId, type: 'PermissionRequest', timestamp: Date.now(),
       payload: {
         _requestId: open.ask.requestId, tool_name: open.ask.toolName, tool_input: open.ask.toolInput,
-        denyListed: false, external: open.external,
+        denyListed: open.denyListed, external: open.external,
         ...(open.floorStop ? { floorStop: open.floorStop } : {}),
         // WHY the CC-style suggestion: ToolCard offers "Always allow" for a CC ask that carries one, with no renderer change.
         ...(offerAlways ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION] } : {}),
@@ -145,7 +159,7 @@ export class AgyPermissions {
     if (!this.enabled() || !REMEMBERABLE.has(toolName) || subject === undefined || open.floorStop || open.external) return;
     const width: GrantScope = scope === 'wide' || scope === 'folder' ? scope : 'exact';
     for (const rule of rememberedRulesFor(toolName, subject, width, open.cwd)) {
-      void this.deps.remember(open.cwd, rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));
+      void this.deps.remember(agyRuleScope(open.cwd), rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));
     }
   }
 

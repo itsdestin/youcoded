@@ -135,8 +135,9 @@ describe('AgyManager permissions', () => {
   const ECHO = { CommandLine: 'echo hi' };
   const cardFor = (r: Rig) => r.hooks.find((h) => h.type === 'PermissionRequest');
   const answerOf = (r: Rig) => r.sent().find((m) => m.result && m.id === '1')?.result;
-  async function ask(over: Partial<AgyManagerDeps> = {}, input: Record<string, unknown> = ECHO) {
-    const r = rig([askScript(input)], over);
+  async function ask(over: Partial<AgyManagerDeps> = {}, input: Record<string, unknown> = ECHO, kind = 'execute') {
+    // WHY explicit: the product default for client-side Always allow is OFF (not yet approved); these tests exercise the code behind the switch.
+    const r = rig([askScript(input, kind)], { rememberedAllowEnabled: () => true, ...over });
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.send('yc-1', 'go');
     return r;
@@ -205,6 +206,55 @@ describe('AgyManager permissions', () => {
     const off = await ask({ rules: allowRule('echo hi'), rememberedAllowEnabled: () => false });
     await vi.waitFor(() => expect(cardFor(off)).toBeTruthy());
     expect(cardFor(off)!.payload.permission_suggestions).toBeUndefined();
+  });
+
+  it('Always allow is OFF unless the switch is turned on: no button, and a remembered rule does not auto-answer', async () => {
+    const r = rig([askScript(ECHO)], { rules: allowRule('echo hi') }); // no rememberedAllowEnabled: the product default
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
+    expect(cardFor(r)!.payload.permission_suggestions).toBeUndefined();
+    expect(answerOf(r)).toBeUndefined();
+  });
+
+  it('a command agy did not state (only a title) is not rememberable and never auto-approved', async () => {
+    const saved: unknown[] = [];
+    const rules = { rulesFor: async () => [{ tool: 'Bash', pattern: '', action: 'allow' as const, match: 'exact' as const }], remember: async (_c: string, rule: unknown) => { saved.push(rule); } };
+    const r = await ask({ rules }, {}); // rawInput {} on an execute call whose title is 'a tool'
+    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
+    expect(cardFor(r)!.payload.tool_input).toMatchObject({ command: '' });
+    expect(cardFor(r)!.payload.permission_suggestions).toBeUndefined();
+    expect(answerOf(r)).toBeUndefined();
+    r.manager.respondPermission(cardFor(r)!.payload._requestId as string, { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+    await vi.waitFor(() => expect(answerOf(r)).toBeTruthy());
+    expect(saved).toEqual([]);
+  });
+
+  it('a file edit with no known path is treated as outside the folder: no Always allow, never remembered', async () => {
+    const r = await ask({}, {}, 'edit'); // an edit call with no path anywhere
+    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
+    expect(cardFor(r)!.payload).toMatchObject({ external: true });
+    expect(cardFor(r)!.payload.permission_suggestions).toBeUndefined();
+  });
+
+  it('marks a command on the deny-list (and a floor) as denyListed on its card', async () => {
+    const push = await ask({}, { CommandLine: 'git push origin main' });
+    await vi.waitFor(() => expect(cardFor(push)).toBeTruthy());
+    expect(cardFor(push)!.payload.denyListed).toBe(true);
+    const plain = await ask();
+    await vi.waitFor(() => expect(cardFor(plain)).toBeTruthy());
+    expect(cardFor(plain)!.payload.denyListed).toBe(false);
+  });
+
+  it('keeps Antigravity rules in their own bucket, labelled by scope, apart from native chats of the same folder', async () => {
+    const asked: string[] = []; const savedAt: string[] = [];
+    const rules = { rulesFor: async (cwd: string) => { asked.push(cwd); return []; }, remember: async (cwd: string) => { savedAt.push(cwd); } };
+    const r = await ask({ rules });
+    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
+    r.manager.respondPermission(cardFor(r)!.payload._requestId as string, { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+    await vi.waitFor(() => expect(savedAt).toHaveLength(1));
+    expect(asked[0]).toBe(`antigravity:${tmp}`);
+    expect(savedAt[0]).toBe(`antigravity:${tmp}`);
   });
 
   it('two chats whose agy asks carry the same JSON-RPC id never answer each other', async () => {

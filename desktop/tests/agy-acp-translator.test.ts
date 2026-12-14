@@ -43,6 +43,18 @@ describe('AcpTranslator', () => {
     expect(toolShape({ toolCallId: 'a' }).toolName).toBe('Tool');
   });
 
+  it('never takes a Bash command or a file path from the title: no real input means an empty one', () => {
+    expect(toolShape({ toolCallId: 'a', kind: 'execute', title: 'Run rm -rf /' }).toolInput).toMatchObject({ command: '' });
+    expect(toolShape({ toolCallId: 'a', kind: 'edit', name: 'write_file', title: 'Write /etc/passwd' }).toolInput).toMatchObject({ file_path: '' });
+  });
+
+  it('the permission ask keeps agy\'s rawInput beside the shaped input, like the tool card does', () => {
+    const tr = make();
+    const rawInput = { CommandLine: 'ls -la', Cwd: '/p' };
+    const ask = tr.permissionRequest(7, { sessionId: 'S', toolCall: { toolCallId: 'c', kind: 'execute', rawInput }, options: [] }).side.find((s) => s.kind === 'permission');
+    expect(ask).toMatchObject({ ask: { toolInput: { command: 'ls -la', rawInput } } });
+  });
+
   it('a failed tool is an error result; an update for a tool never announced adds a card and a result once', () => {
     const tr = make();
     const events = tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'late', kind: 'execute', status: 'failed', rawOutput: { output: 'boom' } })).events;
