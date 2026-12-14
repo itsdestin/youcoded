@@ -1230,3 +1230,26 @@ describe('a session created without a name', () => {
     expect(manager.createSession({ name: ' My chat ', cwd: tmpDir, skipPermissions: false }).name).toBe(' My chat ');
   });
 });
+
+describe('provider launch paths', () => {
+  it('refuses an Antigravity session before any worker exists, so it can never launch claude', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    expect(() => manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity' })).toThrow(/antigravity provider cannot start/);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(manager.listSessions()).toEqual([]);
+  });
+
+  it('refuses a provider string it has never heard of instead of launching claude for it', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    expect(() => manager.createSession({ cwd: tmpDir, name: 'x', skipPermissions: false, provider: '__test__' as never })).toThrow(/Unknown session provider/);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+  });
+
+  it('still treats an absent provider as Claude Code (legacy callers)', () => {
+    const manager = new SessionManager();
+    try { expect(manager.createSession({ cwd: tmpDir, name: 'legacy', skipPermissions: false }).provider).toBe('claude'); }
+    finally { manager.destroyAll(); }
+  });
+});

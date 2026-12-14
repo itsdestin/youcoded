@@ -19,6 +19,7 @@
 
 import { parseHandoffReceipt, type TransferContext } from './handoff-receipt';
 import type { Publication } from './handoff-transcript';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 export interface HolderTakeoverDeps {
   sessionManager: {
@@ -220,11 +221,10 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
           if (holderProvider === 'native') {
             quiesced.push(desktopId);
             await deps.quiesceNative(desktopId);
-          } else if (holderProvider === 'claude') {
+          } else if (isClaudeCode(holderProvider)) { // claude, or unmapped (legacy: no provider recorded) = the PTY holder
             deps.sessionManager.sendInput(desktopId, '\x1b');
           } else {
-            // WHY throw instead of `else` = PTY Escape: any other provider (Antigravity, or an id the
-            // manager no longer knows) has no PTY, so an Escape byte would be a silent no-op and the
+            // WHY throw instead of `else` = PTY Escape: any other KNOWN provider (Antigravity, shell) has no Claude PTY, so an Escape byte would be a silent no-op and the
             // lease would be handed away under a live writer. The catch below retains the lease.
             throw new Error(`no takeover interrupt for provider ${String(holderProvider)}`);
           }

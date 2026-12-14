@@ -765,6 +765,46 @@ describe('conversations service composition root', () => {
     expect(h.store.setFlag).not.toHaveBeenCalledWith('claude', 'store-only-nat', 'complete', true);
   });
 
+  // Provider branches: nothing that is not Claude may be read through Claude's lane.
+  describe('providers other than claude and native', () => {
+    it('asSessionProvider accepts the four known providers and refuses everything else', async () => {
+      const svc = await freshService(startOpts());
+      for (const p of ['claude', 'native', 'shell', 'antigravity']) expect(svc.asSessionProvider(p)).toBe(p);
+      for (const p of ['__test__', '', 'Claude', 'agy']) expect(() => svc.asSessionProvider(p)).toThrow(/Unsupported conversation provider/);
+    });
+
+    it('localJsonlPath gives claude and native their own folders and refuses antigravity and shell instead of defaulting', async () => {
+      const home = path.join(tmpRoot, 'yc-home');
+      const svc = await freshService({ ...startOpts(), nativeHomeRoot: home });
+      const cwd = path.join(tmpRoot, 'proj');
+      expect(svc.localJsonlPath(cwd, 'abc', 'claude')).toContain(path.join(tmpRoot, 'projects'));
+      expect(svc.localJsonlPath(cwd, 'abc', 'native')).toContain(home); // under the native home, not Claude's projects folder
+      expect(svc.localJsonlPath(cwd, 'abc', 'native')).not.toContain(path.join(tmpRoot, 'projects'));
+      expect(() => svc.localJsonlPath(cwd, 'abc', 'antigravity')).toThrow(/no local path yet/);
+      expect(() => svc.localJsonlPath(cwd, 'abc', 'shell')).toThrow(/do not have transcript/);
+    });
+
+    it('materializeOne skips a record whose provider this build does not know, without touching the transcript', async () => {
+      const svc = await freshService(startOpts());
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const dir = path.join(tmpRoot, 'odd-proj');
+      fs.mkdirSync(dir, { recursive: true });
+      h.store.get.mockResolvedValue({ id: 'odd-1', provider: '__test__', projectName: 'odd-proj', originalPath: dir, transcriptRef: '__test__/transcripts/odd-proj/odd-1.jsonl' } as any);
+      await svc.materializeOne('odd-1', dir);
+      expect(h.materializeOut).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unsupported provider'), 'odd-1');
+      warnSpy.mockRestore();
+    });
+
+    it('a metadata write for a stored Antigravity record lands in its own bucket, never a phantom claude one', async () => {
+      const svc = await freshService(startOpts());
+      h.store.get.mockImplementation(async (provider: string) => (provider === 'antigravity' ? ({ id: 'agy-rec', provider: 'antigravity' } as any) : null));
+      await svc.noteFlagChanged('agy-rec', 'complete', true, false);
+      expect(h.store.setFlag).toHaveBeenCalledWith('antigravity', 'agy-rec', 'complete', true);
+      expect(h.store.setFlag).not.toHaveBeenCalledWith('claude', 'agy-rec', 'complete', true);
+    });
+  });
+
   // --- noteModelUsed (Task 3) ------------------------------------------------
   // Never seeds a record on its own (a model-only upsert would be exactly the
   // §3.2 phantom shape) — it either upserts into an EXISTING record right
