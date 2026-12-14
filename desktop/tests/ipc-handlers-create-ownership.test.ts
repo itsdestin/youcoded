@@ -376,15 +376,15 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     assertAssignBeforeCreated(order, sends, 'native resume');
   });
 
-  it('claude-code create: assigns ownership before forwarding SESSION_CREATED (control — this path has no intervening await)', async () => {
+  it('claude create: assigns ownership before forwarding SESSION_CREATED (control — this path has no intervening await)', async () => {
     const { order, sends } = await runSessionCreate({
-      provider: 'claude-code',
+      provider: 'claude',
       cwd: '/tmp',
       name: 'New chat',
       skipPermissions: false,
     });
 
-    assertAssignBeforeCreated(order, sends, 'claude-code create');
+    assertAssignBeforeCreated(order, sends, 'claude create');
   });
 });
 

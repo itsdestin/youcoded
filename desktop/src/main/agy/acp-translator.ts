@@ -14,7 +14,7 @@ import {
 } from './acp-types';
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
-export interface AgyPermissionAsk {
+interface AgyPermissionAsk {
   /** Our id for the card: `agy-` + the JSON-RPC request id, so it cannot collide with a native broker id. */
   requestId: string;
   toolUseId: string;
@@ -23,7 +23,7 @@ export interface AgyPermissionAsk {
   options: AcpPermissionOption[];
 }
 
-export type AgySideUpdate =
+type AgySideUpdate =
   | { kind: 'title'; title: string }
   | { kind: 'usage'; used?: number; size?: number; turnUsage?: AcpTurnUsage }
   | { kind: 'commands'; commands: AcpCommand[] }

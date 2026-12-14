@@ -8,7 +8,6 @@ import {
 } from './acp-types';
 
 export { AcpRpcError } from './acp-types';
-export type { JsonRpcId, JsonRpcError, JsonRpcMessage } from './acp-types';
 
 export interface AgyClientOptions {
   /** Path to the `agy` program. Injectable so tests run a fake; resolved by the caller (never read from ~/.gemini). */

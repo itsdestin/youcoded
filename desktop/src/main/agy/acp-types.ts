@@ -4,7 +4,7 @@
 // did not prove is optional, and unions keep an `unknown` arm so a new update kind is carried, not crashed on.
 
 export type JsonRpcId = string | number;
-export interface JsonRpcError { code: number; message: string; data?: unknown }
+interface JsonRpcError { code: number; message: string; data?: unknown }
 export interface JsonRpcMessage {
   jsonrpc: '2.0';
   id?: JsonRpcId;
@@ -14,8 +14,7 @@ export interface JsonRpcMessage {
   error?: JsonRpcError;
 }
 
-export type AcpStopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
-export const KNOWN_STOP_REASONS: readonly string[] = ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'];
+type AcpStopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
 /** Per-turn token counts as `session/prompt`'s result and usage_update._meta.antigravity.turnUsage carry them. */
 export interface AcpTurnUsage {
@@ -40,7 +39,7 @@ export interface AcpInitializeResult {
   authMethods?: Array<{ id: string; name?: string; description?: string }>;
 }
 
-export interface AcpModelInfo { modelId: string; name?: string }
+interface AcpModelInfo { modelId: string; name?: string }
 export interface AcpSessionSetup {
   sessionId: string;
   models?: { availableModels?: AcpModelInfo[]; currentModelId?: string };
@@ -56,7 +55,7 @@ export type AcpContentBlock =
   | { type: 'image'; data: string; mimeType: string }
   | { type: string; [key: string]: unknown };
 
-export type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
 export type AcpToolContent =
   | { type: 'content'; content: AcpContentBlock }
   | { type: 'diff'; path: string; oldText?: string | null; newText: string }
@@ -91,7 +90,7 @@ export interface AcpPlanEntry { content?: string; priority?: string; status?: st
 export interface AcpCommand { name: string; description?: string; input?: { hint?: string } }
 
 /** The `update` object inside a `session/update` notification, discriminated by `sessionUpdate`. */
-export type AcpSessionUpdate =
+type AcpSessionUpdate =
   | { sessionUpdate: 'agent_message_chunk'; content: AcpContentBlock; messageId?: string }
   | { sessionUpdate: 'agent_thought_chunk'; content: AcpContentBlock; messageId?: string }
   | { sessionUpdate: 'user_message_chunk'; content: AcpContentBlock; messageId?: string }

@@ -129,7 +129,6 @@ import ShareSheet from './components/ShareSheet';
 import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
-import { isClaudeCode } from '../shared/session-capabilities';
 import type { SkillEntry, PermissionMode, AttentionState, CommandEntry, SessionProvider, PastSession } from '../shared/types';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { RESUMING_NATIVE, RESUMING_CLAUDE } from '../shared/session-title';
@@ -4638,7 +4637,9 @@ function AppInner() {
         // PTY. A native session has no PTY; a shell session has one, but it is
         // the user's shell — /config there is just a wrong command typed at
         // their prompt. Both hide the button.
-        showAdvanced={isClaudeCode(currentSession?.provider)} // WHY positive test: /config is Claude Code's own screen; the old double negative admitted Antigravity
+        // WHY the antigravity clause: /config is Claude Code's own screen typed into a PTY; the old two-clause test admitted Antigravity.
+        // The first two clauses stay verbatim because scripts/ast-grep/rules/shell-session-no-claude-ui.yml pins that text.
+        showAdvanced={currentSession?.provider !== 'native' && currentSession?.provider !== 'shell' && currentSession?.provider !== 'antigravity'}
       />
       <ModelPickerPopup
         // A shell session has no model, so it must never open the picker — the

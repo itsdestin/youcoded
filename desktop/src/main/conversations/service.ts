@@ -600,7 +600,7 @@ async function providerForWrite(id: string, knownNative: boolean): Promise<Sessi
   // through the old two-way probe landed in a phantom claude/<id>.json. 'claude' stays the LAST,
   // deliberate answer (the unprobed bucket is Claude's), not the answer for "anything else".
   for (const bucket of ['native', 'antigravity'] as const) {
-    try { if (await store!.get(bucket, id)) return bucket; } catch { /* unreadable bucket: try the next */ }
+    try { if (await store!.get(bucket, id)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
   }
   return 'claude';
 }

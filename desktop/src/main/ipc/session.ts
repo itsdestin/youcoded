@@ -143,7 +143,7 @@ export async function sessionProviderFor(resolved: string): Promise<SessionProvi
   if (!store) return 'claude'; // boot window: the documented fallback above, Claude's bucket is the unprobed one
   // WHY every store-owned bucket is probed: a stored Antigravity row must not be read as Claude's.
   for (const bucket of ['native', 'antigravity'] as const) {
-    try { if (await store.get(bucket, resolved)) return bucket; } catch { /* unreadable bucket: try the next */ }
+    try { if (await store.get(bucket, resolved)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
   }
   return 'claude';
 }
