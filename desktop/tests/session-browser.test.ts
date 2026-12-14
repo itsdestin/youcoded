@@ -943,3 +943,19 @@ describe('listPastSessions — slug folder resolution is remembered', () => {
     readFile.mockRestore();
   });
 });
+
+describe('listPastSessions Antigravity rows', () => {
+  it('lists two Antigravity chats from our own lane, newest first, tagged antigravity, and leaves an open one out', async () => {
+    vi.resetModules();
+    const mod = await import('../src/main/session-browser');
+    const entry = (sessionId: string, mtimeMs: number, title?: string) => ({
+      v: 1 as const, provider: 'antigravity' as const, sessionId, acpSessionId: 'S', cwd: '/work/proj', createdAt: 1, ...(title ? { title } : {}),
+      mtimeMs, sizeBytes: 10, path: path.join(tmpHome, '.youcoded', 'antigravity-sessions', 'slug', `${sessionId}.jsonl`),
+    });
+    const rows = await mod.listPastSessions(new Set(['open-one']), [], undefined, [entry('old', 1000, 'Old chat'), entry('new', 2000), entry('open-one', 3000)]);
+    const agy = rows.filter((r) => r.provider === 'antigravity');
+    expect(agy.map((r) => r.sessionId)).toEqual(['new', 'old']);
+    expect(agy.map((r) => r.name)).toEqual(['Untitled', 'Old chat']);
+    expect(agy[0]).toMatchObject({ projectPath: '/work/proj', projectSlug: 'slug' });
+  });
+});

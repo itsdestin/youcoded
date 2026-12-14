@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
+import { AgyStore } from '../src/main/agy/store';
 import type { AgySideUpdate } from '../src/main/agy/host';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
@@ -213,5 +214,138 @@ describe('AgyManager permissions', () => {
     await r.manager.destroy('yc-1');
     expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy-1' } });
     expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+});
+
+// ---- persistence and resume (slice 2a-iii): our own lane is the source of truth; the fake agy answers resume/load/new ----
+describe('AgyManager persistence and resume', () => {
+  const upd = (kind: string, text: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: kind, content: { type: 'text', text } } } } });
+  const fail = (id: number, code: number, message: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', id, error: { code, message } } });
+  /** A fresh chat: new session S, one prompt answered with `reply`. */
+  const freshChat = (reply = 'hello back') => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), upd('agent_message_chunk', reply), res(3, { stopReason: 'end_turn' }));
+  /** A resumed chat that then answers one prompt (prompt is request 3 after initialize + resume). */
+  const resumedChat = (reply = 'welcome back') => script(out('initialize', 1), res(1), out('session/resume', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), upd('agent_message_chunk', reply), res(3, { stopReason: 'end_turn' }));
+  const newStore = (home = path.join(tmp, `home-${counter++}`)) => ({ home, store: new AgyStore(home) });
+  const texts = (events: TranscriptEvent[]) => events.map((e) => `${e.type}:${(e.data as { text?: string }).text ?? ''}`);
+
+  async function chatOnce(store: AgyStore, id = 'yc-1', cwd = tmp, said = 'hi there') {
+    const r = rig([freshChat()], { store });
+    await r.manager.create(id, { cwd });
+    expect(await r.manager.send(id, said)).toMatchObject({ status: 'delivered' });
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    await r.manager.destroy(id);
+    return r;
+  }
+
+  it('writes the header and every shown event, and a restarted manager reads the same history back', async () => {
+    const { store, home } = newStore();
+    await chatOnce(store);
+    const header = await store.readHeader(tmp, 'yc-1');
+    expect(header).toMatchObject({ v: 1, provider: 'antigravity', sessionId: 'yc-1', acpSessionId: 'S', cwd: tmp });
+    const restarted = new AgyStore(home); // a new process would build a new store on the same folder
+    const saved = await restarted.readEvents(tmp, 'yc-1');
+    expect(texts(saved)).toEqual(['user-message:hi there', 'assistant-text:hello back', 'turn-complete:']);
+    expect(saved.map((e) => e.sessionId)).toEqual(['yc-1', 'yc-1', 'yc-1']);
+  });
+
+  it('resumes through session/resume under the same chat id, then keeps appending to the same file', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    const r = rig([resumedChat()], { store });
+    expect(await r.manager.resume('yc-1')).toMatchObject({ via: 'resume', agySessionId: 'S', cwd: tmp });
+    expect(r.sent().find((m) => m.method === 'session/resume')!.params).toMatchObject({ sessionId: 'S' });
+    expect(r.sent().some((m) => m.method === 'session/new')).toBe(false);
+    await r.manager.send('yc-1', 'again');
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    await r.manager.destroy('yc-1');
+    expect(texts(await store.readEvents(tmp, 'yc-1'))).toEqual([
+      'user-message:hi there', 'assistant-text:hello back', 'turn-complete:', 'user-message:again', 'assistant-text:welcome back', 'turn-complete:',
+    ]);
+  });
+
+  it('falls back to session/load when resume is refused, without replaying the old turns into the chat or the file', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    const viaLoad = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32601, 'no resume'), out('session/load', 3),
+      upd('user_message_chunk', 'hi there'), upd('agent_message_chunk', 'hello back'), res(3, { sessionId: 'S' }));
+    const r = rig([viaLoad], { store });
+    expect(await r.manager.resume('yc-1')).toMatchObject({ via: 'load' });
+    await r.manager.destroy('yc-1');
+    expect(r.events).toEqual([]);
+    expect(await store.readEvents(tmp, 'yc-1')).toHaveLength(3);
+  });
+
+  it('re-seeds a new agy session from our saved copy when agy no longer has the conversation, and says so once', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    // The fake replays one script per process: the first process refuses resume/load and closes; the second serves the new session.
+    const refusing = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32002, 'unknown'), out('session/load', 3), fail(3, -32002, 'unknown'));
+    const fresh = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'NEW' }), out('session/prompt', 3), upd('agent_message_chunk', 'carrying on'), res(3, { stopReason: 'end_turn' }));
+    const r = rig([refusing, fresh], { store });
+    expect(await r.manager.resume('yc-1')).toMatchObject({ via: 'reseed', agySessionId: 'NEW' });
+    const newParams = r.sent(1).find((m) => m.method === 'session/new')!.params;
+    const seed = newParams._meta.antigravity.systemPrompt.append as string;
+    expect(seed).toContain('User: hi there');
+    expect(seed).toContain('Assistant: hello back');
+    expect(r.sides.filter((u) => u.kind === ('context-restored' as never))).toEqual([{ kind: 'context-restored', included: 2, omitted: 0 }]);
+    expect(r.events).toEqual([]); // history is not published again
+    expect((await store.readHeader(tmp, 'yc-1'))?.acpSessionId).toBe('NEW'); // the header follows the new conversation
+    await r.manager.send('yc-1', 'go on');
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    await r.manager.destroy('yc-1');
+    expect(texts(await store.readEvents(tmp, 'yc-1')).slice(0, 3)).toEqual(['user-message:hi there', 'assistant-text:hello back', 'turn-complete:']);
+  });
+
+  it('a signed-out answer to resume is auth-required, not "gone": no new conversation is started', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    const signedOut = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32000, 'Authentication required'));
+    const r = rig([signedOut], { store });
+    await expect(r.manager.resume('yc-1')).rejects.toMatchObject({ code: 'auth-required' });
+    expect(r.manager.has('yc-1')).toBe(false);
+    expect(r.sent().some((m) => m.method === 'session/new')).toBe(false);
+  });
+
+  it('answers no-saved-chat for an id with no lane file, and still-open chats refuse a second open', async () => {
+    const { store } = newStore();
+    const r = rig([freshChat()], { store });
+    await expect(r.manager.resume('never-existed')).rejects.toMatchObject({ code: 'no-saved-chat' });
+    await r.manager.create('yc-1', { cwd: tmp });
+    await expect(r.manager.resume('yc-1')).rejects.toMatchObject({ code: 'start-failed' });
+  });
+
+  it('survives a torn last line: the chat resumes and the next line starts clean', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    fs.appendFileSync(store.pathFor(tmp, 'yc-1'), '{"type":"assistant-text","sessionId":"yc-1","data":{"te');
+    const r = rig([resumedChat()], { store });
+    await r.manager.resume('yc-1');
+    await r.manager.send('yc-1', 'after the tear');
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    await r.manager.destroy('yc-1');
+    expect(texts(await store.readEvents(tmp, 'yc-1')).filter((t) => t.startsWith('user-message'))).toEqual(['user-message:hi there', 'user-message:after the tear']);
+  });
+
+  it('lists two chats from the lane, newest first; a destroyed chat is still listed and resumable', async () => {
+    const { store } = newStore();
+    await chatOnce(store, 'a', tmp, 'first chat');
+    await chatOnce(store, 'b', tmp, 'second chat');
+    fs.utimesSync(store.pathFor(tmp, 'a'), new Date(1000), new Date(1000));
+    const listed = await new AgyManager({ store }).listSaved();
+    expect(listed.map((e) => e.sessionId)).toEqual(['b', 'a']);
+    const r = rig([resumedChat()], { store });
+    expect(await r.manager.resume('a')).toMatchObject({ via: 'resume' });
+  });
+
+  it('a start failure for the program itself maps to its own stable code', async () => {
+    const { store } = newStore();
+    const r = rig([freshChat()], { store, resolveCommand: () => 'agy' });
+    await expect(r.manager.create('yc-1', { cwd: tmp })).rejects.toMatchObject({ code: 'not-installed' });
+    // A program that starts and leaves before answering initialize: agy exiting before the chat opened.
+    const leaves = rig([freshChat()], { store, hostOptions: () => ({ clientFactory: (options) => new AgyAcpClient({ ...options, binaryPath: process.execPath, args: ['-e', 'process.exit(3)'], closeGraceMs: 5000 }) }) });
+    await expect(leaves.manager.create('yc-2', { cwd: tmp })).rejects.toMatchObject({ code: 'crashed-on-start' });
+    // A program the operating system cannot start at all.
+    const missing = rig([freshChat()], { store, hostOptions: () => ({ clientFactory: (options) => new AgyAcpClient({ ...options, binaryPath: path.join(tmp, 'no-such-program'), closeGraceMs: 5000 }) }) });
+    await expect(missing.manager.create('yc-3', { cwd: tmp })).rejects.toMatchObject({ code: 'spawn-failed' });
   });
 });
