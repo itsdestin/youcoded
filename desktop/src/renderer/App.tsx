@@ -147,6 +147,8 @@ import { showRoutineToast } from './state/floating-notices';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words';
 import { BugReportPopup } from './components/development/BugReportPopup';
+import { AgyStartError } from './components/AgyStartError';
+import { agyErrorCopy } from './utils/agy-error-copy';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -2850,6 +2852,12 @@ function AppInner() {
       // Never a silent return to the empty screen — that is the "it just reset" Destin saw.
       setStartingSession(false);
       setStartFailed(err?.message ? String(err.message) : '');
+      // WHY also a notice when other chats are open: the in-place error below shows only on the empty screen, and an Antigravity start
+      // failure (not installed, signed out ...) must not vanish silently behind a chat that is already open.
+      const agy = agyErrorCopy(err?.message);
+      if (agy && sessionsRef.current.length > 0) {
+        announce(agy.message, { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { setStartFailed(null); void (createSession as any)(...(startArgsRef.current ?? [])); } } } : {}) });
+      }
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
@@ -2999,12 +3007,16 @@ function AppInner() {
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
       return info;
-    }).catch(() => {
+    }).catch((err: unknown) => {
       if (epoch !== sessionEpochRef.current) return null;
+      // WHY the coded copy first: an Antigravity resume failure names its code (not-installed, auth-required, no-saved-chat ...); the sentence says
+      // only what that code proves. Anything else keeps the generic words.
+      const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,
-        retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
+      raiseResumeNotice(agy ? agy.message : "Couldn't resume this conversation.", { tone: 'error', stay: true,
+        // WHY none for no-saved-chat: running the same resume again cannot find a copy YouCoded does not have.
+        ...(agy && !agy.canRetry ? {} : { retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } }) });
       return null;
     });
     if (provider === 'native') {
@@ -4215,6 +4227,16 @@ function AppInner() {
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
               <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
+            ) : startFailed !== null && agyErrorCopy(startFailed) ? (
+              // WHY a branch of its own: an Antigravity start failure carries a stable code (shared/agy-errors.ts); its copy says only what the code proves.
+              <AgyStartError
+                copy={agyErrorCopy(startFailed)!}
+                onRetry={() => {
+                  const args = startArgsRef.current;
+                  setStartFailed(null);
+                  if (args) void (createSession as any)(...args);
+                }}
+              />
             ) : startFailed !== null ? (
               <ErrorState
                 variant="inline"
@@ -4286,6 +4308,7 @@ function AppInner() {
                     <ModelPicker
                       value={welcomeModelChoice}
                       onSelect={applyWelcomeModelChoice}
+                      includeAntigravity
                       onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
                     />
                   </div>
@@ -4301,7 +4324,7 @@ function AppInner() {
                       that flow, so on a native runtime the control did nothing.
                       Same gate as SessionStrip's create form and the Resume
                       Browser's per-row one. */}
-                  {welcomeRuntime !== 'native' && (
+                  {welcomeRuntime === 'claude' && (
                     <>
                       <div className="flex items-center justify-between">
                         {/* The same (i) explainer the strip form carries — the
@@ -4362,7 +4385,7 @@ function AppInner() {
                         const row = binding
                           ? welcomeNb.modelCatalog.find((m) => m.providerId === binding.providerId && m.id === binding.modelId)
                           : undefined;
-                        const small = isSmallModel({
+                        const small = welcomeRuntime !== 'antigravity' && isSmallModel({
                           modelId: binding ? binding.modelId : welcomeModel,
                           modelLabel: row?.label,
                           localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
@@ -4373,7 +4396,7 @@ function AppInner() {
                           welcomeCwd,
                           // Hidden for native (see the gate above), so a value left
                           // over from an earlier Claude pick must not ride along.
-                          welcomeRuntime === 'native' ? false : welcomeDangerous,
+                          welcomeRuntime === 'claude' ? welcomeDangerous : false,
                           welcomeModel,
                           welcomeRuntime,
                           undefined, // welcome form has no launch-in-new-window toggle
@@ -4391,11 +4414,11 @@ function AppInner() {
                         if (small) gateSmallModel(proceed); else proceed();
                       }}
                       disabled={welcomeNb.nativeCreateBlocked}
-                      variant={welcomeDangerous && welcomeRuntime !== 'native' ? 'danger' : 'primary'}
+                      variant={welcomeDangerous && welcomeRuntime === 'claude' ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeDangerous && welcomeRuntime !== 'native' ? 'Create (dangerous)' : firstTimeWelcome ? 'Start session' : 'Create session'}
+                      {welcomeDangerous && welcomeRuntime === 'claude' ? 'Create (dangerous)' : firstTimeWelcome ? 'Start session' : 'Create session'}
                     </Button>
                   </div>
                 </div>

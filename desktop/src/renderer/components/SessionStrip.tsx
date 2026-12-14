@@ -948,7 +948,7 @@ export default function SessionStrip({
         newCwd,
         // Hidden for native (see the gate on the toggle), so a value left over
         // from an earlier Claude pick must not ride along into the create.
-        runtime === 'native' ? false : dangerous,
+        runtime === 'claude' ? dangerous : false,
         newModel,
         runtime,
         launchInNewWindow,
@@ -972,7 +972,8 @@ export default function SessionStrip({
     const row = nativeBinding
       ? nb.modelCatalog.find((m) => m.providerId === nativeBinding.providerId && m.id === nativeBinding.modelId)
       : undefined;
-    const small = isSmallModel({
+    // WHY not for Antigravity: the "small model" explainer is about the picked Claude alias or native model, and an Antigravity create carries neither.
+    const small = runtime !== 'antigravity' && isSmallModel({
       modelId: nativeBinding ? nativeBinding.modelId : newModel,
       modelLabel: row?.label,
       localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
@@ -2932,6 +2933,7 @@ export default function SessionStrip({
                 <ModelPicker
                   value={modelChoice}
                   onSelect={applyModelChoice}
+                  includeAntigravity
                   onManageModels={() => {
                     setMenuOpen(false);
                     window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
@@ -2951,7 +2953,7 @@ export default function SessionStrip({
                   already gated it per row; this is the create-time half.
                   Gated on the DERIVED runtime, so it appears and disappears as
                   the model choice changes. */}
-              {runtime !== 'native' && (
+              {runtime === 'claude' && (
                 <>
                   <div className="flex items-center justify-between">
                     {/* WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
@@ -3005,13 +3007,13 @@ export default function SessionStrip({
                   white-on-pink. The non-dangerous branch also gains a real hover
                   (it was hover:bg-accent over bg-accent — inert; change 75). */}
               <Button
-                variant={dangerous && runtime !== 'native' ? 'danger' : 'primary'}
+                variant={dangerous && runtime === 'claude' ? 'danger' : 'primary'}
                 size="lg"
                 onClick={handleCreate}
                 disabled={nb.nativeCreateBlocked}
                 className="w-full py-1.5"
               >
-                {dangerous && runtime !== 'native' ? 'Create (dangerous)' : 'Create session'}
+                {dangerous && runtime === 'claude' ? 'Create (dangerous)' : 'Create session'}
               </Button>
             </div>
           ) : phone ? null : (
