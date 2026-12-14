@@ -92,6 +92,7 @@ pinned in `ios/runtime/package.json`). Older iPhones keep "Needs a computer". **
 - **Not built yet:** the helpers Claude Code starts for the app (links, pages, document comments), the control
   channel, cross-session messaging, running while the app is in the background, measured memory limits.
 - **Open before any public release:** the Linux inside the box is GPL-2.0 (`ios/build-resources.sh` notes it).
+- **The box's tools are downloaded on first use, not shipped (2026-12-14):** bash, git, curl, Node, npm and Python add 38 packages (mostly GPL-2.0-only, some GPL-3.0-or-later) to the image's 22. Baking them into the app would make us distribute them and widen the open licence question above (GPL-3.0 and Apple's terms in particular), so they stay a first-run download from Alpine's own mirror. Measured on the desk engine: fetching them beside Claude Code's download was SLOWER than one after the other (73 s against 43 s), so the setup card counts the tools install instead ("14 of 38"). Ask a lawyer before this changes.
 
 ## When iOS moves the app's data folder
 

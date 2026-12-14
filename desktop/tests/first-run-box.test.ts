@@ -24,7 +24,7 @@ vi.mock('../src/main/prerequisite-installer', () => ({
 const ensure = vi.fn();
 let boxPresent = true;
 let setUpBefore = true;
-let progressListener: ((p: { stage: 'ready' | 'download'; ratio?: number; mb?: number }) => void) | null = null;
+let progressListener: ((p: { stage: 'ready' | 'tools' | 'download'; ratio?: number; mb?: number; toolsDone?: number; toolsTotal?: number }) => void) | null = null;
 vi.mock('../src/main/claude-box', () => ({
   claudeBox: () => (boxPresent ? { ensure } : null),
   claudeBoxSetUp: async () => setUpBefore,

@@ -37,7 +37,7 @@ export function hookInlet(): HookInlet | null { return inlet; }
 
 // How far the box's first start has got (the page reports it; ios/runtime/box/register.ts publishes it here). WHY here:
 // setup (first-run.ts) shows it on the "Installing Claude Code" card, and setup must not import the iPhone-only code.
-export interface ClaudeBoxProgress { stage: 'ready' | 'download'; ratio?: number; mb?: number }
+export interface ClaudeBoxProgress { stage: 'ready' | 'tools' | 'download'; ratio?: number; mb?: number; toolsDone?: number; toolsTotal?: number }
 const progressListeners = new Set<(p: ClaudeBoxProgress) => void>();
 /** Listen to the box's start progress; returns the stop function. */
 export function onClaudeBoxProgress(fn: (p: ClaudeBoxProgress) => void): () => void {

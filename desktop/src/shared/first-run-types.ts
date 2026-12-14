@@ -35,7 +35,7 @@ export interface FirstRunState {
   setupProvider?: string;
   /** iPhone: how far Claude Code's first install in the box has got, while it installs (claude-box.ts
    *  onClaudeBoxProgress). `ratio` 0-1 is measured only while downloading; getting ready has no measure. */
-  claudeInstall?: { stage: 'ready' | 'download'; ratio?: number; /** The download's size in MB, when known. */ mb?: number };
+  claudeInstall?: { stage: 'ready' | 'tools' | 'download'; ratio?: number; /** The download's size in MB, when known. */ mb?: number; /** While the box's tools (git, Python…) install: packages done, and how many there are. */ toolsDone?: number; toolsTotal?: number };
   /** Error from the most recent failed step */
   lastError?: string;
   /** Card #236: `lastError` is the app's own "no internet" verdict (its connection check

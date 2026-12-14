@@ -216,7 +216,33 @@ try {
   const progress = (p) => tell({ progress: p });
   const firstStart = (await sh('[ -x "$HOME/.local/bin/claude" ] && [ -x /usr/bin/npm ] && echo had', 20000)).out !== 'had';
   if (firstStart) progress({ stage: 'ready' });
-  const tools = await sh('command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo had || { grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null; sudo apk add --no-cache bash git curl nodejs npm python3 py3-pip >/dev/null 2>&1; command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo added || echo failed; }', 600000);
+  // WHY the tools step is counted (Destin, 2026-12-14: "getting ready still takes a very long time and it isn't transparent
+  // what's going on"): it is the longest stage (~50 s on his phone) and printed nothing. apk prints "(n/N) Installing x" as it
+  // goes, so its output is kept in a file and counted. Overlapping it with Claude Code's download was tried and measured
+  // SLOWER (73 s against 43 s on the desk engine: the two downloads slow each other, and installing afterwards is extra),
+  // so they stay one after the other. Bundling the tools in the app was dropped for licence reasons (docs/ios-runtime.md).
+  const TOOL_LIST = 'bash git curl nodejs npm python3 py3-pip';
+  const HAVE_TOOLS = 'command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ]';
+  const haveTools = (await sh(`${HAVE_TOOLS} && echo had`, 20000)).out === 'had';
+  let toolsWatch = null;
+  const COMMUNITY = 'grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null';
+  const toolsScript = `${HAVE_TOOLS} && echo had || { ${COMMUNITY}; sudo apk add --no-cache ${TOOL_LIST} >/tmp/apk-tools.log 2>&1; ${HAVE_TOOLS} && echo added || echo failed; }`;
+  if (!haveTools) {
+    progress({ stage: 'tools' });
+    // apk prints "(n/N) Installing name" for each package, so the count and the total both come from its own log; no
+    // separate dry run (that cost ~8 s of the wait, measured on the desk engine).
+    let busy = false;
+    toolsWatch = setInterval(async () => {
+      if (busy) return; busy = true;
+      try {
+        const last = (await sh("grep -o '^([0-9]*/[0-9]*)' /tmp/apk-tools.log 2>/dev/null | tail -n 1 | tr -d '()'", 5000)).out;
+        const m = /^(\d+)\/(\d+)$/.exec(last);
+        if (m) progress({ stage: 'tools', toolsDone: Number(m[1]), toolsTotal: Number(m[2]) });
+      } catch { /* benign: the next tick tries again */ } finally { busy = false; }
+    }, 1000);
+  }
+  const tools = haveTools ? { out: 'had', err: '' } : await sh(toolsScript, 600000);
+  if (toolsWatch) clearInterval(toolsWatch);
   log(`tools: ${tools.out || tools.err}`);
   // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
   // WHY up to three tries and the box's own words kept (first outside tester, TestFlight build 50, 2026-12-13): his

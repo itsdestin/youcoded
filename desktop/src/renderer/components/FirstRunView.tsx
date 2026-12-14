@@ -82,21 +82,9 @@ function AuthScreen({
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
   // The way last pressed, so the offline notice's Try again repeats exactly that sign-in.
   const [lastWay, setLastWay] = useState<WayIn | null>(null);
-  // "Getting ready" has no measure (the box installing its tools, ~19 s on an iPhone): the bar creeps from 4% toward
-  // 28% on time alone, slowing as it goes, so it never looks frozen and never reaches the download's share. Ticks only
-  // while that stage is on screen and the page is visible (performance rule 2).
-  const readying = authMode === 'oauth' && claudeInstalling && claudeInstall?.stage === 'ready';
-  const [readyPct, setReadyPct] = useState(4);
-  useEffect(() => {
-    if (!readying) { setReadyPct(4); return; }
-    const t0 = Date.now();
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
-      setReadyPct(4 + 24 * (1 - Math.exp(-(Date.now() - t0) / 12_000)));
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [readying]);
-
+  // The first start's stages (2026-12-14, "getting ready takes a very long time and isn't transparent"): a short check, the
+  // box's tools installing (counted: "14 of 38"), then Claude Code downloading (measured). The bar is one run: the tools
+  // fill its first 30%, the download the rest. Nothing here ticks on a timer, so a frozen box looks frozen, not busy.
   // The waiting line keeps the card around it (P-6): the screen does not
   // change shape between pressing a button and coming back from the browser.
   // Brand rebuild (2026-10-04): the app's first-level card, so setup's boxes are the same
@@ -105,17 +93,19 @@ function AuthScreen({
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
     // iPhone (Destin, deck claude-install-progress, 2026-12-13): "Setup's bar", plus "keep our braille spinner directly to
-    // the left of getting ready/downloading" and "you will be asked to sign in shortly". Getting ready has no measure:
-    // it holds the bar's first 30%, moved there at once, and the download fills the rest as it is measured.
-    const downloading = claudeInstall.stage === 'download';
-    const pct = downloading ? 30 + 70 * Math.min(1, Math.max(0, claudeInstall.ratio ?? 0)) : readyPct;
+    // the left of getting ready/downloading" and "you will be asked to sign in shortly". 2026-12-14: the tools step is
+    // counted too, so the longest wait names what it is doing.
+    const { stage, ratio, mb, toolsDone, toolsTotal } = claudeInstall;
+    const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
+    const pct = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
+    const title = stage === 'download' ? 'Downloading Claude Code…' : stage === 'tools' ? 'Installing tools…' : 'Getting ready…';
+    const detail = stage === 'download' && mb ? `${Math.round(mb * Math.min(1, ratio ?? 0))} of ${mb} MB · `
+      : stage === 'tools' && toolsTotal ? `${toolsDone ?? 0} of ${toolsTotal} · ` : '';
     return (
       <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
-        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{downloading ? 'Downloading Claude Code…' : 'Getting ready…'}</p>
+        <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
         <ProgressBar percent={pct} />
-        <p className="text-xs text-fg-muted">
-          {downloading && claudeInstall.mb ? `${Math.round(claudeInstall.mb * Math.min(1, claudeInstall.ratio ?? 0))} of ${claudeInstall.mb} MB · ` : ''}You will be asked to sign in shortly.
-        </p>
+        <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
       </div>
     );
   }

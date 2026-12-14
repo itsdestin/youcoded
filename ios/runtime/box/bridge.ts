@@ -68,7 +68,7 @@ const HOST_AWAY_MS = 25_000;
 
 /** How far the box's first start has got (the page's `progress` messages): getting its tools, or downloading Claude
  *  Code with `ratio` 0-1 of the program written so far. */
-export interface BoxProgress { stage: 'ready' | 'download'; ratio?: number; /** The download's own size, MB (shown as "X of N MB"). */ mb?: number }
+export interface BoxProgress { stage: 'ready' | 'tools' | 'download'; ratio?: number; /** The download's own size, MB (shown as "X of N MB"). */ mb?: number; /** While the tools install: packages done, and how many there are. */ toolsDone?: number; toolsTotal?: number }
 
 export async function startBoxBridge(opts: { home: string; log?: (line: string) => void; onTunnel?: (name: string, connection: Duplex) => void; onProgress?: (p: BoxProgress) => void; /** Tests only: a shorter wait for the page's return. */ awayMs?: number }): Promise<BoxBridge> {
   const log = opts.log ?? (() => { /* quiet unless asked */ });
