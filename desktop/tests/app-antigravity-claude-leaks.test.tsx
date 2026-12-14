@@ -65,6 +65,19 @@ describe('App with an Antigravity chat open', () => {
     await waitFor(() => expect(viewMode()).toBe('terminal'));
   });
 
+  it('a card asking for the terminal view is refused for Antigravity and honoured for a Claude Code chat', async () => {
+    const ask = () => act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-terminal-view', { detail: { sessionId: AGY_ID } })); });
+    await mountAgyApp();
+    await screen.findByLabelText('Settings');
+    ask();
+    expect(viewMode()).toBe('chat');
+    cleanup();
+    await mountAgyApp({ sessions: [agySession({ provider: 'claude', model: 'sonnet' })] });
+    await screen.findByLabelText('Settings');
+    ask();
+    await waitFor(() => expect(viewMode()).toBe('terminal'));
+  });
+
   // WHY one helper for both halves: the positive control must be the same key on the same wiring, differing only in the chat's provider.
   const shiftTabSends = async (sessions?: unknown[]) => {
     let sendInput!: ReturnType<typeof vi.fn>;

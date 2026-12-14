@@ -343,6 +343,12 @@ function AppInner() {
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
   const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  // WHY one writer for "show this chat's terminal" outside handleToggleView: an Antigravity chat has no terminal pane, so these programmatic
+  // requests (a card's open-terminal event, a refused send, Preferences > Advanced) would otherwise store 'terminal' for it and show an empty pane.
+  const showTerminalView = useCallback((sid: string) => {
+    if (sessionsRef.current.find((x) => x.id === sid)?.provider === 'antigravity') return;
+    setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+  }, []);
   // The focused conversation, readable from mount-once effects (the
   // deliverable auto-open rule needs it without re-subscribing per switch).
   const focusedSessionIdRef = useRef<string | null>(null);
@@ -833,15 +839,15 @@ function AppInner() {
   useEffect(() => {
     const open = (e: Event) => {
       const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
-      if (typeof sid === 'string' && sid) setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+      if (typeof sid === 'string' && sid) showTerminalView(sid);
     };
     window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
     return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
-  }, []);
+  }, [showTerminalView]);
 
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
-    openTerminal: (sid) => setViewModes((prev) => new Map(prev).set(sid, 'terminal')) });
+    openTerminal: showTerminalView });
     // WHY no floating notice for a chat not on screen (Destin, wording pass): held back waits in the strip of ITS chat.
 
   // Guarded PTY send for command-shaped writes triggered by UI actions
@@ -2886,7 +2892,7 @@ function AppInner() {
       const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
       if (!otherChatsOpen) setStartFailed(err?.message ? String(err.message) : '');
       if (agy && otherChatsOpen) {
-        announce(agyNoticeText(agy), { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { setStartFailed(null); void (createSession as any)(...(startArgsRef.current ?? [])); } } } : {}) });
+        announce(agyNoticeText(agy), { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { const args = startArgsRef.current; if (!args) return; /* WHY: no recorded start = nothing to repeat; a bare call would create with no arguments */ setStartFailed(null); void (createSession as any)(...args); } } } : {}) });
       }
       return;
     }
@@ -4728,7 +4734,7 @@ function AppInner() {
         // native TUI. The user sees the full config menu rendered in xterm.
         onOpenAdvanced={() => {
           if (!sessionId) return;
-          setViewModes((prev) => new Map(prev).set(sessionId, 'terminal'));
+          showTerminalView(sessionId);
           // Small delay so the view switch happens before input lands.
           // pty-worker will auto-split "/config\r" into "/config" + 600ms + "\r"
           // to avoid Ink's paste timer swallowing Enter. Guarded: with a prompt
