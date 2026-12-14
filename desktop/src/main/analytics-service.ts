@@ -72,18 +72,27 @@ function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-// Why this copy must send nothing at all, or null when it may send.
+// RULE 1 of the three analytics rules (Destin, 2026-12-13: "simplify the
+// logic for what we include/exclude"): a TEST COPY NEVER SENDS. This is the one
+// place that decides it; the other two rules live on the server
+// (wecoded-marketplace worker/src/lib/admin-filter.ts: your devices, cleanup).
+// Returns why this copy must send nothing at all, or null when it may send.
 // WHY each: automated smoke tests and throwaway VMs are not users
 // (YOUCODED_NO_ANALYTICS is the general "test run" switch every test script
-// sets, deck D-3); only official releases count (deck D-1); test-build
-// versions are belt-and-braces for a mis-stamped build.
+// sets, deck D-3); a CI machine is never a person — the release walk-through
+// installed the real release on GitHub's machines and they counted as new users
+// (2026-11-03, 2026-12-13), so this needs no switch to remember; only official
+// releases count (deck D-1); test-build versions are belt-and-braces for a
+// mis-stamped build.
 export function analyticsSuppression(
   env: NodeJS.ProcessEnv = process.env,
   version: string = app.getVersion(),
   official: boolean = OFFICIAL_BUILD,
-): "smoke-test" | "switched-off" | "unofficial-build" | "test-build" | null {
+): "smoke-test" | "switched-off" | "ci-machine" | "unofficial-build" | "test-build" | null {
   if (env.YOUCODED_SMOKE_TEST === "1") return "smoke-test";
   if (env.YOUCODED_NO_ANALYTICS === "1") return "switched-off";
+  // GITHUB_ACTIONS is set on every GitHub runner; CI=true by GitHub and most other CI services.
+  if (env.GITHUB_ACTIONS === "true" || env.CI === "true") return "ci-machine";
   if (!official) return "unofficial-build";
   // WHY: the Android releaseTest build type was removed 2026-11-10, but old "-releasetest" installs still exist
   // in the wild and must keep being classed as test builds, so the pattern stays.
