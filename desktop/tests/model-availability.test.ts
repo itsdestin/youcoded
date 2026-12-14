@@ -62,3 +62,21 @@ describe('the model menu and Claude Code', () => {
     expect(unavailableReason(other, d)).toBeNull();
   });
 });
+
+describe('Antigravity rows', () => {
+  const rows = (ids: string[], status = 'ready') => ids.map((id) => ({ id, providerId: 'antigravity', label: id, agy: { status } }));
+  const d = (catalog: AvailabilityData['catalog']): AvailabilityData => ({ providers: [], catalog, claudeStatus: null });
+  it('a model agy no longer lists is "No longer available", like a retired Claude alias', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'gone' }, d(rows(['a', 'b'])))).toBe('No longer available');
+  });
+  it('a listed model, the default (no id), and an unknown list (stand-in row) stay pickable', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d(rows(['a', 'b'])))).toBeNull();
+    expect(unavailableReason({ runtime: 'antigravity' }, d(rows(['a'])))).toBeNull();
+    const stand = [{ id: '', providerId: 'antigravity', label: 'Antigravity', agy: { status: 'unknown', placeholder: true } }];
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d(stand))).toBeNull();
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'a' }, d([]))).toBeNull();
+  });
+  it('a signed-out status is reported first', () => {
+    expect(unavailableReason({ runtime: 'antigravity', modelId: 'gone' }, d(rows(['a'], 'signed-out')))).toBe('Sign in to use');
+  });
+});

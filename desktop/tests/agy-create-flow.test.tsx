@@ -189,3 +189,13 @@ describe('the new-session form hands the chosen Antigravity model to create', ()
     expect(call[3]).toBe('antigravity');
   });
 });
+
+describe('the closed picker button names an Antigravity model by agy\'s own name', () => {
+  it('shows the name from the catalog, not the raw id, where the Antigravity rows are not offered (model switch)', async () => {
+    bridgeWith(MODELS);
+    render(<ModelPicker value={{ runtime: 'antigravity', modelId: 'claude-opus-5-5-high' }} onSelect={() => {}} />);
+    const button = await screen.findByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Claude Opus 5.5 (High)'));
+    expect(button.textContent).not.toContain('claude-opus-5-5-high');
+  });
+});

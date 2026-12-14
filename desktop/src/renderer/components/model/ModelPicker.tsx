@@ -866,7 +866,8 @@ export default function ModelPicker({
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
-    if (value.runtime === 'antigravity') return value.modelId ?? 'Antigravity';
+    // WHY the catalog's name: the raw id ("gemini-4-neon-high") is agy's, the row's label is the name agy shows people.
+    if (value.runtime === 'antigravity') return catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId)?.label || value.modelId || 'Antigravity';
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);

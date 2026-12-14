@@ -94,7 +94,16 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
   }
   // WHY only observed states: main reports `signed-out` (agy's own -32000 answer) or `not-installed` (no runnable agy) on Antigravity's
   // catalog rows; anything else, including no answer, stays pickable and the create explains a failure (agy-error-copy.ts).
-  if (choice.runtime === 'antigravity') return agyUnavailableReason(d.catalog.find((c) => c.providerId === 'antigravity')?.agy?.status);
+  if (choice.runtime === 'antigravity') {
+    const rows = d.catalog.filter((c) => c.providerId === 'antigravity');
+    const status = agyUnavailableReason(rows[0]?.agy?.status);
+    if (status) return status;
+    // WHY only against a KNOWN list: while none is cached the catalog carries one stand-in row (placeholder), and a model we cannot
+    // check is not a missing model. A saved chat on a model agy has since dropped is reported, as for a retired Claude alias.
+    const known = rows.length > 0 && !rows.some((c) => c.agy?.placeholder);
+    if (choice.modelId && known && !rows.some((c) => c.id === choice.modelId)) return 'No longer available';
+    return null;
+  }
   const p = d.providers.find((x) => x.id === choice.providerId);
   if (!p) return 'No longer set up';
   if (!p.ready) return providerReason(p);
