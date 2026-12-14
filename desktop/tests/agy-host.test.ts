@@ -166,6 +166,16 @@ describe('AgyHost stop with a card open', () => {
     expect(r.sent().find((m) => m.result && m.id === '1')!.result).toEqual({ outcome: { outcome: 'cancelled' } });
     expect(r.host.respondPermission(r.asks[0].requestId, 'allow')).toBe(false); // already closed
   });
+
+  it('still delivers the cancelled answer when the chat is destroyed in the same tick as the stop', async () => {
+    const r = rig([{ fixture: fixturePath('s2') }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('make a file then cat it');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    r.host.stop();
+    await r.host.destroy(); // no await between: destroy's own cancelAsks sees an empty map
+    expect(r.sent().find((m) => m.result && m.id === '1')?.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
 });
 
 describe('AgyHost steering', () => {

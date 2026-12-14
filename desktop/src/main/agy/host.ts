@@ -206,7 +206,7 @@ export class AgyHost {
       if (client) {
         // WHY one macrotask hop: the client writes each ask's answer on a later microtask; closing first would drop the
         // 'cancelled' and leave agy waiting on a card nobody can press (not a sleep: it ends as soon as the answers are written).
-        if (this.hadAsks) await new Promise<void>((resolve) => setImmediate(resolve));
+        if (this.hadAsks) { await new Promise<void>((resolve) => setImmediate(resolve)); this.hadAsks = false; }
         client.setRequestHandler(null);
         await client.close().catch(() => { /* benign: close() already ended stdin; a failure here leaves nothing more to clean up */ }); }
       this.setState('dead');
@@ -380,7 +380,9 @@ export class AgyHost {
 
   /** Answer every open ask `cancelled` (destroy, crash): agy must never be left waiting on a card nobody can press. */
   private cancelAsks(): void {
-    this.hadAsks = this.asks.size > 0;
+    // WHY ||=: stop() then destroy() in one tick calls this twice; the second call sees an empty map and must not forget that
+    // answers are still waiting to be written (destroy() clears the flag once it has waited for them).
+    this.hadAsks ||= this.asks.size > 0;
     for (const [id, ask] of [...this.asks]) { this.asks.delete(id); ask.resolve(permissionResult(ask.options, 'cancel')); }
   }
 }
