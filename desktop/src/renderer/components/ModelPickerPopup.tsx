@@ -71,6 +71,8 @@ interface Props {
 
 function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand }: Props) {
   useEscClose(open, onClose);
+  // WHY here, before any early return: hook order must not depend on `open`. Antigravity's live facts (agy:side-update): see agySide below.
+  const agySide = useAgySide(provider === 'antigravity' ? sessionId : null);
   const [fast, setFast] = useState(false);
   const [effort, setEffort] = useState<EffortLevel>('auto');
   // WHY latest-value refs (review of R-1 batch 1): a save that fails late must only undo ITS OWN change. If the
@@ -389,7 +391,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // Antigravity shows ONLY its own model list here: no Effort, no Fast, no Claude aliases (those are Claude Code PTY commands).
   const isAgy = provider === 'antigravity';
   // Antigravity's live facts (agy:side-update `config`): the family and level agy reports for THIS chat, and the levels that family offers.
-  const agySide = useAgySide(isAgy ? sessionId : null);
   // WHY agy's own report first, then the chosen id, then agy's default row: before the user chooses, the chat runs agy's default family,
   // which agy's list marks `current` (and agy's own report says so too).
   const agyModelId = agySide.config?.family.id ?? currentModelId ?? catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current)?.id;
