@@ -26,6 +26,7 @@ vi.mock('../src/renderer/components/ModelPickerPopup', async (importOriginal) =>
 
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { mountAgyApp, agySession, AGY_ID } from './helpers/mount-agy-app';
+import { getAgySide, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
 import { setConnectionMode } from '../src/renderer/platform';
 
 // WHY warmed here: importing the whole App is a one-time cost (test-suite-hygiene), never paid inside the first test.
@@ -79,5 +80,23 @@ describe('the Claude model popup', () => {
     await screen.findByLabelText('Settings');
     act(() => seam.setOpen!(true));
     expect(lastOpen()).toBe(true);
+  });
+});
+
+describe('the Antigravity side state of a chat', () => {
+  it('is forgotten when the chat is destroyed, so a resumed chat that reuses the id starts clean', async () => {
+    resetAgySideForTests();
+    let push!: (e: any) => void;
+    await mountAgyApp({ beforeRender: () => {
+      const on = window.claude.on;
+      window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { push = cb; return () => {}; } : Reflect.get(t, k)) });
+    } });
+    await screen.findByLabelText('Settings');
+    act(() => push({ sessionId: AGY_ID, update: { kind: 'mode', currentModeId: 'accept-edits' } }));
+    act(() => push({ sessionId: AGY_ID, update: { kind: 'abnormal-stop', stopReason: 'refusal' } }));
+    expect(getAgySide(AGY_ID).modeId).toBe('accept-edits');
+    await act(async () => { await window.claude.session.destroy(AGY_ID); });
+    expect(getAgySide(AGY_ID).modeId).toBeUndefined();
+    expect(getAgySide(AGY_ID).abnormalStop).toBeUndefined();
   });
 });

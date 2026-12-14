@@ -149,6 +149,7 @@ import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words'
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
 import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
+import { forgetAgySide } from './state/agy-side-store';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
@@ -1376,6 +1377,7 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+      forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         // Auto-switch to another session when closing the active one
@@ -1414,7 +1416,8 @@ function AppInner() {
       // WHY (R-4): a closed chat's "viewed" mark and a still-pending model switch used to outlive it.
       setViewedSessions((prev) => withoutSession(prev, id));
       setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
-      markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
+      forgetAgySide(id); // WHY: same as the session:destroyed handler — a resumed chat reuses its id
+    markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
       dispatch({ type: 'SESSION_REMOVE', sessionId: id });
       // WHY: free a closed session's file-pane entries. A resumed native chat reuses
       // its id, but its ChatView remounts and re-lists its files. (Not on ownership-

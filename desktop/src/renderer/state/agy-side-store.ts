@@ -57,6 +57,15 @@ export function getAgySide(sessionId: string | null | undefined): AgySideState {
   return (sessionId ? states.get(sessionId) : undefined) ?? EMPTY;
 }
 
+/**
+ * Drop one chat's side state. WHY: a resumed chat REUSES its id, so without this it would show the old chat's commands, mode,
+ * usage and abnormal-stop until agy happened to resend each. Called when a chat is destroyed or removed locally.
+ */
+export function forgetAgySide(sessionId: string): void {
+  if (!states.delete(sessionId)) return;
+  notify();
+}
+
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
 
 /** One chat's side state. A null id (a chat that is not Antigravity) reads the shared empty state and never re-renders for others. */
