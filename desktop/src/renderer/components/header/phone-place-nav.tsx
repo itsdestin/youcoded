@@ -100,12 +100,16 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       g = null;
       if (e.pointerType === 'mouse' || !e.isPrimary) return;
       const t = e.target as Element | null;
-      const el = t?.closest?.('.screen-view, .phone-page-shell') as HTMLElement | null;
+      // WHY [data-swipe-away] (Destin, 2026-12-14, build 28: "swipe to close still isnt working from games or marketplace"):
+      // Marketplace and Library are plain fixed pages, not .screen-view, so the swipe never matched them.
+      const el = t?.closest?.('.screen-view, .phone-page-shell, [data-swipe-away]') as HTMLElement | null;
       if (!el || el.classList.contains('invisible')) return;
       // Settings stays mounted while closed, parked off-screen to the right: only an open one can be swiped.
       if (el.classList.contains('phone-page-shell') && !el.classList.contains('translate-x-0')) return;
       if (t!.closest('.scroll-mask-x, input, textarea, select, [contenteditable="true"], [role="slider"], iframe, canvas')) return;
-      if (t!.closest('.game-panel') && !t!.closest('.dialog-header')) return;
+      // WHY only while a game is open: a running game uses sideways swipes itself, but the Games LIST has none, so it swipes
+      // away like every other page (ArcadeShell marks its root data-game-open while a game is open).
+      if (t!.closest('[data-game-open]') && !t!.closest('.dialog-header')) return;
       // WHY the dimming layer too (Destin, 2026-12-11: "a weird flicker after sliding settings closed"): Settings dims
       // the chat behind it, and that layer only began its 300ms fade once the slide was over, so the chat came into
       // view dark and then brightened. It now clears in step with the finger.

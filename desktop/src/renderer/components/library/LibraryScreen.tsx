@@ -190,7 +190,7 @@ export default function LibraryScreen({
     // the body under it scrolls, like Projects and Pages.
     // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
     // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
-    <div data-tab-scope className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
+    <div data-tab-scope data-swipe-away={phonePage ? '' : undefined} className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
       {!mp.loading && <ScreenMark name="library" />}
       {!mp.loading && tab === 'themes' && <ScreenMark name="library/themes" />}
       {/* Pre-blurred wallpaper as a non-scrolling backdrop — pinned to the

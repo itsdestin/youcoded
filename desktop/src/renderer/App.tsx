@@ -3887,7 +3887,10 @@ function AppInner() {
           sibling z-index values. */}
       <div
         className="flex-1 flex flex-col overflow-hidden relative"
-        hidden={activeView === 'marketplace' || activeView === 'library'}
+        // WHY not on a phone (Destin, 2026-12-14: "from projects, it slides to a blank screen and the chat pops in after"): every
+        // phone page now has a solid base of its own, so the chat can stay drawn behind it and a swipe-away reveals it, as it does
+        // from the Sessions menu.
+        hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
         // A screen (Project View, the page view) sits over this column at
         // z-40. In floating chrome the screen's sheet is transparent so the
         // wallpaper shows around its glass panes — and what is under a
@@ -3896,7 +3899,7 @@ function AppInner() {
         // their state) while a screen is open, in floating chrome only.
         // WHY the phone's full-screen Games too (2026-12-10, found in the wrap-up pictures): it is a screen like the two
         // above, and without it a floating-chrome theme showed the chat through the games list.
-        data-screen-open={artifactState.projectViewOpen || artifactState.pageViewOpen || (gamesFull && gameElement) ? 'true' : undefined}
+        data-screen-open={!phoneLayout && (artifactState.projectViewOpen || artifactState.pageViewOpen || (gamesFull && gameElement)) ? 'true' : undefined}
         // --right-pane-width drives BOTH the framed-shell drawer-pane width and
         // the chrome-glass cutout offset (both descend from here). BOTH right
         // panes are user-resizable and each remembers its OWN width — the games

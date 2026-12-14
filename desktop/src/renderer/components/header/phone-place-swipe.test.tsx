@@ -86,13 +86,34 @@ describe('swipe a phone screen away to the left, back to the chat (usePhonePlace
     renderHook(() => usePhonePlaceSwipe(true));
     const { el, row } = screen();
     finger(row, 'pointerdown', 300, 400); finger(row, 'pointermove', 280, 470); finger(row, 'pointerup', 280, 470);
-    for (const [tag, cls] of [['div', 'scroll-mask-x'], ['input', ''], ['div', 'game-panel']] as const) {
+    for (const [tag, cls] of [['div', 'scroll-mask-x'], ['input', '']] as const) {
       const inner = document.createElement(tag); inner.className = cls; el.appendChild(inner);
       swipe(inner, 100);
     }
+    // A game that is OPEN uses sideways swipes itself.
+    const game = document.createElement('div'); game.setAttribute('data-game-open', ''); el.appendChild(game);
+    swipe(game, 100);
     const chat = document.createElement('div'); document.body.appendChild(chat);
     swipe(chat, 100);
     expect(nav).not.toHaveBeenCalled();
+  });
+
+  // Destin, 2026-12-14, build 28: "swipe to close still isnt working from games or marketplace. everything in the drawer
+  // should support the same swipe to close back to chat".
+  it('works on Marketplace and Library, which are plain fixed pages marked data-swipe-away', () => {
+    renderHook(() => usePhonePlaceSwipe(true));
+    const { row } = screen('fixed inset-0 phone-page'); // not a .screen-view
+    row.parentElement!.setAttribute('data-swipe-away', '');
+    swipe(row, 100);
+    expect(nav).toHaveBeenCalledWith('chat');
+  });
+
+  it('works on the Games list, and still leaves a game that is open alone', () => {
+    renderHook(() => usePhonePlaceSwipe(true));
+    const { el, row } = screen();
+    const panel = document.createElement('div'); panel.className = 'game-panel'; el.appendChild(panel);
+    swipe(panel, 100); // the list: no data-game-open
+    expect(nav).toHaveBeenCalledWith('chat');
   });
 
   it('does nothing outside the phone layout', () => {
