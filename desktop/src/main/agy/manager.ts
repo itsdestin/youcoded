@@ -88,6 +88,21 @@ export class AgyManager {
   /** Every saved chat in our lane (the Resume list's Antigravity rows). Empty when no store is wired. */
   listSaved(): Promise<AgyStoreEntry[]> { return this.deps.store ? this.deps.store.list() : Promise.resolve([]); }
 
+  /**
+   * The lane file for one chat (the history pager reads it), or null when we hold no saved copy. The still-merging streamed part
+   * is written first so a page asked mid-reply includes it. A live chat's folder is known in memory; a closed one is found by id.
+   */
+  async transcriptPathFor(sessionId: string): Promise<string | null> {
+    const store = this.deps.store;
+    if (!store) return null;
+    const liveCwd = this.cwds.get(sessionId);
+    if (liveCwd) { await store.flush(liveCwd, sessionId).catch(() => { /* benign: the page still shows what reached disk */ }); return store.pathFor(liveCwd, sessionId); }
+    return (await store.locate(sessionId))?.path ?? null;
+  }
+
+  /** True while a turn is running in this chat. A chat that is not open counts as idle (nothing can still be running in it). */
+  isRunning(sessionId: string): boolean { return this.hosts.get(sessionId)?.currentState === 'running'; }
+
   /** True while this session id is an Antigravity chat the manager owns (an in-memory check, safe per event). */
   has(sessionId: string): boolean { return this.hosts.has(sessionId); }
 

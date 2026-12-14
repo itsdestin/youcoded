@@ -1752,6 +1752,15 @@ export function registerIpcHandlers(
       };
     }
 
+    // Antigravity chats page over THEIR OWN lane file (AgyStore: native-format lines), never Claude's projects folder.
+    // WHY the id check comes first: an id with no lane file falls through to the Claude lookup below, which finds nothing for it either.
+    const agyFile = SAFE_ID_RE.test(sessionId) ? await runtime.agy.transcriptPathFor(sessionId) : null;
+    if (agyFile) {
+      const page = await readTranscriptPage({ jsonlPath: agyFile, sessionId, endOffset: beforeCursor ? beforeCursor.offset : null, format: 'native' });
+      // WHY idle-gated like native: reconcileInterrupted tells the screen to close tool cards the file never finished; a tool running right now is real.
+      return { ...page, reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: !runtime.agy.isRunning(sessionId), olderPage: !!beforeCursor }) };
+    }
+
     let source: ResolvedPageSource | null = transcriptWatcher.pageSourceFor(sessionId);
     // A7/C3: no watcher means no Claude Code process of ours is attached to this transcript, and no
     // resume boundary means we did not just spawn one (a pre-hook resume has a boundary and a live
