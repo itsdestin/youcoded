@@ -7,7 +7,7 @@
 //    (same method for a request or notification; same id for a response to an agent request).
 //  - a response's id is rewritten to the id the client actually used for the matching request.
 // Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
-// `in` entries; AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
+// `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option and session/set_model ITSELF (not from the recording), with agy's measured per-family level lists (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -72,6 +72,58 @@ function drain() {
   }
 }
 
+// AGY_FAKE_CONFIG=1: a stateful config server. Measured against the real agy (2026-12-14): `model` lists FAMILIES and `thought_level` lists the
+// CURRENT family's levels (neon/hydrogen: low..xhigh; carbon: low, medium, high and a reset to high; the orchestrators: no thought_level at all).
+// A rejected value answers a JSON-RPC error with a real-looking message. Each accepted set also pushes a config_option_update, like agy.
+const FAMILIES = [
+  ['gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh']], ['gemini-4-carbon', 'Gemini 4 Carbon', ['low', 'medium', 'high']],
+  ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', ['low', 'medium', 'high', 'xhigh']], ['gemini-pro-orchestrator-neon', 'Orchestrator (Neon)', []],
+  ['gemini-pro-orchestrator', 'Orchestrator (Carbon)', []], ['gemini-pro-orchestrator-argon', 'Orchestrator (Argon)', []],
+  ['claude-opus-5-5', 'Claude Opus 5.5', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', ['low', 'medium', 'high']],
+];
+const LEVEL_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra' };
+const liveConfig = process.env.AGY_FAKE_CONFIG ? {
+  family: 'gemini-4-neon', level: 'high',
+  options() {
+    const fam = FAMILIES.find((f) => f[0] === this.family);
+    const out = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: this.family, options: FAMILIES.map(([value, name]) => ({ value, name })) }];
+    if (fam[2].length) out.push({ id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: this.level, options: fam[2].map((value) => ({ value, name: LEVEL_NAMES[value] })) });
+    out.push({ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] });
+    return out;
+  },
+  handle(msg) {
+    if (msg.method !== 'session/set_config_option' && msg.method !== 'session/set_model') return false;
+    const reply = (body) => emit(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...body }));
+    const fail = (message) => reply({ error: { code: -32602, message } });
+    const p = msg.params ?? {};
+    if (msg.method === 'session/set_model') {
+      // The legacy call: a composite id (family + level suffix) or a bare family id.
+      const m = /^(.*)-(low|medium|high|xhigh)$/.exec(p.modelId ?? '');
+      const family = FAMILIES.find((f) => f[0] === p.modelId) ? p.modelId : m && FAMILIES.find((f) => f[0] === m[1] && f[2].includes(m[2])) ? m[1] : null;
+      if (!family) return fail(`unknown model: ${p.modelId}`), true;
+      this.family = family;
+      if (m && family === m[1]) this.level = m[2];
+      return reply({ result: {} }), true;
+    }
+    const { configId, value } = p;
+    if (configId === 'model') {
+      const fam = FAMILIES.find((f) => f[0] === value);
+      if (!fam) return fail(`invalid value ${JSON.stringify(value)} for config option model`), true;
+      this.family = value;
+      if (!fam[2].includes(this.level)) this.level = fam[2].length ? 'high' : undefined; // carbon-like families reset to high
+      if (fam[2].length && !this.level) this.level = 'high';
+    } else if (configId === 'thought_level') {
+      const fam = FAMILIES.find((f) => f[0] === this.family);
+      if (!fam[2].includes(value)) return fail(`invalid value ${JSON.stringify(value)} for config option thought_level`), true;
+      this.level = value;
+    } else return fail(`unknown config option ${JSON.stringify(configId)}`), true;
+    const configOptions = this.options();
+    reply({ result: { configOptions } });
+    emit(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update: { sessionUpdate: 'config_option_update', configOptions } } }));
+    return true;
+  },
+} : null;
+
 let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -80,7 +132,9 @@ process.stdin.on('data', (chunk) => {
     const line = buf.slice(0, i); buf = buf.slice(i + 1);
     if (!line.trim()) continue;
     if (log) fs.appendFileSync(log, `${line}\n`);
-    backlog.push(JSON.parse(line));
+    const parsedLine = JSON.parse(line);
+    if (liveConfig && liveConfig.handle(parsedLine)) continue;
+    backlog.push(parsedLine);
     drain();
   }
 });

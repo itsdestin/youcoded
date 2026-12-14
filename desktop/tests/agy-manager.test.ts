@@ -540,8 +540,8 @@ describe('AgyManager models and status', () => {
     const r = rig([S1], { modelCache });
     expect(r.manager.status().state).toBe('unknown');
     await r.manager.create('yc-1', { cwd: tmp });
-    await vi.waitFor(async () => expect((await modelCache.read())?.models.length).toBe(20));
-    expect((await modelCache.read())?.models[0]).toEqual({ modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' });
+    await vi.waitFor(async () => expect((await modelCache.read())?.families.length).toBe(8));
+    expect((await modelCache.read())?.families[0]).toMatchObject({ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }); // families, not the 20 composite ids
     expect(r.manager.status().state).toBe('ready');
   });
 
@@ -549,13 +549,13 @@ describe('AgyManager models and status', () => {
     const modelCache = cacheIn();
     const r = rig([probeScript()], { modelCache });
     const [a, b] = await Promise.all([r.manager.models(), r.manager.models()]);
-    expect(a?.models.map((m) => m.name)).toEqual(['Model One', 'Model Two']);
+    expect(a?.families.map((m) => m.name)).toEqual(['Model One', 'Model Two']);
     expect(b).toEqual(a);
     expect(countNew(r)).toBe(1); // two concurrent asks share one probe
     expect(r.sent().map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/close']);
     expect(pidGone(pidOf(r.clients[0]))).toBe(true);
     expect(r.manager.status().state).toBe('ready');
-    expect((await r.manager.models())?.currentModelId).toBe('m-1');
+    expect((await r.manager.models())?.current.family).toBe('m-1');
     expect(countNew(r)).toBe(1); // a saved list is never probed over
   });
 
@@ -603,7 +603,7 @@ describe('AgyManager.modelsNow', () => {
     const s = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [{ modelId: 'm', name: 'M' }] } }), out('session/close', 3), res(3));
     const r = rig([s], { modelCache });
     expect(await r.manager.modelsNow()).toEqual({ data: null, probing: true });
-    await vi.waitFor(async () => expect((await r.manager.modelsNow()).data?.models).toEqual([{ modelId: 'm', name: 'M' }]));
+    await vi.waitFor(async () => expect((await r.manager.modelsNow()).data?.families).toEqual([{ id: 'm', name: 'M', levels: [] }]));
     expect(r.clients).toHaveLength(1);
   });
 });
