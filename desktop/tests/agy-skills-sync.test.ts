@@ -193,6 +193,48 @@ describe('AgySkillsSync', () => {
   });
 });
 
+/** Add a root-layout plugin under an arbitrary (possibly hostile) enabledPlugins key; installPath is a real folder. */
+function addRaw(r: Rig, key: string, dirName: string): string {
+  const dir = path.join(r.home, 'raw', dirName);
+  fs.mkdirSync(path.join(dir, 'skills', 's1'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills', 's1', 'SKILL.md'), '---\nname: s1\n---\nx\n');
+  fs.writeFileSync(path.join(dir, 'plugin.json'), JSON.stringify({ name: 'raw', version: '1.0.0' }));
+  const f = path.join(r.claudeDir, 'plugins', 'installed_plugins.json');
+  const inst = JSON.parse(fs.readFileSync(f, 'utf8'));
+  inst.plugins[key] = [{ scope: 'user', installPath: dir, version: '1.0.0' }];
+  fs.writeFileSync(f, JSON.stringify(inst));
+  setEnabled(r, key, true);
+  return dir;
+}
+
+describe('staging never deletes or writes outside its own scratch folder', () => {
+  const hostile = ['..@x', '.@x', 'a/../..@x', '/tmp/yc-evil@x', 'a\\b@x', '..\\..@x', '@x'];
+  it.each(hostile)('enabledPlugins key %s: .youcoded and the staging root survive, nothing is staged for it', async (key) => {
+    const r = rig({ alpha: 'standard' });
+    fs.mkdirSync(path.join(r.yc, 'agy-import-staging'), { recursive: true });
+    fs.writeFileSync(path.join(r.yc, 'keep.txt'), 'precious');
+    fs.writeFileSync(path.join(r.yc, 'agy-import-staging', 'canary.txt'), 'precious');
+    fs.writeFileSync(path.join(r.home, 'outside.txt'), 'precious');
+    addRaw(r, key, 'hostile');
+    const res = await r.sync.sync();
+    expect(res.ran).toBe(true);
+    expect(fs.readFileSync(path.join(r.yc, 'keep.txt'), 'utf8')).toBe('precious');
+    expect(fs.readFileSync(path.join(r.yc, 'agy-import-staging', 'canary.txt'), 'utf8')).toBe('precious');
+    expect(fs.readFileSync(path.join(r.home, 'outside.txt'), 'utf8')).toBe('precious');
+    expect(r.calls().some((c) => c.startsWith('plugin import ') && c.includes('agy-import-staging'))).toBe(false);
+    expect(fs.existsSync('/tmp/yc-evil')).toBe(false);
+  });
+
+  it('a safe name is staged inside an unguessable folder under the staging root, which is gone afterwards', async () => {
+    const r = rig({ beta: 'root' });
+    await r.sync.sync();
+    const stagedCall = r.calls().find((c) => c.startsWith('plugin import ') && c.includes('agy-import-staging'))!;
+    const staged = stagedCall.split(' ')[2]!.replace(/\\/g, '/');
+    expect(staged).toMatch(/agy-import-staging\/[^/]+\/beta$/);
+    expect(fs.readdirSync(path.join(r.yc, 'agy-import-staging'))).toEqual([]);
+  });
+});
+
 describe('importer output and tool-name scan', () => {
   it('parses ok / skip lines and attaches warnings to the plugin above them', () => {
     const out = '  [ok]    a\n          ✔ skills : 1 installed (x)\n          ⚠ MCP server "d" skipped: the legacy SSE transport isn\'t supported\n  [skip]  b (already imported, use --force to re-import)\n';

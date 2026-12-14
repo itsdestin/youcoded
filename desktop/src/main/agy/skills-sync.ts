@@ -14,6 +14,7 @@ import type { AgySkillsStatus } from '../../shared/agy-skills-status';
 import { shouldUseShell } from '../prerequisite-installer';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
+import { createStage, removeStage, SAFE_PLUGIN_NAME, type Stage } from './skills-staging';
 import {
   claudeOnlyToolsIn, computeSkillsHash, parseImportOutput, readEnabledPlugins, type EnabledPlugin,
 } from './skills-scan';
@@ -73,7 +74,6 @@ export interface AgySkillsSyncOptions {
 /** agy loads only this much of a skill's text (measured: `agy plugin validate` warns "only the first 24000 are loaded"). */
 const SKILL_BODY_LIMIT = 24_000;
 const MAX_SCANNED_FILES = 300;
-const SAFE_PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export class AgySkillsSync {
   private inflight: Promise<SkillsSyncResult> | null = null;
@@ -204,6 +204,7 @@ export class AgySkillsSync {
     const failures: string[] = [];
     const imported = new Set<string>();
     const warningsBy = new Map<string, string[]>();
+    const skippedBy = new Map<string, string>();
     const take = (r: RunOutcome, label: string) => {
       outputs.push(r.stdout);
       if (r.code !== 0) failures.push(`${label}: ${(r.stderr || r.stdout).trim().split('\n')[0] ?? 'failed'}`);
@@ -214,10 +215,11 @@ export class AgySkillsSync {
     };
     take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
-      take(await this.importStaged(agy, plugin, useForce), plugin.name);
+      const staged = await this.importStaged(agy, plugin, useForce);
+      if ('skip' in staged) skippedBy.set(plugin.name, staged.skip); else take(staged, plugin.name);
     }
     const removed = failures.length ? [] : await this.removeStale(agy, enabled, failures);
-    const notConverted = await this.findNotConverted(enabled, warningsBy);
+    const notConverted = await this.findNotConverted(enabled, warningsBy, skippedBy);
     const next: AgyImportState = {
       // WHY the old hash on failure: the same fingerprint must be retried next time, not recorded as done.
       hash: failures.length ? '' : hash,
@@ -237,21 +239,23 @@ export class AgySkillsSync {
    * copy it to a scratch folder of ours, add `.claude-plugin/plugin.json` there, import that by path, then delete the copy.
    * Symlinks are followed into the copy because agy refuses a link that points outside the folder it is importing.
    */
-  private async importStaged(agy: string, plugin: EnabledPlugin, force: boolean): Promise<RunOutcome> {
-    const stage = path.join(this.opts.youcodedDir, 'agy-import-staging', plugin.name.replace(/[^A-Za-z0-9._-]/g, '_'));
+  private async importStaged(agy: string, plugin: EnabledPlugin, force: boolean): Promise<RunOutcome | { skip: string }> {
+    // WHY refused before anything touches the disk: the name comes from Claude's settings file and becomes a folder name.
+    if (!SAFE_PLUGIN_NAME.test(plugin.name)) return { skip: 'Its name cannot be used as a folder name, so it was not copied to Antigravity.' };
+    let stage: Stage | null = null;
     try {
-      await fs.promises.rm(stage, { recursive: true, force: true });
-      await fs.promises.cp(plugin.installPath!, stage, {
+      stage = await createStage(this.opts.youcodedDir, plugin.name);
+      await fs.promises.cp(plugin.installPath!, stage.dir, {
         recursive: true, dereference: true,
         filter: (src) => { const base = path.basename(src); return base !== '.git' && base !== 'node_modules' && base !== 'tests'; },
       });
-      await fs.promises.mkdir(path.join(stage, '.claude-plugin'), { recursive: true });
-      await fs.promises.copyFile(path.join(stage, 'plugin.json'), path.join(stage, '.claude-plugin', 'plugin.json'));
-      return await this.agyCommand(agy, ['plugin', 'import', stage, ...(force ? ['--force'] : [])]);
+      await fs.promises.mkdir(path.join(stage.dir, '.claude-plugin'), { recursive: true });
+      await fs.promises.copyFile(path.join(stage.dir, 'plugin.json'), path.join(stage.dir, '.claude-plugin', 'plugin.json'));
+      return await this.agyCommand(agy, ['plugin', 'import', stage.dir, ...(force ? ['--force'] : [])]);
     } catch (error) {
       return { code: 1, stdout: '', stderr: `could not stage ${plugin.name}: ${String(error)}` };
     } finally {
-      await fs.promises.rm(stage, { recursive: true, force: true }).catch(() => { /* benign: a leftover scratch copy is replaced next time */ });
+      if (stage) await removeStage(this.opts.youcodedDir, stage.holder);
     }
   }
 
@@ -286,8 +290,9 @@ export class AgySkillsSync {
    * WHY not `agy plugin validate --json`: it spawns once per plugin and warns "unknown field provides" on every YouCoded
    * plugin (noise), while its one useful finding — a body longer than 24000 bytes is cut — is a size check we do ourselves.
    */
-  private async findNotConverted(enabled: EnabledPlugin[], warnings: Map<string, string[]>): Promise<NotConverted[]> {
+  private async findNotConverted(enabled: EnabledPlugin[], warnings: Map<string, string[]>, skipped: Map<string, string>): Promise<NotConverted[]> {
     const out: NotConverted[] = [];
+    for (const [plugin, reason] of skipped) out.push({ name: plugin, reason });
     for (const [plugin, list] of warnings) {
       for (const w of list) out.push({ name: plugin, reason: /SSE/i.test(w) ? 'A tool connection this plugin uses (a legacy streaming server) is not supported by Antigravity, so that part is left out.' : `Antigravity reported: ${w.slice(0, 200)}` });
     }
