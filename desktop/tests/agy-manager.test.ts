@@ -316,6 +316,7 @@ describe('AgyManager persistence and resume', () => {
   it('survives a torn last line: the chat resumes and the next line starts clean', async () => {
     const { store } = newStore();
     await chatOnce(store);
+    await store.flush(tmp, 'yc-1'); // settle: every accepted write has landed before the file is torn
     fs.appendFileSync(store.pathFor(tmp, 'yc-1'), '{"type":"assistant-text","sessionId":"yc-1","data":{"te');
     const r = rig([resumedChat()], { store });
     await r.manager.resume('yc-1');
