@@ -14,7 +14,7 @@ import type { AgySkillsStatus } from '../../shared/agy-skills-status';
 import { shouldUseShell } from '../prerequisite-installer';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
-import { createStage, removeStage, SAFE_PLUGIN_NAME, type Stage } from './skills-staging';
+import { copyPluginSafely, createStage, removeStage, SAFE_PLUGIN_NAME, StageLimitError, type Stage } from './skills-staging';
 import {
   claudeOnlyToolsIn, computeSkillsHash, parseImportOutput, readEnabledPlugins, type EnabledPlugin,
 } from './skills-scan';
@@ -237,7 +237,8 @@ export class AgySkillsSync {
    * A plugin with only a root plugin.json (the YouCoded marketplace layout) is invisible to `import claude`. Rather than write
    * into Claude Code's own plugin folder (Claude Code owns it; a change there would reach people who never use Antigravity),
    * copy it to a scratch folder of ours, add `.claude-plugin/plugin.json` there, import that by path, then delete the copy.
-   * Symlinks are followed into the copy because agy refuses a link that points outside the folder it is importing.
+   * Symlinks are followed only when they stay inside the plugin (agy refuses a link out of the folder it imports, and we must
+   * not carry ~/.ssh into ~/.gemini); the copy is capped in bytes and entries (skills-staging.ts).
    */
   private async importStaged(agy: string, plugin: EnabledPlugin, force: boolean): Promise<RunOutcome | { skip: string }> {
     // WHY refused before anything touches the disk: the name comes from Claude's settings file and becomes a folder name.
@@ -245,14 +246,13 @@ export class AgySkillsSync {
     let stage: Stage | null = null;
     try {
       stage = await createStage(this.opts.youcodedDir, plugin.name);
-      await fs.promises.cp(plugin.installPath!, stage.dir, {
-        recursive: true, dereference: true,
-        filter: (src) => { const base = path.basename(src); return base !== '.git' && base !== 'node_modules' && base !== 'tests'; },
-      });
+      await copyPluginSafely(plugin.installPath!, stage.dir);
       await fs.promises.mkdir(path.join(stage.dir, '.claude-plugin'), { recursive: true });
       await fs.promises.copyFile(path.join(stage.dir, 'plugin.json'), path.join(stage.dir, '.claude-plugin', 'plugin.json'));
       return await this.agyCommand(agy, ['plugin', 'import', stage.dir, ...(force ? ['--force'] : [])]);
     } catch (error) {
+      // WHY a note and not a failure: too big stays too big; retrying it on every chat start would only repeat the copy.
+      if (error instanceof StageLimitError) return { skip: error.message };
       return { code: 1, stdout: '', stderr: `could not stage ${plugin.name}: ${String(error)}` };
     } finally {
       if (stage) await removeStage(this.opts.youcodedDir, stage.holder);

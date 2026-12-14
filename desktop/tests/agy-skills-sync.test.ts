@@ -235,6 +235,45 @@ describe('staging never deletes or writes outside its own scratch folder', () =>
   });
 });
 
+/** A runner that records every file visible under any staged folder at the moment agy would import it. */
+function spyRun(seen: string[]): NonNullable<ConstructorParameters<typeof AgySkillsSync>[0]['run']> {
+  const walk = (d: string, out: string[]) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p, out); else out.push(p); } };
+  return async (_prog, args) => {
+    const dir = args.find((a) => a.includes('agy-import-staging'));
+    if (dir) walk(dir, seen);
+    return { code: 0, stdout: '', stderr: '' };
+  };
+}
+
+describe('staging copies only what is inside the plugin', () => {
+  it('a symlink pointing outside the plugin is not copied (not even its contents); one pointing inside is', async () => {
+    const seen: string[] = [];
+    const r = rig({ beta: 'root' }, { run: spyRun(seen) });
+    const dir = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'beta');
+    const secret = path.join(r.home, 'secret');
+    fs.mkdirSync(secret); fs.writeFileSync(path.join(secret, 'id_rsa'), 'PRIVATE');
+    fs.symlinkSync(secret, path.join(dir, 'escape'), 'dir');
+    fs.symlinkSync(path.join(secret, 'id_rsa'), path.join(dir, 'skills', 'leak.md'), 'file');
+    fs.symlinkSync(path.join(dir, 'skills', 's1'), path.join(dir, 'skills', 'alias'), 'dir');
+    await r.sync.sync();
+    expect(seen.some((f) => f.endsWith('id_rsa') || f.endsWith('leak.md'))).toBe(false);
+    expect(seen.some((f) => f.endsWith(path.join('skills', 'alias', 'SKILL.md')))).toBe(true);
+    expect(seen.some((f) => f.endsWith(path.join('skills', 's1', 'SKILL.md')))).toBe(true);
+  });
+
+  it('a plugin past the size cap is skipped with a plain reason, and never imported', async () => {
+    const seen: string[] = [];
+    const r = rig({ beta: 'root' }, { run: spyRun(seen) });
+    const dir = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'beta');
+    fs.writeFileSync(path.join(dir, 'big.bin'), Buffer.alloc(65 * 1024 * 1024));
+    const res = await r.sync.sync();
+    expect(seen).toEqual([]);
+    expect(res.reason).toBeUndefined(); // too big is a note, not a failure to retry for ever
+    expect(state(r).notConverted).toContainEqual({ name: 'beta', reason: expect.stringMatching(/larger than 64 MB/) });
+    expect(fs.readdirSync(path.join(r.yc, 'agy-import-staging'))).toEqual([]);
+  });
+});
+
 describe('importer output and tool-name scan', () => {
   it('parses ok / skip lines and attaches warnings to the plugin above them', () => {
     const out = '  [ok]    a\n          ✔ skills : 1 installed (x)\n          ⚠ MCP server "d" skipped: the legacy SSE transport isn\'t supported\n  [skip]  b (already imported, use --force to re-import)\n';
