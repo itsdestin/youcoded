@@ -462,7 +462,15 @@ export default function ModelPicker({
     // No-op in the main window and on Android, where innerWidth far exceeds 336.
     const width = Math.min(Math.max(r.width, 320), window.innerWidth - edge * 2);
     const centred = r.left + r.width / 2 - width / 2;
-    const spaceBelow = window.innerHeight - r.bottom - edge;
+    // WHY the visible height, not innerHeight (Destin, 2026-12-14, on his iPhone: "clicking model then search is impossible. the
+    // keyboard appears, which immediately closes the search box"): it never closed. The phone's page does not resize for the
+    // keyboard (interactive-widget=resizes-visual), so innerHeight kept its full value, the panel opened BELOW the Model
+    // button into space the keyboard then covered, and nothing re-measured. Measured on the phone: panel at y 577-757, the
+    // keyboard from y 478, no removal of the panel recorded. visualViewport shrinks with the keyboard; it equals
+    // innerHeight everywhere else, so desktop is unchanged.
+    const vv = window.visualViewport;
+    const visibleBottom = vv ? Math.min(window.innerHeight, vv.offsetTop + vv.height) : window.innerHeight;
+    const spaceBelow = visibleBottom - r.bottom - edge;
     const spaceAbove = r.top - edge;
     const opensUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
     setPanelPos({
@@ -634,9 +642,17 @@ export default function ModelPicker({
     if (!open) return;
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
+    // The keyboard comes and goes as the visible area resizing, not as a window resize; the menu around the Model button
+    // is lifted a moment later (the keyboard's height reaches the page after), so measure again once it has settled.
+    const vv = window.visualViewport;
+    let later: ReturnType<typeof setTimeout>[] = [];
+    const onVv = () => { measure(); later.forEach(clearTimeout); later = [setTimeout(measure, 150), setTimeout(measure, 450)]; };
+    vv?.addEventListener('resize', onVv);
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
+      vv?.removeEventListener('resize', onVv);
+      later.forEach(clearTimeout);
     };
   }, [open, measure]);
 
