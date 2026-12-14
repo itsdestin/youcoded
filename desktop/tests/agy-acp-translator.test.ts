@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import { AcpRpcError } from '../src/main/agy/acp-types';
+import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
+import type { AcpSessionNotification } from '../src/main/agy/acp-types';
+import { recordedUpdates } from './helpers/agy-acp-harness';
+
+const make = () => { let n = 0; return new AcpTranslator({ sessionId: 'yc', now: () => 5, newUuid: () => `u${++n}`, model: 'gemini-4-hydrogen' }); };
+const note = (update: Record<string, unknown>): AcpSessionNotification => ({ sessionId: 's', update: update as never });
+
+describe('AcpTranslator', () => {
+  it('merges streamed chunks of one agy step into one part and keeps different steps apart', () => {
+    const tr = make();
+    const events = recordedUpdates('s4').flatMap((u) => tr.update(u).events);
+    const text = events.filter((e) => e.type === 'assistant-text');
+    expect(text.map((e) => (e.data as { partId: string }).partId)).toEqual(['step-14', 'step-14']);
+    expect(text.map((e) => (e.data as { text: string }).text).join('')).toContain('sleep 12 && echo first-done');
+  });
+
+  it('draws thoughts as thinking with their own part id, apart from the reply of the same step', () => {
+    const tr = make();
+    const thought = tr.update(note({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hmm' }, messageId: 'step-2' })).events[0];
+    const reply = tr.update(note({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' }, messageId: 'step-2' })).events[0];
+    expect(thought).toMatchObject({ type: 'assistant-thinking', data: { text: 'hmm', partId: 'thought:step-2' } });
+    expect((reply.data as { partId: string }).partId).toBe('step-2');
+  });
+
+  it('names an edit tool an Edit card from announce time and gives its result a before/after patch', () => {
+    const tr = make();
+    const out = [
+      tr.update(note({ sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'edit_file', kind: 'edit', status: 'in_progress', title: 'File a.txt', rawInput: { Path: '/p/a.txt' } })),
+      tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', kind: 'edit', content: [{ type: 'diff', path: '/p/a.txt', oldText: 'one\ntwo\n', newText: 'one\nTWO\n' }] })),
+    ].flatMap((t) => t.events);
+    expect(out[0]).toMatchObject({ type: 'tool-use', data: { toolName: 'Edit', toolInput: { file_path: '/p/a.txt' } } });
+    expect(out[1].data).toMatchObject({ toolName: 'Edit', isError: false, structuredPatch: [{ oldLines: 2, newLines: 2, lines: ['-one', '-two', '+one', '+TWO'] }] });
+  });
+
+  it('maps tool kinds to the tool names our cards already draw, and keeps unknown tools labelled', () => {
+    expect(toolShape({ toolCallId: 'a', kind: 'execute', rawInput: { CommandLine: 'ls', toolSummary: 'List' } })).toMatchObject({ toolName: 'Bash', toolInput: { command: 'ls', description: 'List' } });
+    expect(toolShape({ toolCallId: 'a', kind: 'read', rawInput: { Path: '/x' } })).toMatchObject({ toolName: 'Read', toolInput: { file_path: '/x' } });
+    expect(toolShape({ toolCallId: 'a', kind: 'fetch', rawInput: { Url: 'https://e.test' } })).toMatchObject({ toolName: 'WebFetch', toolInput: { url: 'https://e.test' } });
+    expect(toolShape({ toolCallId: 'a', kind: 'search', rawInput: { Query: 'q' } })).toMatchObject({ toolName: 'WebSearch' });
+    expect(toolShape({ toolCallId: 'a', kind: 'other', name: 'invoke_subagent', title: 'Ask helper', rawInput: { a: 1 } })).toMatchObject({ toolName: 'Ask helper', toolInput: { a: 1, agyTool: 'invoke_subagent' } });
+    expect(toolShape({ toolCallId: 'a' }).toolName).toBe('Tool');
+  });
+
+  it('a failed tool is an error result; an update for a tool never announced adds a card and a result once', () => {
+    const tr = make();
+    const events = tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'late', kind: 'execute', status: 'failed', rawOutput: { output: 'boom' } })).events;
+    expect(events.map((e) => e.type)).toEqual(['tool-use', 'tool-result']);
+    expect(events[1].data).toMatchObject({ isError: true, toolResult: 'boom' });
+    expect(tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'late', kind: 'execute', status: 'failed' })).events).toEqual([]);
+  });
+
+  it('keeps non-transcript updates out of the timeline and in the typed side output', () => {
+    const tr = make();
+    const all = recordedUpdates('s1').map((u) => tr.update(u));
+    const kinds = all.flatMap((t) => t.side.map((s) => s.kind));
+    expect(kinds).toEqual(expect.arrayContaining(['config-options', 'commands', 'usage', 'title']));
+    expect(all.flatMap((t) => t.side).find((s) => s.kind === 'title')).toEqual({ kind: 'title', title: 'Replying With The Word Pong' });
+    expect(all.flatMap((t) => t.events).map((e) => e.type)).toEqual(['assistant-text']);
+    expect(tr.update(note({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' })).side).toEqual([{ kind: 'mode', currentModeId: 'plan' }]);
+    expect(tr.update(note({ sessionUpdate: 'plan', entries: [{ content: 'a' }] })).side).toEqual([{ kind: 'plan', entries: [{ content: 'a' }] }]);
+    expect(tr.update(note({ sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: '', mimeType: 'image/png' } })).events).toEqual([]);
+  });
+
+  it('maps every stop reason: cancelled interrupts, the rest complete the turn', () => {
+    for (const reason of ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal']) {
+      const tr = make(); tr.beginPrompt();
+      expect(tr.endPrompt({ stopReason: reason }).events[0]).toMatchObject({ type: 'turn-complete', data: { stopReason: reason, model: 'gemini-4-hydrogen' } });
+    }
+    const tr = make(); tr.beginPrompt();
+    expect(tr.endPrompt({ stopReason: 'cancelled' }).events.map((e) => e.type)).toEqual(['user-interrupt']);
+  });
+
+  it('turns a failed prompt into a session-error that states what agy said, and the sign-in code into a plain line', () => {
+    const tr = make(); tr.beginPrompt();
+    expect(tr.promptFailed(new AcpRpcError(-32000, 'Authentication required')).events.at(-1)).toMatchObject({ type: 'session-error', data: { text: 'Antigravity says you are not signed in.' } });
+    tr.beginPrompt();
+    expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.at(-1)).toMatchObject({ type: 'session-error', data: { text: expect.stringContaining('internal') } });
+  });
+});

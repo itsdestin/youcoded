@@ -80,8 +80,12 @@ export function toolShape(call: AcpToolCallFields): { toolName: string; toolInpu
     case 'edit': {
       const diff = diffOf(call);
       const file = diff?.path ?? path ?? '';
-      // A diff that knows the old text is an Edit; a whole-file write (no old text) is a Write.
-      if (diff && typeof diff.oldText === 'string') return { toolName: 'Edit', toolInput: { file_path: file, old_string: diff.oldText, new_string: diff.newText, agyTool } };
+      // WHY by agy's tool name, not the diff: in the recordings `tool_call` is announced BEFORE its diff arrives
+      // (the diff rides the completed update), so the card must be named from what is known at announce time.
+      // An edit/replace tool (or a diff that already carries old text) is an Edit; a whole-file write is a Write.
+      if ((diff && typeof diff.oldText === 'string') || /edit|replace/i.test(agyTool ?? '')) {
+        return { toolName: 'Edit', toolInput: { file_path: file, ...(diff && typeof diff.oldText === 'string' ? { old_string: diff.oldText, new_string: diff.newText } : {}), agyTool } };
+      }
       return { toolName: 'Write', toolInput: { file_path: file, content: diff?.newText ?? str(raw.Content) ?? str(raw.content) ?? '', agyTool } };
     }
     case 'read': return { toolName: 'Read', toolInput: { file_path: path ?? '', agyTool } };
