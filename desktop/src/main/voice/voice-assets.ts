@@ -44,7 +44,7 @@
 import * as fs from 'fs';
 import { promises as fsp } from 'fs';
 import * as path from 'path';
-import { unpackTarBz2 } from './tar-bz2';
+import { unpackInWorker, type UnpackFn } from './unpack-service';
 import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
@@ -129,7 +129,8 @@ export class VoiceAssets {
 
   /** `userDataPath` is Electron's userData directory; every path below is
    *  derived from it through voice-pin.ts so there is exactly one layout. */
-  constructor(private userDataPath: string, fetchImpl?: VoiceFetch) {
+  /** `unpack` is for tests; the app's decode of a .tar.bz2 always runs in a worker thread (unpack-service.ts), never on the main thread. */
+  constructor(private userDataPath: string, fetchImpl?: VoiceFetch, private unpack: UnpackFn = unpackInWorker) {
     this.fetchImpl = fetchImpl ?? defaultFetch;
   }
 
@@ -264,7 +265,7 @@ export class VoiceAssets {
       // The archive's top folder has the voice's own name; it is unpacked straight into `<partial>/<innerDir>`.
       if (set.archive) {
         await fsp.mkdir(partial, { recursive: true });
-        await unpackTarBz2(archiveFile, partial);
+        await this.unpack(archiveFile, partial); // off the main thread (performance rule 1)
       }
       const required = [...set.files.map((f) => `${set.innerDir}/${f.rel}`), ...(set.archive?.requiredRelPaths ?? []).map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);

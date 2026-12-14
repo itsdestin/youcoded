@@ -19,6 +19,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
   };
 });
 
+import { unpackTarBz2 } from '../src/main/voice/tar-bz2'; // in-process stand-in for the worker: the app itself never decodes on its main thread (unpack-off-main-thread.test.ts)
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
 import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
@@ -183,7 +184,7 @@ describe('VoiceAssets file sets published as one .tar.bz2 (the Kokoro voice)', (
     };
   });
   it('downloads the one archive, unpacks it in place, and counts as installed', async () => {
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     const events: VoiceAssetProgress[] = [];
     await assets.installFileSet(arcSet, (p) => events.push(p));
     expect(fs.readFileSync(path.join(arcSet.rootDir, 'kv', 'espeak-ng-data', 'phontab'), 'utf8')).toBe('tab');
@@ -194,23 +195,23 @@ describe('VoiceAssets file sets published as one .tar.bz2 (the Kokoro voice)', (
   });
   it('refuses an archive whose fingerprint is wrong and installs nothing', async () => {
     served.set('https://m.test/kv.tar.bz2', Buffer.from('tampered'));
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     await expect(assets.installFileSet(arcSet, () => {})).rejects.toThrow(/did not download correctly/);
     expect(fs.existsSync(arcSet.rootDir)).toBe(false);
   });
   it('fails plainly when the archive lacks a required file', async () => {
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     await expect(assets.installFileSet({ ...arcSet, archive: { ...arcSet.archive!, requiredRelPaths: ['nope.bin'] } }, () => {})).rejects.toThrow(/did not contain/);
     expect(fs.existsSync(arcSet.rootDir)).toBe(false);
   });
   it('says the disk is too full before downloading, counting the unpacked size too', async () => {
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     (assets as any).freeBytes = async () => arcBytes.length + 10; // room for the download, not for unpacking it
     await expect(assets.installFileSet(arcSet, () => {})).rejects.toThrow(/not enough free space/i);
     expect(fetched.filter((u) => u.includes('kv.tar.bz2'))).toEqual([]);
   });
   it('Remove voice deletes it', async () => {
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     await assets.installFileSet(arcSet, () => {});
     await assets.removeFileSet(arcSet);
     expect(assets.fileSetInstalled(arcSet)).toBe(false);
@@ -235,7 +236,7 @@ describe('the pinned built-in voice (Kokoro)', () => {
     expect(s.files).toEqual([]);
   });
   it('a leftover Piper install (another set id) is not mistaken for this voice, and is replaced whole when this installs', async () => {
-    const assets = new VoiceAssets(userData, fetchStub);
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     const old: VoiceFileSet = { ...set, id: 'vits-piper-en_US-ljspeech-medium@34f390d' };
     await assets.installFileSet(old, () => {});
     expect(assets.fileSetInstalled(old)).toBe(true);

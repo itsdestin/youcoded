@@ -5,7 +5,14 @@
 // "en_US-ljspeech-medium" on 2026-12-13 (owner: "our local ai voice model (kokoro)"): it sounds noticeably more natural and has eleven voices.
 //  - Licence: the archive's own LICENSE file is the Apache License 2.0 text (verified 2026-12-13, sha256 cfc7749b...3d30); its README points to the
 //    model card hexgrad/Kokoro-82M, which is Apache-2.0; sherpa-onnx is Apache-2.0 too. Free to use and ship, with the licence kept beside the files
-//    (it is: LICENSE is unpacked into the voice folder).
+//    (it is: LICENSE is unpacked into the voice folder). That LICENSE is the UNFILLED Apache template ("Copyright [yyyy] [name of copyright owner]"), so
+//    the real licence source is the upstream model card https://huggingface.co/hexgrad/Kokoro-82M (Apache-2.0), which the archive's README links.
+//  - espeak-ng-data (checked 2026-12-13, 360 files, 12 MB): this is the data half of espeak-ng, which is GPL-3.0-or-later (dictionaries such as en_dict, phoneme
+//    tables, lang/ and voices/ files); the archive carries NO licence text for it. The old Piper voice pulled the same kind of espeak-ng-data (a trimmed English
+//    subset, from csukuangfj/vits-piper-en_US-ljspeech-medium), so this is no new exposure, only a bigger set. It is plain data read by the Apache-2.0
+//    sherpa-onnx runtime, and YouCoded does not bundle or re-host it: the computer fetches it straight from k2-fsa's GitHub release, so k2-fsa is the
+//    distributor and carries the GPL notice duty. A user-side download is therefore fine as built. If the app ever ships or mirrors these files itself,
+//    that is a redistribution: the GPL-3.0 text and espeak-ng's source offer must travel with them (owner decision; not a lawyer's opinion).
 //  - Where it comes from: the sherpa-onnx release asset below. It is published ONLY as this one .tar.bz2 (no per-file mirror of the int8 model exists),
 //    so the download is the archive, checked against its sha256 before it is unpacked in-app (tar-bz2.ts; no bzip2 program needed).
 //  - Size: the download is 103,248,205 bytes (about 103 MB; 98.5 MiB) and it unpacks to about 158 MB (134 MB model, 5.8 MB voices, 12 MB speech data).
