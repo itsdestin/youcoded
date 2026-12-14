@@ -698,8 +698,13 @@ export function registerIpcHandlers(
     // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
     if (info.provider === 'antigravity') {
       try {
-        if (opts.resumeSessionId) await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}) });
-        else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
+        if (opts.resumeSessionId) {
+          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}) });
+          info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
+        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        noteSessionStarted(info.id, info.cwd, 'antigravity');
+        sessionIdMap.set(info.id, info.id);
         checkWindow();
       } catch (e) {
         // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
@@ -1665,7 +1670,12 @@ export function registerIpcHandlers(
   // Antigravity output leaves through the SAME channels as native's: transcript events on transcript:event, permission cards on
   // hook:event (same shape as the native broker's); side updates on agy:side-update (title excepted, see below).
   runtime.agy.bindPublishers({
-    transcript: (sessionId, event) => publish(sessionId, IPC.TRANSCRIPT_EVENT, event),
+    transcript: (sessionId, event) => {
+      publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
+      // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
+      // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
+      noteTranscriptEvent(sessionId, event, 'antigravity');
+    },
     hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
     side: (sessionId, update) => {
       // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint),

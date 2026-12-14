@@ -11,6 +11,7 @@ import { createConversationStore, ConversationStore } from './conversation-store
 import { createNamingStore, NamingStore } from './naming-store';
 import { NamingRecord, effectiveName, isManuallyNamed, normalizeManualName } from './naming-core';
 import { log } from '../logger';
+import { AgyStore } from '../agy/store';
 import { NativeHome } from '../native-home';
 import type { ConversationRecord, PortableModelRef } from './store-core';
 import { mirrorIn, materializeOut } from './transcript-mirror';
@@ -367,9 +368,8 @@ export { containedTranscriptPath } from './transcript-path';
 // raw slug, NOT ccProjectSlug's drive-letter uppercasing — see
 // harness/session-store.ts's slug-divergence comment for why the two
 // deliberately diverge).
-// 'antigravity' -> NOT YET SUPPORTED, fails loudly. WHY: its transcript lives in our event store
-// (PROVIDER_CAPS.antigravity.ownsStore) but where on disk is a slice-2 decision; putting it in the
-// native folder would make NativeHome list it as a native session (isNativeSessionId true).
+// 'antigravity' -> ~/.youcoded/antigravity-sessions/<nativeStoreSlug(cwd)>/<id>.jsonl, AgyStore's own lane (agy/store.ts says why it
+// is a sibling of `sessions/` and not inside it: NativeHome would list it as a native session).
 // Exported for tests/conversations-service.test.ts (the path rules are the contract).
 export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
   switch (sessionProvider) {
@@ -378,7 +378,7 @@ export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: 
       return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
     }
     case 'claude': return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
-    case 'antigravity': throw new Error('Antigravity transcripts have no local path yet.');
+    case 'antigravity': return new AgyStore(nativeHomeRootOpt ?? os.homedir()).pathFor(cwd, sessionId);
     case 'shell': throw new Error('Shell sessions do not have transcript files.');
   }
 }
@@ -674,15 +674,14 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
 }
 
 // Task 8: list BOTH provider buckets so the sweep covers native/ records too.
-// WHY no 'antigravity' bucket yet: materializing one would need a local transcript location, which slice 2 decides (localJsonlPath refuses it).
+// WHY 'antigravity' is listed: its lane has a local transcript location now (localJsonlPath), so its records are mirrored and materialized like native's.
 // Per-provider try/catch (not one try around both calls) so a hiccup listing
 // one bucket (e.g. a corrupt file in claude/) can't starve the other — same
 // per-record isolation philosophy as the materializeOut try/catch below, one
 // level up.
 async function listAllProviders(s: ConversationStore): Promise<ConversationRecord[]> {
   const out: ConversationRecord[] = [];
-  // AGY-SILENT-DEFAULT: lists only claude/native buckets; an Antigravity bucket arrives with slice 2's local transcript location.
-  for (const p of ['claude', 'native'] as const) {
+  for (const p of ['claude', 'native', 'antigravity'] as const) {
     try { out.push(...(await s.list(p))); } catch { /* isolated per bucket */ }
   }
   return out;
