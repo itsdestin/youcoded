@@ -56,6 +56,7 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
+  { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 

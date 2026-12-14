@@ -1,9 +1,10 @@
 // What Claude Code has enabled, as a fingerprint, plus the importer-output parser (slice 4: skills for Antigravity).
 // Pure async fs, every root injected so tests hand it a temp home. Reads only Claude's own files
-// (~/.claude/settings.json, ~/.claude/plugins/installed_plugins.json, each plugin's manifest) — never anything under ~/.gemini.
+// (Claude's settings via claude-settings.ts, ~/.claude/plugins/installed_plugins.json, each plugin's manifest) — never anything under ~/.gemini.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { readSettings } from '../claude-settings';
 
 export interface EnabledPlugin {
   /** `name@marketplace`, as Claude Code writes it in enabledPlugins. */
@@ -27,11 +28,16 @@ async function mtime(p: string): Promise<number> {
   try { return Math.round((await fs.promises.stat(p)).mtimeMs); } catch { return 0; /* benign: absent = 0 in the fingerprint */ }
 }
 
-/** The enabled plugins, or null when settings.json cannot be read (callers must then remove NOTHING). */
+/**
+ * The enabled plugins, or null when Claude's settings carry no `enabledPlugins` at all (callers must then remove NOTHING).
+ * WHY through claude-settings.ts: it is the one reader of that file (guard claude-settings.test.ts). It answers `{}` for a
+ * missing or torn file, which reads here as "no enabledPlugins" and so as unknown, never as "everything was disabled".
+ * Claude Code keeps the key (as {}) even when the last plugin is disabled, so a real "nothing enabled" is still `{}`.
+ */
 export async function readEnabledPlugins(claudeDir: string): Promise<EnabledPlugin[] | null> {
-  const settings = await readJson(path.join(claudeDir, 'settings.json'));
-  if (!settings) return null;
-  const enabled = settings.enabledPlugins && typeof settings.enabledPlugins === 'object' ? settings.enabledPlugins as Record<string, unknown> : {};
+  const settings = await readSettings();
+  if (!settings.enabledPlugins || typeof settings.enabledPlugins !== 'object') return null;
+  const enabled = settings.enabledPlugins as Record<string, unknown>;
   const installed = (await readJson(path.join(claudeDir, 'plugins', 'installed_plugins.json')))?.plugins ?? {};
   const out: EnabledPlugin[] = [];
   for (const key of Object.keys(enabled).filter((k) => enabled[k] === true).sort()) {

@@ -173,7 +173,7 @@ export class AgyManager {
   }
 
   /** The resolved `agy` path, or null when it is not installed. Never throws; the skills sync uses the same lookup as chats. */
-  findAgy(): Promise<string | null> { return this.resolveAgy().catch(() => null); }
+  findAgy(): Promise<string | null> { return this.resolveAgy().catch(() => null /* benign: not installed is an answer (null), already recorded as the observed status */); }
 
   /** The saved result of the last skills import (null before any Antigravity chat). Reads one small file; starts nothing. */
   skillsStatus(): Promise<import('../../shared/agy-skills-status').AgySkillsStatus | null> { return this.deps.skills?.status?.() ?? Promise.resolve(null); }

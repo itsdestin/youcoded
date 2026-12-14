@@ -42,7 +42,7 @@ interface RunOutcome { code: number | null; stdout: string; stderr: string }
 export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number) => Promise<RunOutcome>;
 
 /** The one real child-process call: shared shell rule for `.cmd` shims, hard timeout, bounded output, never rejects. */
-export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => new Promise((resolve) => {
+const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => new Promise((resolve) => {
   execFile(program, args, { env, cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, shell: shouldUseShell(program, process.platform) },
     (err, stdout, stderr) => {
       const timedOut = !!err && (err as { killed?: boolean }).killed === true;
@@ -126,7 +126,7 @@ export class AgySkillsSync {
   async beforeChat(waitMs = 8000): Promise<SkillsSyncResult | { ran: false; reason: 'timeout' }> {
     // WHY the first chat creates the state file even when nothing could run: that is what turns on keeping skills current.
     // WHY only once agy is found: a computer without Antigravity never gets the file, so nothing is ever kept current for it.
-    if (!(await this.opts.resolveAgy().catch(() => null))) return { ran: false, reason: 'no-agy' };
+    if (!(await this.opts.resolveAgy().catch(() => null /* benign: a failed lookup means no agy; the chat's own start reports it */))) return { ran: false, reason: 'no-agy' };
     await this.markUsed();
     const work = this.sync();
     let timer: NodeJS.Timeout | undefined;

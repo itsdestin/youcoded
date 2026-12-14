@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { AgyManager } from '../src/main/agy/manager';
 import { AgySkillsSync, AGY_IMPORT_STATE_FILE } from '../src/main/agy/skills-sync';
 import { claudeOnlyToolsIn, parseImportOutput } from '../src/main/agy/skills-scan';
@@ -10,7 +10,7 @@ import { claudeOnlyToolsIn, parseImportOutput } from '../src/main/agy/skills-sca
 // Slice 4: the importer-driven skills sync, run against a fake `agy plugin ...` (tests/helpers/fake-agy-plugin.mjs) in a temp HOME.
 const FAKE = fileURLToPath(new URL('./helpers/fake-agy-plugin.mjs', import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-skills-'));
-afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+afterAll(() => { vi.restoreAllMocks(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 let n = 0;
 
 interface Rig { home: string; yc: string; sync: AgySkillsSync; calls(): string[]; manifest(): Array<{ name: string; source: string }>; claudeDir: string }
@@ -26,6 +26,8 @@ function rig(plugins: Record<string, 'standard' | 'root'>, extra: Partial<Constr
   fs.mkdirSync(path.join(claudeDir, 'plugins'), { recursive: true });
   fs.writeFileSync(path.join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: installed }));
   fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: enabled }));
+  // WHY: Claude's settings are read through claude-settings.ts, which resolves the file from os.homedir() on every call.
+  vi.spyOn(os, 'homedir').mockReturnValue(home);
   const sync = new AgySkillsSync({
     resolveAgy: async () => process.execPath, argsPrefix: [FAKE], youcodedDir: yc, homeDir: home,
     parentEnv: { HOME: home, PATH: process.env.PATH }, commandTimeoutMs: 10_000, debounceMs: 30, ...extra,
