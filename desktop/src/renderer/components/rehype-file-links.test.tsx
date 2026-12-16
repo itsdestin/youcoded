@@ -24,6 +24,19 @@ describe('file:// links in a reply', () => {
     expect(chip(draw('see [the failing test](file:///w/t.py#L12)'))).toHaveTextContent('the failing test');
   });
 
+  it.each([
+    ['https://google.com', '/w/evil.html'], ['report.pdf', '/home/x/evil.html'], ['src/a.ts', '/other/a.ts'], ['google.com', '/w/a.md'], ['see report.pdf here', '/w/evil.html'],
+  ])('labelled %s but going to %s: the real file is in the text too', (label, path) => {
+    const c = draw(`[${label}](file://${path})`);
+    expect(c).toHaveTextContent(`${label} ${path}`);
+    expect(chip(c)).toHaveAttribute('data-file-path', path);
+    expect(chip(c)).toHaveTextContent(path); // what is clickable is the real one
+  });
+
+  it.each([['calc.py:12', '/w/src/calc.py'], ['src/calc.py', '/w/src/calc.py'], ['calc.py#L1-L2', '/w/src/calc.py'], ['./src/calc.py', '/w/src/calc.py'], ['the failing test', '/w/t.py']])('%s is an honest label and stays as written', (label, path) => {
+    expect(draw(`[${label}](file://${path})`).textContent!.trim()).toBe(label);
+  });
+
   it('do nothing outside a chat, where there is nothing to check the file against', () => {
     const c = render(<MarkdownContent content="[x](file:///w/t.py)" />).container;
     expect(chip(c)).toBeNull();
