@@ -1,18 +1,26 @@
-// A fake `agy acp`: replays a recorded session (tests/fixtures/agy-acp/*.jsonl, real traffic from agy 1.5.30)
+// A fake `agy acp`: replays a recorded session (tests/fixtures/agy-acp/*.jsonl, real traffic from agy 1.5.30, and
+// tests/fixtures/agy/*.jsonl, from 1.5.32; to replay one of those through the real client, host and translator use agy-replay.ts)
 // over stdio, so the client and translator are tested against what Antigravity actually said without running it.
 //
 // Replay rules (deterministic, no timers):
 //  - walk the recording in order. An `in` entry (agent -> client) is written out as soon as the walk reaches it.
 //  - an `out` entry (client -> agent) is a gate: the walk waits until the client sends the matching message
-//    (same method for a request or notification; same id for a response to an agent request).
+//    (same method for a request or notification, and the same option for set_config_option; same id for a response to
+//    an agent request, whether it is a permission ask or an elicitation).
 //  - a response's id is rewritten to the id the client actually used for the matching request.
 // Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
 // `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option and session/set_model ITSELF (not from the recording), with agy's measured per-family level lists (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
+// AGY_FAKE_REPLAY=1 (agy-replay.ts sets it): a request the recording has no place for is answered with an error that says so, instead of
+// waiting for ever; and a `fake/finish` notification is answered with `fake/finished {waitingFor}`, sent after everything replayed so far,
+// so a test knows the whole recording went through without a sleep. AGY_FAKE_STOP_BEFORE=<method>: end the recording at that client request.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 
 const [, , fixture] = process.argv;
-const entries = fs.readFileSync(fixture, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+let entries = fs.readFileSync(fixture, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+const replay = !!process.env.AGY_FAKE_REPLAY;
+const stopAt = process.env.AGY_FAKE_STOP_BEFORE ? entries.findIndex((e) => e.dir === 'out' && e.msg.method === process.env.AGY_FAKE_STOP_BEFORE) : -1;
+if (stopAt >= 0) entries = entries.slice(0, stopAt);
 const log = process.env.AGY_FAKE_LOG;
 const crashAfter = process.env.AGY_FAKE_CRASH_AFTER ? Number(process.env.AGY_FAKE_CRASH_AFTER) : null;
 const inject = process.env.AGY_FAKE_INJECT ? JSON.parse(process.env.AGY_FAKE_INJECT) : [];
@@ -41,7 +49,8 @@ function pump() {
     // WHY a write callback: exit only after the bytes are flushed, so a test sees exactly the lines written before the crash.
     if (crashAfter !== null && written >= crashAfter) { process.stdout.write('', () => process.exit(137)); return; }
     const entry = entries[at];
-    if (!entry || entry.dir === 'err') { if (entry) { at += 1; continue; } return; }
+    // WHY 'exit' is skipped like stderr: it is the recorder's note that the process ended, not a line agy sent.
+    if (!entry || entry.dir === 'err' || entry.dir === 'exit') { if (entry) { at += 1; continue; } return; }
     if (entry.dir === 'out') return; // gate: wait for the client
     const msg = entry.msg;
     if (msg.id !== undefined && msg.method === undefined && idMap.has(msg.id)) msg.id = idMap.get(msg.id);
@@ -52,7 +61,7 @@ function pump() {
 }
 
 function matches(expected, got) {
-  if (expected.method !== undefined) return got.method === expected.method;
+  if (expected.method !== undefined) return got.method === expected.method && expected.params?.configId === got.params?.configId;
   return got.method === undefined && got.id === expected.id; // a response to something the agent asked
 }
 
@@ -134,6 +143,15 @@ process.stdin.on('data', (chunk) => {
     if (log) fs.appendFileSync(log, `${line}\n`);
     const parsedLine = JSON.parse(line);
     if (liveConfig && liveConfig.handle(parsedLine)) continue;
+    if (replay && parsedLine.method === 'fake/finish') {
+      const gate = entries[at];
+      emit(JSON.stringify({ jsonrpc: '2.0', method: 'fake/finished', params: { waitingFor: gate ? gate.msg.method ?? `the answer to agy's request ${gate.msg.id}` : null } }));
+      continue;
+    }
+    if (replay && parsedLine.method && parsedLine.id !== undefined && !entries.slice(at).some((e) => e.dir === 'out' && matches(e.msg, parsedLine))) {
+      emit(JSON.stringify({ jsonrpc: '2.0', id: parsedLine.id, error: { code: -32601, message: `fake agy: this recording has no (further) ${parsedLine.method}` } }));
+      continue;
+    }
     backlog.push(parsedLine);
     drain();
   }

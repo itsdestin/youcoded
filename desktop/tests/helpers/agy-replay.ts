@@ -1,0 +1,186 @@
+// Replay a recording of real Antigravity (tests/fixtures/agy/*.jsonl, agy 1.5.32) through the REAL client, host and translator.
+//
+//   const run = await replayAgy('code');
+//   run.events / run.asks / run.side     what the chat, the permission card and the status surfaces were given, in order
+//   run.cards() / run.text()             the same, folded the way a reader thinks about them
+//
+// The recording is the script: every message the recorder sent is sent again by the host's own methods, each permission ask gets the
+// answer it got then (or `answer` decides), and agy's side comes from the file. Nothing here sleeps; the result is complete on return.
+//
+// LIMIT: a recording cannot react. Answer an ask differently from the recorder and agy's next lines are still the recorded ones. In
+// particular every `ask-all` question was REFUSED (-32601), so what agy says after a real answer is not on record.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AgyAcpClient, type AgyNotification } from '../../src/main/agy/acp-client';
+import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySendResult, type AgySideUpdate } from '../../src/main/agy/host';
+import { isRecord, type AcpContentBlock, type AcpSessionSetup, type JsonRpcMessage } from '../../src/main/agy/acp-types';
+import type { TranscriptEvent } from '../../src/shared/types';
+import { FAKE_AGY } from './agy-acp-harness';
+
+const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
+
+/** Recordings of the ACP conversation (what `replayAgy` takes). */
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'img-all', 'auth-nokeyring'] as const;
+export type AgyRecording = (typeof AGY_RECORDINGS)[number];
+/** Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation. */
+export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp'] as const;
+export type AgyHookRecording = (typeof AGY_HOOK_RECORDINGS)[number];
+
+export interface RecordedLine { t: number; dir: 'in' | 'out' | 'err' | 'exit'; msg: JsonRpcMessage }
+/** One hook payload as Antigravity wrote it, plus `at` (ms, added by the recorder). */
+export interface RecordedHook { at: number; hookEventName: string; conversationId: string; rootConversationId: string; toolCall?: { name: string; args?: Record<string, unknown> }; [key: string]: unknown }
+
+export function agyFixturePath(name: AgyRecording | AgyHookRecording): string { return path.join(FIXTURES, `${name}.jsonl`); }
+const readLines = <T,>(name: AgyRecording | AgyHookRecording): T[] =>
+  fs.readFileSync(agyFixturePath(name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as T);
+export const recordedLines = (name: AgyRecording): RecordedLine[] => readLines<RecordedLine>(name);
+export const recordedHooks = (name: AgyHookRecording): RecordedHook[] => readLines<RecordedHook>(name);
+
+/** A tool card as the chat would hold it: the tool-use event with its result, `open` while no result has arrived. */
+export interface ReplayCard { id: string; name: string; input: Record<string, unknown>; open: boolean; result?: string; isError?: boolean }
+/** A request agy made of us (permission, elicitation, anything else) and the reply that really crossed the pipe. */
+export interface ReplayRequest { id: string | number; method: string; params: unknown; result?: unknown; error?: { code: number; message: string } }
+export type ReplayEntry =
+  | { kind: 'event'; event: TranscriptEvent } | { kind: 'ask'; ask: AgyPermissionAsk }
+  | { kind: 'side'; update: AgySideUpdate } | { kind: 'state'; state: AgyHostState };
+
+export interface AgyReplay {
+  events: TranscriptEvent[];
+  asks: AgyPermissionAsk[];
+  side: AgySideUpdate[];
+  states: AgyHostState[];
+  /** All four of the above in the one order they happened. */
+  timeline: ReplayEntry[];
+  /** What `host.send` answered, one per recorded prompt. */
+  sends: AgySendResult[];
+  requests: ReplayRequest[];
+  /** Every line our client wrote, parsed. */
+  sent: Array<Record<string, any>>;
+  /** agy's answer to session/new; absent when the chat could not start. */
+  setup?: AcpSessionSetup;
+  /** What `host.start` threw (the `auth-nokeyring` recording: not signed in). The rest is then empty. */
+  startError?: unknown;
+  cards(): ReplayCard[];
+  /** The assistant's visible reply, all parts joined. */
+  text(): string;
+}
+
+export interface AgyReplayOptions {
+  /** Pick the option for an ask. Default: what the recorder answered. `undefined` falls back to the recorded answer. */
+  answer?: (ask: AgyPermissionAsk) => string | 'cancelled' | undefined;
+  /** Send one recorded prompt. Default: its text through `host.send`; override when a feature sends more than text. */
+  send?: (host: AgyHost, prompt: AcpContentBlock[]) => Promise<AgySendResult>;
+  /** Extra host options (a new callback, say). The callbacks this helper records still run. */
+  host?: Partial<AgyHostOptions>;
+}
+
+/** Client requests the app sends by itself. The recorder's probes (list/load in `h-sub`) are not a chat, so the replay ends before them. */
+const APP_SENDS = new Set(['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
+
+export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = {}): Promise<AgyReplay> {
+  const recording = recordedLines(name);
+  const requests = recording.filter((l) => l.dir === 'out' && l.msg.method !== undefined);
+  const stop = requests.findIndex((l) => !APP_SENDS.has(l.msg.method!));
+  const steps = (stop < 0 ? requests : requests.slice(0, stop)).map((l) => ({ method: l.msg.method!, params: l.msg.params as Record<string, any> }));
+  const chosen = (configId: string): string | undefined => steps.find((s) => s.method === 'session/set_config_option' && s.params.configId === configId)?.params.value;
+
+  const run: AgyReplay = {
+    events: [], asks: [], side: [], states: [], timeline: [], sends: [], requests: [], sent: [],
+    cards: () => foldCards(run.events),
+    text: () => run.events.map((e) => (e.type === 'assistant-text' ? e.data.text : '')).join(''),
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-replay-'));
+  const logFile = path.join(dir, 'sent.jsonl');
+  fs.writeFileSync(logFile, '');
+
+  // One failure anywhere (agy died, an ask nobody can answer) ends every wait below with its own message instead of a test timeout.
+  let fail!: (error: Error) => void;
+  const failed = new Promise<never>((_, reject) => { fail = reject; });
+  failed.catch(() => { /* benign: it is always awaited through `orFail`; this only stops an unhandled-rejection report */ });
+  const orFail = <T,>(work: Promise<T>): Promise<T> => Promise.race([work, failed]);
+
+  let client!: AgyAcpClient;
+  const stateWaiters: Array<() => void> = [];
+  const extra = options.host ?? {};
+  const host: AgyHost = new AgyHost({
+    sessionId: 'yc-replay', cwd: dir, modelId: chosen('model'), effort: chosen('thought_level'),
+    ...extra,
+    clientOptions: {
+      binaryPath: process.execPath, args: [FAKE_AGY, agyFixturePath(name)], closeGraceMs: 5000,
+      env: { AGY_FAKE_LOG: logFile, AGY_FAKE_REPLAY: '1', ...(stop < 0 ? {} : { AGY_FAKE_STOP_BEFORE: requests[stop].msg.method! }) },
+    },
+    clientFactory: (o) => { client = new AgyAcpClient(o); return client; },
+    onTranscriptEvent: (event) => { run.events.push(event); run.timeline.push({ kind: 'event', event }); extra.onTranscriptEvent?.(event); },
+    onSideUpdate: (update) => { run.side.push(update); run.timeline.push({ kind: 'side', update }); extra.onSideUpdate?.(update); },
+    onStateChange: (state) => {
+      run.states.push(state); run.timeline.push({ kind: 'state', state }); extra.onStateChange?.(state);
+      if (state !== 'running') for (const wake of stateWaiters.splice(0)) wake();
+    },
+    onPermissionRequest: (ask) => {
+      run.asks.push(ask); run.timeline.push({ kind: 'ask', ask }); extra.onPermissionRequest?.(ask);
+      const answer = options.answer?.(ask) ?? recordedAnswer(recording, ask);
+      if (answer === undefined) fail(new Error(`${name}: the recording holds no answer for ask ${ask.requestId}; pass \`answer\``));
+      else host.respondPermission(ask.requestId, answer);
+    },
+  });
+
+  try {
+    try { run.setup = await orFail(host.start()); } catch (error) { run.startError = error; return run; }
+    client.on('exit', () => fail(new Error(`${name}: the fake agy exited during the replay: ${client.stderrTail}`)));
+    for (const step of steps) {
+      if (step.method === 'session/prompt') {
+        const prompt = step.params.prompt as AcpContentBlock[];
+        run.sends.push(await orFail(options.send ? options.send(host, prompt) : host.send(promptText(prompt))));
+        // WHY not just send(): it resolves on delivery; the turn is over when the host leaves `running`.
+        if (host.currentState === 'running') await orFail(new Promise<void>((resolve) => { stateWaiters.push(resolve); }));
+      } else if (step.method === 'session/set_config_option' && step.params.configId !== 'model' && step.params.configId !== 'thought_level') {
+        // The host has no call for the permission mode yet, so the recorded choice goes through the same client. (Model and level: host.start.)
+        await orFail(client.setConfigOption(host.agySessionId!, step.params.configId, step.params.value));
+      }
+    }
+    const finished = new Promise<{ waitingFor: string | null }>((resolve) => {
+      client.on('notification', (n: AgyNotification) => { if (n.method === 'fake/finished') resolve(n.params as { waitingFor: string | null }); });
+    });
+    client.notify('fake/finish');
+    const { waitingFor } = await orFail(finished);
+    if (waitingFor !== null) throw new Error(`${name}: the replay stopped early; the recording still waits for ${waitingFor}`);
+    return run;
+  } finally {
+    await host.destroy();
+    run.sent = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>).filter((m) => m.method !== 'fake/finish');
+    run.requests = agentRequests(recording, run.sent);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}
+
+const promptText = (prompt: AcpContentBlock[]): string => prompt.map((b) => (b.type === 'text' ? (b as { text: string }).text : '')).join('');
+
+/** What the recorder answered to this ask. The card id ends in agy's own request id (AcpTranslator.permissionRequest). */
+function recordedAnswer(recording: RecordedLine[], ask: AgyPermissionAsk): string | undefined {
+  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf(':') + 1);
+  const reply = recording.find((l) => l.dir === 'out' && l.msg.method === undefined && String(l.msg.id) === rpcId)?.msg.result;
+  const outcome = isRecord(reply) && isRecord(reply.outcome) ? reply.outcome : undefined;
+  if (!outcome) return undefined;
+  return outcome.outcome === 'selected' ? String(outcome.optionId) : 'cancelled';
+}
+
+function agentRequests(recording: RecordedLine[], sent: Array<Record<string, any>>): ReplayRequest[] {
+  return recording.filter((l) => l.dir === 'in' && l.msg.method !== undefined && l.msg.id !== undefined).map(({ msg }) => {
+    const reply = sent.find((m) => m.method === undefined && m.id === msg.id);
+    return { id: msg.id!, method: msg.method!, params: msg.params, ...(reply && 'result' in reply ? { result: reply.result } : {}), ...(reply?.error ? { error: reply.error } : {}) };
+  });
+}
+
+function foldCards(events: TranscriptEvent[]): ReplayCard[] {
+  const cards = new Map<string, ReplayCard>();
+  for (const e of events) {
+    if (e.type === 'tool-use') cards.set(e.data.toolUseId!, { id: e.data.toolUseId!, name: e.data.toolName!, input: e.data.toolInput!, open: true });
+    if (e.type === 'tool-result') {
+      const card = cards.get(e.data.toolUseId!);
+      if (card) Object.assign(card, { open: false, result: e.data.toolResult, isError: !!e.data.isError });
+    }
+  }
+  return [...cards.values()];
+}
