@@ -198,6 +198,10 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     await W.until(async () => (await A.svc.chats()).length >= 4 && (await B.svc.chats()).length >= 4, 'the leftovers and the fork are in both stores', 60_000);
     expect(A.svc.leftoverSessionsOf(CHAT), 'the older placed file is a leftover, the bound one is not').toEqual([STRAY_A]);
     expect(B.svc.leftoverSessionsOf(CHAT)).toEqual([STRAY_B]);
+    // the Resume list hides a leftover only while it holds nothing the chat's own file lacks (review): both are plain prefixes now; after the person resumes one and writes a NEW message in it, it is shown again
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'a plain older copy is hidden').toEqual([STRAY_A]);
+    fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), JSON.stringify({ type: 'user', uuid: 'new-in-leftover', message: { role: 'user', content: 'written after the move' }, sessionId: STRAY_A }) + '\n');
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover with a new message is not hidden').toEqual([]);
     for (const D of [A, B]) {
       const shown = (await D.svc.chatList()).map((r) => r.chatId).sort();
       expect(shown, 'the chat and the real fork, not the placed leftovers').toEqual([CHAT, `claude-code:${FORK}`].sort());

@@ -241,7 +241,9 @@ export class MeshDevicesUi {
     const online = new Set(await svc.devicesOnline());
     const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
-    return chatFacts(await svc.chatList(), { self: svc.status().deviceId, online, names }).map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = svc.leftoverSessionsOf(f.chatId); const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
+    const facts = chatFacts(await svc.chatList(), { self: svc.status().deviceId, online, names });
+    const hide = new Map<string, string[]>(); for (const f of facts) hide.set(f.chatId, await svc.hideableLeftoversOf(f.chatId));   // (only the leftovers that hold nothing the chat lacks)
+    return facts.map((f) => { const placed = svc.placedSessionOf(f.chatId); const withPlaced = placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; const left = hide.get(f.chatId) ?? []; const withLeft = left.length > 0 ? { ...withPlaced, leftovers: left } : withPlaced; return f.isThisDevice && !svc.hasChatFile(f.chatId) ? { ...withLeft, noFileHere: true as const } : withLeft; });
   }
   /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
