@@ -105,7 +105,8 @@ export class HostChange {
     // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
     let sealed: { lines: number; hash: string } | null = null;
     const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    if (!o.final && o.reason === 'chip') {
+    // (no live holder entry = a removed or unclaimed host: nobody is left to seal, so there is nothing to wait for)
+    if (!o.final && o.reason === 'chip' && hostHex !== null && !!mv.hostEntry) {
       // WHY it waits a few seconds for a seal that has not arrived yet (review): the holder writes its seal BEFORE it answers, but the two travel separately, so the answer can win. Guessing "the longest copy held" at that moment is exactly what
       // the seal exists to prevent. A holder on an older build never seals, so the wait is short and ends in the older rule (it must still work); a Continue here (any other reason) never waits.
       const seen = now(); const until = seen + Math.min(SEAL_APPEAR_MS, o.finalWaitMs ?? FINAL_WAIT_MS);
