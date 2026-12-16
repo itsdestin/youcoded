@@ -107,6 +107,9 @@ async function runOrder(order: Ev[]): Promise<void> {
     // I6 nothing deleted
     expect(r.deleted, `${where}: not deleted`).toBe(false);
   }
+  // EVIDENCE for the interim pieces (not a promise): in a plain handover none of the feed's repair paths fires: no second file judged ("chat-in-two-places"), no file called rewritten, no catch-up by rebind or restart.
+  // The stand-in for Claude Code here resumes in place; the paths stay as safety nets for the ways the real one differs (run 13), which this world does not reproduce.
+  expect(W.logs.filter((l) => /chat-in-two-places|chat-rewritten|move-catch-up|chat-note-ahead-of-store/.test(l)), `order ${order.join(' > ')}: a repair path fired`).toEqual([]);
   // I4 the taker's resumed file = the sealed head + its own lines (nothing of the holder's late lines)
   const resumed = fs.readFileSync(resumedFile(B)!, 'utf8');
   for (const n of [1, 2, 3, 4]) expect(resumed, `order ${order.join(' > ')}: B's file holds reply ${n}`).toContain(mark(n));
