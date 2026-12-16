@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import type { AgySkillsSync } from './skills-sync';
+import type { AgyReporterPlugin } from './reporter-plugin';
+import type { AgyReportChannel } from './report-channel';
 import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
@@ -90,6 +92,8 @@ export interface AgyManagerDeps {
   skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'> & Partial<Pick<AgySkillsSync, 'status'>>;
   /** Reads the plan's 5-hour and weekly limits, one for the whole app (usage.ts). Absent = never read (unit tests of unrelated behaviour). */
   usage?: AgyUsageReader;
+  /** The plugin that reports on sub-agents and web searches, and the channel it reports on. Absent = chats run without it (unit tests). */
+  reporter?: { plugin: Pick<AgyReporterPlugin, 'beforeChat'>; channel: Pick<AgyReportChannel, 'open'> };
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
@@ -229,6 +233,7 @@ export class AgyManager {
   private async syncSkills(): Promise<void> {
     try { await this.deps.skills?.beforeChat(); }
     catch (e) { this.deps.log?.('antigravity skills sync before a chat failed', { error: String(e) }); }
+    await this.deps.reporter?.plugin.beforeChat(); // never rejects and has its own time limit, as above
   }
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
@@ -356,6 +361,7 @@ export class AgyManager {
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       onSetup: (setup, via) => this.onSetup(setup, via),
       onDrift: (what, data) => this.deps.log?.(`antigravity: ${what}`, { sessionId, ...data }),
+      ...(this.deps.reporter ? { openReports: (onReport) => this.deps.reporter!.channel.open(onReport) } : {}),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
       ...(this.deps.store ? {
         reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),

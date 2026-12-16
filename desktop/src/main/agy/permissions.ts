@@ -158,6 +158,7 @@ export class AgyPermissions {
       payload: {
         _requestId: open.ask.requestId, tool_name: open.ask.toolName, tool_input: open.ask.shownInput, // never `toolInput`: it carries agy's raw arguments a second time
         denyListed: open.denyListed, external: open.external,
+        ...(open.ask.specialist ? { specialist: open.ask.specialist } : {}), // the card then nests under the sub-agent that asks
         ...(open.floorStop ? { floorStop: open.floorStop } : {}),
         // WHY the CC-style suggestion: ToolCard offers "Always allow" for a CC ask that carries one, with no renderer change.
         ...(offerAlways ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION] } : {}),

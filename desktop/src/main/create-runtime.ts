@@ -68,6 +68,8 @@ import { AudienceFills } from './audience-fill';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
 import { AgyUsageReader } from './agy/usage';
+import { AgyReporterPlugin } from './agy/reporter-plugin';
+import { AgyReportChannel } from './agy/report-channel';
 import { onPluginRegistryChanged } from './claude-code-registry';
 import { AgyModelCache, AGY_MODELS_FILE } from './agy/model-cache';
 import { AgyStore } from './agy/store';
@@ -706,7 +708,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
   // WHY the same late `agy` lookup as the skills sync: the limits must come from the very program the chats run.
   const agyUsage = new AgyUsageReader({ findAgy: async () => agyForSkills?.findAgy() ?? null, log: (message, data) => log('WARN', 'AGY', message, data) });
-  const agy = new AgyManager({ dataDir: userDataDir, usage: agyUsage, skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  // Sub-agent and web-search detail for Antigravity chats. Like the skills sync, it touches nothing until someone starts such a chat.
+  const agyReports = new AgyReportChannel();
+  const agyReporter = new AgyReporterPlugin({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, homeDir: os.homedir(), log: (message, data) => log('WARN', 'AGY', message, data) });
+  const agy = new AgyManager({ dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
 
   agyForSkills = agy;
 
@@ -725,6 +730,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       openRouterSignIn.dispose();
       offRegistry();
       skillsSync.dispose();
+      agyReports.stop();
       // WHY: quit must wait for native transcript flush/MCP teardown as well as
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});

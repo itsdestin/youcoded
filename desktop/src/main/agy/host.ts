@@ -9,6 +9,8 @@ import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from 
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, isRecord, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
+import { AgySubagents, type AgyAskOwner } from './subagents';
+import type { AgyReport, AgyReportLine } from './report-channel';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
@@ -26,9 +28,9 @@ export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
 /**
  * A permission side update, as the card needs it (the translator's own ask shape). `mcpCall` = the tool-server call behind the ask,
- * with the server's REAL name (what is judged; the card shows the plain name).
+ * with the server's REAL name (what is judged; the card shows the plain name). `specialist` = set when a sub-agent asks (subagents.ts).
  */
-export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'] & { mcpCall?: McpCall };
+export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'] & { mcpCall?: McpCall; specialist?: AgyAskOwner };
 /** Every non-permission side update (title, usage, commands, mode, plan, abnormal-stop, unknown). */
 // WHY `config` is added here: the host (not the translator) reads config options, because it must keep them to validate choices.
 export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState) | { kind: 'question-skipped' };
@@ -79,6 +81,8 @@ export interface AgyHostOptions {
   onContextRestored?: (info: { included: number; omitted: number }) => void;
   /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
   onDrift?: (what: string, data: { type: string; tool?: string }) => void;
+  /** Open this chat's private line for the reporter plugin, one per process (report-channel.ts). Absent or null: the chat runs without reports. */
+  openReports?: (onReport: (report: AgyReport) => void) => Promise<AgyReportLine | null>;
 }
 
 /**
@@ -134,9 +138,13 @@ export class AgyHost {
   private destroyed = false;
   /** agy's latest model/thought_level options (from setup, every set answer and every config_option_update). */
   private config: ConfigView | null = null;
+  /** Every event of the chat passes through here (subagents.ts). WHY one for the chat, not per process: agy resumed after a crash can still name an old sub-agent. */
+  private readonly subagents: AgySubagents;
+  private reports: AgyReportLine | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
+    this.subagents = new AgySubagents(options.sessionId, (event) => options.onTranscriptEvent(event));
   }
 
   get currentState(): AgyHostState { return this.state; }
@@ -205,8 +213,13 @@ export class AgyHost {
     await this.options.tools?.ensure?.().catch(() => { /* benign: agy then starts without these tools, which it reports itself */ });
     // WHY checked again: destroy() can run while the old process is being discarded or the tools are checked; spawning a new one then would leak it.
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
+    // WHY the conversation check: somebody's own `agy`, started from a command in this chat, inherits the line but is not this chat.
+    const reports = this.options.openReports ? await this.options.openReports((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }) : null;
+    if (this.destroyed) { reports?.close(); throw new AgyProcessError('This Antigravity chat was closed.', 'not-running'); }
+    this.reports = reports;
     const clientOptions: AgyClientOptions = {
       cwd: this.options.cwd, binaryPath: this.options.agyPath, resolveCommand: this.options.resolveCommand, ...this.options.clientOptions,
+      ...(reports ? { env: { ...this.options.clientOptions?.env, ...reports.env } } : {}),
     };
     const client = this.options.clientFactory ? this.options.clientFactory(clientOptions) : new AgyAcpClient(clientOptions);
     // WHY identity checks in every handler: after a crash the host holds a NEW client; a late event from the old one must not touch it.
@@ -385,9 +398,8 @@ export class AgyHost {
   destroy(): Promise<void> {
     this.destroying ??= (async () => {
       this.destroyed = true;
-      this.cancelAsks();
-      // WHY: agy's commands end with it, so a saved chat must not reopen with one still "running".
-      this.emit({ events: this.translator.stopBackground(), side: [] });
+      // WHY: agy's commands and sub-agents end with it, so a saved chat must not reopen with one still "running".
+      this.endOfProcess();
       for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'This chat was closed before Antigravity confirmed the message.' });
       const client = this.client;
       this.client = null;
@@ -402,13 +414,28 @@ export class AgyHost {
     return this.destroying;
   }
 
+  /**
+   * Finish everything on screen that only the current process could still finish.
+   * WHY this order: no report may come in between, and a card that says why it closed must do so before the sub-agent holding it is ended.
+   */
+  private endOfProcess(): void {
+    this.closeReports();
+    this.cancelAsks();
+    this.emit({ events: this.translator.stopBackground(), side: [] });
+    this.subagents.settle('stopped');
+  }
+
+  private closeReports(): void {
+    this.reports?.close();
+    this.reports = null;
+  }
+
   /** Close a client we are giving up on (idempotent; never throws). */
   private async discard(client: Client): Promise<void> {
     if (this.client === client) {
-      // WHY first (a Clear, or a Compact agy never answered): its open cards and the commands it left running end with it. Nothing else would
-      // ever finish them, because the process that follows gets a new translator and this one is no longer listened to.
-      this.cancelAsks();
-      this.emit({ events: this.translator.stopBackground(), side: [] });
+      // WHY first (a Clear, or a Compact agy never answered): its open cards, the commands it left running and its sub-agents end with it.
+      // Nothing else would ever finish them, because the process that follows gets a new translator and this one is no longer listened to.
+      this.endOfProcess();
       this.client = null;
     }
     client.setRequestHandler(null);
@@ -456,7 +483,7 @@ export class AgyHost {
       // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
       // stamping the line at the answer (as before) put it AFTER the reply it influenced, in the chat and in the saved transcript.
       // If agy then refuses the message the line is taken back (onUndelivered).
-      this.options.onTranscriptEvent(line);
+      this.subagents.fromAcp(line);
       client.prompt(sessionId, [{ type: 'text', text }, ...attachments]).then(
         (result) => {
           // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
@@ -666,9 +693,12 @@ export class AgyHost {
   private emit(translation: ReturnType<AcpTranslator['update']>): void {
     // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
     if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
-    for (const event of translation.events) this.options.onTranscriptEvent(event);
+    for (const event of translation.events) this.subagents.fromAcp(event);
     for (const side of translation.side) {
-      if (side.kind === 'permission') this.options.onPermissionRequest?.(side.ask);
+      if (side.kind === 'permission') {
+        const specialist = this.subagents.ownerOf(side.ask.toolUseId);
+        this.options.onPermissionRequest?.(specialist ? { ...side.ask, specialist } : side.ask);
+      }
       else this.options.onSideUpdate?.(side);
     }
   }
@@ -681,6 +711,7 @@ export class AgyHost {
   private onExit(client: Client, info: AgyExit): void {
     if (client !== this.client) return; // an old process, or one we closed ourselves
     this.client = null;
+    this.closeReports();
     this.cancelAsks();
     if (this.destroyed) return;
     const wasStarting = this.state === 'starting';

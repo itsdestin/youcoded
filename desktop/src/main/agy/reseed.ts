@@ -26,6 +26,7 @@ const quoted = (label: string, text: string): string => `${label}${text.split(/\
 
 function line(event: TranscriptEvent): string | null {
   const data = (event.data ?? {}) as Record<string, unknown>;
+  if (data.parentAgentToolUseId) return null; // WHY: a sub-agent's own steps are not the conversation; as lines here they would read as the main agent's
   const text = typeof data.text === 'string' ? data.text.trim() : '';
   switch (event.type) {
     case 'user-message': return text ? quoted('User: ', text) : null;
