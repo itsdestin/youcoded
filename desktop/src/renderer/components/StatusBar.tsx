@@ -1740,8 +1740,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               // presenting at the panel's full refresh rate for that entire
               // period (~29-33% of a core at 180Hz). 8 shadow changes/sec on a
               // soft 4->10px blur radius is imperceptible. See the "Perf:
-              // frame-budget" note in globals.css.
-              ? 'bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
+              // frame-budget" note in globals.css. Since 2026-12-12 Reduced effects stops the pulse and keeps the
+              // amber tint (`update-chip-glow`, motion.css; Destin, lighter-effects deck Q-6).
+              ? 'update-chip-glow bg-[rgba(234,179,8,0.12)] border-[rgba(234,179,8,0.5)] hover:bg-[rgba(234,179,8,0.22)] animate-[version-glow_2s_steps(16)_infinite]'
               : 'bg-panel border-edge-dim hover:bg-inset'
           }`}
         >

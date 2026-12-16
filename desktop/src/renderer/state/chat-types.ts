@@ -272,7 +272,7 @@ export type TimelineEntry =
   // `sendStale` (2026-11-18): the screen gave up waiting for this bubble's echo (stale-sends.ts). It stays pending, so a late echo still
   // confirms it, but it is no longer held at the bottom under every later reply (appendAbovePending). `sentAfterTurn`: the reply it was
   // drawn after ('' = none), where a settled bubble goes back to (local-user-message.ts).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sentAfterTurn?: string }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -654,6 +654,10 @@ export type ChatAction =
       queue: QueuedItem[];
       /** Recent Claude Code queue sends and the transcript line each became. */
       bound?: { sendId: string; uuid: string }[];
+      /** Sends being delivered that the strip does not list: a strip row that leaves into this list becomes a chat bubble at once. */
+      sending?: string[];
+      /** When this screen received the snapshot (the reducer stays pure); the time a strip row's new bubble is stamped with. */
+      at?: number;
     }
   | {
       // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).

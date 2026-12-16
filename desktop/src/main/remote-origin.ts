@@ -66,7 +66,9 @@ export function isAllowedWsOrigin(origin: string | undefined | null, host: strin
   // The Android app now serves its page from this private https name (2026-10-30 audit A2), so its socket carries this Origin
   // instead of "null". Same client, same reasoning: it still cannot authenticate without the password or a stored secret.
   if (o.toLowerCase() === ANDROID_PAGE_ORIGIN) return true;
-  // The iPhone app's page (2026-11-25): a private scheme only the app itself can serve. Same client, same reasoning.
+  // The iPhone app's page: a private scheme only the app itself can serve. Same client, same reasoning. WHY it is here and
+  // not only on the iPhone branch: without it the computer refused the iPhone's socket with a 403, so the iPhone app could
+  // not connect at all (and read the refusal as "update YouCoded on your computer").
   if (o.toLowerCase() === IOS_PAGE_ORIGIN) return true;
   const originHost = hostOf(o, 'origin');
   const hostHeaderHost = hostOf(host ?? '', 'host');

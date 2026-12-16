@@ -470,6 +470,9 @@ export const IPC = {
   // settings (e.g. renderer process changes) can reuse the same generic channel.
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
+  // Is the window drawn without the graphics chip? (main/drawing-status.ts.) Pull once, push on change.
+  PERFORMANCE_DRAWING: 'performance:drawing',
+  PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
   // The Browser (2026-10-13; spec docs/archive/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
   // every handle/on entry is desktopOnly and refused on a phone. Pushes: BROWSER_STATE_CHANGED (one conversation's
@@ -1434,6 +1437,11 @@ interface ClaudeApi {
   performance: {
     get: () => Promise<import('./types').PerformanceConfigSnapshot>;
     set: (preferPowerSaving: boolean) => Promise<{ ok: true }>;
+    /** Whether this computer is drawing without its graphics chip right now (the Reduce visual effects offer). */
+    /** `claim: true` asks to show the offer: `claimed` is true for the first window that asks while drawing
+     *  without the graphics chip, once per launch, so several open windows never each show it. */
+    drawing: (opts?: { claim?: boolean }) => Promise<{ withoutGpu: boolean; claimed?: boolean }>;
+    onDrawingChanged: (cb: (state: { withoutGpu: boolean }) => void) => () => void;
   };
   // WHY: named 'app' (not 'performance') so future restart-required settings
   // can reuse the same generic restart channel.

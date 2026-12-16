@@ -10,6 +10,7 @@ import type { AttentionReport, AttentionSummary } from '../../shared/types';
 import { requestRestart } from '../app-restart';
 import { loadConfigSync, writeConfig, getAppliedAtLaunch, getCachedGpu } from '../performance-config';
 import { defineChannel, type MainChannelDef } from './channel-def';
+import { claimDrawingOffer, drawingWithoutGpu } from '../drawing-status';
 
 /** What main hands over: the attention bookkeeping that lives beside the window list (main.ts) and the status relay that
  *  tells phones a session's attention changed (ipc-handlers.ts). */
@@ -48,6 +49,16 @@ export const appChannels: MainChannelDef[] = [
       // IPC inputs are untrusted: coerce to a strict boolean.
       writeConfig({ preferPowerSaving: payload?.preferPowerSaving === true });
       return { ok: true as const };
+    },
+  }),
+
+  // Is this computer drawing without its graphics chip? The Reduce visual effects offer (LighterEffectsOffer.tsx) asks
+  // with claim: true; only the first window per launch gets claimed: true. Phones never ask (desktopOnly refuses).
+  defineChannel({
+    name: IPC.PERFORMANCE_DRAWING, kind: 'handle', desktopOnly: true,
+    handler: (payload) => {
+      const withoutGpu = drawingWithoutGpu();
+      return payload?.claim === true ? { withoutGpu, claimed: claimDrawingOffer() } : { withoutGpu };
     },
   }),
 

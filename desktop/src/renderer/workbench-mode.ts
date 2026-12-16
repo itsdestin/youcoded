@@ -202,3 +202,10 @@ export function workbenchNetworkOffline(): boolean {
   if (!isWorkbenchMode()) return false;
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
+
+/** Practice state, not a choice: `?reduced=1` starts the app with Reduced effects on, so a screen can be photographed in it
+ *  (lighter-effects deck: the fully solid look). false outside the workbench and the photo-only build. */
+export function workbenchReducedEffects(): boolean {
+  if (!isWorkbenchMode()) return false;
+  return new URLSearchParams(location.search).get('reduced') === '1';
+}

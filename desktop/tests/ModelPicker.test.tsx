@@ -763,6 +763,84 @@ describe('ModelPicker — inline layout', () => {
   });
 });
 
+// Destin (2026-12-14): clicking a filter chip with no search typed showed "No
+// favorites yet" — the chips only narrowed the favourites+bands pool, so a
+// provider whose models were never starred looked empty. A chip is a filter
+// intent: it reaches the whole catalogue, favourites still sorting first.
+describe('ModelPicker — a filter chip reaches every model, not just favourites', () => {
+  beforeEach(() => {
+    (globalThis as any).window = (globalThis as any).window ?? {};
+    localStorage.clear();
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  const OR = { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true };
+
+  function modelRows(): string[] {
+    // Inline layout draws no portal marker (the rows are ordinary descendants),
+    // so the fallback is the whole body — which also covers the portaled filter
+    // popover; its chips carry no ' · ' and cannot be mistaken for model rows.
+    return [...document.querySelectorAll('button')]
+      .filter((button) => button.textContent?.includes(' · '))
+      .map((button) => button.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+  }
+
+  it('a source chip lists that provider\'s unstarred models instead of "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    // No favourites exist: before the fix this showed the favourites empty
+    // message and zero rows; both of the provider's models must be listed.
+    await waitFor(() => expect(modelRows().sort()).toEqual(['GPT-5 · OpenRouter', 'Qwen 3 · OpenRouter']));
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+
+  it('keeps favourites sorting first inside a chip\'s full-provider result', async () => {
+    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:~qwen/qwen-3']));
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    await waitFor(() => expect(modelRows()).toEqual(['Qwen 3 · OpenRouter', 'GPT-5 · OpenRouter']));
+  });
+
+  it('a chip whose filter matches nothing says so, not "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        // A recommended row exists (so the install has pickable models — the
+        // "no providers" block never draws), but it is not local, so the
+        // "Runs on this device" chip matches nothing.
+        { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek Pro' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Runs on this device' }));
+
+    expect(await screen.findByText('No models match.')).toBeInTheDocument();
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+});
+
 // ── The chat's model menu for a Claude Code session ─────────────────────────
 // ui-model-picker#MP-1 (Destin, 2026-09-29): a Claude Code session only ever has
 // its four models, so the menu shows them all with no search field; and "Manage

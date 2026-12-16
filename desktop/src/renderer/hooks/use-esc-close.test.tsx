@@ -335,10 +335,14 @@ describe('useBackReturn', () => {
   it('gives Back somewhere to go when the place is not a popup (a page)', async () => {
     const api: { back?: (r: () => void) => () => void; dismiss?: () => void } = {};
     const reopen = vi.fn();
+    // WHY frames run at once here: the old 50 ms real wait for two animation frames was shorter than
+    // two frames on a loaded macOS runner, so Back had nothing registered yet (red on master CI).
+    // Nothing else opens in this test, so running the frames immediately loses nothing.
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0; });
     render(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
     act(() => { api.back!(reopen); });
-    await frames();
     act(() => api.dismiss!());
+    raf.mockRestore();
     expect(reopen).toHaveBeenCalledTimes(1);
   });
 });

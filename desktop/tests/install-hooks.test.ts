@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'module';
+import path from 'path';
 
 const require = createRequire(import.meta.url);
 const { applyAppHooks } = require('../scripts/install-hooks.js');
@@ -50,6 +51,8 @@ describe('applyAppHooks and the retired write-guard hook', () => {
 // whole matcher group, deleting a user's own hooks that merely looked similar
 // or shared the group.
 describe('applyAppHooks leaves a user\'s own hooks alone', () => {
+  // WHY path.join in the expectations: the app builds the command with path.join,
+  // which yields backslashes on Windows; a hard-coded "/tmp/hooks/relay.js" never matched there.
   it("keeps a user's notify-relay.js hook and registers the app relay once", () => {
     const settings: any = {
       hooks: { PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node ~/bin/notify-relay.js' }] }] },
@@ -57,7 +60,7 @@ describe('applyAppHooks leaves a user\'s own hooks alone', () => {
     applyAppHooks(settings, '/tmp/hooks');
     const cmds = settings.hooks.PostToolUse.flatMap((g: any) => g.hooks.map((h: any) => h.command));
     expect(cmds).toContain('node ~/bin/notify-relay.js');
-    expect(cmds.filter((c: string) => c.includes('"/tmp/hooks/relay.js"'))).toHaveLength(1);
+    expect(cmds.filter((c: string) => c.includes(JSON.stringify(path.join('/tmp/hooks', 'relay.js'))))).toHaveLength(1);
   });
 
   it("keeps a user's hook sharing the app's relay group and removes duplicates", () => {
@@ -71,7 +74,7 @@ describe('applyAppHooks leaves a user\'s own hooks alone', () => {
     applyAppHooks(settings, '/tmp/hooks');
     const cmds = settings.hooks.Stop.flatMap((g: any) => g.hooks.map((h: any) => h.command));
     expect(cmds).toContain('bash /u/mine.sh');
-    expect(cmds.filter((c: string) => c.endsWith('relay.js"'))).toEqual(['node "/tmp/hooks/relay.js"']);
+    expect(cmds.filter((c: string) => c.endsWith('relay.js"'))).toEqual([`node ${JSON.stringify(path.join('/tmp/hooks', 'relay.js'))}`]);
   });
 
   it("keeps a user's PermissionRequest hook and a hook sharing the title group", () => {

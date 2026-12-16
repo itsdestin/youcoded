@@ -43,8 +43,11 @@ interface TerminalSurface {
  *  that asks for less (0.4) would defeat the point and is raised to 0.8. Pack
  *  authors keep full control on flat themes, where readability was never the
  *  problem. */
-export function computeTerminalSurface(bg: ThemeBackground | undefined): TerminalSurface {
+export function computeTerminalSurface(bg: ThemeBackground | undefined, reducedEffects = false): TerminalSurface {
   const declared = bg?.['terminal-opacity'] ?? TERMINAL_DEFAULT_OPACITY;
+  // WHY (Destin, 2026-12-12, lighter-effects deck: "enabling reduce effects should just make everything fully
+  // opaque"): Reduced effects makes every surface solid, the terminal included; the backing token is unchanged.
+  if (reducedEffects) return { backing: hasBackgroundLayer(bg) ? 'panel' : 'canvas', opacity: 1 };
   if (!hasBackgroundLayer(bg)) return { backing: 'canvas', opacity: declared };
   return { backing: 'panel', opacity: Math.max(declared, TERMINAL_WALLPAPER_OPACITY_FLOOR) };
 }
@@ -725,9 +728,13 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   const rawBubbleBlur = theme.background?.['bubble-blur'] ?? 0;
   const panelsBlur = reducedEffects ? 0 : rawPanelsBlur;
   const bubbleBlur = reducedEffects ? 0 : rawBubbleBlur;
-  const panelsOpacity = theme.background?.['panels-opacity']
+  // WHY Reduced effects makes panels and bubbles fully solid (Destin, lighter-effects deck 2026-12-12: "enabling reduce effects
+  // should just make everything fully opaque"): it used to remove only the blur, leaving see-through panels with the wallpaper
+  // sharp behind text. Solid surfaces read better and need no frosting at all, which is what makes the app light on a
+  // computer drawing without its graphics chip (card #351: the frosting was ~90% of the drawing cost there).
+  const panelsOpacity = reducedEffects ? 1 : theme.background?.['panels-opacity']
     ?? (rawPanelsBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
-  const bubbleOpacity = theme.background?.['bubble-opacity']
+  const bubbleOpacity = reducedEffects ? 1 : theme.background?.['bubble-opacity']
     ?? (rawBubbleBlur > 0 ? IMPLICIT_GLASS_OPACITY : 1);
 
   root.style.setProperty('--panels-blur', `${panelsBlur}px`);
@@ -747,9 +754,8 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   // (computeTerminalSurface) so TerminalView can never disagree with the vars.
   // `--terminal-backing` is consumed by the `.xterm-viewport` rule in
   // globals.css (the strip below the last cell row must match the grid).
-  // Reduced-effects does not lift the floor: the wallpaper is still there,
-  // only sharper, so the text needs the backing at least as much.
-  const terminalSurface = computeTerminalSurface(theme.background);
+  // Reduced effects makes the terminal fully solid (computeTerminalSurface).
+  const terminalSurface = computeTerminalSurface(theme.background, reducedEffects);
   const terminalBrightness = theme.background?.['terminal-brightness'] ?? 0.86;
   root.style.setProperty('--terminal-xterm-opacity', String(terminalSurface.opacity));
   root.style.setProperty('--terminal-backing', `var(--${terminalSurface.backing})`);
