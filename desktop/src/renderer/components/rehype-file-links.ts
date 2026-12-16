@@ -20,8 +20,8 @@ const textOf = (node: Element | RootContent): string =>
   node.type === 'text' ? node.value : 'children' in node ? (node.children as RootContent[]).map(textOf).join('') : '';
 
 /**
- * Does the label name a file or an address that is not this one? `calc.py:12` and `src/calc.py` are honest for `/w/src/calc.py`; words of
- * the writer's ("the failing test") claim nothing.
+ * Does the label name a file or an address that is not this one? The file's own name, with or without a line number or the
+ * folders above it, is honest; words of the writer's ("the failing test") claim nothing.
  */
 function claimsAnother(label: string, path: string): boolean {
   const target = path.replace(/\\/g, '/');
