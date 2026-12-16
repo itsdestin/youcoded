@@ -66,4 +66,30 @@ describe('the holder seals its head; the taker waits for it', () => {
     await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
     expect((await rowOf(B))!.hostDeviceName).toBe('B');
   }, 120_000);
+
+  it('a move with no named copy, whose seal has not arrived yet, waits for it and takes its point from the sealed head, never from the longest copy it happens to hold', async () => {
+    const { A, B } = await two([...done(1)]);
+    const fin3 = (await A.svc.finalTranscriptOf(CHAT))!;                    // the head the holder will seal: three lines
+    fs.appendFileSync(fileOf(A), Buffer.concat(done(2))); await A.svc.chatFeedPoke();   // the holder wrote more AFTER that head, and it reached B
+    await W.until(async () => (await rowOf(B))?.lines === 6, 'B holds the longer copy', 20_000);
+    expect(await B.svc.sealOf(CHAT)).toBeNull();
+    let settled = false; let err = '';
+    void B.svc.takeOver(CHAT, { reason: 'chip', knowing: true }).catch((e: Error) => { err = e.message; }).finally(() => { settled = true; });
+    await W.elapse(1_000, 250);
+    expect(settled, 'it is still waiting for the seal').toBe(false);
+    await A.svc.sealHead(CHAT, fin3);                                          // the seal arrives late
+    await W.until(() => settled, 'the takeover finishes', 30_000, 100);
+    expect(err).toBe('');
+    const row = (await rowOf(B))!;
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'the point is the end of the sealed head\'s last reply, not of the longer copy').toBe(2);
+  }, 120_000);
+
+  it('a holder on an older build never seals: a move with no named copy still goes through, after a short wait', async () => {
+    const { B } = await two([...done(1), ...done(2)]);
+    let settled = false; let err = '';
+    void B.svc.takeOver(CHAT, { reason: 'chip', knowing: true }).catch((e: Error) => { err = e.message; }).finally(() => { settled = true; });
+    await W.until(() => settled, 'the takeover finishes', 30_000, 100);
+    expect(err).toBe('');
+    expect((await rowOf(B))!.hostDeviceName).toBe('B');
+  }, 120_000);
 });

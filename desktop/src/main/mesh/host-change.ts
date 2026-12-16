@@ -40,6 +40,8 @@ export interface HostChangeDeps {
 export interface FinalCopy { v: string; lines: number; hash: string }
 /** How long a takeover waits for the old host's final copy to arrive before it gives up (inside the move's own wait of three tries of six seconds). */
 const FINAL_WAIT_MS = 12_000;
+/** How long a move with no named copy waits for the holder's seal to show up before it falls back to the older rule (a holder on an older build never seals). */
+const SEAL_APPEAR_MS = 3_000;
 type Dec = Decision & DecisionTools;
 interface Copy { wire: Buffer; local: Buffer; writer: string }
 
@@ -103,9 +105,20 @@ export class HostChange {
     // WHY the seal when no copy is named (one writer per chat): a MOVE (reason 'chip') whose answer carried no final copy still has the holder's durable seal in the log; the takeover waits for exactly that head, the same
     // way. A Continue-here (any other reason) never waits for a seal: its holder may be gone, and it must never be a hard block (it proceeds from the best head it holds, below).
     let sealed: { lines: number; hash: string } | null = null;
-    if (!o.final && o.reason === 'chip') { const s = await this.#d.ctl.currentSeal(chat, this.#d.roster.decideView()); if (s) sealed = { lines: s.lines, hash: s.hash }; }
+    const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    if (!o.final && o.reason === 'chip') {
+      // WHY it waits a few seconds for a seal that has not arrived yet (review): the holder writes its seal BEFORE it answers, but the two travel separately, so the answer can win. Guessing "the longest copy held" at that moment is exactly what
+      // the seal exists to prevent. A holder on an older build never seals, so the wait is short and ends in the older rule (it must still work); a Continue here (any other reason) never waits.
+      const seen = now(); const until = seen + Math.min(SEAL_APPEAR_MS, o.finalWaitMs ?? FINAL_WAIT_MS);
+      for (;;) {
+        const s = await this.#d.ctl.currentSeal(chat, this.#d.roster.decideView());
+        if (s) { sealed = { lines: s.lines, hash: s.hash }; break; }
+        if (now() >= until) { this.#d.log?.('takeover-no-seal', {}); break; }
+        await sleep(250);
+      }
+    }
     if (o.final || sealed) {
-      const f = o.final ?? { v: '', ...sealed! }; const now = this.#d.now ?? Date.now; const sleep = this.#d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+      const f = o.final ?? { v: '', ...sealed! };
       const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
       for (;;) {
         // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
