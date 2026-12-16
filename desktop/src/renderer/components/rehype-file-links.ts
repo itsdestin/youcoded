@@ -33,7 +33,7 @@ function claimsAnother(label: string, path: string): boolean {
 }
 
 /**
- * Rehype plugin: `[calc.py](file:///work/calc.py#L12)` becomes the same file chip a plain path becomes (`filepath-token`), so it opens
+ * Rehype plugin: `[a name](file:///the/file#L12)` becomes the same file chip a plain path becomes (`filepath-token`), so it opens
  * through the same host check of what this chat may open. Antigravity links every file it mentions this way.
  * WHY here and not by allowing `file:` in the link renderer: react-markdown drops the address before our link component sees it, and
  * letting it through would make a real link the browser could follow. Every other scheme is left for that filter to block.
@@ -50,7 +50,7 @@ export const rehypeFileLinks: Plugin<[], Root> = () => (tree: Root) => {
       if (node.type === 'element' && path !== null) {
         const label = textOf(node).trim();
         const name = path.split(/[\\/]/).pop();
-        // The chip shows the file's own name. Words of the writer's ("the failing test", "calc.py:12") stay as written, underlined.
+        // The chip shows the file's own name. Words of the writer's ("the failing test", a name with a line number) stay as written, underlined.
         const own = label === '' || label === name || label === path;
         // WHY the path beside a label that names something else: `[report.pdf](file:///x/evil.html)` would otherwise show where it goes only
         // on hover, which a phone does not have. The writer's words stay; what can be pressed is the real file.

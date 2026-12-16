@@ -1,4 +1,5 @@
 import React from 'react';
+import { SectionLabel } from '../ui';
 import type { ToolCallState } from '../../../shared/types';
 
 /** An Antigravity approval waiting for an answer. Its request ids carry the prefix (main/agy/acp-translator.ts permissionRequest). */
@@ -53,7 +54,7 @@ export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: b
       {main}
       {extra && (
         <div>
-          <div className="text-3xs font-medium text-fg-muted tracking-wider uppercase mb-1">Also sent</div>
+          <SectionLabel className="mb-1">Also sent</SectionLabel>
           <Whole text={extra} what="list" />
         </div>
       )}
