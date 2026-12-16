@@ -12,7 +12,7 @@ import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { ChatState, ToolCallState } from '../src/renderer/state/chat-types';
 import { hasHelperAsk, helperAsksOf } from '../src/renderer/utils/specialist-cards';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
-import { replayAgy, type AgyReplay } from './helpers/agy-replay';
+import { recordedLines, replayAgy, type AgyReplay } from './helpers/agy-replay';
 import { recordedReports } from './helpers/agy-reports';
 
 const README_CALL = 'call_9351772527843619197'; // the call that started the README sub-agent
@@ -55,7 +55,7 @@ function screen(entries: Array<TranscriptEvent | HookEvent>, live = true): Map<s
   for (const entry of entries) {
     if ('payload' in entry) { const a = hookEventToAction(entry); if (a) state = chatReducer(state, a); continue; }
     // WHY the rename: turning the call into the app's sub-agent card is the translator's part (parallel.md, "cards"); with it done this changes nothing.
-    const e = entry.type === 'tool-use' && [README_CALL, CALC_CALL].includes(entry.data.toolUseId) ? { ...entry, data: { ...entry.data, toolName: 'Agent' } } as TranscriptEvent : entry;
+    const e = entry.type === 'tool-use' && entry.data.toolInput.agyTool === 'invoke_subagent' ? { ...entry, data: { ...entry.data, toolName: 'Agent' } } as TranscriptEvent : entry;
     for (const a of eventToAction(e, { live })) state = chatReducer(state, a);
   }
   return state.get(SID)!.toolCalls;
@@ -130,6 +130,38 @@ describe('a real run with two sub-agents', () => {
     expect(card.ccBackground).toMatchObject({ status: 'completed' });
     expect(buildReseed(run.events)!.text).not.toContain('wc -l');
   });
+});
+
+// Recorded 2026-12-16 with the shipped plugin: one sub-agent's command waited four seconds for an answer while the other went on working.
+it('a real run where one sub-agent waits for approval while the other works: the approval stays, and nothing is drawn twice', async () => {
+  const list = await recordedReports('hook-sub-ask');
+  const acp = recordedLines('sub-ask');
+  const askedAt = acp.find((l) => l.msg.method === 'session/request_permission')!.t;
+  const answeredAt = acp.find((l) => l.dir === 'out' && l.msg.method === undefined)!.t;
+  let hear!: (r: AgyReport) => void;
+  let given = 0;
+  /** Hand over what had been reported by then. Both files run on one clock. */
+  const until = (time: number) => { while (given < list.length && list[given].at < time) hear(list[given++].report); };
+  const events: TranscriptEvent[] = [];
+  const marks: number[] = [];
+  let launched = 0;
+  const run = await replayAgy('sub-ask', { host: {
+    openReports: async (onReport) => { hear = onReport; return { env: {}, close: () => undefined }; },
+    onTranscriptEvent: (e) => {
+      events.push(e);
+      if (e.type !== 'tool-result' || e.data.backgroundTaskId) return;
+      if (!e.data.parentAgentToolUseId && ++launched === 2) until(askedAt);
+      else if (marks.length) until(Infinity); // the approved command has finished
+    },
+    onPermissionRequest: () => { marks.push(events.length); until(answeredAt); marks.push(events.length); },
+  } });
+  const [asked, answered] = marks;
+  expect(events.slice(asked, answered).some((e) => e.type === 'assistant-text')).toBe(true); // the other one did report meanwhile
+  const waiting = screen([...events.slice(0, asked), await askEvent(run.asks[0]), ...events.slice(asked, answered)]);
+  expect(helperAsksOf(waiting)).toMatchObject([{ toolName: 'Bash', requestId: run.asks[0].requestId, input: { command: 'wc -l README.md' }, specialist: { title: 'README Line Counter', agentType: 'self' } }]);
+  const cards = [...screen(events).values()];
+  expect(cards.map(steps)).toEqual([['Read:complete', 'Bash:complete', 'text'], ['Read:complete', 'text']]);
+  for (const card of cards) expect(card.ccBackground).toMatchObject({ status: 'completed', result: expect.stringMatching(/2 lines|add/) });
 });
 
 // Below, the tracker alone: hand-ordered events around the recorded reports.

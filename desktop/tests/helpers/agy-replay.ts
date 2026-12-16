@@ -23,12 +23,15 @@ import { FAKE_AGY } from './agy-acp-harness';
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
-export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring'] as const;
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring'] as const;
 /** `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
  * `cancel`: Stop while a background command and an ordinary one run. */
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
-/** Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation. */
-export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp'] as const;
+/**
+ * Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation, and
+ * `hook-sub-ask` during the same run as `sub-ask`, on one clock: its `at` counts from the same moment as that conversation's `t`.
+ */
+export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp', 'hook-sub-ask'] as const;
 export type AgyHookRecording = (typeof AGY_HOOK_RECORDINGS)[number];
 
 export interface RecordedLine { t: number; dir: 'in' | 'out' | 'err' | 'exit'; msg: JsonRpcMessage }
