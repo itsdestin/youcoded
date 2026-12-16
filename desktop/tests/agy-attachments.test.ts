@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { promptBlocks } from '../src/main/agy/attachments';
 import { findChannel } from '../src/main/ipc/channel-table';
 import { IMAGE_LIMITS_DEFAULT } from '../src/main/harness/capability-profile';
-import { MAX_ATTACHMENT_BYTES } from '../src/main/harness/image-support';
+import { downscaledNote, MAX_ATTACHMENT_BYTES } from '../src/main/harness/image-support';
 import { reportSendFailure } from '../src/renderer/state/native-send-copy';
 import { recordedLines, replayAgy } from './helpers/agy-replay';
 
@@ -35,11 +36,38 @@ describe('promptBlocks', () => {
   });
 
   it('uses the limits native Google chats use, and sends the shrunk copy when one was made', async () => {
-    const small = file('small.jpg', PNG);
-    const prepare = vi.fn(async () => ({ kind: 'prepared' as const, path: small, mediaType: 'image/jpeg' as const, width: 9000, height: 9000, preparedWidth: 64, preparedHeight: 64 }));
+    const small = file('small.png', PNG);
+    const prepare = vi.fn(async () => ({ kind: 'prepared' as const, path: small, mediaType: 'image/png' as const, width: 9000, height: 9000, preparedWidth: 64, preparedHeight: 64 }));
     const out = await promptBlocks([file('big.png', pngOf(9000, 9000))], { prepare });
     expect(prepare).toHaveBeenCalledWith(path.join(tmp, 'big.png'), IMAGE_LIMITS_DEFAULT);
-    expect(out).toEqual({ ok: true, blocks: [{ type: 'image', mimeType: 'image/jpeg', data: PNG.toString('base64') }] });
+    expect(out).toEqual({ ok: true, blocks: [{ type: 'image', mimeType: 'image/png', data: PNG.toString('base64') },
+      { type: 'text', text: downscaledNote({ path: '/x/big.png', width: 9000, height: 9000 }, { width: 64, height: 64 }) }] }); // the words a native chat uses
+  });
+
+  it('labels a picture by what it is, not by its name', async () => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 40, 0, 60, 3]), Buffer.alloc(20)]);
+    const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([10, 0, 10, 0]), Buffer.alloc(20)]);
+    const types = async (...files: string[]) => { const r = await promptBlocks(files, asIs); return r.ok && r.blocks.map((b: any) => b.mimeType); };
+    expect(await types(file('really-jpeg.png', jpeg), file('really-gif.jpg', gif), file('really-png.webp'))).toEqual(['image/jpeg', 'image/gif', 'image/png']);
+  });
+
+  it('holds back pictures that are each fine but too much together, before reading them', async () => {
+    const heavy = [1, 2, 3].map((n) => file(`heavy${n}.png`, pngOf(64, 64, 8 * 1024 * 1024)));
+    const read = vi.spyOn(fs.promises, 'readFile');
+    expect(await promptBlocks(heavy, asIs)).toEqual({ ok: false, reason: 'pictures-too-large', file: '' });
+    expect(read).not.toHaveBeenCalled(); read.mockRestore();
+    expect((await promptBlocks(heavy.slice(0, 2), asIs)).ok).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('never opens something that is not a file: a pipe or a device named like a picture', async () => {
+    const pipe = path.join(tmp, 'pipe.png'); execFileSync('mkfifo', [pipe]);
+    const device = path.join(tmp, 'zero.png'); fs.symlinkSync('/dev/zero', device);
+    const prepare = vi.fn(async () => ({ kind: 'unchanged' as const }));
+    for (const p of [pipe, device, tmp + '/folder.png']) {
+      if (p.endsWith('folder.png')) fs.mkdirSync(p);
+      expect(await promptBlocks([p], { prepare })).toEqual({ ok: false, reason: 'picture-unreadable', file: path.basename(p) });
+    }
+    expect(prepare).not.toHaveBeenCalled(); // the shrinker would open it too
   });
 
   it('holds the message back for a picture that is too large, naming it', async () => {
@@ -77,6 +105,12 @@ describe('native:send for an Antigravity chat', () => {
     expect(await send(rt, { text: 'x', attachments: [file('ok.png'), path.join(tmp, 'gone.png')], sendId: 's1' })).toEqual({ status: 'failed', reason: 'picture-unreadable', file: 'gone.png' });
     expect(agy).not.toHaveBeenCalled();
     expect(rt.records.noteSend).not.toHaveBeenCalled();
+  });
+
+  it('a message agy itself turns down is not reported as a chat that stopped running', async () => {
+    const refused = vi.fn(async () => ({ status: 'not-sent', reason: 'bad image', refused: true }));
+    expect(await send(runtime(refused), { text: 'x' })).toEqual({ status: 'failed', reason: 'refused' });
+    expect(await send(runtime(vi.fn(async () => ({ status: 'not-sent', reason: 'gone' }))), { text: 'x' })).toEqual({ status: 'failed', reason: 'not-live' });
   });
 
   it('keeps the order typed: a plain message waits for the picture before it, but not for agy to answer that one', async () => {
@@ -125,6 +159,8 @@ describe('what the person is told', () => {
     const said = (r: any): string => { let words = ''; reportSendFailure('a', r, (m) => { words = m; }); return words; };
     expect(said({ status: 'failed', reason: 'picture-too-large', file: 'a$&b.png' })).toBe("a$&b.png is too large to send. Your message wasn't sent. It's still in the box.");
     expect(said({ status: 'failed', reason: 'picture-unreadable', file: 'a.png' })).toBe("a.png couldn't be read. Your message wasn't sent. It's still in the box.");
+    expect(said({ status: 'failed', reason: 'pictures-too-large', file: '' })).toBe("These pictures are too large to send together. Your message wasn't sent. It's still in the box.");
+    expect(said({ status: 'failed', reason: 'refused' })).toBe("This chat couldn't take your message. Your message wasn't sent.");
     expect(said({ status: 'failed', reason: 'picture-unreadable' })).toBe("A picture couldn't be read. Your message wasn't sent. It's still in the box.");
   });
 });

@@ -79,6 +79,8 @@ export const SKILL_UNREADABLE_MARK = "Its instructions can't be read. Reinstall 
 export const skillWhichOne = (skill: string): string => `Two skills are called /${skill}. Which one did you mean?`;
 
 // ---- Sentences that used to sit beside the code that raised them (moved here with NO wording change, review consolidation) ----
+/** The chat refused the message outright: nothing was sent. */
+export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** A send the app knows was refused for a stated reason: held back, the words stay. The keys ARE the reasons that count as "held back" (native-send-copy). */
 export const SEND_HELD_BACK = {
   compacting: 'Conversation is compacting. Wait for it to finish, then send your message.',
@@ -89,13 +91,13 @@ export const SEND_HELD_BACK = {
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
   'picture-too-large': `A picture is too large to send. ${MESSAGE_NOT_SENT}`,
   'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
+  'pictures-too-large': `These pictures are too large to send together. ${MESSAGE_NOT_SENT}`,
+  refused: CHAT_COULDNT_TAKE_MESSAGE,
 } as const;
 /** The same sentence with the picture's own name, so you know which of several to remove. WHY a function as the replacement: a `$` in a file name is not a pattern. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
-/** The chat refused the message outright: nothing was sent. */
-export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** Resuming/handing off a chat when this device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
 /** An Antigravity chat opened on another device cannot be taken over here (cross-device Antigravity is a later slice). */

@@ -223,7 +223,7 @@ describe('AgyHost steering', () => {
     const undelivered: Array<{ uuid: string; text: string }> = [];
     const r = rig([{ fixture: refused }], { onUndelivered: (info) => undelivered.push(info) });
     await r.host.start();
-    expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent' });
+    expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent', refused: true });
     const line = r.events.find((e) => e.type === 'user-message')!;
     expect(undelivered).toEqual([{ uuid: line.uuid, text: 'hello' }]);
   });
@@ -243,7 +243,9 @@ describe('AgyHost a message that was never written', () => {
       },
     });
     await r.host.start();
-    expect(await r.host.send('hello')).toMatchObject({ status: 'not-sent' });
+    const gone = await r.host.send('hello');
+    expect(gone).toMatchObject({ status: 'not-sent' });
+    expect(gone).not.toHaveProperty('refused');
     const line = r.events.find((e) => e.type === 'user-message')!;
     expect(undelivered).toEqual([{ uuid: line.uuid, text: 'hello' }]);
   });
