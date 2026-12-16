@@ -15,7 +15,7 @@ import { ensurePrivateTempDir } from '../private-temp-dir';
 export interface ToolServerConfig { command: string; args: string[]; env?: Record<string, string> }
 
 /**
- * `node launcher.js <settings file> <server name>`: reads the server's settings and becomes that server.
+ * `node launcher.cjs <settings file> <server name>`: reads the server's settings and becomes that server.
  * WHY a launcher: the servers read their settings from the environment, as Claude Code gives them; this way they stay unchanged.
  */
 const LAUNCHER_JS = `'use strict';
@@ -84,7 +84,8 @@ export class AgyToolFiles {
     // WHY a folder inside the project is still used when there is no other (a project that is the whole disk): the file is private there too.
     for (const root of outside.length ? outside : roots) {
       const dir = path.join(await this.base(root), `${process.pid}-${randomBytes(4).toString('hex')}`);
-      const launcher = path.join(dir, 'launcher.js');
+      // WHY .cjs: a package.json further up that says "type": "module" would make Node refuse `require` in a .js file.
+      const launcher = path.join(dir, 'launcher.cjs');
       const settings = path.join(dir, 'settings.json');
       let removed = false;
       const write = async () => {
@@ -105,7 +106,8 @@ export class AgyToolFiles {
           launcher, settings, remove,
           // WHY: temporary folders are cleaned by the system; a chat open for days still needs its tools when agy is restarted.
           ensure: async () => {
-            if (removed || await fs.promises.access(settings).then(() => true, () => false)) return;
+            // WHY both: a cleaner goes by a file's age and can take either one alone.
+            if (removed || await Promise.all([launcher, settings].map((f) => fs.promises.access(f))).then(() => true, () => false)) return;
             await write();
             if (removed) await remove(); // closed while it was being written
           },

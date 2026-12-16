@@ -245,7 +245,6 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
   fs.mkdirSync(dir, { recursive: true });
 
   const serverPath = path.join(dir, 'send-user-link-mcp.js');
-  fs.writeFileSync(serverPath, LINK_SERVER_JS, 'utf8');
 
   const configPath = path.join(dir, 'mcp-config.json');
   const config = {
@@ -253,7 +252,17 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
       [CLAUDE_CODE_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath] },
     },
   };
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+  // WHY written beside and then moved over: every chat rewrites these two shared files, and another chat's server may be reading them at
+  // that moment; written in place it could read half a file.
+  for (const [file, content] of [[serverPath, LINK_SERVER_JS], [configPath, JSON.stringify(config, null, 2)]]) {
+    const fresh = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(fresh, content, 'utf8');
+    try { fs.renameSync(fresh, file); } catch {
+      // Windows refuses to replace a file another program has open: write it in place, as before.
+      fs.rmSync(fresh, { force: true });
+      fs.writeFileSync(file, content, 'utf8');
+    }
+  }
 
   // A FILE path, not inline JSON: --mcp-config accepts either, but these args
   // reach node-pty, which re-joins them into a single command line on Windows.

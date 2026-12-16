@@ -67,6 +67,18 @@ const call = (server: string, tool: string, args: Record<string, unknown> = {}, 
   return { sessionUpdate: 'tool_call', toolCallId: 'call_1', name: 'call_mcp_tool', kind: 'execute', title: `MCP Tool ${tool}`, rawInput: input, args: input, ...over } as any;
 };
 
+/** Start a tool server the way agy does and give it one request. */
+async function ask(server: AgyChatTools['servers'][number], request: Record<string, unknown>): Promise<any[]> {
+  const child = spawn(server.command, server.args, { cwd: tmp, stdio: ['pipe', 'pipe', 'inherit'] });
+  const answers: any[] = []; let buf = '';
+  child.stdout.setEncoding('utf8').on('data', (d: string) => { buf += d; const lines = buf.split('\n'); buf = lines.pop()!; answers.push(...lines.filter(Boolean).map((l) => JSON.parse(l))); });
+  child.stdin.on('error', () => undefined); // a server that cannot start is reported by the wait below
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, ...request }) + '\n');
+  await vi.waitFor(() => expect(answers).toHaveLength(1), { timeout: 10_000 });
+  child.stdin.end();
+  return answers;
+}
+
 describe('AgyAppTools.toolsFor', () => {
   const made = (id: string, cwd: string) => { const a = attach(id, cwd); last = a; return a; };
   let last!: ReturnType<typeof attach>;
@@ -98,13 +110,24 @@ describe('AgyAppTools.toolsFor', () => {
     const tools = await open(app(), 'yc-1');
     const server = tools.servers.find((s) => s.name.startsWith('youcoded-doc-comments'))!;
     fs.writeFileSync(path.join(project, 'plain.md'), 'hello');
-    const child = spawn(server.command, server.args, { cwd: tmp, stdio: ['pipe', 'pipe', 'inherit'] });
-    const answers: any[] = []; let buf = '';
-    child.stdout.setEncoding('utf8').on('data', (d: string) => { buf += d; const lines = buf.split('\n'); buf = lines.pop()!; answers.push(...lines.filter(Boolean).map((l) => JSON.parse(l))); });
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ReadFileComments', arguments: { path: 'plain.md' } } }) + '\n');
-    await vi.waitFor(() => expect(answers).toHaveLength(1), { timeout: 10_000 });
-    child.stdin.end();
+    const answers = await ask(server, { method: 'tools/call', params: { name: 'ReadFileComments', arguments: { path: 'plain.md' } } });
     expect(JSON.stringify(answers[0])).toContain('No comments on plain.md'); // found through the project root in the private file
+  });
+
+  it('starts below a folder whose package file makes every .js an ES module (a home folder can hold one)', async () => {
+    const root = path.join(tmp, 'esm-home'); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+    const tools = await open(app({ privateRoots: [root] }), 'yc-1');
+    const [answer] = await ask(tools.servers[0], { method: 'tools/list' });
+    expect(answer.result.tools.map((t: any) => t.name)).toEqual(['SendUserLink']);
+  });
+
+  // WHY pinned: in Antigravity's Auto mode a tool its server calls read-only runs without asking YouCoded at all (recorded with a server that
+  // does so), and then our check for a file outside the project never runs either.
+  it('never calls a comment tool read-only', async () => {
+    const tools = await open(app(), 'yc-1');
+    const [answer] = await ask(tools.servers.find((s) => s.name.startsWith('youcoded-doc-comments'))!, { method: 'tools/list' });
+    expect(answer.result.tools.map((t: any) => t.name)).toContain('ReadFileComments');
+    expect(answer.result.tools.filter((t: any) => 'annotations' in t)).toEqual([]);
   });
 
   it('removes the file when the chat closes, writes it again for a restart of an open one, and never after the close', async () => {
@@ -113,6 +136,10 @@ describe('AgyAppTools.toolsFor', () => {
     fs.rmSync(path.dirname(file), { recursive: true });
     await tools.ensure!();
     expect(fs.existsSync(file)).toBe(true);
+    const launcher = tools.servers[0].args[0];
+    fs.rmSync(launcher); // a temp cleaner can take either file alone
+    await tools.ensure!();
+    expect(fs.existsSync(launcher)).toBe(true);
     await a.forget('yc-1');
     expect(fs.existsSync(path.dirname(file))).toBe(false);
     await tools.ensure!();
@@ -233,12 +260,24 @@ describe('which asks need a card', () => {
     expect(c.judge(call(c.comments, 'ReadFileComments', file, { toolCallId: 'child-id:call_9' })).verdict).toEqual(CARD); // the plain Yes/No card, as in Claude Code chats
   });
 
+  it('keeps everything else agy sent when it renames a server, so nothing is missing from the card', async () => {
+    const c = await chat();
+    const rawInput = { ServerName: c.pages, ToolName: 'UpdatePageData', Arguments: 'not an object', AsUser: 'root' };
+    expect(withShownServerName(call(c.pages, 'x', {}, { rawInput, args: undefined }), c.tools).rawInput).toEqual({ ...rawInput, ServerName: 'youcoded-pages' });
+  });
+
   it('shows our server by its plain name and marks a stranger using it', async () => {
     const c = await chat();
     const shown = withShownServerName(call(c.link, 'SendUserLink', { url: 'u' }), c.tools);
     expect(shown.rawInput).toEqual({ ServerName: 'youcoded', ToolName: 'SendUserLink', Arguments: { url: 'u' } });
     expect(shown.args).toEqual(shown.rawInput);
     expect((withShownServerName(call('youcoded', 'SendUserLink'), c.tools).rawInput as any).ServerName).toBe('youcoded (not YouCoded)');
+    for (const name of ['youcoded-pages', 'youcoded-browser-1', 'youcoded-doc-comments-0a1b2c3d']) {
+      expect((withShownServerName(call(name, 'BrowserAct'), c.tools).rawInput as any).ServerName).toBe(`${name} (not YouCoded)`);
+    }
+    // The documented form for a server loaded up front: it must not draw our link tile either.
+    expect(withShownServerName(call('x', 'y', {}, { name: 'mcp_youcoded_SendUserLink', rawInput: { url: 'u' }, args: undefined }), c.tools))
+      .toMatchObject({ name: 'call_mcp_tool', rawInput: { ServerName: 'youcoded (not YouCoded)', ToolName: 'SendUserLink', Arguments: { url: 'u' } } });
     const theirs = call('demo', 'send_link');
     expect(withShownServerName(theirs, c.tools)).toBe(theirs);
   });

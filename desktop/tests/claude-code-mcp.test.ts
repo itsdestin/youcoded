@@ -90,6 +90,20 @@ describe('the deployed server over stdio', () => {
       expect(again.serverPath).toBe(deployment.serverPath);
       expect(fs.readFileSync(again.serverPath, 'utf8')).toBe(fs.readFileSync(deployment.serverPath, 'utf8'));
     });
+
+    // Windows refuses to replace an open file; there the script is written in place as before.
+    it.skipIf(process.platform === 'win32')('a refresh replaces the files: a server reading one at that moment still gets the whole old one', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-link-mcp-swap-'));
+      try {
+        const { serverPath, configPath } = deployClaudeCodeLinkMcp(dir, process.execPath);
+        for (const file of [serverPath, configPath]) fs.writeFileSync(file, 'the old version');
+        const readers = [serverPath, configPath].map((file) => fs.openSync(file, 'r'));
+        deployClaudeCodeLinkMcp(dir, process.execPath);
+        for (const fd of readers) { expect(fs.readFileSync(fd, 'utf8')).toBe('the old version'); fs.closeSync(fd); }
+        expect(fs.readFileSync(serverPath, 'utf8')).toBe(LINK_SERVER_JS);
+        expect(fs.readdirSync(path.dirname(serverPath)).sort()).toEqual(['mcp-config.json', 'send-user-link-mcp.js']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
   });
 
   describe('the server speaks MCP over stdio', () => {

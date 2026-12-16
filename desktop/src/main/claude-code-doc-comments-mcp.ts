@@ -752,6 +752,8 @@ var COMMENT_SELECTOR_SCHEMA = {
 var PATH_PROP = { type: 'string', description: 'Absolute or workspace-relative path of the commented file.' };
 var COMMENT_ID_PROP = { type: 'string', description: 'The comment id — from a prior ReadFileComments call, or a reference the user handed you.' };
 
+// WHY no tool here may carry a read-only label (annotations.readOnlyHint), ReadFileComments included: Antigravity's Auto mode runs a
+// tool labelled that way without asking YouCoded, and our check for a file outside the project would be skipped with the question.
 var TOOLS = [
   {
     name: 'ReadFileComments',

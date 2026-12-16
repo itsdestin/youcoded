@@ -45,14 +45,17 @@ export function mcpCallOf(call: AcpToolCallFields, tools: AgyChatTools | undefin
 
 /**
  * The same tool message with our server's plain name in place of its random one, for the chat and its saved copy.
- * WHY another server that calls itself by our plain name is marked: otherwise it would draw YouCoded's own link tile.
+ * WHY a stranger whose name begins like ours is marked: the cards know YouCoded's link, Browser and comment tools by those names, so it
+ * would otherwise be drawn as one of them. Approval never goes by these names (app-tools.ts `judge` uses the real one).
  */
 export function withShownServerName(call: AcpToolCallFields, tools: AgyChatTools | undefined): AcpToolCallFields {
-  const mcp = mcpCallOf(call, tools);
+  const stranger = /^mcp_(youcoded[^_]*)_(.+)$/.exec(call.name ?? '');
+  const mcp = mcpCallOf(call, tools) ?? (stranger ? { server: stranger[1], tool: stranger[2], args: inputOf(call) } : undefined);
   if (!mcp) return call;
   const ours = tools?.shownNames.get(mcp.server);
-  const shown = ours ?? (mcp.server === CLAUDE_CODE_MCP_SERVER_ID ? `${mcp.server} (not YouCoded)` : mcp.server);
+  const shown = ours ?? (mcp.server.startsWith(CLAUDE_CODE_MCP_SERVER_ID) ? `${mcp.server} (not YouCoded)` : mcp.server);
   if (shown === mcp.server && call.name === 'call_mcp_tool') return call;
-  const input = { ServerName: shown, ToolName: mcp.tool, Arguments: mcp.args };
+  // WHY only the name is replaced in the first form: whatever else agy sent must still reach the card the person approves from.
+  const input = call.name === 'call_mcp_tool' ? { ...inputOf(call), ServerName: shown } : { ServerName: shown, ToolName: mcp.tool, Arguments: mcp.args };
   return { ...call, name: 'call_mcp_tool', rawInput: input, ...(call.args !== undefined ? { args: input } : {}) };
 }

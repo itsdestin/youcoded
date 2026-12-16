@@ -103,6 +103,8 @@
     {"file": "claude-code-context.ts", "fn": "userInstructionsPath", "call": "fs.existsSync", "count": 1},
     {"file": "claude-code-mcp.ts", "fn": "deployClaudeCodeLinkMcp", "call": "fs.mkdirSync", "count": 1},
     {"file": "claude-code-mcp.ts", "fn": "deployClaudeCodeLinkMcp", "call": "fs.writeFileSync", "count": 2},
+    {"file": "claude-code-mcp.ts", "fn": "deployClaudeCodeLinkMcp", "call": "fs.renameSync", "count": 1, "reason": "moves two tiny files into place once per chat, so another chat's tool server never reads half of one; same non-async createSession as the writes beside it"},
+    {"file": "claude-code-mcp.ts", "fn": "deployClaudeCodeLinkMcp", "call": "fs.rmSync", "count": 1, "reason": "only when Windows refuses that move: removes the one small temporary file"},
     {"file": "claude-code-registry.ts", "fn": "hasPluginManifest", "call": "fs.existsSync", "count": 2},
     {"file": "claude-code-registry.ts", "fn": "listInstalledPluginDirs", "call": "fs.existsSync", "count": 2},
     {"file": "claude-code-registry.ts", "fn": "listInstalledPluginDirs", "call": "fs.readdirSync", "count": 2},

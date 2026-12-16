@@ -203,8 +203,7 @@ export class AgyHost {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     if (this.client) await this.discard(this.client); // a second start/resume replaces, never leaks, the first process
     await this.options.tools?.ensure?.().catch(() => { /* benign: agy then starts without these tools, which it reports itself */ });
-    if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
-    // WHY checked again: destroy() can run while the old process is being discarded; spawning a new one then would leak it.
+    // WHY checked again: destroy() can run while the old process is being discarded or the tools are checked; spawning a new one then would leak it.
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     const clientOptions: AgyClientOptions = {
       cwd: this.options.cwd, binaryPath: this.options.agyPath, resolveCommand: this.options.resolveCommand, ...this.options.clientOptions,
