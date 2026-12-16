@@ -5,7 +5,7 @@ import os from 'node:os';
 import { adminCommandVerdict } from '../harness/tools/admin-command';
 import { destructiveRmVerdict } from '../harness/tools/rm-target';
 import { secretPathVerdict } from '../harness/tools/bash-secret-paths';
-import { protectedConfigStop } from '../harness/tools/protected-config';
+import { protectedConfigStop } from '../harness/tools/protected-config-bash';
 import { checkPathGuard } from '../harness/tools/guards';
 import { decidePermission } from '../harness/permission-engine';
 import { rememberedRulesFor } from '../harness/harness-session';
