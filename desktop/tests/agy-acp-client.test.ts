@@ -418,7 +418,7 @@ describe('AgyAcpClient environment', () => {
     CLAUDE_DESKTOP_SESSION_ID: 'other-chat', CLAUDE_DESKTOP_PIPE: '/pipe', CLAUDE_CODE_MESSAGING_TOKEN: 't', CLAUDE_CODE_MESSAGING_SOCKET: '/s',
     YOUCODED_ASKPASS_SOCKET: '/ask', ANTIGRAVITY_CONVERSATION_ID: 'outer', ANTIGRAVITY_CSRF_TOKEN: 'outer',
   };
-  const otherSignIn = { GEMINI_API_KEY: 'k', GOOGLE_API_KEY: 'k', GOOGLE_GENAI_USE_VERTEXAI: 'true', GOOGLE_GENAI_USE_ENTERPRISE: 'true', GOOGLE_GEMINI_BASE_URL: 'http://x', AGY_ADC_AUTH: '1' };
+  const otherSignIn = { GEMINI_API_KEY: 'k', GOOGLE_API_KEY: 'k', GOOGLE_GENAI_USE_VERTEXAI: 'true', GOOGLE_GENAI_USE_ENTERPRISE: 'true', GOOGLE_GEMINI_BASE_URL: 'http://x', AGY_ADC_AUTH: '1', CLOUD_CODE_URL: 'http://x' };
   const poisoned = { ...own, ...inheritedSession, ...appPrivate, ...otherSignIn };
 
   it('passes the whole environment on, minus other sessions, app-private channels and anything that would replace the subscription sign-in', () => {

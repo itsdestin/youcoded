@@ -46,7 +46,8 @@ export function resolveClaude(explicit) {
 export function cleanEnv(src = process.env) {
   const env = {};
   for (const [k, v] of Object.entries(src)) {
-    if (/^CLAUDE/.test(k) || k === 'ANTHROPIC_API_KEY') continue;
+    // WHY the control prefix: pty-worker.js no longer removes it, and the outer session's control address/token must not reach the test claude.
+    if (/^CLAUDE/.test(k) || /^YOUCODED_CC_CONTROL_/i.test(k) || k === 'ANTHROPIC_API_KEY') continue;
     env[k] = v;
   }
   return env;

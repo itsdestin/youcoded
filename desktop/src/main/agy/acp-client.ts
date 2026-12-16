@@ -23,6 +23,8 @@ export { AcpRpcError, AgyProcessError } from './acp-types';
 // GOOGLE_CLOUD_PROJECT stay: they are the person's own cloud tools' settings, and agy's messages tie that sign-in to AGY_ADC_AUTH.
 const OTHER_SIGN_IN = new Set([
   'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_GEMINI_BASE_URL',
+  // WHY: the 1.5.32 program logs "Overriding CloudCodeServerURL via CLOUD_CODE_URL"; set, it would send the chat to another server.
+  'CLOUD_CODE_URL',
 ]);
 // The app's private channels and another chat's identity. For a Claude session pty-worker.js REPLACES the CLAUDE_DESKTOP_ pair; agy gets
 // none, so an inherited one would report into a stranger's chat. ANTIGRAVITY_ names are what agy gives the commands it runs (`misc`
