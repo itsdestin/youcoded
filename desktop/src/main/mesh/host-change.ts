@@ -18,7 +18,6 @@ import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, 
 import type { DecideRoster } from './control/decide';
 import { planRelation } from './control/combine';
 import { keepThroughLastPrompt } from './real-prompt';
-import { messageLinesInStore } from './store/file-messages';
 import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -207,7 +206,7 @@ export class HostChange {
     for (const t of d.tails) {
       // WHY a chip takeover whose old host kept writing is looked at too (one writer per chat, phase C): a move owes nothing by design (fate 'none'), but a REAL message the old holder wrote after its seal must not
       // vanish from every list. Only the old holder itself speaks for it, and only when the lines after the takeover point hold a real message (see below); exit bookkeeping never does.
-      const lateChip = t.fate === 'none' && t.kind === 'takeover' && !t.loser && !t.release && t.owner === this.#self;
+      const lateChip = (t.fate === 'none' || t.fate === 'unfinished') && t.kind === 'takeover' && !t.loser && t.owner === this.#self;
       if (t.owner === null || (t.fate !== 'waiting' && !lateChip)) continue;
       const mine = t.owner === this.#self;
       if (!mine && !(onBehalf && d.isRemoved(t.owner))) continue;
@@ -228,7 +227,9 @@ export class HostChange {
         }
       }
       // WHY nothing is written for a late tail with no real message in it (the exit bookkeeping Claude Code writes when its session ends): that would make a second version, or a "discarded" notice, out of nothing
-      if (lateChip) { if (!copy || tailLines === 0 || (await messageLinesInStore(this.#d.store, copy.local, point, point + tailLines, chat.startsWith('native:') ? 'native' : 'claude-code')) === 0) continue; }
+      // WHY only a tail with a FINISHED reply in it (found by the widened simulation): a release for a tail with no finished reply says "unfinished" and shows a notice, and the first such release (an unanswered prompt inside the
+      // sealed head) stood in the way of the later one that carries a real late reply. Exit bookkeeping and an unanswered prompt alone leave things exactly as before this duty existed.
+      if (lateChip && (!copy || tailLines === 0 || lastReplyEnd === null)) continue;
       const key = `${t.entry}|${t.owner}|${t.loser ? 'self' : 'parent'}|${tailLines}`;
       if (written.has(key)) continue;
       written.add(key);

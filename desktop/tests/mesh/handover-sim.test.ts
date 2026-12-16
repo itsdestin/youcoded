@@ -3,11 +3,12 @@
 //   I1 every line anyone wrote is in the main lineage or in exactly one side version, on all devices       I2 no new root, lane or chat
 //   I3 one list row, the same host and main head everywhere                                                   I4 the taker's resumed file = the sealed head + the taker's own lines
 //   I5 after the seal only the taker appended to the main lineage                                              I6 nothing was deleted
-// Run: nice -n 15 npx vitest run tests/mesh/handover-sim.test.ts   (from desktop/)   Full set: MESH_SIM_FULL=1 ...
+// Every order is also run under twelve CONFIGURATIONS: the taker names the sealed copy or not (then it waits for the replicated seal), the holder writes a late real reply, nothing, or only exit bookkeeping after its seal,
+// and the sealed head ends cleanly or with a prompt nobody answered. Run: nice -n 15 npx vitest run tests/mesh/handover-sim.test.ts   (from desktop/)   Full set: MESH_SIM_FULL=1 ...
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cc } from '../../src/main/mesh/store/fixtures';
+import { cc, nl } from '../../src/main/mesh/store/fixtures';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -24,6 +25,12 @@ const resumedFile = (d: Dev): string | null => {
   const walk = (dir: string): void => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (e.name.endsWith('.jsonl') && fs.readFileSync(f, 'utf8').includes('question 1')) found.push({ f, t: fs.statSync(f).mtimeMs }); } };
   walk(d.claudeDir); found.sort((x, y) => y.t - x.t); return found[0]?.f ?? null;
 };
+// what Claude Code writes when its session exits (none of it is a message)
+const exitLines = (): Buffer[] => [cc.bookkeeping('last-prompt'), cc.bookkeeping('cost-state'), cc.title('Another title'), cc.turnDuration(), nl({ type: 'attachment', attachment: { type: 'todo_reminder', content: [] }, sessionId: SESSION })];
+interface Cfg { named: boolean; late: 'real' | 'none' | 'bookkeeping'; head: 'plain' | 'unanswered' }
+const cfgName = (c: Cfg): string => `${c.named ? 'named' : 'seal-only'}/${c.late}-late/${c.head}-head`;
+const CONFIGS: Cfg[] = [true, false].flatMap((named) => (['real', 'none', 'bookkeeping'] as const).flatMap((late) => (['plain', 'unanswered'] as const).map((head) => ({ named, late, head }))));
+const BASE: Cfg = { named: true, late: 'real', head: 'plain' };
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 
 type Ev = 'holderAppends' | 'holderLooks' | 'seal' | 'sealReplicates' | 'takeover' | 'takerPlaced' | 'takerAppends' | 'holderLate' | 'holderLooksAgain' | 'replicateToC';
@@ -48,7 +55,8 @@ function sample<T>(all: T[], n: number, seed: number): T[] {
   return a.slice(0, n);
 }
 
-async function runOrder(order: Ev[]): Promise<void> {
+async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
+  const tag = `${cfgName(cfg)} | ${order.join(' > ')}`;
   W = serviceWorld(['A', 'B', 'C']);
   const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
   await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
@@ -56,21 +64,21 @@ async function runOrder(order: Ev[]): Promise<void> {
   const hist = [...done(1), ...done(2)];
   fs.writeFileSync(holderFile(A), Buffer.concat(hist)); await A.svc.chatFeedPoke();
   await W.until(async () => { for (const d of [B, C]) if ((await rowOf(d))?.lines !== hist.length) return false; return true; }, 'B and C hold the chat', 30_000);
-  let fin: { v: string; lines: number; hash: string } | null = null;
+  let fin: { v: string; lines: number; hash: string } | null = null; let sealedFile: string[] = [];
   const run: Record<Ev, () => Promise<void>> = {
-    holderAppends: async () => { fs.appendFileSync(holderFile(A), Buffer.concat(done(3))); },
+    holderAppends: async () => { fs.appendFileSync(holderFile(A), Buffer.concat([...done(3), ...(cfg.head === 'unanswered' ? [cc.user('question U', { sessionId: SESSION })] : [])])); },
     holderLooks: async () => { await A.svc.chatFeedPoke(); },
-    seal: async () => { fin = (await A.svc.finalTranscriptOf(CHAT))!; await A.svc.sealHead(CHAT, fin); },
+    seal: async () => { fin = (await A.svc.finalTranscriptOf(CHAT))!; sealedFile = fs.readFileSync(holderFile(A), 'utf8').split('\n').filter(Boolean); await A.svc.sealHead(CHAT, fin); },
     sealReplicates: async () => { await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 60_000, 100); },
     takeover: async () => {
       // the move: the taker asks with the sealed head named (as the move's answer does); the clock runs while it waits
       let err = ''; let settled = false;
-      void B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, final: fin! }).catch((e: Error) => { err = e.message; }).finally(() => { settled = true; });
+      void B.svc.takeOver(CHAT, { reason: 'chip', knowing: true, ...(cfg.named ? { final: fin! } : {}) }).catch((e: Error) => { err = e.message; }).finally(() => { settled = true; });
       await W.until(() => settled, 'the takeover finishes', 120_000, 100); if (err) throw new Error(`takeover refused: ${err}`);
     },
     takerPlaced: async () => { await W.until(() => resumedFile(B) !== null && fs.readFileSync(resumedFile(B)!, 'utf8').includes('question 2'), 'B has the chat file placed', 60_000, 100); },
     takerAppends: async () => { fs.appendFileSync(resumedFile(B)!, Buffer.concat(done(4))); await B.svc.chatFeedPoke(); },
-    holderLate: async () => { fs.appendFileSync(holderFile(A), Buffer.concat(done(5))); },
+    holderLate: async () => { if (cfg.late === 'real') fs.appendFileSync(holderFile(A), Buffer.concat(done(5))); else if (cfg.late === 'bookkeeping') fs.appendFileSync(holderFile(A), Buffer.concat(exitLines())); },
     holderLooksAgain: async () => { await A.svc.chatFeedPoke(); },
     replicateToC: async () => { await W.elapse(3_000, 500); },
   };
@@ -79,48 +87,58 @@ async function runOrder(order: Ev[]): Promise<void> {
   // ---- settle: every device shows B as host, and nothing more is on its way
   await W.elapse(20_000, 1_000);
   const devs = [A, B, C];
-  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.logicalVersions.length !== 2) return false; } return true; }, 'every device shows B as host and the holder\'s late reply as a second version', 120_000, 250);
+  await W.until(async () => { for (const d of devs) { const r = await rowOf(d); if (!r || r.hostDeviceName !== 'B' || r.logicalVersions.length !== (cfg.late === 'real' ? 2 : 1)) return false; } return true; }, 'every device shows B as host (and the holder\'s late reply as a second version, when there is one)', 120_000, 250);
   await W.inSync(120_000);
   const mainLines = async (d: Dev): Promise<number> => { const r = (await rowOf(d))!; return r.versions.find((v) => v.version === r.mainVersion)!.lines; };
   await W.until(async () => new Set(await Promise.all(devs.map(mainLines))).size === 1, 'the main head is the same everywhere', 60_000, 250);
 
   const text = async (d: Dev, version: string, lines: number): Promise<string> => (await d.svc.chatLines(version, 0, lines)).map((b) => b.toString('utf8')).join('\n');
   const mark = (n: number): string => `"id":"h${n}"`;
+  const lateReal = cfg.late === 'real';
   for (const d of devs) {
-    const where = `${d.name} (order: ${order.join(' > ')})`;
+    const where = `${d.name} (${tag})`;
     const r = (await rowOf(d))!;
     // I3 one row, same host and main head everywhere
     expect((await d.svc.chats()).filter((x) => x.chatId === CHAT), `${where}: one list row`).toHaveLength(1);
     expect(r.hostDeviceName, `${where}: host`).toBe('B');
+    expect(r.logicalVersions, `${where}: ${lateReal ? 'the chat and the holder\'s late reply' : 'ONE version: bookkeeping, nothing late, or an unanswered prompt never makes a second version'}`).toHaveLength(lateReal ? 2 : 1);
     // I2 no new root or lane or chat: the chat has exactly the holder's copy and the taker's child, and no other chat appeared
     expect(r.versions, `${where}: copies of the chat (a third would be a new root or lane)`).toHaveLength(2);
     expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${where}: no other chat`).toEqual([]);
     const copies = await Promise.all(r.versions.map(async (v) => ({ main: v.version === r.mainVersion, text: await text(d, v.version, v.lines) })));
     const mainText = copies.find((c) => c.main)!.text; const otherText = copies.find((c) => !c.main)!.text;
-    // I1 and I5 the main lineage holds the sealed head (replies 1-3 when the holder's own turn came before the seal, else 1-2) and the taker's own turn; the holder's late reply is in the holder's copy only
-    for (const n of [1, 2, 3]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
+    // I1 and I5 the main lineage holds the sealed head up to its last finished reply and the taker's own turn; whatever the holder wrote after its seal is in the holder's copy only, exactly once
+    for (const n of [1, 2, 3, 4]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
     expect(mainText, `${where}: the holder's late reply never enters the main lineage (I5)`).not.toContain(mark(5));
-    expect(otherText, `${where}: the late reply is kept, in exactly one other copy (I1)`).toContain(mark(5));
-    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: late reply in exactly one copy`).toHaveLength(1);
-    if (order.indexOf('takerAppends') >= 0) expect(mainText, `${where}: the taker's turn is in the main lineage`).toContain(mark(4));
+    expect(mainText, `${where}: an unanswered prompt of the sealed head is not carried into the main lineage`).not.toContain('question U');
+    expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(lateReal ? 1 : 0);
+    // nothing the person typed is dropped from the store: the unanswered prompt is kept in the holder's copy (what is SHOWN of it is item 2 of the review, reported separately)
+    if (cfg.head === 'unanswered') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain('question U');
     expect(otherText, `${where}: the taker's turn is not in the holder's copy`).not.toContain(mark(4));
     // I6 nothing deleted
     expect(r.deleted, `${where}: not deleted`).toBe(false);
   }
   // EVIDENCE for the interim pieces (not a promise): in a plain handover none of the feed's repair paths fires: no second file judged ("chat-in-two-places"), no file called rewritten, no catch-up by rebind or restart.
   // The stand-in for Claude Code here resumes in place; the paths stay as safety nets for the ways the real one differs (run 13), which this world does not reproduce.
-  expect(W.logs.filter((l) => /chat-in-two-places|chat-rewritten|move-catch-up|chat-note-ahead-of-store/.test(l)), `order ${order.join(' > ')}: a repair path fired`).toEqual([]);
-  // I4 the taker's resumed file = the sealed head + its own lines (nothing of the holder's late lines)
-  const resumed = fs.readFileSync(resumedFile(B)!, 'utf8');
-  for (const n of [1, 2, 3, 4]) expect(resumed, `order ${order.join(' > ')}: B's file holds reply ${n}`).toContain(mark(n));
-  expect(resumed, `order ${order.join(' > ')}: B's file holds none of the holder's late lines`).not.toContain(mark(5));
+  expect(W.logs.filter((l) => /chat-in-two-places|chat-rewritten|move-catch-up|chat-note-ahead-of-store/.test(l)), `${tag}: a repair path fired`).toEqual([]);
+  // I4 EXACT: the taker's resumed file is the sealed head up to its last finished reply (reply 3), then the taker's own lines, and nothing else
+  const cut = sealedFile.findIndex((l) => l.includes(mark(3))) + 1;
+  // (the fixture numbers every line's id from a counter, so ids are blanked: what is compared is every line's content and its place)
+  const blank = (l: string): string => l.replace(/"uuid":"[^"]*"/g, '"uuid":"_"');
+  const expected = [...sealedFile.slice(0, cut), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);
+  const resumed = fs.readFileSync(resumedFile(B)!, 'utf8').split('\n').filter(Boolean).map(blank);
+  expect(resumed, `${tag}: B's file = the sealed head's finished part + B's own lines, exactly`).toEqual(expected);
 }
 
 describe('the handover, in every order that respects cause and effect', () => {
   const orders = allOrders();
-  const picked = process.env.MESH_SIM_FULL === '1' ? orders : sample(orders, 60, 20261216);
-  it(`the ten events have ${orders.length} possible orders; ${picked.length} are run`, () => { expect(orders.length).toBeGreaterThan(100); });
-  picked.forEach((order, i) => {
-    it(`order ${i + 1}/${picked.length}: ${order.join(' > ')}`, async () => { await runOrder(order); }, 400_000);
+  // base configuration: every order in the full run, a seeded 60 otherwise; the other eleven: 60 orders each in the full run, 3 otherwise
+  const runs: Array<{ order: Ev[]; cfg: Cfg }> = [];
+  const full = process.env.MESH_SIM_FULL === '1';
+  for (const order of full ? orders : sample(orders, 60, 20261216)) runs.push({ order, cfg: BASE });
+  CONFIGS.filter((c) => cfgName(c) !== cfgName(BASE)).forEach((cfg, i) => { for (const order of sample(orders, full ? 60 : 3, 31 + i)) runs.push({ order, cfg }); });
+  it(`the ten events have ${orders.length} possible orders, run under ${CONFIGS.length} configurations; ${runs.length} runs`, () => { expect(orders.length).toBeGreaterThan(100); });
+  runs.forEach(({ order, cfg }, i) => {
+    it(`run ${i + 1}/${runs.length} [${cfgName(cfg)}]: ${order.join(' > ')}`, async () => { await runOrder(order, cfg); }, 400_000);
   });
 });
