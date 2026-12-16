@@ -4791,18 +4791,19 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
           // to testers"): the iPhone app is in an open TestFlight beta, so the footer button opens Apple's join page instead of
           // fetching a file. `link` is read by openModal; the Download Now handlers leave it alone.
           link: { href: 'https://testflight.apple.com/join/afGu9ndS', label: 'Join the beta on TestFlight' },
-          banner: '<strong>YouCoded for iPhone is in open beta.</strong> Anyone can join through TestFlight while we finish it.',
+          // Wording edited by Destin, 2026-12-16.
+          banner: '<strong>YouCoded for iPhone is now in open beta!</strong> Anyone can join the beta through TestFlight. The iOS app has been tested internally and is largely functional, but you are still likely to encounter minor bugs and issues; please report those via TestFlight.',
           // WHY three ways and one exception: every sign-in but the Claude plan works on any supported iPhone. Claude Code needs
           // iOS 27 (ios/YouCoded/BoxHost.swift); older phones reach it through a computer.
-          intro: 'Works on iPhones with iOS 16 or newer. A ChatGPT plan, OpenRouter or an API key works on all of them. A Claude plan needs iOS 27, or a computer running YouCoded to connect to. YouCoded isn\'t on the App Store yet.',
+          intro: 'Works on iPhones with iOS 16 or newer. ChatGPT plans, OpenRouter, and API keys work on all iPhones, but Claude subscription access needs iOS 27 (or utilize your subscription via remote access to a desktop).',
           // WHY its own list: GitHub sign-in is hidden on iPhone, and "Log in with Claude" downloads Claude Code first.
           afterInstall: '<ol><li>Choose how to connect your AI and follow the setup prompts.</li><li>If you pick Claude, keep the app open while it downloads Claude Code the first time.</li></ol>',
           steps: [
-            'Install <strong>TestFlight</strong> from the App Store. It\'s Apple\'s free app for trying betas.',
+            'Install <strong>TestFlight</strong> from the App Store. It\'s Apple\'s tool for testing new apps.',
             'Tap <strong>Join the beta on TestFlight</strong> below, then <strong>Accept</strong> and <strong>Install</strong>.',
             'Open YouCoded and follow the setup prompts.'
           ],
-          note: '<strong>Prefer your computer\'s YouCoded?</strong> Turn on remote access in the app on Windows, Mac or Linux, then open the address it gives you in Safari on your iPhone.'
+          note: null
         },
         'dl-windows': {
           platformLabel: 'Windows',
