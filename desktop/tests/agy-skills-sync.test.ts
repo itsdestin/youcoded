@@ -132,8 +132,8 @@ describe('AgySkillsSync', () => {
     const before = r.calls().length;
     setEnabled(r, 'alpha@youcoded', false);
     r.sync.noteSkillsChanged(); r.sync.noteSkillsChanged();
-    await new Promise((res) => setTimeout(res, 400));
-    expect(r.calls().slice(before)).toContain('plugin uninstall alpha');
+    // WHY waited for, not slept for: on a busy machine the two child processes take longer than any fixed pause.
+    await vi.waitFor(() => expect(r.calls().slice(before)).toContain('plugin uninstall alpha'), { timeout: 10_000 });
     r.sync.dispose();
   });
 
@@ -149,10 +149,11 @@ describe('AgySkillsSync', () => {
     const t0 = Date.now();
     expect(await r.sync.beforeChat(150)).toEqual({ ran: false, reason: 'timeout' });
     expect(Date.now() - t0).toBeLessThan(500);
-    fs.rmSync(path.join(r.home, 'hang'));
-    await new Promise((res) => setTimeout(res, 1200)); // the abandoned run ends (killed at 600 ms) and is recorded as failed
+    // The abandoned run ends (killed at 600 ms) and is recorded as failed. WHY `hang` stays until then: a slow-starting child that
+    // finds it gone would import normally.
+    await vi.waitFor(() => expect(state(r).lastError).toMatch(/timed out/), { timeout: 10_000 });
     expect(state(r).hash).toBe('');
-    expect(state(r).lastError).toMatch(/timed out/);
+    fs.rmSync(path.join(r.home, 'hang'));
     expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'backoff' }); // not hammered on every start
     expect(await r.sync.sync({ force: true })).toMatchObject({ ran: true, imported: ['alpha'] });
     expect(state(r).hash).not.toBe('');
