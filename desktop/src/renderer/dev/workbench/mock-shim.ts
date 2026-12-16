@@ -3702,7 +3702,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // behavior exactly.
     statusData: (cb) => {
       // `?autoCompact=standard|other|small|off|fixed` gives the practice Claude Code chat real context numbers (main/claude-auto-compact.ts).
-      const ccSize = new URLSearchParams(location.search).get('autoCompact');
+      const ccSize = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('autoCompact');
       const ccUsed = ccSize === 'small' ? 92_000 : 192_736;
       const autoCompact = ccSize === 'other' ? { size: 600_000, modelWindow: 1_000_000, enabled: true }
         : ccSize === 'small' ? { size: 200_000, modelWindow: 200_000, enabled: true }
