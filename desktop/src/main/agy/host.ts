@@ -7,6 +7,7 @@ import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
+import { parseQuestionForm, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
@@ -19,7 +20,7 @@ type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
 export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'];
 /** Every non-permission side update (title, usage, commands, mode, plan, abnormal-stop, unknown). */
 // WHY `config` is added here: the host (not the translator) reads config options, because it must keep them to validate choices.
-export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState);
+export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState) | { kind: 'question-skipped' };
 
 export interface AgyHostOptions {
   /** The YouCoded session id every emitted TranscriptEvent carries. */
@@ -39,6 +40,8 @@ export interface AgyHostOptions {
   onTranscriptEvent: (event: TranscriptEvent) => void;
   onSideUpdate?: (update: AgySideUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
+  /** agy asked a multiple-choice question; answer it with `respondQuestion`. */
+  onQuestion?: (ask: AgyQuestionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
   /** Every successful start / resume hands over agy's own answer (it names the models agy offers). Never thrown into: a failing callback is ignored. */
   onSetup?: (setup: AcpSessionSetup, via: 'new' | 'resume') => void;
@@ -71,6 +74,9 @@ interface PendingSend { text: string; uuid: string; steer: boolean; settle: (res
 /** `ok` = the conversation is attached again. `needsReseed` = agy no longer has it; start() a new one and re-send the history yourself. */
 export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false; needsReseed: true; reason: string };
 
+/** One of agy's own requests, still waiting for the person. Each kind has its own "nobody answered" reply (see cancelAsks). */
+type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; options: AcpPermissionOption[] } | { kind: 'question'; toolUseId: string });
+
 export class AgyHost {
   private inFlight = 0;
   private replaying = false;
@@ -80,7 +86,7 @@ export class AgyHost {
   private needsSeed = false;
   private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> | null = null;
   private destroying: Promise<void> | null = null;
-  private readonly asks = new Map<string, { options: AcpPermissionOption[]; resolve: (result: unknown) => void }>();
+  private readonly asks = new Map<string, OpenAsk>();
   private readonly awaiting = new Set<PendingSend>();
   private state: AgyHostState = 'starting';
   private client: Client | null = null;
@@ -475,25 +481,59 @@ export class AgyHost {
   }
   /**
    * agy's own requests. A permission ask becomes a card (onPermissionRequest) and waits for `respondPermission`; the
-   * client sends our return value back as the JSON-RPC result. Anything else is refused (-32601): the client declared no fs/terminal.
+   * client sends our return value back as the JSON-RPC result. A question goes the same way (askQuestion). Anything else is refused (-32601): the client declared no fs/terminal.
    */
   private onAgentRequest(client: Client, request: AgyAgentRequest): Promise<unknown> {
+    if (request.method === 'elicitation/create') return this.askQuestion(client, request);
     if (request.method !== 'session/request_permission' || !isRecord(request.params) || !isRecord(request.params.toolCall)) {
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
     if (client !== this.client || this.destroyed) return Promise.resolve(permissionResult([], 'cancel'));
-    // WHY an ask proves a FIRST prompt was accepted (same reasoning as a streamed update in onNotification): agy can ask before it
-    // streams a single chunk, and without this send() would not resolve until the card is answered, leaving the composer waiting.
-    for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
+    this.askProvesDelivery();
     const params = request.params as unknown as AcpPermissionRequest;
     const translation = this.translator.permissionRequest(request.id, params);
     return new Promise<unknown>((resolve) => {
       const ask = translation.side.find((u) => u.kind === 'permission');
       if (!ask || ask.kind !== 'permission') { resolve(permissionResult([], 'cancel')); return; }
       // WHY register before emitting: a callback may answer synchronously.
-      this.asks.set(ask.ask.requestId, { options: params.options ?? [], resolve });
+      this.asks.set(ask.ask.requestId, { kind: 'permission', options: params.options ?? [], resolve });
       this.emit(translation);
     });
+  }
+
+  // WHY an ask proves a FIRST prompt was accepted (same reasoning as a streamed update in onNotification): agy can ask before it
+  // streams a single chunk, and without this send() would not resolve until the card is answered, leaving the composer waiting.
+  private askProvesDelivery(): void { for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending); }
+
+  /** agy's `elicitation/create`: a question card (onQuestion) that waits for `respondQuestion`. A form we cannot draw is declined, and said so. */
+  private askQuestion(client: Client, request: AgyAgentRequest): Promise<unknown> {
+    if (client !== this.client || this.destroyed) return Promise.resolve(QUESTION_CLOSED.reply);
+    this.askProvesDelivery();
+    const fields = parseQuestionForm(request.params);
+    const callId = isRecord(request.params) && typeof request.params.toolCallId === 'string' && request.params.toolCallId !== '' ? request.params.toolCallId : undefined;
+    if (!fields) {
+      if (callId) this.emit(this.translator.questionSettled(callId, QUESTION_UNSUPPORTED.shown, true));
+      this.options.onSideUpdate?.({ kind: 'question-skipped' });
+      return Promise.resolve(QUESTION_UNSUPPORTED.reply);
+    }
+    const { events, ask } = this.translator.questionRequest(request.id, callId, fields);
+    return new Promise<unknown>((resolve) => {
+      // WHY register before emitting: a callback may answer synchronously.
+      this.asks.set(ask.requestId, { kind: 'question', toolUseId: ask.toolUseId, resolve });
+      this.emit({ events, side: [] });
+      if (this.options.onQuestion) this.options.onQuestion(ask);
+      else this.respondQuestion(ask.requestId, QUESTION_CLOSED); // nobody can draw it
+    });
+  }
+
+  /** Answer a question card and finish it. False for an id that is not an open question. */
+  respondQuestion(requestId: string, answer: AgyQuestionAnswer): boolean {
+    const ask = this.asks.get(requestId);
+    if (ask?.kind !== 'question') return false;
+    this.asks.delete(requestId);
+    this.emit(this.translator.questionSettled(ask.toolUseId, answer.shown, answer.reply.action !== 'accept'));
+    ask.resolve(answer.reply);
+    return true;
   }
 
   /**
@@ -502,7 +542,7 @@ export class AgyHost {
    */
   respondPermission(requestId: string, optionId: string | 'cancelled'): boolean {
     const ask = this.asks.get(requestId);
-    if (!ask) return false;
+    if (ask?.kind !== 'permission') return false;
     this.asks.delete(requestId);
     const offered = ask.options.some((o) => o.optionId === optionId);
     ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : permissionResult(ask.options, 'cancel'));
@@ -514,6 +554,9 @@ export class AgyHost {
     // WHY ||=: stop() then destroy() in one tick calls this twice; the second call sees an empty map and must not forget that
     // answers are still waiting to be written (destroy() clears the flag once it has waited for them).
     this.hadAsks ||= this.asks.size > 0;
-    for (const [id, ask] of [...this.asks]) { this.asks.delete(id); ask.resolve(permissionResult(ask.options, 'cancel')); }
+    for (const [id, ask] of [...this.asks]) {
+      if (ask.kind === 'question') this.respondQuestion(id, QUESTION_CLOSED);
+      else this.respondPermission(id, 'cancelled');
+    }
   }
 }

@@ -7,8 +7,8 @@
 // The recording is the script: every message the recorder sent is sent again by the host's own methods, each permission ask gets the
 // answer it got then (or `answer` decides), and agy's side comes from the file. Nothing here sleeps; the result is complete on return.
 //
-// LIMIT: a recording cannot react. Answer an ask differently from the recorder and agy's next lines are still the recorded ones. In
-// particular every `ask-all` question was REFUSED (-32601), so what agy says after a real answer is not on record.
+// LIMIT: a recording cannot react. Answer an ask differently from the recorder and agy's next lines are still the recorded ones. The
+// `ask-all` question was REFUSED (-32601); `ask-accept`, `ask-many` and `ask-decline` hold what agy says after a real answer.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,13 +16,14 @@ import { fileURLToPath } from 'node:url';
 import { AgyAcpClient, type AgyNotification } from '../../src/main/agy/acp-client';
 import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySendResult, type AgySideUpdate } from '../../src/main/agy/host';
 import { isRecord, type AcpContentBlock, type AcpSessionSetup, type JsonRpcMessage } from '../../src/main/agy/acp-types';
+import { QUESTION_DISMISSED, type AgyQuestionAnswer, type AgyQuestionAsk, type AgyQuestionReply } from '../../src/main/agy/questions';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { FAKE_AGY } from './agy-acp-harness';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
-export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'img-all', 'auth-nokeyring'] as const;
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'img-all', 'auth-nokeyring'] as const;
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
 /** Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation. */
 export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp'] as const;
@@ -49,6 +50,7 @@ export type ReplayEntry =
 export interface AgyReplay {
   events: TranscriptEvent[];
   asks: AgyPermissionAsk[];
+  questions: AgyQuestionAsk[];
   side: AgySideUpdate[];
   states: AgyHostState[];
   /** All four of the above in the one order they happened. */
@@ -70,6 +72,8 @@ export interface AgyReplay {
 export interface AgyReplayOptions {
   /** Pick the option for an ask. Default: what the recorder answered. `undefined` falls back to the recorded answer. */
   answer?: (ask: AgyPermissionAsk) => string | 'cancelled' | undefined;
+  /** Answer a question. Default: the recorder's reply (a dismissal where it refused the request). */
+  answerQuestion?: (ask: AgyQuestionAsk) => AgyQuestionAnswer;
   /** Send one recorded prompt. Default: its text through `host.send`; override when a feature sends more than text. */
   send?: (host: AgyHost, prompt: AcpContentBlock[]) => Promise<AgySendResult>;
   /** Extra host options (a new callback, say). The callbacks this helper records still run. */
@@ -87,7 +91,7 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
   const chosen = (configId: string): string | undefined => steps.find((s) => s.method === 'session/set_config_option' && s.params.configId === configId)?.params.value;
 
   const run: AgyReplay = {
-    events: [], asks: [], side: [], states: [], timeline: [], sends: [], requests: [], sent: [],
+    events: [], asks: [], questions: [], side: [], states: [], timeline: [], sends: [], requests: [], sent: [],
     cards: () => foldCards(run.events),
     text: () => run.events.map((e) => (e.type === 'assistant-text' ? e.data.text : '')).join(''),
   };
@@ -123,6 +127,10 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
       const answer = options.answer?.(ask) ?? recordedAnswer(recording, ask);
       if (answer === undefined) fail(new Error(`${name}: the recording holds no answer for ask ${ask.requestId}; pass \`answer\``));
       else host.respondPermission(ask.requestId, answer);
+    },
+    onQuestion: (ask) => {
+      run.questions.push(ask); extra.onQuestion?.(ask);
+      host.respondQuestion(ask.requestId, options.answerQuestion?.(ask) ?? recordedQuestionAnswer(recording, ask));
     },
   });
 
@@ -164,6 +172,12 @@ function recordedAnswer(recording: RecordedLine[], ask: AgyPermissionAsk): strin
   const outcome = isRecord(reply) && isRecord(reply.outcome) ? reply.outcome : undefined;
   if (!outcome) return undefined;
   return outcome.outcome === 'selected' ? String(outcome.optionId) : 'cancelled';
+}
+
+function recordedQuestionAnswer(recording: RecordedLine[], ask: AgyQuestionAsk): AgyQuestionAnswer {
+  const rpcId = ask.requestId.slice(ask.requestId.lastIndexOf(':') + 1);
+  const reply = recording.find((l) => l.dir === 'out' && l.msg.method === undefined && String(l.msg.id) === rpcId)?.msg.result;
+  return reply ? { reply: reply as AgyQuestionReply, shown: 'recorded answer' } : QUESTION_DISMISSED;
 }
 
 function agentRequests(recording: RecordedLine[], sent: Array<Record<string, any>>): ReplayRequest[] {

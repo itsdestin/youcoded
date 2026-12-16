@@ -16,6 +16,8 @@ type AgySideUpdate =
   | { kind: 'context-restored'; included: number; omitted: number }
   /** agy refused a message the screen already showed (its `uuid` line was written at send time): the renderer slice holds `text` back instead of leaving it as a sent bubble. */
   | { kind: 'message-undelivered'; uuid: string; text: string }
+  /** agy asked a question in a form the question card cannot draw; it was declined. Draw one note, or the person never knows they were asked. */
+  | { kind: 'question-skipped' }
   /** A turn ended for a reason other than `end_turn` (refusal, max_tokens, ...): the unmissable copy of the turn-complete's stopReason. */
   | { kind: 'abnormal-stop'; stopReason: string }
   /** An update kind this build does not know, carried so drift is visible. */

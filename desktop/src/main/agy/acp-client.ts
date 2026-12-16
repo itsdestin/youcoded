@@ -75,7 +75,7 @@ export interface AgyExit { code: number | null; signal: NodeJS.Signals | null; s
 
 /**
  * Answers an agent->client request. Return the JSON-RPC `result`, or throw `AcpRpcError` for an error answer.
- * Any other throw becomes -32603. With no handler set, a permission ask is answered `cancelled` and any other
+ * Any other throw becomes -32603. With no handler set, a permission ask or a question is answered cancelled and any other
  * method -32601, so the agent is never left waiting on us.
  */
 export type AgyRequestHandler = (request: AgyAgentRequest) => unknown | Promise<unknown>;
@@ -207,11 +207,12 @@ export class AgyAcpClient extends EventEmitter {
 
   // The client does not declare fs or terminal: the agent runs its own tools in its own sandbox and nothing of
   // ours executes a command for it (map §2). `auth.terminal` false = browser sign-in only.
+  // WHY `elicitation.form`: without it agy's question tool never asks (it stays `pending`); `url` is not declared, so agy sends no link forms.
   initialize(): Promise<AcpInitializeResult> {
     return this.request<AcpInitializeResult>('initialize', {
       protocolVersion: 1,
       clientInfo: { name: 'youcoded', version: '1' },
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false } },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false }, elicitation: { form: {} } },
     }, this.handshakeTimeoutMs);
   }
 
@@ -345,6 +346,8 @@ export class AgyAcpClient extends EventEmitter {
       if (!this.requestHandler) {
         // WHY cancelled, never an allow: with no handler nobody has decided, and the safe answer to a permission ask is "no".
         if (request.method === 'session/request_permission') { reply({ jsonrpc: '2.0', id: request.id, result: { outcome: { outcome: 'cancelled' } } }); return; }
+        // Same for a question: nobody is there to answer it.
+        if (request.method === 'elicitation/create') { reply({ jsonrpc: '2.0', id: request.id, result: { action: 'cancel' } }); return; }
         reply({ jsonrpc: '2.0', id: request.id, error: { code: METHOD_NOT_FOUND, message: `Method not found: ${request.method}` } });
         return;
       }

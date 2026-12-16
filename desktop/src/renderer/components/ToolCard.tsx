@@ -1097,7 +1097,8 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   // see normalizeQuestions above. Memoized so the array identity is stable for
   // the hook deps below.
   const questions = useMemo(() => normalizeQuestions(tool.input), [tool.input]);
-  const isNative = requestId.startsWith('native-');
+  // Antigravity questions are ours end to end like native ones (main/agy/questions.ts), so they answer by position too.
+  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy:');
   // WHY: native asks have independent request-local positions; Claude Code's
   // legacy answer map and card state were keyed by question wording. Q22 keeps
   // that CC behavior, including duplicates, without inventing CC transport IDs.
@@ -1183,7 +1184,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
             questions,       // Echo back the (normalized) questions array
             answers: answersObj,
             ...(hasNotes ? { notes: notesObj, annotations: annotationsObj } : {}),
-            // Native broker alone understands this field. Never add it to CC's
+            // Only our own hosts (native, Antigravity) understand this field. Never add it to CC's
             // documented question-text-keyed response envelope.
             ...(isNative ? { orderedAnswers } : {}),
           },

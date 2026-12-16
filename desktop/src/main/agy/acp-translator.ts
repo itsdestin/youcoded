@@ -12,6 +12,7 @@ import {
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
+import { QUESTION_TOOL, cardQuestions, questionsFromCall, type AgyQuestionAsk, type AgyQuestionField } from './questions';
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
 interface AgyPermissionAsk {
@@ -75,6 +76,8 @@ export function toolShape(call: AcpToolCallFields): { toolName: string; toolInpu
   const raw = inputOf(call);
   const agyTool = call.name;
   const path = str(raw.Path) ?? str(raw.path) ?? str(raw.AbsolutePath) ?? str(raw.TargetFile) ?? str(call.locations?.[0]?.path);
+  // WHY the input is ONLY the questions: agy's question then draws, binds and finishes as the same card a native or Claude Code question does.
+  if (agyTool === 'ask_question') return { toolName: QUESTION_TOOL, toolInput: { questions: questionsFromCall(raw) } };
   switch (call.kind) {
     case 'execute':
       // WHY never the title: it is agy's label for the step, not the command. A permission subject built from it could be saved as an
@@ -286,6 +289,32 @@ export class AcpTranslator {
     return { events: announced.events, side: [...announced.side, { kind: 'permission', ask }] };
   }
 
+  /**
+   * An agent->client question (`elicitation/create`). It belongs to the `ask_question` call with the same id, so that call's card becomes
+   * the question card. WHY a card of its own otherwise: a question that names no call, or another tool's call, has no card to be drawn on,
+   * and borrowing another tool's would show one tool's name over another's buttons.
+   */
+  questionRequest(requestId: string | number, toolCallId: string | undefined, fields: AgyQuestionField[]): { events: TranscriptEvent[]; ask: AgyQuestionAsk } {
+    const toolInput = { questions: cardQuestions(fields) };
+    const ask = (toolUseId: string): AgyQuestionAsk => ({ requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId, fields, toolInput });
+    if (toolCallId && this.open.get(toolCallId)?.toolName === QUESTION_TOOL) return { events: [], ask: ask(toolCallId) };
+    const id = toolCallId && !this.known.has(toolCallId) ? toolCallId : `question-${this.newUuid()}`;
+    this.known.add(id);
+    this.open.set(id, { toolUseId: id, toolName: QUESTION_TOOL, toolInput });
+    return { events: [this.event('tool-use', { toolUseId: id, toolName: QUESTION_TOOL, toolInput })], ask: ask(id) };
+  }
+
+  /**
+   * The question is settled: finish its card with what was answered. WHY here and not from agy's own `completed`: that update carries no
+   * text, and after a closed chat it never comes, which would leave an unfinished question in the saved conversation.
+   */
+  questionSettled(toolUseId: string, shown: string, isError: boolean): AcpTranslation {
+    // WHY the name check: a question can name another tool's call, and that tool is still running.
+    if (this.open.get(toolUseId)?.toolName !== QUESTION_TOOL) return EMPTY;
+    this.open.delete(toolUseId);
+    return { events: [this.event('tool-result', { toolUseId, toolName: QUESTION_TOOL, toolResult: shown, isError })], side: [] };
+  }
+
   private toolUpdate(call: AcpToolCallFields): AcpTranslation {
     const id = call.toolCallId;
     if (typeof id !== 'string' || id === '') return EMPTY;
@@ -294,7 +323,7 @@ export class AcpTranslator {
     if (!this.known.has(id)) {
       this.known.add(id);
       this.open.set(id, { toolUseId: id, toolName: shape.toolName, toolInput: shape.toolInput });
-      events.push(this.event('tool-use', { toolUseId: id, toolName: shape.toolName, toolInput: { ...shape.toolInput, ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}) } }));
+      events.push(this.event('tool-use', { toolUseId: id, toolName: shape.toolName, toolInput: { ...shape.toolInput, ...(call.rawInput !== undefined && shape.toolName !== QUESTION_TOOL ? { rawInput: call.rawInput } : {}) } }));
     }
     if (call.status === 'completed' || call.status === 'failed') {
       const opened = this.open.get(id);

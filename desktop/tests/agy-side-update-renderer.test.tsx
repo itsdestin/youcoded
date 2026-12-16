@@ -6,7 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
 import { reduceAgySide, applyAgySideUpdate, getAgySide, useAgySide, resetAgySideForTests, forgetAgySide, agyModeWords } from '../src/renderer/state/agy-side-store';
-import { handleAgySideUpdate, agyCommandEntries, contextRestoredLabel, planLabel, AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
+import { handleAgySideUpdate, agyCommandEntries, contextRestoredLabel, planLabel, QUESTION_SKIPPED_LABEL, AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';
@@ -243,5 +243,14 @@ describe('an Antigravity chat shows no PTY-only or Claude-only UI', () => {
     expect(previewLaneFor('native')).toBe('native');
     expect(previewLaneFor(undefined)).toBe('claude');
     expect(previewLaneFor('mystery')).toBeNull();
+  });
+});
+
+describe('a question YouCoded could not show', () => {
+  it('says so once per question, in the chat', () => {
+    const actions: any[] = []; let t = 1;
+    for (let i = 0; i < 2; i++) handleAgySideUpdate({ sessionId: 'q', update: { kind: 'question-skipped' } }, (a) => actions.push(a), () => t++);
+    expect(actions.map((a) => [a.type, a.label])).toEqual([['AGY_NOTE', QUESTION_SKIPPED_LABEL], ['AGY_NOTE', QUESTION_SKIPPED_LABEL]]);
+    expect(actions[0].markerId).not.toBe(actions[1].markerId);
   });
 });

@@ -69,3 +69,20 @@ describe('Antigravity permission card', () => {
     expect(req).toMatchObject({ requestId: 'agy-req-1', toolName: 'Bash', permissionSuggestions: ['agy:always-allow'] });
   });
 });
+
+describe('Antigravity question card', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('is the native question card, and answers by position so two questions worded alike stay apart', async () => {
+    const respond = vi.fn().mockResolvedValue(true);
+    (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
+    const question = (options: string[]) => ({ question: 'Which one?', header: '', multiSelect: false, options: options.map((label) => ({ label })) });
+    const tool = { toolUseId: 'call_1', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId: 'agy:s1:1', input: { questions: [question(['red', 'blue']), question(['small', 'large'])] } } as unknown as ToolCallState;
+    render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'blue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'small' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0]).toMatchObject(['agy:s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
+  });
+});

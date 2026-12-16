@@ -16,6 +16,9 @@ export function contextRestoredLabel(included: number, omitted: number): string 
     : `Conversation context restored from ${noun(included)}`;
 }
 
+/** Says what happened and nothing more: the form's contents are exactly what could not be read. */
+export const QUESTION_SKIPPED_LABEL = 'Antigravity asked a question YouCoded could not show, so it was skipped';
+
 /** The plan as one line, in agy's own words: "Plan: first step · second step". An empty plan says nothing. */
 export function planLabel(entries: ReadonlyArray<{ content?: string }>): string | null {
   const steps = entries.map((e) => (e.content ?? '').trim()).filter(Boolean);
@@ -32,6 +35,9 @@ export function handleAgySideUpdate(e: AgySideUpdateEvent, dispatch: (a: ChatAct
     // WHY: main stamps the user's line when it WRITES the request, so a refusal must take that bubble back. The send's own answer ('not-sent')
     // keeps the draft and says so in the strip (retainFailedOutgoing / reportSendFailure), so the words are never lost and never shown twice.
     dispatch({ type: 'USER_LINE_RETRACTED', sessionId: e.sessionId, uuid: u.uuid });
+  } else if (u.kind === 'question-skipped') {
+    // A fresh id each time, like a restore: each skipped question is its own fact.
+    dispatch({ type: 'AGY_NOTE', sessionId: e.sessionId, markerId: `agy-question-skipped-${now()}`, timestamp: now(), label: QUESTION_SKIPPED_LABEL });
   } else if (u.kind === 'plan') {
     const label = planLabel(u.entries);
     // WHY one id: agy re-sends the whole plan on every change; the note is replaced in place.

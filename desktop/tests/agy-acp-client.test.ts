@@ -26,7 +26,7 @@ describe('AgyAcpClient handshake and a streamed turn', () => {
     const session = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
     expect(session.sessionId).toBe('d440a9b2-8fc0-413f-bea5-73af05266cf1');
     const sent = run.sent();
-    expect(sent[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false } });
+    expect(sent[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false }, elicitation: { form: {} } });
     expect(sent.map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_model']);
     expect(sent[2].params).toEqual({ sessionId: session.sessionId, modelId: 'gemini-4-hydrogen-low' });
   });

@@ -15,6 +15,7 @@ import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
+import { AgyQuestions } from './questions';
 import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
 import type { AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
@@ -108,6 +109,7 @@ export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
   private readonly cwds = new Map<string, string>();
   private readonly permissions: AgyPermissions;
+  private readonly questions: AgyQuestions;
   private agyPath: Promise<string> | null = null;
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private probing: Promise<AgyModelCacheData | null> | null = null;
@@ -128,7 +130,15 @@ export class AgyManager {
       ...(deps.rememberedAllowEnabled ? { enabled: deps.rememberedAllowEnabled } : {}),
       ...(deps.log ? { log: deps.log } : {}),
     });
+    this.questions = new AgyQuestions({
+      answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondQuestion(requestId, answer) ?? false,
+      hook: (event) => this.publish.hook(event),
+      ...(deps.log ? { log: deps.log } : {}),
+    });
   }
+
+  /** Expire every card (permission or question) still open for a chat that ended, stopped or went idle. */
+  private closeCards(sessionId: string): void { this.permissions.cancelSession(sessionId); this.questions.cancelSession(sessionId); }
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
@@ -291,10 +301,11 @@ export class AgyManager {
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
         // WHY idle too: a turn that ended (or was stopped) with a card still open leaves a card nobody can use; expire it.
-        if (state === 'dead' || state === 'idle') this.permissions.cancelSession(sessionId);
+        if (state === 'dead' || state === 'idle') this.closeCards(sessionId);
         this.publish.state?.(sessionId, state);
       },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
+      onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       onSetup: (setup, via) => this.onSetup(setup, via),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
       ...(this.deps.store ? {
@@ -467,17 +478,17 @@ export class AgyManager {
       .catch((e) => this.deps.log?.('antigravity model choice could not be saved', { sessionId, error: String(e) }));
   }
 
-  /** permission:respond for an Antigravity card. False when the id is not an open Antigravity ask (the caller tries the next router). */
-  respondPermission(requestId: string, decision: Record<string, unknown>): boolean { return this.permissions.respond(requestId, decision); }
+  /** permission:respond for an Antigravity card, permission or question (one id never names both). False when the id is not an open Antigravity ask (the caller tries the next router). */
+  respondPermission(requestId: string, decision: Record<string, unknown>): boolean { return this.permissions.respond(requestId, decision) || this.questions.respond(requestId, decision); }
 
   /** Cards still waiting for this chat (a screen that opens later). */
-  pendingPermissionEvents(sessionId: string): HookEvent[] { return this.permissions.pendingEventsFor(sessionId); }
+  pendingPermissionEvents(sessionId: string): HookEvent[] { return [...this.permissions.pendingEventsFor(sessionId), ...this.questions.pendingEventsFor(sessionId)]; }
 
   /** Ask agy to stop the running turn (ACP cancel). False when nothing was running. */
   stop(sessionId: string): boolean {
     const stopped = this.hosts.get(sessionId)?.stop() ?? false;
     // WHY at once, not at the turn's end: the host has answered agy `cancelled`; the card must not wait for the turn to wind down.
-    if (stopped) this.permissions.cancelSession(sessionId);
+    if (stopped) this.closeCards(sessionId);
     return stopped;
   }
 
@@ -491,7 +502,7 @@ export class AgyManager {
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;
     // the cards are then expired for the renderer (the dead-state hook already did it; this is the idempotent backstop).
     await host.destroy();
-    this.permissions.cancelSession(sessionId);
+    this.closeCards(sessionId);
     // WHY after the host closed: its last streamed part is still merging in the store; write it before the chat is gone.
     const cwd = storeCwd;
     this.lastAcpId.delete(sessionId);
