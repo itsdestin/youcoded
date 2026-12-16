@@ -163,7 +163,8 @@ describe('AgySkillsSync', () => {
     const r = rig({ alpha: 'standard' });
     const results = await Promise.all([r.sync.sync(), r.sync.sync(), r.sync.sync()]);
     expect(results.every((x) => x === results[0])).toBe(true);
-    await new Promise((res) => setTimeout(res, 100)); // the queued re-run finds the fingerprint unchanged
+    // settle: the queued re-run must find the fingerprint unchanged and import nothing more
+    await new Promise((res) => setTimeout(res, 100));
     expect(r.calls().filter((c) => c === 'plugin import claude --force').length).toBe(1);
   });
 

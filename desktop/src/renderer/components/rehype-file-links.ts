@@ -20,7 +20,7 @@ const textOf = (node: Element | RootContent): string =>
   node.type === 'text' ? node.value : 'children' in node ? (node.children as RootContent[]).map(textOf).join('') : '';
 
 /**
- * Rehype plugin: `[calc.py](file:///work/calc.py#L12)` becomes the same file chip a plain path becomes (`filepath-token`), so it opens
+ * Rehype plugin: `[notes](file:///<path>#L12)` becomes the same file chip a plain path becomes (`filepath-token`), so it opens
  * through the same host check of what this chat may open. Antigravity links every file it mentions this way.
  * WHY here and not by allowing `file:` in the link renderer: react-markdown drops the address before our link component sees it, and
  * letting it through would make a real link the browser could follow. Every other scheme is left for that filter to block.
@@ -34,7 +34,7 @@ export const rehypeFileLinks: Plugin<[], Root> = () => (tree: Root) => {
       if (path === null) { walk(node); continue; }
       const label = textOf(node).trim();
       const name = path.split(/[\\/]/).pop();
-      // The chip shows the file's own name. Words of the writer's ("the failing test", "calc.py:12") stay as written, underlined.
+      // The chip shows the file's own name. Words of the writer's ("the failing test") stay as written, underlined.
       const own = label === '' || label === name || label === path;
       node.tagName = 'filepath-token';
       node.properties = { 'data-path': path, 'data-raw': own ? path : label, ...(own ? {} : { 'data-in-code': 'true' }) };
