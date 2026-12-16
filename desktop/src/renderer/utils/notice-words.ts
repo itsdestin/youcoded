@@ -87,7 +87,11 @@ export const SEND_HELD_BACK = {
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
+  'picture-too-large': `A picture is too large to send. ${MESSAGE_NOT_SENT}`,
+  'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
 } as const;
+/** The same sentence with the picture's own name, so you know which of several to remove. WHY a function as the replacement: a `$` in a file name is not a pattern. */
+export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** The chat refused the message outright: nothing was sent. */

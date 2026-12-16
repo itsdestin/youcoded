@@ -91,6 +91,20 @@ describe('AgyManager lifecycle', () => {
     expect(pidGone(pid)).toBe(true);
   });
 
+  it('attachments go to agy after the words, and neither the chat line nor the saved chat holds them', async () => {
+    const store = new AgyStore(path.join(tmp, 'store-attachments'));
+    const r = rig([S1], { store });
+    await r.manager.create('yc-1', { cwd: tmp, modelId: MODEL });
+    const picture = { type: 'image', mimeType: 'image/png', data: 'UElDVFVSRQ==' };
+    await r.manager.send('yc-1', '/a.png look', [picture]);
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    expect(r.sent().find((m) => m.method === 'session/prompt')?.params.prompt).toEqual([{ type: 'text', text: '/a.png look' }, picture]);
+    await r.manager.destroy('yc-1');
+    const saved = await store.readEvents(tmp, 'yc-1');
+    expect(saved.filter((e) => e.type === 'user-message').map((e) => e.data)).toEqual([{ text: '/a.png look' }]);
+    expect(JSON.stringify([r.events, saved])).not.toContain(picture.data);
+  });
+
   it('answers not-sent for a chat it does not own, and stop is false', async () => {
     const r = rig([S1]);
     expect(await r.manager.send('nope', 'hi')).toMatchObject({ status: 'not-sent' });

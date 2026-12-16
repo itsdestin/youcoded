@@ -108,7 +108,9 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // WHY distinct: initializing refuses admission and keeps the draft; not-live
   // means the conversation ended. Legacy 'starting' remains readable for older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' };
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
+  // An Antigravity chat checks its pictures before sending; `file` is the name of the one that cannot go. Nothing was sent.
+  | { status: 'failed'; reason: 'picture-too-large' | 'picture-unreadable'; file: string };
 
 /** U11 — the model picker's native switch (`native:switch-model`). 'needs-summary'
  *  means nothing changed yet: the chat is too long for the chosen model and the

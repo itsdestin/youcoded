@@ -25,6 +25,7 @@ import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } 
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -39,6 +40,14 @@ const NOT_LIVE_SEND = { status: 'failed', reason: 'not-live' } as const;
 // runs here first. Chaining per session keeps order: a plain follow-up typed
 // while a picture is still being prepared must not reach the host first.
 const sendChains = new Map<string, Promise<unknown>>();
+/** Make `turn` the thing the chat's next send waits for. */
+function chainSend<T>(sessionId: string, turn: Promise<T>): Promise<T> {
+  const tail = turn.catch(() => undefined);
+  sendChains.set(sessionId, tail);
+  // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
+  void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
+  return turn;
+}
 
 /** The paths the MODEL sees, index-aligned with `files` (the user's own paths stay what the chat shows). */
 async function modelPathsFor(runtime: RemoteNativeRuntime, sessionId: string, files: string[]): Promise<ModelAttachment[]> {
@@ -111,8 +120,20 @@ async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<
  *  uncertain -> THROWS: the prompt may have been seen, and an answered 'failed' would claim "not sent". A rejected invoke is the
  *  screen's existing "couldn't tell" path (no result -> send-unconfirmed notice, text kept, never resent on its own).
  */
-async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, sendId: string | undefined) {
-  const result = await runtime.agy.send(sessionId, text);
+async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, files: string[], sendId: string | undefined) {
+  // WHY the chain only covers the preparation: a message typed while a picture is still being read must not overtake it, but agy may
+  // take minutes to answer a message sent mid-turn, and the next one must not wait for that.
+  const previous = sendChains.get(sessionId);
+  const handOver = async () => {
+    await previous;
+    const prepared = await promptBlocks(files, runtime.imagePreparer);
+    // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
+    return prepared.ok ? { answer: runtime.agy.send(sessionId, text, prepared.blocks) } : prepared;
+  };
+  // WHY a plain message with nothing ahead of it skips the chain: it goes out at once, exactly as before.
+  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };
+  if (!('answer' in handed)) return { status: 'failed' as const, reason: handed.reason, file: handed.file };
+  const result = await handed.answer;
   if (result.status === 'uncertain') throw new Error(result.reason);
   if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : 'not-live' as const };
   if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
@@ -133,7 +154,7 @@ export const nativeChannels: MainChannelDef[] = [
       // Antigravity chats ride this channel too. WHY not a new `agy:send` channel (slice 2a-ii): the screen's send path, the phone door,
       // the send-outcome bookkeeping (noteSend) and the channel-parity tests already exist for exactly this request/answer shape; a
       // second channel would need its own contract row, preload entry, remote-shim case and parity tests for no new capability.
-      if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, sendId);
+      if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, files, sendId);
       // WHY receipt-time admission: a draft received while blocked must not wait
       // in image preparation and silently become accepted when startup later finishes.
       const admission = runtime.nativeHost.inputAdmission(sessionId);
@@ -151,11 +172,7 @@ export const nativeChannels: MainChannelDef[] = [
         if (result && result.status !== 'failed') noteMilestone('first_message');
         return result;
       });
-      const tail = turn.catch(() => undefined);
-      sendChains.set(sessionId, tail);
-      // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
-      void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
-      return turn;
+      return chainSend(sessionId, turn);
     },
   }),
   defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false }),

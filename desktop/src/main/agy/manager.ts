@@ -20,7 +20,7 @@ import { AgyQuestions } from './questions';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
 import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
-import type { AcpSessionSetup } from './acp-types';
+import type { AcpContentBlock, AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';
 import type { AgyUsageReader } from './usage';
@@ -541,10 +541,11 @@ export class AgyManager {
   agySessionId(sessionId: string): string | null { return this.hosts.get(sessionId)?.agySessionId ?? null; }
 
   /** Send one user message. Never throws; an unknown chat answers `not-sent`. */
-  async send(sessionId: string, text: string): Promise<AgySendResult> {
+  /** `attachments`: pictures and file links that go with the words (agy/attachments.ts); never part of the line the chat shows. */
+  async send(sessionId: string, text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'not-sent', reason: 'This Antigravity chat is not running.' };
-    return host.send(text);
+    return host.send(text, attachments);
   }
 
   /** Compact this chat (agy's own /compact), optionally with what to keep. Never throws; the reasons are the built-in assistant's. */

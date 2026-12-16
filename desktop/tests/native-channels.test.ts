@@ -285,7 +285,7 @@ describe('an Antigravity chat on the native channels', () => {
     expect(await call('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's2' }, ctx)).toEqual({ status: 'failed', reason: 'not-live' });
     await expect(callAsync('native:send', { sessionId: 'agy-1', text: 'hi', sendId: 's3' }, ctx)).rejects.toThrow('died');
     expect(noteSend).toHaveBeenCalledTimes(1); // only the delivered one is noted
-    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi');
+    expect(a.send).toHaveBeenCalledWith('agy-1', 'hi', []);
   });
 
   it('native:interrupt is session/cancel for an Antigravity chat', async () => {

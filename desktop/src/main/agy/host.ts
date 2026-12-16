@@ -7,7 +7,7 @@ import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from './mcp-calls';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
-import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import type { TranscriptEvent } from '../../shared/types';
 
@@ -419,7 +419,7 @@ export class AgyHost {
    * next step, and only the LAST outstanding prompt ends the turn - see AcpTranslator.endPrompt). Resolves once delivery
    * is known, NOT when the turn ends; the turn's events stream through the callbacks.
    */
-  async send(text: string): Promise<AgySendResult> {
+  async send(text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
     // WHY refused, not folded in: the built-in assistant refuses a message while it compacts and the draft stays in the box; agy would steer it into the summary.
     if (this.compacting) return { status: 'not-sent', reason: 'Antigravity is compacting this conversation.', compacting: true };
     if (this.clearing) {
@@ -432,10 +432,10 @@ export class AgyHost {
       const revived = await this.revive();
       if (!revived.ok) return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
     }
-    return this.sendNow(text);
+    return this.sendNow(text, attachments);
   }
 
-  private sendNow(text: string): Promise<AgySendResult> {
+  private sendNow(text: string, attachments: AcpContentBlock[]): Promise<AgySendResult> {
     const client = this.client;
     if (this.destroyed || !client || !client.running || !this.acpSessionId || this.state === 'dead' || this.state === 'starting') {
       return Promise.resolve({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
@@ -456,7 +456,7 @@ export class AgyHost {
       // stamping the line at the answer (as before) put it AFTER the reply it influenced, in the chat and in the saved transcript.
       // If agy then refuses the message the line is taken back (onUndelivered).
       this.options.onTranscriptEvent(line);
-      client.prompt(sessionId, [{ type: 'text', text }]).then(
+      client.prompt(sessionId, [{ type: 'text', text }, ...attachments]).then(
         (result) => {
           // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
           this.markDelivered(pending);
