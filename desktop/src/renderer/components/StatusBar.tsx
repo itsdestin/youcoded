@@ -13,7 +13,7 @@ import type { SyncWarning } from '../../main/sync-state';
 import { deriveWarningSeverity } from '../state/sync-display-state';
 import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDisplayTotals, widgetApplies, widgetUnavailableReason } from '../state/status-widgets';
 import { FastIcon } from './Icons';
-import { useAgySide, agyModeWords } from '../state/agy-side-store';
+import { useAgySide, agyContextLeft, agyModeWords } from '../state/agy-side-store';
 import { agyChipWords } from './model-chip';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
@@ -294,6 +294,8 @@ function contextDot(pct: number): string {
 // UK/EU machine while the chip beside it said "6:43pm". Chip output unchanged.
 
 function format5hReset(iso: string): string {
+  // WHY: an unreadable date does not throw, it prints "12:NaNam". Antigravity gives no reset time at all for a limit nobody has used yet.
+  if (Number.isNaN(Date.parse(iso))) return '';
   try {
     const d = new Date(iso);
     return `Resets @ ${formatTime12(d)}`;
@@ -303,6 +305,7 @@ function format5hReset(iso: string): string {
 }
 
 function format7dReset(iso: string): string {
+  if (Number.isNaN(Date.parse(iso))) return '';
   try {
     const d = new Date(iso);
     return `Resets ${formatDayLong(d)} @ ${formatTime12(d)}`;
@@ -433,8 +436,9 @@ interface Props {
   /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session bound
    *  to a Sign-in-with-ChatGPT provider, 2026-09-04) un-hides the two usage
    *  chips that are otherwise Claude-Code-only and points them at Model
-   *  Providers instead of claude.ai. Absent → 'claude'. */
-  usagePlan?: 'claude' | 'chatgpt';
+   *  Providers instead of claude.ai. 'antigravity' does the same for an Antigravity
+   *  chat (the limits of its model's group), and opens the usage card. Absent → 'claude'. */
+  usagePlan?: 'claude' | 'chatgpt' | 'antigravity';
   /** The session's runtime. Gates the two Claude-subscription chips and the
    *  Fast toggle — see status-widgets.ts. Absent → treated as 'claude', so a
    *  caller that hasn't been wired yet hides nothing (spec §11). */
@@ -984,22 +988,23 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const runtime: SessionRuntime = provider ?? 'claude';
   // Antigravity's own facts (agy:side-update): live context size and its mode in its own words. Nothing is derived beyond what agy sent.
   const agySide = useAgySide(runtime === 'antigravity' ? sessionId ?? null : null);
-  const agyContextPct = runtime === 'antigravity' && agySide.usage?.used != null && agySide.usage.size
-    ? Math.max(0, Math.min(100, Math.round(100 - (agySide.usage.used / agySide.usage.size) * 100))) : null;
+  const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
   // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
   // gate reserves for Claude Code apply again — fed with the ChatGPT windows
   // App put in `usage` for exactly this session.
-  const chatgptWindows = usagePlan === 'chatgpt';
+  // An Antigravity chat has its own pair too (WHY the one name: the gate, the Customize menu and the chips treat both plans alike).
+  const chatgptWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (chatgptWindows && (id === 'usage-5h' || id === 'usage-7d')));
   // Where a usage chip goes when clicked: the Claude account page, or — for a
   // ChatGPT plan — the Model Providers row that shows the plan and its windows.
-  const openUsage = () => chatgptWindows
+  // Antigravity has no usage page of its own in the app or on the web that we know of, so its chip opens the /usage card in the chat.
+  const openUsage = () => usagePlan === 'antigravity' ? onDispatch?.('/usage') : chatgptWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = chatgptWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
+  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to see your usage' : chatgptWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native-runtime chips (Task 12). Non-null only for native sessions that have

@@ -168,8 +168,9 @@ export interface UsageSnapshot {
   otherWindows?: Array<{ utilization: number; resets_at: string; minutes: number }>;
   /** Whose windows the four fields above are: the Claude subscription (the
    *  default, and the only plan before 2026-09-04) or the ChatGPT plan a
-   *  native session is bound to. The card names the plan in its scope line. */
-  subscriptionPlan?: 'claude' | 'chatgpt';
+   *  native session is bound to, or the Antigravity plan's limits for the chat's
+   *  group of models. The card names the plan in its scope line. */
+  subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
 
   // --- Native (YouCoded-runtime) sessions (spec §10) ---
   // A native session runs no Claude Code statusline, so the fields above are

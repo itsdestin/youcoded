@@ -3,6 +3,7 @@ import React from 'react';
 import type { AttentionState } from '../state/chat-types';
 import BrailleSpinner from './BrailleSpinner';
 import { Button } from './ui';
+import { isAgyLimitMessage } from '../../shared/agy-usage';
 import { isChatGptAppLimitMessage, isChatGptLimitMessage } from '../../shared/chatgpt-types';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { FoldRow } from './ui/FoldRow';
@@ -206,7 +207,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   // its way out is ChatGPT's own usage page rather than an upgrade link — the
   // cap may be YouCoded's share, which the user can raise there.
   const appLimit = state === 'error' && isChatGptAppLimitMessage(errorMessage);
-  const planLimit = codexLimit || appLimit;
+  // Antigravity's used-up plan: same card, minus the plan links (we know of no upgrade page to send anyone to).
+  const planLimit = codexLimit || appLimit || (state === 'error' && isAgyLimitMessage(errorMessage));
   const showSwitch = planLimit && !!onSwitchProviders;
   const showUpgrade = codexLimit && !!onUpgradePlan;
   const showManageUsage = appLimit && !!onManageUsage;

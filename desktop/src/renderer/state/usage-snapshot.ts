@@ -130,7 +130,7 @@ export interface UsageSnapshotInput {
   /** Which plan `usage` belongs to. Absent → 'claude' (every caller before
    *  Sign in with ChatGPT). App picks the ChatGPT windows for a session bound
    *  to a 'chatgpt' provider (hooks/use-provider-type.ts). */
-  subscriptionPlan?: 'claude' | 'chatgpt';
+  subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
   /** True for a YouCoded-runtime session. Gates every native fallback below. */
   isNative: boolean;
   session: UsageSnapshotSession | undefined;
@@ -207,7 +207,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
   // exists from birth and says nothing on its own, so it has to have recorded
   // something first.
   const totalsCountAsPresent = isNative ? !!totals : totalsHaveContent;
-  if (!stats && ctx == null && !usage && !totalsCountAsPresent) return null;
+  // WHY an Antigravity chat always gets a card: null makes the typed /usage go to the model as a message, which spends the very quota it asks about.
+  if (!stats && ctx == null && !usage && !totalsCountAsPresent && subscriptionPlan !== 'antigravity') return null;
 
   // A brand-new native session starts at emptyTotals() — every field ZERO
   // before a single turn has run — so a zero here means "nothing measured yet",
@@ -239,7 +240,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
     // "Some counted work is METERED but has no published rate", which is NOT
     // the same as "free to run" (totals.anyFree) and must never be worded as one.
     costIsPartial: stats?.costUsd == null && !!totals?.anyUnpriced,
-    countsFromSessionTotals: !stats && !!totals,
+    // WHY not for Antigravity: the sentence promises specialists are counted, and agy does not say what its sub-agents spent.
+    countsFromSessionTotals: !stats && !!totals && subscriptionPlan !== 'antigravity',
     specialistRuns: totals?.specialistRuns ?? 0,
     inputTokens: fromTotals(totals?.inputTokens),
     outputTokens: fromTotals(totals?.outputTokens),

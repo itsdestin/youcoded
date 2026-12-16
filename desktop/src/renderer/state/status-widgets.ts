@@ -63,7 +63,8 @@ export interface RelevanceContext {
    *  this case (`chatgptWindows`). Without this the menu judged the row on
    *  `runtime` alone, so a session whose chip was ON SCREEN with a real
    *  number still read "Claude Code sessions only" in Customize — a reason
-   *  that was false for the one session drawing the chip. */
+   *  that was false for the one session drawing the chip. Also true for an
+   *  Antigravity chat, whose plan has the same two windows. */
   chatgptWindows: boolean;
 }
 

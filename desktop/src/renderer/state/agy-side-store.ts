@@ -26,6 +26,12 @@ const states = new Map<string, AgySideState>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
 
+/** Percent of the model's window still free, from agy's live context size; null until agy has sent both numbers. One sum for the bar and the usage card. */
+export function agyContextLeft(side: AgySideState): number | null {
+  const { used, size } = side.usage ?? {};
+  return used != null && size ? Math.max(0, Math.min(100, Math.round(100 - (used / size) * 100))) : null;
+}
+
 /** Antigravity's mode id in its own words ('accept-edits' -> 'Accept edits'). WHY derived, not looked up: the id is what agy sends on every change. */
 export function agyModeWords(id: string): string {
   const spaced = id.replace(/[-_]+/g, ' ').trim();

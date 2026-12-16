@@ -352,6 +352,7 @@ const IPC = {
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
   PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status',
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage',
   CHATGPT_STATUS: 'chatgpt:status',
   CHATGPT_SIGN_IN: 'chatgpt:sign-in',
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
@@ -2236,6 +2237,7 @@ contextBridge.exposeInMainWorld('claude', {
     services: () => ipcRenderer.invoke(IPC.PROVIDER_SERVICES),
     refreshCatalog: () => ipcRenderer.invoke(IPC.PROVIDER_REFRESH_CATALOG),
     agySkillsStatus: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_SKILLS_STATUS),
+    refreshAgyUsage: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_REFRESH_USAGE),
   },
   // Sign in with ChatGPT (backend design 2026-09-05 §5, §6). The account state
   // machine the Settings card and the first-run wizard read, and its three verbs.

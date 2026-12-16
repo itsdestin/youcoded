@@ -149,7 +149,8 @@ import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words'
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
 import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
-import { forgetAgySide } from './state/agy-side-store';
+import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
+import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy, agyNoticeText } from './utils/agy-error-copy';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
@@ -225,6 +226,8 @@ interface StatusDataState {
    *  pushed beside Claude's on status:data. Shown only for a session bound to
    *  a 'chatgpt' provider — see the StatusBar props below. */
   chatgptUsage: any;
+  /** The Antigravity plan's limits, one entry per model group (shared/agy-usage.ts). */
+  agyUsage: AgyUsage | null;
   announcement: any;
   updateStatus: any;
   model: string | null;
@@ -375,7 +378,7 @@ function AppInner() {
   const isLeader = myWindowId != null && leaderWindowId === myWindowId;
   const [viewModes, setViewModes] = useState<Map<string, ViewMode>>(new Map());
   const [statusData, setStatusData] = useState<StatusDataState>({
-    usage: null, chatgptUsage: null, announcement: null, updateStatus: null,
+    usage: null, chatgptUsage: null, agyUsage: null, announcement: null, updateStatus: null,
     model: null, contextMap: {}, gitBranchMap: {}, sessionStatsMap: {},
     attentionMap: {},
     syncWarnings: [],
@@ -1597,6 +1600,7 @@ function AppInner() {
         // A window past its reset time is stale, not current — see pruneExpiredUsage.
         usage: pruneExpiredUsage(data.usage),
         chatgptUsage,
+        agyUsage: data.agyUsage ?? null,
         announcement: data.announcement,
         updateStatus: data.updateStatus,
         syncWarnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : [],
@@ -2530,6 +2534,16 @@ function AppInner() {
       // info.providerType is what the session itself says it is billed to; the
       // model-id lookup is only the fallback (see hooks/use-provider-type.ts).
       const onChatGpt = info?.provider === 'native' && resolveProviderType(info.model, info.providerType) === 'chatgpt';
+      // An Antigravity chat: its own plan's limits for its model's group, and its own context reading. Opening the card also asks for newer
+      // limits (they reach the status bar when they arrive); the card itself shows what is known now, so it never waits.
+      if (info?.provider === 'antigravity') {
+        void window.claude.providers?.refreshAgyUsage?.().catch(() => { /* benign: the numbers also refresh after every turn */ });
+        const side = getAgySide(sid);
+        return buildUsageSnapshot({
+          sessionId: sid, now: Date.now(), stats: null, contextPercent: agyContextLeft(side),
+          usage: agyGroupFor(statusData.agyUsage, side.config?.family.name), subscriptionPlan: 'antigravity', isNative: false, session: chatStateMapRef.current.get(sid),
+        });
+      }
       return buildUsageSnapshot({
         sessionId: sid,
         now: Date.now(),
@@ -3805,7 +3819,7 @@ function AppInner() {
   const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
-  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan);
+  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, currentSession?.provider === 'antigravity');
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);
@@ -4207,7 +4221,7 @@ function AppInner() {
                   // picker acts on a running chat, and this one is not running yet.
                   model={isPendingTab || (isPastTabId(sessionId) && modelChip?.kind === 'unknown') ? undefined : modelChip}
                   modelProviderType={activeProviderType}
-                  usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
+                  usagePlan={currentSession?.provider === 'antigravity' ? 'antigravity' : onChatGptPlan ? 'chatgpt' : 'claude'}
                   // WHY three named runtimes (was: native, else Claude): an Antigravity bar gets its own chips (context, mode) and never Claude's subscription chips.
                   // A shell session has no status bar of its own here, so the remaining arm is the legacy Claude Code bar.
                   provider={currentSession?.provider === 'antigravity' ? 'antigravity' : isNativeSession ? 'native' : 'claude'}

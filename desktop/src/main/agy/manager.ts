@@ -4,6 +4,7 @@
 // or the PTY worker: the publishers are injected, so the whole thing is unit-testable against the fake agy.
 // WHY a manager above AgyHost (slice 2a-ii): the host is one chat; the app needs "create / send / stop / destroy by
 // session id" and "destroy everything at quit", exactly what NativeSessionHost is for the native provider.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +21,8 @@ import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-c
 import type { AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';
+import type { AgyUsageReader } from './usage';
+import { agyGroupFor, agyLimitMessage, pruneAgyUsage, type AgyUsage } from '../../shared/agy-usage';
 import type { HookEvent, TranscriptEvent } from '../../shared/types';
 
 /**
@@ -60,6 +63,8 @@ export interface AgyPublishers {
   hook(event: HookEvent): void;
   side(sessionId: string, update: AgyManagerSideUpdate): void;
   state?(sessionId: string, state: AgyHostState): void;
+  /** The plan's limits changed (usageForStatus has the new ones). App-wide, not per chat. */
+  usage?(): void;
 }
 
 export interface AgyManagerDeps {
@@ -77,6 +82,8 @@ export interface AgyManagerDeps {
   modelCache?: AgyModelCache;
   /** Keeps the user's Claude skills imported into Antigravity (slice 4). Absent = chats start without a sync (unit tests). */
   skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'> & Partial<Pick<AgySkillsSync, 'status'>>;
+  /** Reads the plan's 5-hour and weekly limits, one for the whole app (usage.ts). Absent = never read (unit tests of unrelated behaviour). */
+  usage?: AgyUsageReader;
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
@@ -121,6 +128,7 @@ export class AgyManager {
 
   constructor(private readonly deps: AgyManagerDeps) {
     this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
+    if (deps.usage) deps.usage.onChange = () => this.publish.usage?.();
     this.permissions = new AgyPermissions({
       answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
       hook: (event) => this.publish.hook(event),
@@ -301,9 +309,12 @@ export class AgyManager {
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
         // WHY idle too: a turn that ended (or was stopped) with a card still open leaves a card nobody can use; expire it.
-        if (state === 'dead' || state === 'idle') this.closeCards(sessionId);
+          if (state === 'dead' || state === 'idle') this.closeCards(sessionId);
+          // WHY idle: a chat that has just opened and a turn that has just ended are the two moments the limits may have moved. Never awaited.
+          if (state === 'idle') this.deps.usage?.refresh();
         this.publish.state?.(sessionId, state);
       },
+      onTurnFailed: () => { void this.explainUsedUpPlan(sessionId, opts.cwd, host); },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       onSetup: (setup, via) => this.onSetup(setup, via),
@@ -317,6 +328,30 @@ export class AgyManager {
       ...this.deps.hostOptions?.(sessionId),
     });
     return host;
+  }
+
+  /** The plan's limits as last read (every model group), for the status feed; windows past their reset are left out. Null when there are none. */
+  usageForStatus(): AgyUsage | null { return pruneAgyUsage(this.deps.usage?.current() ?? null, (this.deps.now ?? Date.now)()); }
+
+  /** The person opened the usage card: ask for newer numbers. Only with a chat open, so looking at usage never starts agy by itself. */
+  refreshUsage(): void { if (this.hosts.size > 0) this.deps.usage?.refresh(); }
+
+  /**
+   * A turn failed. If the plan's own numbers say the limit for this chat's model is used up, say so and when it resets.
+   * WHY from the numbers and not the error's words: what agy answers on an empty plan has never been recorded, and a guessed cause is
+   * worse than agy's own error, which stays when the numbers do not prove it.
+   */
+  private async explainUsedUpPlan(sessionId: string, cwd: string, host: AgyHost): Promise<void> {
+    const usage = this.deps.usage;
+    if (!usage) return;
+    const sent = host.sendCount;
+    const said = (u: AgyUsage | null) => agyLimitMessage(agyGroupFor(u, host.modelName), (this.deps.now ?? Date.now)());
+    const text = said(usage.current()) ?? said(await usage.nextReading());
+    // WHY the checks: the reading can take up to a minute to arrive; a chat that was closed or has had another message since must not get a late error.
+    if (!text || this.hosts.get(sessionId) !== host || host.sendCount !== sent) return;
+    const event = { type: 'session-error', sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent;
+    this.persistEvent(sessionId, cwd, event, host);
+    this.publish.transcript(sessionId, event);
   }
 
   private readonly lastAcpId = new Map<string, string | null>();
@@ -361,7 +396,11 @@ export class AgyManager {
     return new AgyCreateError('start-failed', message);
   }
 
-  private observe(state: AgyStatusState): void { this.observed = { state, at: (this.deps.now ?? Date.now)() }; }
+  private observe(state: AgyStatusState): void {
+    this.observed = { state, at: (this.deps.now ?? Date.now)() };
+    // WHY: the limits belong to the account that just went away; leaving them up would describe nobody.
+    if (state === 'signed-out' || state === 'not-installed') this.deps.usage?.clear();
+  }
 
   /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
   status(): AgyStatus { return this.observed; }
@@ -513,6 +552,7 @@ export class AgyManager {
   /** App quit: close every chat. One failure never skips the rest. */
   async destroyAll(): Promise<void> {
     const ids = [...this.hosts.keys()];
+    this.deps.usage?.dispose();
     await Promise.all(ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ })));
   }
 }

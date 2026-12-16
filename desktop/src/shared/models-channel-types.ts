@@ -36,6 +36,7 @@ export interface ModelsChannelTypes {
   'provider:catalog': { request: void; response: Array<Answer<'modelCatalog', 'get'>[number] | AgyCatalogRow> };
   'provider:services': { request: void; response: Answer<'modelCatalog', 'services'> };
   'provider:agy-skills-status': { request: void; response: AgySkillsStatus | null };
+  'provider:agy-refresh-usage': { request: void; response: boolean };
   'provider:refresh-catalog': { request: void; response: Answer<'modelCatalog', 'refresh'> };
   'endpoints:detect': { request: void; response: DetectedEndpoint[] };
   // Sign in with ChatGPT / OpenRouter, and Claude Code's own sign-in.

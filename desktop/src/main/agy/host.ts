@@ -52,6 +52,8 @@ export interface AgyHostOptions {
    */
   /** The user's line was shown/saved when sent, but agy then refused the message: the caller removes that line (its uuid) again. */
   onUndelivered?: (info: { uuid: string; text: string }) => void;
+  /** agy answered a turn with an error, or ended it abnormally (not a crash, not signed out). The manager then checks whether a plan limit explains it. */
+  onTurnFailed?: () => void;
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
   /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
@@ -81,6 +83,7 @@ type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; o
 
 export class AgyHost {
   private inFlight = 0;
+  private sent = 0;
   private replaying = false;
   private hadAsks = false;
   // WHY: set when agy no longer has the conversation (resume said so). Until a start() succeeds, every restart must carry the saved
@@ -106,6 +109,10 @@ export class AgyHost {
   get currentState(): AgyHostState { return this.state; }
   /** agy's own id for the conversation, for the caller to persist and later pass to `resume`. */
   get agySessionId(): string | null { return this.acpSessionId; }
+  /** agy's own name for the current model family ("Gemini 4 Neon"); undefined until agy has said. The plan's limits are grouped by this name. */
+  get modelName(): string | undefined { return this.config ? configState(this.config).family.name : undefined; }
+  /** How many messages were written to agy so far: lets a late answer notice that the person has already moved on. */
+  get sendCount(): number { return this.sent; }
 
   private newTranslator(): AcpTranslator {
     return new AcpTranslator({ sessionId: this.options.sessionId, ...(this.options.modelId ? { model: this.options.modelId } : {}) });
@@ -381,6 +388,7 @@ export class AgyHost {
       pending.settle = (result) => { if (pending.done) return; pending.done = true; this.awaiting.delete(pending); resolve(result); };
       this.awaiting.add(pending);
       this.inFlight += 1;
+      this.sent += 1;
       this.translator.beginPrompt();
       this.setState('running');
       // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
@@ -392,6 +400,7 @@ export class AgyHost {
           // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
           this.markDelivered(pending);
           this.turnEnded(client, () => this.translator.endPrompt(result));
+          if (client === this.client && result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled') this.options.onTurnFailed?.();
         },
         (error: unknown) => {
           if (client !== this.client) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); return; }
@@ -415,6 +424,7 @@ export class AgyHost {
             return;
           }
           this.turnEnded(client, () => this.translator.promptFailed(error));
+          if (!isSignedOut(error)) this.options.onTurnFailed?.(); // after the error itself, so a clearer message replaces it on screen
         },
       );
     });

@@ -67,6 +67,7 @@ import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
+import { AgyUsageReader } from './agy/usage';
 import { onPluginRegistryChanged } from './claude-code-registry';
 import { AgyModelCache, AGY_MODELS_FILE } from './agy/model-cache';
 import { AgyStore } from './agy/store';
@@ -703,7 +704,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   let agyForSkills: AgyManager | null = null;
   const skillsSync = new AgySkillsSync({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, log: (message, data) => log('WARN', 'AGY', message, data) });
   const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
-  const agy = new AgyManager({ skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  // WHY the same late `agy` lookup as the skills sync: the limits must come from the very program the chats run.
+  const agyUsage = new AgyUsageReader({ findAgy: async () => agyForSkills?.findAgy() ?? null, log: (message, data) => log('WARN', 'AGY', message, data) });
+  const agy = new AgyManager({ usage: agyUsage, skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
 
   agyForSkills = agy;
 

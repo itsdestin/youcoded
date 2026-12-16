@@ -1282,7 +1282,7 @@ export function registerIpcHandlers(
     // null when signed out, never polled, or under the kill switch.
     const chatgptUsage = chatgptForUi?.usageForStatus() ?? null;
 
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage };
+    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime?.agy.usageForStatus() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own
   }
 
   // Single-flight: an attention change that lands while the 10 s build is in
@@ -1697,6 +1697,7 @@ export function registerIpcHandlers(
       const pushed: AgySideUpdateEvent = { sessionId, update };
       publish(sessionId, IPC.AGY_SIDE_UPDATE, pushed);
     },
+    usage: () => statusPush.push(), // newer limits show at once, not on the next 10 s tick
   });
 
   // Task 8 — the ledger's own write is the ONLY thing that fires

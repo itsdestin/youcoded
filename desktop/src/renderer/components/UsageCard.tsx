@@ -294,6 +294,9 @@ export default function UsageCard({ snapshot: s }: Props) {
             <p className="text-3xs text-fg-muted pt-1">
               {s.subscriptionPlan === 'chatgpt'
                 ? 'Measured across your whole ChatGPT plan, not just this conversation.'
+                : s.subscriptionPlan === 'antigravity'
+                // WHY "this group of models": Antigravity keeps a separate pair of limits per group, so another model's numbers can differ.
+                ? 'Measured across your whole Antigravity plan for this group of models, not just this conversation.'
                 : 'Measured across your whole Claude account, not just this conversation.'}
             </p>
           </div>

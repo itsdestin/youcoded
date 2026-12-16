@@ -39,6 +39,7 @@ import { isTypingTarget } from '../utils/is-typing-target';
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
+import { isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
@@ -880,7 +881,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
       // WHY skipped for Antigravity: the dispatcher's commands (/compact, /clear, /model ...) drive Claude Code's PTY or YouCoded's own harness. An
       // Antigravity chat has the agent's OWN commands (the drawer lists them from agy:side-update), which agy runs when it reads `/name args` as the prompt.
-      const dispatchResult = provider === 'antigravity' ? { handled: false as const } : dispatchSlashCommand({
+      // The few YouCoded answers itself (the usage card) are named in agy-slash-commands.ts.
+      const dispatchResult = provider === 'antigravity' && !isAppCommandInAgyChat(message) ? { handled: false as const } : dispatchSlashCommand({
         raw: message,
         sessionId,
         view: view ?? 'chat',

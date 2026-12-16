@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import type React from 'react';
 import { dispatchSlashCommand, type DispatcherCallbacks, type DispatcherResult, type ViewMode } from '../state/slash-command-dispatcher';
+import { useAgySide } from '../state/agy-side-store';
+import { agyGroupFor, type AgyUsage } from '../../shared/agy-usage';
 import type { ChatAction } from '../state/chat-types';
 import type { SyncWarning } from '../../main/sync-state';
 
@@ -18,6 +20,8 @@ import type { SyncWarning } from '../../main/sync-state';
 export interface StatusFeed<S> {
   usage: any;
   chatgptUsage: any;
+  /** The Antigravity plan's limits, one entry per model group. */
+  agyUsage?: AgyUsage | null;
   updateStatus: any;
   announcement: any;
   contextMap: Record<string, number>;
@@ -26,8 +30,11 @@ export interface StatusFeed<S> {
   syncWarnings: SyncWarning[] | null;
 }
 
-export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean) {
-  const usage = onChatGptPlan ? feed.chatgptUsage : feed.usage;
+export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, isAntigravity = false) {
+  // WHY looked up here: an Antigravity limit belongs to a GROUP of models, so switching the chat's model can change which numbers are right.
+  const agyFamily = useAgySide(isAntigravity ? sessionId : null).config?.family.name;
+  // WHY null, never Claude's numbers, when the group is unknown: another plan's percentages under this chat would be false.
+  const usage = isAntigravity ? agyGroupFor(feed.agyUsage, agyFamily) : onChatGptPlan ? feed.chatgptUsage : feed.usage;
   const contextPercent = sessionId ? (feed.contextMap[sessionId] ?? null) : null;
   const gitBranch = sessionId ? (feed.gitBranchMap[sessionId] ?? null) : null;
   const sessionStats: S | null = sessionId ? (feed.sessionStatsMap[sessionId] ?? null) : null;
