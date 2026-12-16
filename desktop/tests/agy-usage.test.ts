@@ -100,13 +100,13 @@ describe('AgyUsageReader', () => {
   const settle = () => vi.advanceTimersByTimeAsync(0);
 
   it('runs `agy usage --json` with the chats\' own program and filtered environment', async () => {
-    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-test');
+    vi.stubEnv('GEMINI_API_KEY', 'sk-test'); // would read another account's plan
     const { reader, run, changed } = make();
     reader.refresh();
     await settle();
     const [program, args, env] = run.mock.calls[0] as unknown as [string, string[], NodeJS.ProcessEnv];
     expect([program, args]).toEqual(['/bin/agy', ['usage', '--json']]);
-    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.GEMINI_API_KEY).toBeUndefined();
     expect(reader.current()).toHaveLength(2);
     expect(changed).toHaveBeenCalledTimes(1);
     vi.unstubAllEnvs();

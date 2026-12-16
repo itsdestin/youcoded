@@ -8,6 +8,7 @@ import { AgyStore } from '../src/main/agy/store';
 import { buildReseed } from '../src/main/agy/reseed';
 import { findChannel } from '../src/main/ipc/channel-table';
 import type { TranscriptEvent } from '../src/shared/types';
+import { recordedLines } from './helpers/agy-chat';
 import { agyRigs, err, opened, out, res, say, update, type AgyRig, type Step } from './helpers/agy-manager-rig';
 
 const { tmp, rig } = agyRigs();
@@ -371,6 +372,99 @@ describe('Clear', () => {
     expect(seed.text).toContain('three');
     expect(seed.text).not.toMatch(/User: (one|two)/);
     expect(buildReseed([ev('user-message', 'one'), ev('context-clear')])).toBeNull();
+  });
+});
+
+describe('Compact and Clear beside open cards, background commands and the task list', () => {
+  const tool = (sid: string, over: Record<string, unknown>) => update(sid, { sessionUpdate: 'tool_call', toolCallId: 'cmd', status: 'in_progress', kind: 'execute', name: 'run_command', rawInput: { CommandLine: 'serve', IsDaemon: true }, ...over });
+  const permission = (id: number, sid: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', id, method: 'session/request_permission', params: {
+    sessionId: sid, toolCall: { toolCallId: `ask-${id}`, kind: 'execute', name: 'run_command', rawInput: { CommandLine: 'ls' } }, options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }] } } });
+  const form = recordedLines('ask-accept').find((l) => l.msg.method === 'elicitation/create')!.msg.params as Record<string, unknown>;
+  const question = (id: string, sid: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', id, method: 'elicitation/create', params: { ...form, sessionId: sid, toolCallId: `q-${id}` } } });
+  const answerTo = (id: number | string): Step => ({ dir: 'out', msg: { jsonrpc: '2.0', id, result: {} } });
+  /** A manager whose cards are collected, so a test can see one open and close. */
+  const withCards = (scripts: Step[][], deps = {}) => {
+    const hooks: Array<{ type: string; payload: Record<string, any> }> = [];
+    const r = rig(scripts, deps, { hook: (e) => hooks.push(e as never) });
+    const raised = () => hooks.filter((h) => h.type === 'PermissionRequest').map((h) => h.payload._requestId as string);
+    const closed = () => hooks.filter((h) => h.type !== 'PermissionRequest').map((h) => h.payload._requestId as string);
+    return { r, raised, closed };
+  };
+  const results = (r: AgyRig, id: string) => r.events.filter((e) => e.type === 'tool-result' && e.data.toolUseId === id).map((e) => e.data.toolResult);
+
+  it.each([['an approval', permission(90, 'S'), 90], ['a question', question('90', 'S'), '90']] as const)('both are refused while %s waits, and its card stays and still answers agy', async (_what, ask, id) => {
+    const { r, raised, closed } = withCards([[...opened('S'), out('session/prompt', 3), ask, answerTo(id), say('S', 'done'), res(3, { stopReason: 'end_turn' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await r.manager.send('c', 'hello');
+    await vi.waitFor(() => expect(raised()).toHaveLength(1));
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    expect(await r.manager.clear('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    expect(closed()).toEqual([]);
+    expect(r.clients).toHaveLength(1);
+    await r.manager.respondPermission(raised()[0], id === 90 ? { behavior: 'allow' } as never : { behavior: 'deny' } as never);
+    await ended(r, 1);
+  });
+
+  // Not recorded: agy asking after the turn's end (a helper still at work could). The card must not outlive the agy that asked.
+  it.each([['an approval', permission(90, 'OLD')], ['a question', question('90', 'OLD')]] as const)('Clear closes %s agy raised after the turn ended, above the line, and nothing can answer it later', async (_what, ask) => {
+    const { r, raised, closed } = withCards([[...opened('OLD'), ...turn(3, 'OLD', 'hi'), out('session/set_model', 4), res(4), ask], [...opened('NEW'), out('session/set_model', 3), res(3)]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.setModel('c', 'any'); // only to make the fake agy ask after the turn, not with it
+    await vi.waitFor(() => expect(raised()).toHaveLength(1));
+    expect(await r.manager.clear('c')).toEqual({ ok: true });
+    expect(closed()).toEqual(raised());
+    if (_what === 'a question') expect(results(r, 'q-90')).toEqual(['This question closed before you answered it.']);
+    expect(r.types().at(-1)).toBe('context-clear');
+  });
+
+  it('a command left running is finished honestly before the line, since Clear closes the agy that ran it, and it is saved that way', async () => {
+    const store = newStore();
+    const { r } = withCards([[...opened('OLD'), out('session/prompt', 3), tool('OLD', {}), res(3, { stopReason: 'end_turn' })], opened('NEW')], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(await r.manager.clear('c')).toEqual({ ok: true });
+    expect(results(r, 'cmd')).toEqual(['', 'Antigravity closed while this command was running.']);
+    expect(r.types().slice(-3)).toEqual(['tool-result', 'background-task', 'context-clear']);
+    expect((await store.readEvents(tmp, 'c')).map((e) => e.type).slice(-3)).toEqual(['tool-result', 'background-task', 'context-clear']);
+  });
+
+  it('a command left running is also finished when a Compact agy never answers costs it its process', async () => {
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const r = rig([[...opened('S'), out('session/prompt', 3), tool('S', {}), res(3, { stopReason: 'end_turn' }), out('session/prompt', 4), out('session/cancel')]], {}, {}, { later: (fn, ms) => { timers.push({ fn, ms }); return () => undefined; } });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const done = r.manager.compact('c');
+    await vi.waitFor(() => expect(prompts(r)).toHaveLength(2));
+    timers[0].fn();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    timers[1].fn();
+    await done;
+    expect(results(r, 'cmd')).toEqual(['', 'Antigravity closed while this command was running.']);
+  });
+
+  it('an earlier command that ends during a Compact is not the Compact speaking: its card finishes and no empty reply is drawn', async () => {
+    const r = rig([[...opened('S'), out('session/prompt', 3), tool('S', {}), res(3, { stopReason: 'end_turn' }), out('session/prompt', 4),
+      tool('S', { sessionUpdate: 'tool_call_update', status: 'completed', rawOutput: { output: 'Command exited with code 0.\n\nCommand output:\nbye', exit_code: 0 } }), res(4, { stopReason: 'end_turn' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const before = r.events.length;
+    expect(await r.manager.compact('c')).toEqual({ ok: true });
+    expect(r.events.slice(before).map((e) => e.type)).toEqual(['tool-result', 'background-task', 'compact-summary']);
+  });
+
+  it('after a Clear nothing is taken for a call from before it, even when agy uses the same ids again: the task list and the commands get new cards', async () => {
+    const steps = (sid: string, id: string, title: string) => tool(sid, { toolCallId: id, kind: 'other', name: 'update_steps', status: 'completed', rawInput: { steps: [{ title, status: 'in_progress' }] } });
+    const one = (sid: string, title: string) => [out('session/prompt', 3), steps(sid, 'list', title), tool(sid, {}), res(3, { stopReason: 'end_turn' })];
+    const { r } = withCards([[...opened('OLD'), ...one('OLD', 'old step')], [...opened('NEW'), ...one('NEW', 'new step')]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.clear('c');
+    const at = r.events.length;
+    await say1(r, 'after');
+    const uses = r.events.slice(at).filter((e) => e.type === 'tool-use').map((e) => [e.data.toolUseId, e.data.toolName]);
+    expect(uses).toEqual([['list', 'TodoWrite'], ['cmd', 'Bash']]);
+    expect(r.events.filter((e) => e.type === 'background-task')).toHaveLength(1); // only the old one has ended
   });
 });
 

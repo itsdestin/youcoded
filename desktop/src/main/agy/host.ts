@@ -397,7 +397,13 @@ export class AgyHost {
 
   /** Close a client we are giving up on (idempotent; never throws). */
   private async discard(client: Client): Promise<void> {
-    if (this.client === client) this.client = null;
+    if (this.client === client) {
+      // WHY first (a Clear, or a Compact agy never answered): its open cards and the commands it left running end with it. Nothing else would
+      // ever finish them, because the process that follows gets a new translator and this one is no longer listened to.
+      this.cancelAsks();
+      this.emit({ events: this.translator.stopBackground(), side: [] });
+      this.client = null;
+    }
     client.setRequestHandler(null);
     await client.close().catch(() => { /* benign: it is going away either way */ });
   }
@@ -649,7 +655,8 @@ export class AgyHost {
   }
 
   private emit(translation: ReturnType<AcpTranslator['update']>): void {
-    if (this.compacting && translation.events.length > 0) this.compacting.spoke = true;
+    // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
+    if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
     for (const event of translation.events) this.options.onTranscriptEvent(event);
     for (const side of translation.side) {
       if (side.kind === 'permission') this.options.onPermissionRequest?.(side.ask);

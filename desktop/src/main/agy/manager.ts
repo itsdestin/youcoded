@@ -317,9 +317,9 @@ export class AgyManager {
       onStateChange: (state) => {
         // WHY: a dead process already answered its open asks `cancelled`; the cards must clear too.
         // WHY idle too: a turn that ended (or was stopped) with a card still open leaves a card nobody can use; expire it.
-          if (state === 'dead' || state === 'idle') this.closeCards(sessionId);
-          // WHY idle: a chat that has just opened and a turn that has just ended are the two moments the limits may have moved. Never awaited.
-          if (state === 'idle') this.deps.usage?.refresh();
+        if (state === 'dead' || state === 'idle') this.closeCards(sessionId);
+        // WHY idle: a chat that has just opened and a turn that has just ended are the two moments the limits may have moved. Never awaited.
+        if (state === 'idle') this.deps.usage?.refresh();
         this.publish.state?.(sessionId, state);
       },
       onSignedOut: () => this.observe('signed-out'),
