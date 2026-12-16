@@ -73,6 +73,9 @@ export interface AgyPublishers {
   usage?(): void;
 }
 
+/** Accepting, checking, installing and removing the reporter plugin, for the app's notice and settings. */
+export type AgyReporterControls = Pick<AgyReporterPlugin, 'setAccepted' | 'status' | 'install' | 'remove'>;
+
 export interface AgyManagerDeps {
   /** Optional at construction: createRuntime builds the manager before the door that owns the real publishers exists; `bindPublishers` fills them in. */
   publish?: AgyPublishers;
@@ -93,7 +96,7 @@ export interface AgyManagerDeps {
   /** Reads the plan's 5-hour and weekly limits, one for the whole app (usage.ts). Absent = never read (unit tests of unrelated behaviour). */
   usage?: AgyUsageReader;
   /** The plugin that reports on sub-agents and web searches, and the channel it reports on. Absent = chats run without it (unit tests). */
-  reporter?: { plugin: Pick<AgyReporterPlugin, 'beforeChat'>; channel: Pick<AgyReportChannel, 'open'> };
+  reporter?: { plugin: Pick<AgyReporterPlugin, 'beforeChat'> & AgyReporterControls; channel: Pick<AgyReportChannel, 'open'> };
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
@@ -226,14 +229,18 @@ export class AgyManager {
   /** Claude's enabled skills changed: bring Antigravity's copy up to date (a no-op until an Antigravity chat has ever started). */
   noteSkillsChanged(): void { this.deps.skills?.noteSkillsChanged(); }
 
+  /** For the app's notice and settings. Nothing is installed until `setAccepted(true)` has been called once. */
+  get reporterPlugin(): AgyReporterControls | null { return this.deps.reporter?.plugin ?? null; }
+
   /**
    * WHY awaited here, before the chat opens: a new chat should already have the user's skills. beforeChat has its own hard
    * time limit, so a slow import never holds the chat back (it keeps running and the next start retries).
    */
   private async syncSkills(): Promise<void> {
+    // WHY first: `agy plugin` commands run one at a time, and a long skills import would use up this one's short time limit.
+    await this.deps.reporter?.plugin.beforeChat(); // never rejects and has its own time limit, as below
     try { await this.deps.skills?.beforeChat(); }
     catch (e) { this.deps.log?.('antigravity skills sync before a chat failed', { error: String(e) }); }
-    await this.deps.reporter?.plugin.beforeChat(); // never rejects and has its own time limit, as above
   }
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */

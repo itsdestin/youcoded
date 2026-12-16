@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgyAcpClient, type AgyClientOptions } from '../src/main/agy/acp-client';
-import { AgyManager } from '../src/main/agy/manager';
+import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 import { channelDrained, channelIn, removeDir, runWith, tempDir, writePlugin } from './helpers/agy-reports';
@@ -12,7 +12,7 @@ const CHILD = 'd70784cc-0000-4000-8000-000000000001';
 const undo: Array<() => unknown> = [];
 afterEach(async () => { for (const f of undo.splice(0).reverse()) await f(); });
 
-async function chat() {
+async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps['skills']; beforeChat?: () => Promise<void> } = {}) {
   const dir = writePlugin(tempDir());
   const channel = channelIn(dir);
   const events: TranscriptEvent[] = []; const hooks: HookEvent[] = [];
@@ -20,7 +20,7 @@ async function chat() {
   const update = (u: Record<string, unknown>) => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: u } } });
   const out = (method: string, id: number) => ({ dir: 'out', msg: { jsonrpc: '2.0', method, id } });
   const answer = (id: number, result: unknown) => ({ dir: 'in', msg: { jsonrpc: '2.0', id, result } });
-  const invoke = { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent', rawInput: {}, args: {} };
+  const invoke = { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'invoke_subagent', kind: 'other', title: 'Run invoke_subagent', rawInput: { Role: 'Line counter', TypeName: 'research' }, args: {} };
   const script = path.join(dir, 'script.jsonl');
   fs.writeFileSync(script, [
     out('initialize', 1), answer(1, {}), out('session/new', 2), answer(2, { sessionId: 'S' }), out('session/prompt', 3),
@@ -31,10 +31,11 @@ async function chat() {
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] } } },
     { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } },
   ].map((l) => JSON.stringify(l)).join('\n') + '\n');
-  const beforeChat = vi.fn(async () => undefined);
+  const beforeChat = vi.fn(over.beforeChat ?? (async () => undefined));
+  const plugin = { beforeChat, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
   const manager = new AgyManager({
     publish: { transcript: (_id, e) => events.push(e), hook: (h) => hooks.push(h), side: () => undefined },
-    resolveCommand: () => process.execPath, reporter: { plugin: { beforeChat }, channel },
+    resolveCommand: () => process.execPath, reporter: { plugin, channel: over.open ? { open: over.open } : channel }, ...(over.skills ? { skills: over.skills } : {}),
     hostOptions: () => ({ clientFactory: (o) => {
       envs.push(o.env ?? {});
       const client = new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, script], closeGraceMs: 5000 });
@@ -51,8 +52,9 @@ async function chat() {
   };
   await manager.send('A', 'go');
   await vi.waitFor(() => expect(events.some((e) => e.type === 'tool-result')).toBe(true));
-  const started = { hookEventName: 'PostToolUse', conversationId: 'S', toolCall: { id: 'c1', name: 'invoke_subagent', args: { Role: 'Line counter', TypeName: 'research' } }, result: `"conversationId":  "${CHILD}"` };
+  const started = { hookEventName: 'PostToolUse', conversationId: 'S', toolCall: { id: 'c1', name: 'invoke_subagent', args: {} }, result: `"conversationId":  "${CHILD}"` };
   const ends = () => events.flatMap((e) => (e.type === 'background-task' ? [e.data.backgroundTask.status] : []));
+  expect(manager.reporterPlugin).toBe(plugin);
   return { manager, events, hooks, envs, clients, hook, started, ends, beforeChat };
 }
 
@@ -89,4 +91,17 @@ it('a crash of Antigravity ends a running sub-agent', async () => {
   await c.hook(c.started);
   process.kill((c.clients[0] as unknown as { child: { pid: number } }).child.pid, 'SIGKILL');
   await vi.waitFor(() => expect(c.ends()).toEqual(['stopped']));
+});
+
+it('starts and works without reports when the line cannot be opened', async () => {
+  const c = await chat({ open: async () => { throw new Error('no line'); } });
+  expect(c.envs[0]).not.toHaveProperty('YC_AGY_REPORT_TOKEN');
+  expect(c.events.some((e) => e.type === 'tool-result')).toBe(true);
+});
+
+// `agy plugin` commands run one at a time. The skills import can be many of them, and our one check must not wait behind it.
+it('checks the reporter plugin before the skills import', async () => {
+  const order: string[] = [];
+  await chat({ beforeChat: async () => { order.push('reporter'); }, skills: { beforeChat: async () => { order.push('skills'); return { ran: false, reason: 'timeout' }; }, noteSkillsChanged: () => undefined } });
+  expect(order).toEqual(['reporter', 'skills']);
 });

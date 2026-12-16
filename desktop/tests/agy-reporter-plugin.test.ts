@@ -12,45 +12,110 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) removeDir(d); });
 
 interface Listed { name: string; enabled: boolean; version: string }
-function rig(listed: Listed[] = []) {
+function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJS.Platform; agyVersion?: string } = {}) {
   const home = tempDir();
   dirs.push(home);
-  const calls: string[][] = [];
-  const agy = { listed, listAnswer: undefined as string | undefined, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
+  const calls: string[] = [];
+  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const run: AgyRunner = async (_program, args, env) => {
-    calls.push(args.slice(0, 2));
+    calls.push(args[0] === 'plugin' ? args[1] : args[0]);
     agy.homes.add(env.HOME);
-    if (args[1] === 'list') return { code: 0, stdout: agy.listAnswer ?? JSON.stringify(agy.listed), stderr: '' };
+    if (args[0] === '--version') return ok(`${agy.version}\n`);
+    switch (args[1]) {
+      case 'list': return ok(agy.listAnswer ?? JSON.stringify(agy.listed));
+      case 'uninstall': agy.listed = agy.listed.filter((p) => p.name !== args[2]); return ok();
+      case 'enable': case 'disable': agy.listed = agy.listed.map((p) => (p.name === args[2] ? { ...p, enabled: args[1] === 'enable' } : p)); return ok();
+    }
     for (const name of fs.readdirSync(args[2])) agy.staged[name] = fs.readFileSync(path.join(args[2], name), 'utf8');
-    if (agy.installCode === 0) agy.listed = [{ ...JSON.parse(agy.staged['plugin.json']), enabled: true }];
-    return { code: agy.installCode, stdout: '', stderr: agy.installCode ? 'no room' : '' };
+    if (agy.installCode) return { code: agy.installCode, stdout: '', stderr: 'no room' };
+    const before = agy.listed.find((p) => p.name === REPORTER_PLUGIN); // measured: installing over a disabled copy leaves it disabled
+    agy.listed = [...agy.listed.filter((p) => p !== before), { ...JSON.parse(agy.staged['plugin.json']), enabled: before?.enabled ?? true }];
+    return ok();
   };
   const yc = path.join(home, '.youcoded');
   const logs: string[] = [];
-  /** One run of the app. */
-  const chat = async (resolveAgy: () => Promise<string | null> = async () => '/bin/agy') => {
-    const plugin = new AgyReporterPlugin({ resolveAgy, youcodedDir: yc, homeDir: home, run, parentEnv: { HOME: '/somewhere/else' }, log: (m) => logs.push(m) });
+  /** A fresh run of the app. */
+  const app = (resolveAgy: () => Promise<string | null> = async () => '/bin/agy') =>
+    new AgyReporterPlugin({ resolveAgy, youcodedDir: yc, homeDir: home, run, platform: opts.platform ?? 'linux', parentEnv: { HOME: '/somewhere/else' }, log: (m) => logs.push(m) });
+  /** A fresh run of the app that starts one chat. */
+  const chat = async () => {
+    const plugin = app();
+    if (opts.accepted !== false) await plugin.setAccepted(true);
     await plugin.beforeChat();
     return plugin;
   };
-  const installs = () => calls.filter((c) => c[1] === 'install').length;
+  const count = (command: string) => calls.filter((c) => c === command).length;
   const state = () => { try { return JSON.parse(fs.readFileSync(path.join(yc, REPORTER_STATE_FILE), 'utf8')); } catch { return null; } };
-  return { home, yc, agy, calls, logs, chat, installs, state };
+  return { home, yc, agy, calls, logs, app, chat, count, state, installs: () => count('install'), ours: () => agy.listed.find((p) => p.name === REPORTER_PLUGIN) };
 }
 const ours = (over: Partial<Listed> = {}): Listed => ({ name: REPORTER_PLUGIN, enabled: true, version: REPORTER_VERSION, ...over });
+const other: Listed = { name: 'somebody-elses', enabled: true, version: '1.0.0' };
 
 describe('AgyReporterPlugin', () => {
   it('installs on the first chat, into the given home, asks once per app run and leaves no scratch copy', async () => {
     const r = rig();
     const plugin = await r.chat();
     await plugin.beforeChat();
-    expect(r.calls).toEqual([['plugin', 'list'], ['plugin', 'install']]);
-    expect(r.agy.staged).toEqual(reporterFiles(process.platform));
+    expect(r.calls).toEqual(['--version', 'list', 'install']);
+    expect(r.agy.staged).toEqual(reporterFiles('linux'));
     expect([...r.agy.homes]).toEqual([r.home]);
-    expect(r.state()).toEqual({ version: REPORTER_VERSION });
+    expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
     expect(fs.readdirSync(path.join(r.yc, 'agy-import-staging'))).toEqual([]);
     await r.chat();
     expect(r.installs()).toBe(1);
+  });
+
+  it('runs nothing until the person has accepted it, then installs at the next chat', async () => {
+    const r = rig([], { accepted: false });
+    const plugin = await r.chat();
+    expect(r.calls).toEqual([]);
+    expect(await plugin.install()).toEqual({ ok: false, reason: 'not-accepted' });
+    expect(r.calls).toEqual([]);
+    await plugin.setAccepted(true);
+    await plugin.beforeChat();
+    expect(r.installs()).toBe(1);
+  });
+
+  it('is not installed on Windows yet', async () => {
+    const r = rig([], { platform: 'win32' });
+    const plugin = await r.chat();
+    expect(await plugin.install()).toEqual({ ok: false, reason: 'not-on-windows' });
+    expect(r.calls).toEqual([]);
+  });
+
+  it.each(['1.5.29', '1.4.99', '0.9', 'who knows', ''])('is not installed when `agy --version` says "%s"', async (agyVersion) => {
+    const r = rig([], { agyVersion });
+    const plugin = await r.chat();
+    expect((await plugin.install()).ok).toBe(false);
+    expect(r.installs()).toBe(0);
+    expect(r.state()).toEqual({ accepted: true });
+  });
+
+  it.each(['1.5.30', '1.6.0', '2.0.0'])('is installed on Antigravity %s', async (agyVersion) => {
+    const r = rig([], { agyVersion });
+    await r.chat();
+    expect(r.installs()).toBe(1);
+  });
+
+  it('switches off our own copy, and only ours, on an older Antigravity, and back on once it is updated, in the same app run', async () => {
+    const r = rig([other, ours()], { agyVersion: '1.5.29' });
+    const plugin = await r.chat();
+    expect(r.agy.listed).toEqual([other, ours({ enabled: false })]);
+    r.agy.version = '1.5.30';
+    await plugin.beforeChat();
+    expect(r.agy.listed).toEqual([other, ours()]);
+    expect(r.installs()).toBe(0);
+    expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
+  });
+
+  it('a copy the person had switched off stays off when Antigravity is updated', async () => {
+    const r = rig([ours({ enabled: false })], { agyVersion: '1.5.29' });
+    await r.chat();
+    r.agy.version = '1.5.32';
+    await r.chat();
+    expect(r.ours()!.enabled).toBe(false);
+    expect(r.count('enable')).toBe(0);
   });
 
   it('replaces an older copy, and leaves a newer one (another YouCoded on this computer) alone', async () => {
@@ -66,7 +131,7 @@ describe('AgyReporterPlugin', () => {
     const r = rig([ours({ enabled: false, version: '0.9.0' })]);
     await r.chat();
     await r.chat();
-    expect(r.installs()).toBe(0);
+    expect(r.installs() + r.count('enable')).toBe(0);
   });
 
   it('never puts it back after the person removed it', async () => {
@@ -79,12 +144,44 @@ describe('AgyReporterPlugin', () => {
     expect(r.state()).toMatchObject({ removed: true });
   });
 
+  it('can be removed from the app, stays out, and can be installed again', async () => {
+    const r = rig([other]);
+    const plugin = await r.chat();
+    expect(await plugin.status()).toEqual({ accepted: true, installed: true, enabled: true });
+    expect(await plugin.remove()).toEqual({ ok: true });
+    expect(await plugin.status()).toEqual({ accepted: true, installed: false, enabled: false });
+    expect(r.agy.listed).toEqual([other]);
+    await plugin.beforeChat();
+    await r.chat();
+    expect(r.installs()).toBe(1);
+    expect(await plugin.install()).toEqual({ ok: true });
+    expect(await plugin.status()).toEqual({ accepted: true, installed: true, enabled: true });
+    await r.chat();
+    expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
+  });
+
+  it('installing from the app also switches a disabled copy on', async () => {
+    const r = rig([ours({ enabled: false })]);
+    const plugin = await r.chat();
+    expect(await plugin.install()).toEqual({ ok: true });
+    expect(r.ours()!.enabled).toBe(true);
+  });
+
+  it('says it does not know, rather than "not installed", when Antigravity cannot be asked', async () => {
+    const r = rig();
+    r.agy.listAnswer = 'oops';
+    expect(await r.app().status()).toEqual({ accepted: false, installed: null, enabled: null });
+    expect(await r.app(async () => null).status()).toEqual({ accepted: false, installed: null, enabled: null });
+    expect(await r.app().remove()).toMatchObject({ ok: false, reason: 'failed' });
+    expect(r.state()).toBeNull();
+  });
+
   it.each([['not JSON', 'oops'], ['another shape', '{}']])('changes nothing when the list cannot be read (%s), and asks again at the next chat', async (_name, answer) => {
     const r = rig();
     r.agy.listAnswer = answer;
     const plugin = await r.chat();
     expect(r.installs()).toBe(0);
-    expect(r.state()).toBeNull();
+    expect(r.state()).toEqual({ accepted: true });
     r.agy.listAnswer = undefined;
     await plugin.beforeChat();
     expect(r.installs()).toBe(1);
@@ -94,20 +191,22 @@ describe('AgyReporterPlugin', () => {
     const r = rig();
     r.agy.installCode = 1;
     await r.chat();
-    expect(r.state()).toBeNull();
+    expect(r.state()).toEqual({ accepted: true });
     expect(r.logs).toHaveLength(1);
   });
 
   it('does not hold a chat back when agy does not answer', async () => {
-    const r = rig();
-    const plugin = new AgyReporterPlugin({ resolveAgy: () => new Promise(() => undefined), youcodedDir: r.yc, homeDir: r.home });
+    const plugin = rig().app(() => new Promise(() => undefined));
+    await plugin.setAccepted(true);
     await plugin.beforeChat(1);
   });
 
   it('refuses the real home in a test', async () => {
     const calls: unknown[] = [];
-    const plugin = new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: rig().yc, homeDir: os.userInfo().homedir, run: async (...a) => { calls.push(a); return { code: 0, stdout: '[]', stderr: '' }; } });
+    const plugin = new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: rig().yc, homeDir: os.userInfo().homedir, platform: 'linux', run: async (...a) => { calls.push(a); return { code: 0, stdout: '[]', stderr: '' }; } });
+    await plugin.setAccepted(true);
     await plugin.beforeChat();
+    await plugin.install(); await plugin.remove(); await plugin.status();
     expect(calls).toEqual([]);
   });
 });
@@ -116,11 +215,11 @@ describe('the plugin\'s files', () => {
   it('a changed file needs a new version, or installed copies stay old', () => {
     // When this fails: raise REPORTER_VERSION, then put the new version and hash here.
     const hash = createHash('sha256').update(JSON.stringify([reporterFiles('linux'), reporterFiles('win32')])).digest('hex').slice(0, 16);
-    expect({ version: REPORTER_VERSION, hash }).toEqual({ version: '1.0.0', hash: '6b53898213e8ca68' });
+    expect({ version: REPORTER_VERSION, hash }).toEqual({ version: '1.0.0', hash: 'a0b58c45cf977102' });
   });
 
-  it.each(['linux', 'darwin', 'win32'] as const)('%s: listens to the tool and stop events only', (platform) => {
-    expect(Object.keys(JSON.parse(reporterFiles(platform)['hooks.json']).youcoded)).toEqual(['PreToolUse', 'PostToolUse', 'Stop']);
+  it.each(['linux', 'darwin', 'win32'] as const)('%s: runs nothing before a tool, so it can never refuse or delay one', (platform) => {
+    expect(Object.keys(JSON.parse(reporterFiles(platform)['hooks.json']).youcoded)).toEqual(['PostToolUse', 'Stop']);
   });
 });
 

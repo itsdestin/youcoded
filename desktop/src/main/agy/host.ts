@@ -214,7 +214,8 @@ export class AgyHost {
     // WHY checked again: destroy() can run while the old process is being discarded or the tools are checked; spawning a new one then would leak it.
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     // WHY the conversation check: somebody's own `agy`, started from a command in this chat, inherits the line but is not this chat.
-    const reports = this.options.openReports ? await this.options.openReports((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }) : null;
+    // Without a line the chat works, with less detail, so a failure here must not stop it from starting (the channel logs why).
+    const reports = await this.options.openReports?.((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }).catch(() => null) ?? null;
     if (this.destroyed) { reports?.close(); throw new AgyProcessError('This Antigravity chat was closed.', 'not-running'); }
     this.reports = reports;
     const clientOptions: AgyClientOptions = {

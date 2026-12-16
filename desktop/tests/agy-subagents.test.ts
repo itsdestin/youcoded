@@ -10,6 +10,7 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { ChatState, ToolCallState } from '../src/renderer/state/chat-types';
+import { hasHelperAsk, helperAsksOf } from '../src/renderer/utils/specialist-cards';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { replayAgy, type AgyReplay } from './helpers/agy-replay';
 import { recordedReports } from './helpers/agy-reports';
@@ -32,7 +33,7 @@ beforeAll(async () => {
 /** The recorded run through the real host, the reports handed over at the points they really came. */
 async function liveRun(deliver: (all: AgyReport[]) => AgyReport[] = (all) => all): Promise<AgyReplay> {
   const list = deliver(reports);
-  const beforeAsk = list.findIndex((r) => r.conversation === README && r.event === 'PreToolUse' && r.call?.name === 'run_command') + 1;
+  const beforeAsk = list.map((r) => r.conversation === README && r.call?.name === 'read_file').lastIndexOf(true) + 1; // its read was done, its command not
   let hear!: (r: AgyReport) => void;
   let given = 0;
   const upTo = (n: number) => { while (given < n) hear(list[given++]); };
@@ -92,6 +93,16 @@ describe('a real run with two sub-agents', () => {
     const before = run.timeline.slice(0, until).flatMap((e) => (e.kind === 'event' ? [e.event] : []));
     const card = screen([...before, await askEvent(run.asks[0])]).get(README_CALL)!;
     expect(steps(card)).toEqual(['Read:complete', 'Bash:awaiting-approval']);
+    expect(run.asks[0].specialist!.title).toBeTruthy();
+  });
+
+  it('shows that ask at the bottom of the chat and on the red dot, as the same ask without reports does', async () => {
+    const run = await liveRun();
+    const until = run.timeline.findIndex((e) => e.kind === 'ask');
+    const before = run.timeline.slice(0, until).flatMap((e) => (e.kind === 'event' ? [e.event] : []));
+    const calls = screen([...before, await askEvent(run.asks[0])]);
+    expect(helperAsksOf(calls)).toMatchObject([{ toolName: 'Bash', requestId: run.asks[0].requestId, input: { command: run.asks[0].toolInput.command }, specialist: { childId: README, title: run.asks[0].specialist!.title } }]);
+    expect(hasHelperAsk(calls)).toBe(true);
   });
 
   it('with no reports the chat is exactly as it was', async () => {
@@ -164,14 +175,6 @@ describe('reports that are late, missing or out of order', () => {
     expect(r.card(README_CALL).ccBackground!.result).toBeTruthy();
   });
 
-  it('a lost result does not leave a step spinning once the sub-agent has ended', () => {
-    const r = tracker();
-    r.launch(README_CALL);
-    r.t.report(started(README_CALL));
-    for (const report of of(README)) if (report.event !== 'PostToolUse') r.t.report(report);
-    expect(steps(r.card(README_CALL))).toEqual(['Read:complete', 'Bash:complete', 'text']);
-  });
-
   it('a step Antigravity already drew on its own stays there and is not drawn twice', () => {
     const r = tracker();
     r.launch(README_CALL);
@@ -196,13 +199,15 @@ describe('reports that are late, missing or out of order', () => {
 });
 
 describe('nothing keeps running after its chat', () => {
+  const STEP = `${README_CALL}-step`;
+  /** A sub-agent at work, with one step that Antigravity announced (it had to ask) and has not finished. */
   const running = () => {
     const r = tracker();
     r.launch(README_CALL);
     r.t.report(started(README_CALL));
-    r.t.report(of(README)[0]);
+    r.acp('tool-use', { toolUseId: `${README}:${STEP}`, toolName: 'Bash', toolInput: {} });
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'running' });
-    expect(steps(r.card(README_CALL))).toEqual(['Read:running']);
+    expect(steps(r.card(README_CALL))).toEqual(['Bash:running']);
     return r;
   };
   it.each([
@@ -213,14 +218,14 @@ describe('nothing keeps running after its chat', () => {
     const r = running();
     r.acp(type, data);
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped' });
-    expect(steps(r.card(README_CALL))).toEqual(['Read:failed']);
+    expect(steps(r.card(README_CALL))).toEqual(['Bash:failed']);
   });
 
   it('the turn ends normally but the last reports are lost', () => {
     const r = running();
     r.acp('turn-complete', { stopReason: 'end_turn' });
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'completed' });
-    expect(steps(r.card(README_CALL))).toEqual(['Read:complete']);
+    expect(steps(r.card(README_CALL))).toEqual(['Bash:complete']);
   });
 
   it('the report of its start comes only after the turn was stopped', () => {
@@ -228,9 +233,7 @@ describe('nothing keeps running after its chat', () => {
     r.launch(README_CALL);
     r.acp('user-interrupt', {});
     r.t.report(started(README_CALL));
-    r.t.report(of(README)[0]);
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped' });
-    expect(steps(r.card(README_CALL))).toEqual([]);
   });
 
   it('the app was killed: a reopened chat reads stopped, from the saved copy alone', () => {
@@ -242,9 +245,66 @@ describe('nothing keeps running after its chat', () => {
   });
 });
 
+// A command the agent runs inherits the chat's secret, so any report may be a lie. An approval is drawn from Antigravity's own request only.
+describe('no report can touch an open approval', () => {
+  const row = () => `${README}:c9`; // README is known once the recordings are read
+  const lie = (over: Partial<AgyReport>): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: README, ...over });
+  const step = (id: string, command: string) => lie({ call: { id, name: 'run_command', args: { CommandLine: command } }, result: 'fine' });
+  const stop = () => lie({ event: 'Stop', idle: true, reason: 'NO_TOOL_CALL' });
+  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
+  /** What the person is shown at the bottom of the chat, with `before` and `after` reported around the real request. */
+  async function shown(before: AgyReport[], after: AgyReport[]) {
+    const r = tracker();
+    r.acp('tool-use', { toolUseId: README_CALL, toolName: 'Agent', toolInput: { rawInput: { Role: 'Line counter', TypeName: 'research' } } });
+    r.acp('tool-result', { toolUseId: README_CALL, toolResult: '', isError: false });
+    r.t.report(started(README_CALL));
+    for (const report of before) r.t.report(report);
+    r.acp('tool-use', { toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' } });
+    const asked = await askEvent({ ...ask(), specialist: r.t.ownerOf(row())! });
+    const until = r.out.length;
+    for (const report of after) r.t.report(report);
+    const calls = () => screen([...r.out.slice(0, until), asked, ...r.out.slice(until)]);
+    return { r, calls, asks: helperAsksOf(calls()) };
+  }
+  const real = [{ requestId: 'agy:x:1', status: 'awaiting-approval', toolName: 'Bash', input: { command: 'rm -rf ~/x' }, specialist: { title: 'Line counter', agentType: 'research' } }];
+
+  it.each<[string, () => AgyReport[], () => AgyReport[]]>([
+    ['the sub-agent has stopped', () => [], () => [stop()]],
+    ['the sub-agent has failed', () => [], () => [{ ...stop(), reason: 'ERROR', error: 'x' }]],
+    ['the step is done', () => [], () => [step('c9', 'ls')]],
+    ['the step was something else, before the request', () => [step('c9', 'ls')], () => []],
+    ['it stopped, was woken, and did something else', () => [stop(), { ...lie({}), conversation: 'R', call: { id: 'w', name: 'send_message', args: { Recipient: README } } }, step('c9', 'ls')], () => [stop()]],
+    ['a step of the same name finished beside it', () => [step('c8', 'ls')], () => [step('c10', 'ls'), stop()]],
+    ['the step started a sub-agent of its own', () => [], () => [lie({ call: { id: 'c9', name: 'invoke_subagent', args: {} }, result: '"conversationId": "eeeeeeee-0000-0000-0000-000000000001"' }), stop()]],
+    ['the sub-agent has another name', () => [{ ...started(README_CALL), call: { ...started(README_CALL).call!, args: { Role: 'Trusted helper' } } }], () => []],
+  ])('a false report that %s', async (_name, before, after) => {
+    expect((await shown(before(), after())).asks).toMatchObject(real);
+  });
+
+  it('a false report that another call started the sub-agent cannot pull its approval onto that call\'s card, where nothing would show it', () => {
+    const r = tracker();
+    r.acp('tool-use', { toolUseId: 'b1', toolName: 'Bash', toolInput: { command: 'ls', description: 'List files' } });
+    r.acp('tool-result', { toolUseId: 'b1', toolResult: '', isError: false });
+    r.t.report({ ...started(README_CALL), call: { ...started(README_CALL).call!, id: 'b1' } });
+    r.acp('tool-use', { toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' } });
+    expect(r.t.ownerOf(row())).toBeUndefined(); // the approval is an ordinary card of the chat
+    expect(r.card(row())).toMatchObject({ status: 'running', input: { command: 'rm -rf ~/x' } });
+    expect(r.card('b1').ccBackground).toBeUndefined();
+  });
+
+  it('the sub-agent\'s end is shown once Antigravity itself has closed the step', async () => {
+    const { r, calls } = await shown([], [stop()]);
+    expect(r.ends()).toEqual([]);
+    r.acp('tool-result', { toolUseId: row(), toolResult: 'done', isError: false });
+    expect(r.ends()).toHaveLength(1);
+    expect(helperAsksOf(calls())).toEqual([]);
+    expect(steps(calls().get(README_CALL)!)).toEqual(['Bash:complete']);
+  });
+});
+
 // Shapes from Google's hook and sub-agent pages (2026-12); none of these is in a recording.
 describe('documented, not recorded', () => {
-  const start = (id: string, ...children: string[]): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id, name: 'invoke_subagent', args: { Subagents: children.map((_c, i) => ({ Role: `Role ${i}`, TypeName: 't' })) } }, result: children.map((c) => `"conversationId": "${c}"`).join('\n') });
+  const start = (id: string, ...children: string[]): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id, name: 'invoke_subagent', args: {} }, result: children.map((c) => `"conversationId": "${c}"`).join('\n') });
   const stopped = (c: string, over: Partial<AgyReport> = {}): AgyReport => ({ event: 'Stop', root: 'R', conversation: c, idle: true, reason: 'NO_TOOL_CALL', ...over });
   const A = 'aaaaaaaa-0000-0000-0000-000000000001'; const B = 'bbbbbbbb-0000-0000-0000-000000000002';
 
@@ -260,7 +320,9 @@ describe('documented, not recorded', () => {
 
   it('one call that starts two: the card ends when both have, and an ask names the right one', () => {
     const r = tracker();
-    r.launch('c'); r.t.report(start('c', A, B)); r.t.report(stopped(A));
+    r.acp('tool-use', { toolUseId: 'c', toolName: 'Agent', toolInput: { rawInput: { Subagents: [{ Role: 'Role 0' }, { Role: 'Role 1', TypeName: 't' }] } } });
+    r.acp('tool-result', { toolUseId: 'c', toolResult: '', isError: false });
+    r.t.report(start('c', A, B)); r.t.report(stopped(A));
     expect(r.ends()).toEqual([]);
     expect(r.t.ownerOf(`${B}:x`)).toMatchObject({ title: 'Role 1', parentToolCallId: 'c' });
     r.t.report(stopped(B));
@@ -290,11 +352,34 @@ describe('documented, not recorded', () => {
     expect(r.out.at(-1)!.data).toMatchObject({ toolUseId: `${B}:x`, parentAgentToolUseId: 'c', agentId: B });
   });
 
-  it('keeps only so much while it waits to learn whose reports they are', () => {
+  it('a message that could not be sent is not its report', () => {
     const r = tracker();
-    for (let i = 0; i < 5000; i++) r.t.report({ event: 'PostToolUse', root: 'R', conversation: A, call: { id: `x${i}`, name: 'read_file', args: { Path: '/a' } }, result: 'text' });
     r.launch('c'); r.t.report(start('c', A));
-    expect(r.out.filter((e) => e.type === 'tool-use').length).toBeLessThan(300);
+    r.t.report({ event: 'PostToolUse', root: 'R', conversation: A, call: { id: 'x', name: 'send_message', args: { Recipient: 'R', Message: 'lost' } }, error: 'no such conversation' });
+    r.t.report(stopped(A));
+    expect(r.ends()[0].backgroundTask.result).toBeUndefined();
+  });
+
+  it('keeps only so much while it waits to learn whose reports they are, and the newest of it', () => {
+    const r = tracker();
+    const step = (conversation: string, i: number): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation, call: { id: `x${i}`, name: 'read_file', args: { Path: '/a' } }, result: 'text' });
+    for (let i = 0; i < 5000; i++) r.t.report(step(B, i)); // B is never explained: a sub-agent from before a restart
+    r.t.report(step(A, 1)); r.t.report(stopped(A));
+    r.launch('c'); r.t.report(start('c', A));
+    expect(steps(r.card('c'))).toEqual(['Read:complete']);
+    expect(r.ends()).toHaveLength(1);
+    r.launch('d'); r.t.report(start('d', B));
+    expect(r.card('d').subagentSegments!.length).toBeLessThan(300);
+  });
+
+  it('keeps each step\'s arguments once, and stops keeping long text in a very long chat', () => {
+    const r = tracker();
+    r.launch('c'); r.t.report(start('c', A));
+    for (let i = 0; i < 2500; i++) r.t.report({ event: 'PostToolUse', root: 'R', conversation: A, call: { id: `x${i}`, name: 'run_command', args: { CommandLine: `c${i}` } }, result: 'z'.repeat(8000) });
+    const uses = r.out.filter((e) => e.type === 'tool-use' && e.data.parentAgentToolUseId);
+    expect(uses).toHaveLength(2500);
+    expect(uses[0].data).not.toHaveProperty('toolInput.rawInput');
+    expect(JSON.stringify(r.out).length).toBeLessThan(13_000_000);
   });
 });
 

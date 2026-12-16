@@ -11,7 +11,7 @@ import { REPORT_RUNTIME_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV } from './repor
 
 /** What one hook run said. `conversation` is the agent it is about, `root` the chat's own Antigravity conversation. */
 export interface AgyReport {
-  event: 'PreToolUse' | 'PostToolUse' | 'Stop';
+  event: 'PostToolUse' | 'Stop';
   root: string;
   conversation: string;
   call?: { id: string; name: string; args: Record<string, unknown> };
@@ -30,7 +30,7 @@ export interface AgyReportLine { env: Record<string, string>; close(): void }
 const MAX_LINE_BYTES = 512 * 1024;
 const MAX_CONNECTIONS = 64;
 const SENDER_IDLE_MS = 5000;
-const EVENTS = new Set(['PreToolUse', 'PostToolUse', 'Stop']);
+const EVENTS = new Set(['PostToolUse', 'Stop']);
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 
@@ -57,12 +57,14 @@ export class AgyReportChannel {
   private listening: Promise<void> = Promise.resolve();
   private stopped = false;
 
-  constructor(private readonly socketPath: string = reportSocketPath(), private readonly runtime: string = process.execPath) {}
+  constructor(private readonly socketPath: string = reportSocketPath(), private readonly runtime: string = process.execPath,
+    private readonly log?: (message: string, data?: Record<string, unknown>) => void) {}
 
   /** Open a line for one `agy` process. Null when there is no safe place to listen: the chat then runs without reports. */
   async open(onReport: (report: AgyReport) => void): Promise<AgyReportLine | null> {
     // WHY at every chat start: it starts the listener the first time, and puts the socket file back if something cleaned it away.
-    this.listening = this.listening.then(() => this.listen());
+    // WHY the catch: one failure must not stop every later chat from trying again.
+    this.listening = this.listening.then(() => this.listen()).catch((error) => { this.log?.('antigravity reports: could not listen', { error: String(error) }); });
     await this.listening;
     if (this.stopped || !this.servers.length) return null;
     const token = randomBytes(32).toString('hex');
@@ -120,7 +122,9 @@ export class AgyReportChannel {
     if (!isRecord(message) || typeof message.token !== 'string') return;
     const onReport = this.lines.get(message.token);
     const report = onReport && asReport(message);
-    if (report) onReport(report);
+    if (!report) return;
+    // WHY caught: this runs inside a socket's event, where a fault in drawing one report would otherwise reach the whole app.
+    try { onReport(report); } catch (error) { this.log?.('an antigravity report could not be used', { error: String(error) }); }
   }
 }
 

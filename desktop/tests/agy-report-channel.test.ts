@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgyReport, AgyReportChannel } from '../src/main/agy/report-channel';
+import { AgyReportChannel, type AgyReport } from '../src/main/agy/report-channel';
 import { reporterFiles } from '../src/main/agy/reporter-plugin';
 import { channelDrained, channelIn, removeDir, runWith, tempDir, writePlugin } from './helpers/agy-reports';
 
@@ -38,7 +38,8 @@ describe('AgyReportChannel', () => {
     await send(socket, 'not json\n');
     await send(socket, '[]\n');
     await send(socket, stop(lineA.env.YC_AGY_REPORT_TOKEN, { event: 'Approve' }));
-    await send(socket, stop(lineA.env.YC_AGY_REPORT_TOKEN, { event: 'PreToolUse' })); // names no tool call
+    await send(socket, stop(lineA.env.YC_AGY_REPORT_TOKEN, { event: 'PreToolUse', call: { id: 'c', name: 'run_command' } })); // not listened to
+    await send(socket, stop(lineA.env.YC_AGY_REPORT_TOKEN, { event: 'PostToolUse' })); // names no tool call
     await channelDrained(channel);
     expect(a).toEqual([{ event: 'Stop', root: 'R', conversation: 'R', idle: true }]);
     expect(b).toEqual([]);
@@ -76,6 +77,32 @@ describe('AgyReportChannel', () => {
     expect(got).toHaveLength(1);
   });
 
+  it('keeps working when handling one report fails', async () => {
+    const { dir } = setup();
+    const logs: string[] = [];
+    const channel = channelIn(dir, (m) => logs.push(m));
+    undo.push(() => channel.stop());
+    let seen = 0;
+    const line = (await channel.open(() => { seen++; throw new Error('a fault of ours'); }))!;
+    await send(line.env.YC_AGY_REPORT_SOCKET, stop(line.env.YC_AGY_REPORT_TOKEN));
+    await send(line.env.YC_AGY_REPORT_SOCKET, stop(line.env.YC_AGY_REPORT_TOKEN));
+    await channelDrained(channel);
+    expect(seen).toBe(2);
+    expect(logs).toHaveLength(2);
+  });
+
+  it.skipIf(process.platform === 'win32')('a failure to listen gives null, and the next chat can still listen', async () => {
+    const { dir } = setup();
+    const inFile = path.join(dir, 'sub', 'r.sock');
+    fs.writeFileSync(path.join(dir, 'sub'), ''); // a file where the folder should be
+    const channel = new AgyReportChannel(inFile, process.execPath);
+    undo.push(() => channel.stop());
+    expect(await channel.open(() => undefined)).toBeNull();
+    fs.unlinkSync(path.join(dir, 'sub'));
+    fs.mkdirSync(path.join(dir, 'sub'), { mode: 0o700 });
+    expect(await channel.open(() => undefined)).not.toBeNull();
+  });
+
   it('answers null when it cannot listen', async () => {
     const { channel } = setup();
     channel.stop();
@@ -101,10 +128,15 @@ describe('the reporter script', () => {
 
   it('shortens long text so a report always fits, and leaves out what the app does not use', async () => {
     const got = (await report(payload()))!;
-    expect(got.result!.length).toBeLessThan(33_000);
+    expect(got.result!.length).toBeLessThan(8_100);
     expect(got.result).toMatch(/shortened by YouCoded/);
-    expect(String(got.call!.args.Content).length).toBeLessThan(9_000);
+    expect(String(got.call!.args.Content).length).toBeLessThan(4_100);
     expect(JSON.stringify(got)).not.toMatch(/secret|modelName/);
+  });
+
+  it('keeps much more of a sub-agent\'s own report', async () => {
+    const got = (await report(payload({ toolCall: { id: 'c1', name: 'send_message', args: { Recipient: 'root', Message: 'm'.repeat(30_000) } }, result: 'sent' })))!;
+    expect(got.call!.args.Message).toHaveLength(30_000);
   });
 
   it('says nothing about the main agent\'s ordinary steps, which the chat already shows', async () => {

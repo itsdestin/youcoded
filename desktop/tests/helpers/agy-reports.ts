@@ -10,8 +10,8 @@ import { recordedHooks, type AgyHookRecording } from './agy-replay';
 /** A short private folder: a Unix socket path must stay under about 100 characters. */
 export const tempDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agyr-'));
 export const removeDir = (dir: string): void => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-export const channelIn = (dir: string): AgyReportChannel =>
-  new AgyReportChannel(process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(dir)}` : path.join(dir, 'r.sock'), process.execPath);
+export const channelIn = (dir: string, log?: (message: string) => void): AgyReportChannel =>
+  new AgyReportChannel(process.platform === 'win32' ? `\\\\.\\pipe\\${path.basename(dir)}` : path.join(dir, 'r.sock'), process.execPath, log);
 
 export function writePlugin(dir: string): string {
   for (const [name, text] of Object.entries(reporterFiles(process.platform))) fs.writeFileSync(path.join(dir, name), text);
@@ -42,7 +42,7 @@ export async function recordedReports(name: AgyHookRecording): Promise<Array<{ a
   const line = (await channel.open((report) => got.push({ at, report })))!;
   try {
     for (const hook of recordedHooks(name)) {
-      if (!['PreToolUse', 'PostToolUse', 'Stop'].includes(hook.hookEventName)) continue;
+      if (!(hook.hookEventName in JSON.parse(reporterFiles('linux')['hooks.json']).youcoded)) continue;
       at = hook.at;
       await runWith(process.execPath, ['report.js'], dir, line.env, JSON.stringify(hook));
       // WHY a probe: the script is done once its line is written; this one, sent after it, arriving means that one was read too.
