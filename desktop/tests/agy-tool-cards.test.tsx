@@ -3,89 +3,21 @@
 // translator, the real permission publisher, the chat reducer and the real ToolCard. Shapes marked "not recorded" are from the tool's
 // name and agy's own program text only.
 import '@testing-library/jest-dom/vitest';
-import fs from 'node:fs';
-import path from 'node:path';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
-import { AgyPermissions } from '../src/main/agy/permissions';
-import { AgyQuestions, parseQuestionForm } from '../src/main/agy/questions';
+import { toolShape } from '../src/main/agy/acp-translator';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import { eventToAction } from '../src/renderer/state/transcript-event-actions';
-import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import ToolCard from '../src/renderer/components/ToolCard';
-import type { ChatState } from '../src/renderer/state/chat-types';
-import type { HookEvent, ToolCallState, TranscriptEvent } from '../src/shared/types';
-import type { AgyRecording, RecordedLine } from './helpers/agy-replay';
+import type { ToolCallState } from '../src/shared/types';
+import { Chat, S, call, played, recordedLines } from './helpers/agy-chat';
 
-const S = 'yc';
-// WHY read here and not through the replay helper: it resolves files from `import.meta.url`, which is not a file address under jsdom.
-const recordedLines = (name: AgyRecording): RecordedLine[] =>
-  fs.readFileSync(path.join(__dirname, 'fixtures/agy', `${name}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as RecordedLine);
 beforeEach(() => { (window as any).claude = { session: { respondToPermission: vi.fn() }, remote: { broadcastAction: vi.fn() } }; });
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
-/** One chat fed line by line. `asks` holds every card as it stood when it was asked about. */
-class Chat {
-  state: ChatState = chatReducer(new Map() as ChatState, { type: 'SESSION_INIT', sessionId: S } as never);
-  asks: ToolCallState[] = [];
-  events: TranscriptEvent[] = [];
-  private n = 0;
-  readonly translator = new AcpTranslator({ sessionId: S, now: () => 5, newUuid: () => `u${++this.n}`, model: 'm' });
-  private readonly published: HookEvent[] = [];
-  private readonly permissions = new AgyPermissions({
-    answer: () => true, hook: (e) => { this.published.push(e); }, cwdOf: () => '/home/user/agy/work', rulesFor: async () => [], remember: async () => undefined,
-  });
-
-  apply(events: TranscriptEvent[]): void {
-    this.events.push(...events);
-    for (const e of events) for (const a of eventToAction(e, { live: true })) this.state = chatReducer(this.state, a);
-  }
-
-  async ask(id: string | number, params: unknown): Promise<ToolCallState> {
-    const { events, side } = this.translator.permissionRequest(id, params as never);
-    this.apply(events);
-    const before = this.published.length;
-    for (const s of side) if (s.kind === 'permission') await this.permissions.onAsk(S, s.ask);
-    const event = this.published[before];
-    this.state = chatReducer(this.state, hookEventToAction(event)!);
-    const card = this.cards().find((c) => c.requestId === event.payload._requestId)!;
-    this.asks.push(card);
-    return card;
-  }
-
-  /** agy asks its multiple-choice question; returns the id of the card that has the buttons. */
-  question(id: string, toolCallId: string | undefined, form: unknown): string {
-    const { events, ask } = this.translator.questionRequest(id, toolCallId, parseQuestionForm(form)!);
-    this.apply(events);
-    new AgyQuestions({ answer: () => true, hook: (e) => { this.state = chatReducer(this.state, hookEventToAction(e)!); } }).onAsk(S, ask);
-    const card = this.cards().find((c) => c.status === 'awaiting-approval' && c.requestId === ask.requestId)!;
-    expect(card.toolUseId).toBe(ask.toolUseId);
-    return card.toolUseId;
-  }
-
-  async play(lines: RecordedLine[]): Promise<void> {
-    const prompts = new Set<unknown>();
-    for (const { dir, msg } of lines) {
-      if (dir === 'out' && msg.method === 'session/prompt') { prompts.add(msg.id); this.translator.beginPrompt(); }
-      else if (dir === 'out' && msg.result && msg.id !== undefined) {
-        this.state = chatReducer(this.state, { type: 'PERMISSION_RESPONDED', sessionId: S, requestId: `agy:${S}:${msg.id}` } as never);
-      } else if (dir !== 'in') continue;
-      else if (msg.method === 'session/update') this.apply(this.translator.update(msg.params as never).events);
-      else if (msg.method === 'session/request_permission') await this.ask(msg.id!, msg.params);
-      else if (msg.result && prompts.has(msg.id)) this.apply(this.translator.endPrompt(msg.result as AcpPromptResult).events);
-    }
-  }
-
-  cards(): ToolCallState[] { return [...this.state.get(S)!.toolCalls.values()]; }
-  named(name: string): ToolCallState[] { return this.cards().filter((c) => c.toolName === name); }
-}
-async function played(name: AgyRecording): Promise<Chat> { const chat = new Chat(); await chat.play(recordedLines(name)); return chat; }
 const draw = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId={S} /></ChatProvider>).container.textContent!;
-const call = (over: Partial<AcpToolCallFields>): AcpToolCallFields => ({ toolCallId: 'c', status: 'in_progress', ...over });
 
 describe('before a person approves', () => {
   it('a server tool names the server, the tool and its arguments, on one card', async () => {
@@ -225,6 +157,24 @@ describe('command output', () => {
   });
 });
 
+describe('a search that finds nothing', () => {
+  const run = (CommandLine: string, output = 'Command exited with code 1.\n\nNo output from the command.', exit_code = 1) => {
+    const chat = new Chat();
+    chat.tell({ kind: 'execute', name: 'run_command', status: 'completed', rawInput: { CommandLine }, rawOutput: { output, exit_code } });
+    return chat.cards()[0];
+  };
+  it.each(['grep -rn "TODO; or | not" .', 'rg foo src 2>/dev/null', '/usr/bin/grep x y', 'egrep "a|b" f'])('is not a failure: %s', (cmd) => {
+    expect(run(cmd)).toMatchObject({ status: 'complete', response: 'No matches found' });
+  });
+  it.each(['cd x && grep y z', 'grep x y; false', 'grep "$(false)" y', 'python -m test', 'grep x y | wc', 'grep x y &\nfalse'])('stays a failure when it may be something else: %s', (cmd) => {
+    expect(run(cmd)).toMatchObject({ status: 'failed', error: 'Exit code 1' });
+  });
+  it('stays a failure with another code or with output', () => {
+    expect(run('grep x y', 'Command exited with code 2.\n\nCommand output:\ngrep: y: No such file', 2).status).toBe('failed');
+    expect(run('grep x y', 'Command exited with code 1.\n\nCommand output:\nodd').status).toBe('failed');
+  });
+});
+
 describe('when a turn ends with a tool still open', () => {
   it('a question agy never answered is closed plainly: not failed, not answered', async () => {
     const chat = await played('ask');
@@ -259,24 +209,45 @@ describe('when a turn ends with a tool still open', () => {
   });
 
   it('Stop: both commands of the cancelled turn are failed cards that say what Antigravity said', async () => {
-    const chat = await played('cancel' as AgyRecording);
+    const chat = await played('cancel');
     expect(chat.named('Bash').map((c) => [c.input.command, c.status, c.ccBackground])).toEqual([['sleep 96', 'failed', undefined], ['sleep 60; echo x', 'failed', undefined]]);
     for (const card of chat.named('Bash')) expect(card.error).toContain('terminated by signal or canceled');
   });
 
-  it('Stop also ends a command an earlier turn left running (agy kills those too)', () => {
+  it('Stop leaves an earlier turn\'s background command to agy\'s own report', () => {
     const chat = new Chat();
-    const background = { kind: 'execute' as const, name: 'run_command', rawInput: { CommandLine: 'serve', IsDaemon: true } };
+    const serve = { kind: 'execute' as const, name: 'run_command', rawInput: { CommandLine: 'serve', IsDaemon: true } };
     const turn = (id: string, stopReason: string) => {
       chat.translator.beginPrompt();
-      chat.apply(chat.translator.update({ sessionId: 's', update: { sessionUpdate: 'tool_call', ...call({ ...background, toolCallId: id }) } as never }).events);
-      // The short form agy sends first (recorded: cancel.jsonl).
-      if (stopReason === 'cancelled') chat.apply(chat.translator.update({ sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 'one', name: 'run_command', status: 'failed', title: 'serve' } as never }).events);
+      chat.tell({ ...serve, toolCallId: id });
       chat.apply(chat.translator.endPrompt({ stopReason } as AcpPromptResult).events);
     };
     turn('one', 'end_turn');
     turn('two', 'cancelled');
-    expect(chat.cards().map((c) => [c.toolUseId, c.status, c.ccBackground?.status])).toEqual([['one', 'complete', 'stopped'], ['two', 'failed', undefined]]);
+    const one = () => chat.cards().find((c) => c.toolUseId === 'one')!;
+    expect(one().ccBackground).toMatchObject({ status: 'running' });
+    chat.tell({ ...serve, toolCallId: 'one', status: 'completed', rawOutput: { output: 'Command exited with code 3.\n\nCommand output:\nboom', exit_code: 3 } });
+    expect(one()).toMatchObject({ response: 'boom', ccBackground: { status: 'failed', exitCode: 3 } });
+  });
+
+  it('agy\'s short "failed" ends a background command, and the full report a moment later replaces it', () => {
+    const chat = new Chat();
+    const serve = { kind: 'execute' as const, name: 'run_command', rawInput: { CommandLine: 'serve', IsDaemon: true } };
+    chat.translator.beginPrompt();
+    chat.tell(serve);
+    chat.apply(chat.translator.endPrompt({ stopReason: 'end_turn' }).events);
+    chat.tell({ name: 'run_command', status: 'failed', title: 'serve' });
+    expect(chat.cards()[0].ccBackground).toMatchObject({ status: 'stopped' });
+    chat.tell({ ...serve, status: 'failed', rawOutput: { output: 'Command exited with code 2.\n\nCommand output:\nno port', exit_code: 2 } });
+    expect(chat.cards()[0]).toMatchObject({ response: 'no port', ccBackground: { status: 'failed', exitCode: 2 } });
+  });
+
+  it('any command agy still reports as running at the end of a turn goes on in the background', () => {
+    const chat = new Chat();
+    chat.translator.beginPrompt();
+    chat.tell({ kind: 'execute', name: 'run_command', rawInput: { CommandLine: 'sleep 600' } });
+    chat.apply(chat.translator.endPrompt({ stopReason: 'end_turn' }).events);
+    expect(chat.cards()[0].ccBackground).toMatchObject({ status: 'running' });
   });
 
   it('agy ending takes its background commands with it', () => {
@@ -285,7 +256,7 @@ describe('when a turn ends with a tool still open', () => {
     chat.apply(chat.translator.update({ sessionId: 's', update: { sessionUpdate: 'tool_call', ...call({ kind: 'execute', rawInput: { CommandLine: 'serve', IsDaemon: true } }) } as never }).events);
     chat.apply(chat.translator.endPrompt({ stopReason: 'end_turn' }).events);
     chat.apply(chat.translator.stopBackground());
-    expect(chat.cards()[0].ccBackground).toMatchObject({ status: 'stopped' });
+    expect(chat.cards()[0]).toMatchObject({ response: 'This command ended when Antigravity closed.', ccBackground: { status: 'stopped' } });
   });
 });
 

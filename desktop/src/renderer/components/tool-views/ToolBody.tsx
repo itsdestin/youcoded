@@ -1,3 +1,4 @@
+import { isAgyAsk } from './AgyAskDetails';
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -872,6 +873,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   children?: React.ReactNode;
 }) {
   const prompt = asString(tool.input.prompt);
+  const agyAsk = isAgyAsk(tool);
   const segments = tool.subagentSegments || [];
   const isNative = tool.toolName === 'Task';
   const run = isNative ? tool.specialistRun : undefined;
@@ -944,10 +946,14 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   return (
     <>
       {prompt && (
-        <AgentSection title={taskId ? 'Message' : 'Briefing'} defaultOpen={false} {...acc('briefing')}>
-          <div className="text-sm text-fg-dim">
-            <MarkdownContent content={prompt} />
-          </div>
+        // WHY open, and as plain text, while Antigravity asks: these instructions are what is being approved, and formatting would drop parts
+        // of them (a hidden comment, the address behind a link). The key folds it again once answered.
+        <AgentSection key={agyAsk ? 'ask' : 'briefing'} title={taskId ? 'Message' : 'Briefing'} defaultOpen={agyAsk} {...acc('briefing')}>
+          {agyAsk ? <CollapsibleBlock maxLines={20}>{prompt}</CollapsibleBlock> : (
+            <div className="text-sm text-fg-dim">
+              <MarkdownContent content={prompt} />
+            </div>
+          )}
         </AgentSection>
       )}
       {segments.length > 0 && (
@@ -1358,6 +1364,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
         </div>
       );
     }
+    // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
+    if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;

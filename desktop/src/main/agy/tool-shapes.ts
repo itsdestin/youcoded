@@ -14,6 +14,32 @@ export function rawInputOf(call: AcpToolCallFields): Record<string, unknown> {
   return isRecord(call.rawInput) ? call.rawInput : isRecord(call.args) ? call.args : {};
 }
 
+/**
+ * agy's own housekeeping: how long it waits, whether the command may outlive the turn (drawn as a background command), its label for the
+ * step, whether a write may replace the file, its note about a plan file. Nothing here changes WHAT is done.
+ * WHY a short list and not "keys we know": an argument missing from this list is SHOWN, so one agy adds next week cannot go unseen.
+ */
+const HOUSEKEEPING: Record<string, readonly string[]> = {
+  run_command: ['WaitMsBeforeAsync', 'NotificationTimeoutSeconds', 'IsDaemon'],
+  write_file: ['Overwrite', 'ArtifactMetadata'],
+};
+
+/**
+ * The arguments a card has no place for. `used` are the keys it does show. They go on the input as `otherArguments`, which the card
+ * lists under the request.
+ */
+function leftOver(call: AcpToolCallFields, used: readonly string[]): Record<string, unknown> {
+  const quiet = new Set([...used, 'toolSummary', ...(call.name && Object.hasOwn(HOUSEKEEPING, call.name) ? HOUSEKEEPING[call.name] : [])]);
+  return Object.fromEntries(Object.entries(rawInputOf(call)).filter(([key]) => !quiet.has(key)));
+}
+const hasLeftOver = (call: AcpToolCallFields, used: readonly string[]): boolean => Object.keys(leftOver(call, used)).length > 0;
+
+/** `toolInput` plus whatever it does not show. */
+export function withOthers(call: AcpToolCallFields, used: readonly string[], toolInput: Record<string, unknown>, also: Record<string, unknown> = {}): Record<string, unknown> {
+  const others = { ...also, ...leftOver(call, used) };
+  return Object.keys(others).length ? { ...toolInput, otherArguments: others } : toolInput;
+}
+
 /** agy's one-line label for the step. It is never an argument of the tool, so a card that lists arguments leaves it out. */
 function withoutSummary(raw: Record<string, unknown>): Record<string, unknown> {
   const { toolSummary: _summary, ...rest } = raw;
@@ -33,6 +59,7 @@ const PLAIN_NAMES: Record<string, string> = { // not recorded: define_subagent, 
   define_subagent: 'Set up a helper',
   manage_subagents: 'Manage helpers',
   manage_task: 'Manage a background task',
+  send_message: 'Message a helper',
   schedule: 'Schedule a check-back',
   generate_image: 'Generate an image',
   list_resources: 'List resources',
@@ -47,7 +74,8 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
   switch (name) {
     case 'call_mcp_tool': {
       const tool = text(raw.ToolName);
-      if (!server || !tool) return { toolName: name, toolInput: raw };
+      // WHY raw when there is anything else: the server's own arguments fill the card, so an extra one has no honest place among them.
+      if (!server || !tool || hasLeftOver(call, ['ServerName', 'ToolName', 'Arguments'])) return { toolName: name, toolInput: withoutSummary(raw) };
       const given = raw.Arguments;
       return { toolName: mcpName(server, tool), toolInput: isRecord(given) ? given : given === undefined || given === null ? {} : { arguments: given } };
     }
@@ -61,19 +89,22 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
     case 'ask_question': return { toolName: QUESTION_TOOL, toolInput: { questions: questionsFromCall(raw) } };
     case 'update_steps': {
       if (!Array.isArray(raw.steps)) break;
-      return { toolName: 'TodoWrite', toolInput: { todos: raw.steps.filter(isRecord).map((s) => ({ content: text(s.title), status: stepStatus(s.status) })) } };
+      return { toolName: 'TodoWrite', toolInput: withOthers(call, ['steps'], { todos: raw.steps.filter(isRecord).map((s) => ({ content: text(s.title), status: stepStatus(s.status) })) }) };
     }
     case 'invoke_subagent': {
       // WHY the raw arguments when there is no Prompt: the card shows only these three fields, and an argument it drops is one nobody sees.
-      const prompt = text(raw.Prompt) || (Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '');
-      return { toolName: 'Agent', toolInput: { description: text(raw.Role), prompt, subagent_type: text(raw.TypeName) } };
+      const prompt = text(raw.Prompt);
+      if (!prompt) return { toolName: 'Agent', toolInput: { description: text(raw.Role), prompt: Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '', subagent_type: text(raw.TypeName) } };
+      const used = ['Prompt', 'Role', 'TypeName'].filter((key) => typeof raw[key] === 'string');
+      return { toolName: 'Agent', toolInput: withOthers(call, used, { description: text(raw.Role), prompt, subagent_type: text(raw.TypeName) }) };
     }
     case 'send_message':
-      if (!text(raw.Recipient) || !text(raw.Message)) break;
+      if (!text(raw.Recipient) || !text(raw.Message) || hasLeftOver(call, ['Recipient', 'Message'])) break;
       return { toolName: 'SendMessage', toolInput: { to: text(raw.Recipient), message: text(raw.Message) } };
     case 'manage_task': {
       // WHY only these two: they are the actions on record, and the app already words them ("Checked on background commands",
       // "Stopped a background task"). Any other action keeps the plain name and shows its arguments.
+      if (hasLeftOver(call, raw.Action === 'kill' ? ['Action', 'TaskId'] : ['Action'])) break;
       if (raw.Action === 'list') return { toolName: 'BashOutput', toolInput: {} };
       if (raw.Action === 'kill' && text(raw.TaskId)) return { toolName: 'TaskStop', toolInput: { task_id: text(raw.TaskId) } };
       break;
@@ -104,14 +135,28 @@ export function unknownToolShape(call: AcpToolCallFields): ToolShape {
  *   "Command was terminated by signal or canceled.\n\nNo output from the command."
  * WHY `\r+\n`: the command runs in a terminal, so lines end `\r\n` (and `\r\r\n` when the program wrote `\r\n` itself).
  */
-export function commandOutput(raw: string, rawOutput: unknown): { text: string; exitCode?: number } {
+export function commandOutput(raw: string, rawOutput: unknown, command = ''): { text: string; exitCode?: number } {
   const unix = raw.replace(/\r+\n/g, '\n');
   const wrapper = /^(?:Duration: [^\n]*\n)?Command exited with code (-?\d+)\.(?:\n\n(?:Command output:\n)?|$)/.exec(unix);
   const reported = isRecord(rawOutput) && typeof rawOutput.exit_code === 'number' ? rawOutput.exit_code : undefined;
   const exitCode = reported ?? (wrapper ? Number(wrapper[1]) : undefined);
   const body = wrapper ? unix.slice(wrapper[0].length) : unix;
+  const silent = body === '' || body.trim() === 'No output from the command.';
+  // WHY: grep and rg use 1 to say "nothing found". Claude Code words it the same way and does not call it a failure.
+  if (silent && exitCode === 1 && isPlainSearch(command)) return { text: 'No matches found', exitCode: 0 };
   // WHY the code comes back when nothing was printed: a failed card with no words at all explains nothing.
-  return { text: body === '' && exitCode ? `Exit code ${exitCode}` : body, ...(exitCode !== undefined ? { exitCode } : {}) };
+  return { text: silent && exitCode && exitCode > 0 ? `Exit code ${exitCode}` : body, ...(exitCode !== undefined ? { exitCode } : {}) };
+}
+
+/**
+ * Is the whole command one grep or rg? Only then is exit code 1 the search's own. Anything joined, piped, run in the background or
+ * substituted in could have failed for another reason.
+ */
+function isPlainSearch(command: string): boolean {
+  const outsideSingle = command.replace(/'[^']*'/g, 'q');
+  if (/\$\(|`/.test(outsideSingle)) return false;
+  const bare = outsideSingle.replace(/"(?:[^"\\]|\\.)*"/g, 'q').replace(/\d?>&\d|\d?>\s*\/dev\/null/g, '');
+  return /^\s*(?:\S*\/)?(?:grep|egrep|fgrep|rg)\s/.test(bare) && !/[;|&\n<>()]/.test(bare.trim());
 }
 
 /** agy's words for a command somebody ended (Stop, or its own kill): that is not a failure of the command. */

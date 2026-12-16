@@ -23,8 +23,9 @@ import { FAKE_AGY } from './agy-acp-harness';
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
-export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'daemon', 'img-all', 'auth-nokeyring'] as const;
-/** `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task. */
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring'] as const;
+/** `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
+ * `cancel`: Stop while a background command and an ordinary one run. */
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
 /** Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation. */
 export const AGY_HOOK_RECORDINGS = ['hook-sub', 'hook-cmp'] as const;
@@ -82,7 +83,7 @@ export interface AgyReplayOptions {
 }
 
 /** Client requests the app sends by itself. The recorder's probes (list/load in `h-sub`) are not a chat, so the replay ends before them. */
-const APP_SENDS = new Set(['initialize', 'session/new', 'session/set_config_option', 'session/prompt']);
+const APP_SENDS = new Set(['initialize', 'session/new', 'session/set_config_option', 'session/prompt', 'session/cancel']);
 
 export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = {}): Promise<AgyReplay> {
   const recording = recordedLines(name);
@@ -108,6 +109,11 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
 
   let client!: AgyAcpClient;
   const stateWaiters: Array<() => void> = [];
+  const idle = async (): Promise<void> => { if (host.currentState === 'running') await orFail(new Promise<void>((resolve) => { stateWaiters.push(resolve); })); };
+  // Stop is pressed where the recorder pressed it: after every update agy had sent by then.
+  let updates = 0; let wakeUpdates = (): void => {};
+  const cancelLine = recording.findIndex((l) => l.dir === 'out' && l.msg.method === 'session/cancel');
+  const updatesBeforeCancel = recording.slice(0, Math.max(cancelLine, 0)).filter((l) => l.dir === 'in' && l.msg.method === 'session/update').length;
   const extra = options.host ?? {};
   const host: AgyHost = new AgyHost({
     sessionId: 'yc-replay', cwd: dir, modelId: chosen('model'), effort: chosen('thought_level'),
@@ -116,7 +122,7 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
       binaryPath: process.execPath, args: [FAKE_AGY, agyFixturePath(name)], closeGraceMs: 5000,
       env: { AGY_FAKE_LOG: logFile, AGY_FAKE_REPLAY: '1', ...(stop < 0 ? {} : { AGY_FAKE_STOP_BEFORE: requests[stop].msg.method! }) },
     },
-    clientFactory: (o) => { client = new AgyAcpClient(o); return client; },
+    clientFactory: (o) => { client = new AgyAcpClient(o); client.on('notification', (n: AgyNotification) => { if (n.method === 'session/update') { updates += 1; wakeUpdates(); } }); return client; },
     onTranscriptEvent: (event) => { run.events.push(event); run.timeline.push({ kind: 'event', event }); extra.onTranscriptEvent?.(event); },
     onSideUpdate: (update) => { run.side.push(update); run.timeline.push({ kind: 'side', update }); extra.onSideUpdate?.(update); },
     onStateChange: (state) => {
@@ -138,12 +144,16 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
   try {
     try { run.setup = await orFail(host.start()); } catch (error) { run.startError = error; return run; }
     client.on('exit', () => fail(new Error(`${name}: the fake agy exited during the replay: ${client.stderrTail}`)));
-    for (const step of steps) {
+    for (const [i, step] of steps.entries()) {
       if (step.method === 'session/prompt') {
         const prompt = step.params.prompt as AcpContentBlock[];
         run.sends.push(await orFail(options.send ? options.send(host, prompt) : host.send(promptText(prompt))));
         // WHY not just send(): it resolves on delivery; the turn is over when the host leaves `running`.
-        if (host.currentState === 'running') await orFail(new Promise<void>((resolve) => { stateWaiters.push(resolve); }));
+        if (steps[i + 1]?.method !== 'session/cancel') await idle();
+      } else if (step.method === 'session/cancel') {
+        await orFail(new Promise<void>((resolve) => { wakeUpdates = () => { if (updates >= updatesBeforeCancel) resolve(); }; wakeUpdates(); }));
+        host.stop();
+        await idle();
       } else if (step.method === 'session/set_config_option' && step.params.configId !== 'model' && step.params.configId !== 'thought_level') {
         // The host has no call for the permission mode yet, so the recorded choice goes through the same client. (Model and level: host.start.)
         await orFail(client.setConfigOption(host.agySessionId!, step.params.configId, step.params.value));

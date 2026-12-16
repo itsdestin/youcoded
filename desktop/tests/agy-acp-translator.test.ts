@@ -27,7 +27,7 @@ describe('AcpTranslator', () => {
   it('names an edit tool an Edit card from announce time and gives its result a before/after patch', () => {
     const tr = make();
     const out = [
-      tr.update(note({ sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'edit_file', kind: 'edit', status: 'in_progress', title: 'File a.txt', rawInput: { Path: '/p/a.txt' } })),
+      tr.update(note({ sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'edit_file', kind: 'edit', status: 'in_progress', title: 'File a.txt', rawInput: { Path: '/p/a.txt', Target: 'two', Replacement: 'TWO' } })),
       tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', kind: 'edit', content: [{ type: 'diff', path: '/p/a.txt', oldText: 'one\ntwo\n', newText: 'one\nTWO\n' }] })),
     ].flatMap((t) => t.events);
     expect(out[0]).toMatchObject({ type: 'tool-use', data: { toolName: 'Edit', toolInput: { file_path: '/p/a.txt' } } });
@@ -46,7 +46,7 @@ describe('AcpTranslator', () => {
   it('never takes a Bash command or a file path from the title: no real input means no command card', () => {
     // WHY not a Bash card with an empty command: the approval would show nothing to decide on.
     expect(toolShape({ toolCallId: 'a', kind: 'execute', name: 'run_command', title: 'Run rm -rf /' })).toEqual({ toolName: 'run_command', toolInput: { title: 'Run rm -rf /' } });
-    expect(toolShape({ toolCallId: 'a', kind: 'edit', name: 'write_file', title: 'Write /etc/passwd' }).toolInput).toMatchObject({ file_path: '' });
+    expect(toolShape({ toolCallId: 'a', kind: 'edit', name: 'write_file', title: 'Write /etc/passwd' })).toEqual({ toolName: 'write_file', toolInput: { title: 'Write /etc/passwd' } });
   });
 
   it('the permission ask keeps agy\'s rawInput beside the shaped input, like the tool card does', () => {

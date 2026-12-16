@@ -11,7 +11,8 @@ beforeAll(async () => { for (const name of AGY_RECORDINGS) runs[name] = await re
 
 const commandsAsked = (run: AgyReplay) => run.asks.map((a) => a.toolInput.command);
 const titles = (run: AgyReplay) => run.side.flatMap((s) => (s.kind === 'title' ? [s.title] : []));
-const turnEnds = (run: AgyReplay) => run.events.filter((e) => e.type === 'turn-complete').map((e) => e.data.stopReason);
+const turnEnds = (run: AgyReplay) => run.events.filter((e) => e.type === 'turn-complete' || e.type === 'user-interrupt').map((e) => (e.type === 'turn-complete' ? e.data.stopReason : 'cancelled'));
+const recordedEnds = (name: AgyRecording) => recordedLines(name).flatMap((l) => (l.dir === 'in' ? (l.msg.result as { stopReason?: string } | undefined)?.stopReason ?? [] : []));
 
 describe.each(AGY_RECORDINGS.filter((n) => n !== 'auth-nokeyring'))('recording %s', (name) => {
   it('delivers every prompt, ends every turn once, reports no error and meets no unknown message', () => {
@@ -19,7 +20,8 @@ describe.each(AGY_RECORDINGS.filter((n) => n !== 'auth-nokeyring'))('recording %
     const prompts = recordedLines(name).filter((l) => l.dir === 'out' && l.msg.method === 'session/prompt').length;
     expect(run.startError).toBeUndefined();
     expect(run.sends).toEqual(Array(prompts).fill({ status: 'delivered', steered: false }));
-    expect(turnEnds(run)).toEqual(Array(prompts).fill('end_turn'));
+    expect(turnEnds(run)).toEqual(recordedEnds(name));
+    expect(recordedEnds(name)).toHaveLength(prompts);
     expect(run.events.filter((e) => e.type === 'user-message')).toHaveLength(prompts);
     expect(run.events.filter((e) => e.type === 'session-error')).toEqual([]);
     expect(run.side.filter((s) => s.kind === 'unknown' || s.kind === 'abnormal-stop')).toEqual([]);

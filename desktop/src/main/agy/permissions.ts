@@ -118,7 +118,8 @@ export class AgyPermissions {
 
   private async judge(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
     const cwd = this.deps.cwdOf(sessionId) ?? os.homedir();
-    const { floorStop, external } = floorFor(ask.toolName, ask.toolInput, cwd);
+    const checked = ask.checkAs ?? ask;
+    const { floorStop, external } = floorFor(checked.toolName, checked.toolInput, cwd);
     const subject = subjectOf(ask.toolName, ask.toolInput);
     // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.

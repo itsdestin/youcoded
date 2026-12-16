@@ -39,6 +39,7 @@ import { AdminApprovalChoices, type AdminApprovalScope } from './permissions/Adm
 import { AdminRunStrip } from './permissions/AdminRunStrip';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall, COPY } from '../../shared/chatsearch-refs';
+import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-user-link';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import { toolActionLabel } from '../utils/tool-group-summary';
@@ -161,6 +162,16 @@ export function StackedSkillsCard({ skills }: { skills: ToolCallState[] }) {
       </div>
     </div>
   );
+}
+
+/** "Server: Action · first value" for a connected server's tool (`mcp__server__action`). */
+function mcpToolDisplay(toolName: string, input: Record<string, unknown>): { label: string; detail: string } {
+  const parts = toolName.slice(5).split('__');
+  const server = parts[0] ? titleCase(parts[0]) : toolName;
+  const action = parts[1] ? titleCase(parts[1]) : '';
+  // The most interesting input value is the detail.
+  const value = Object.values(input).find((v): v is string => typeof v === 'string' && v.length > 0);
+  return { label: action ? `${server}: ${action}` : server, detail: value ? `· ${truncate(value, 60)}` : '' };
 }
 
 export function friendlyToolDisplay(
@@ -520,19 +531,7 @@ export function friendlyToolDisplay(
 
     default: {
       // MCP tools: mcp__{server}__{action}
-      if (toolName.startsWith('mcp__')) {
-        const parts = toolName.slice(5).split('__');
-        const server = parts[0] ? titleCase(parts[0]) : toolName;
-        const action = parts[1] ? titleCase(parts[1]) : '';
-        const label = action ? `${server}: ${action}` : server;
-        // Show the most interesting input value as detail
-        let detail = '';
-        const values = Object.values(input).filter(v => typeof v === 'string' && v.length > 0) as string[];
-        if (values.length > 0) {
-          detail = `· ${truncate(values[0], 60)}`;
-        }
-        return { label, detail };
-      }
+      if (toolName.startsWith('mcp__')) return mcpToolDisplay(toolName, input);
 
       // Unknown tool — show name as-is
       return { label: toolName, detail: '' };
@@ -1396,9 +1395,6 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   );
 }
 
-/** Tools that already say what is being asked for: in the header (the command, the file, the page, the search), or, for a question, in its own buttons. */
-const SAID_WHEN_FOLDED = new Set(['Bash', 'Edit', 'Write', 'Read', 'WebFetch', 'WebSearch', 'AskUserQuestion']);
-
 interface Props {
   tool: ToolCallState;
   sessionId?: string;
@@ -1424,9 +1420,10 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
   // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
   const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
-  // WHY an Antigravity ask too: it asks about connected servers' tools and about tools we have no card for, where the header gives at
-  // most one argument. What the person is agreeing to is the list of arguments, so it must not be behind a click.
-  const argumentsAsk = tool.status === 'awaiting-approval' && !!tool.requestId?.startsWith('agy:') && !SAID_WHEN_FOLDED.has(tool.toolName);
+  // WHY every Antigravity ask too, except a command or a question: the header gives at most one argument, and what the person is agreeing to is all of
+  // them, so they must not be behind a click. A command is on the closed card itself (AgyAskDetails),
+  // and a question is its own buttons: opened, the card would list the same question again.
+  const argumentsAsk = isAgyAsk(tool) && tool.toolName !== 'Bash' && !(tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input));
   const opensForAsk = workflowAsk || argumentsAsk;
   const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || opensForAsk);
   // Opens once per ask; the user can still collapse it afterwards.
@@ -1468,7 +1465,11 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
   // Subscribes to nothing on any other card.
   const peer = usePeerMessage(sessionId, tool);
-  const display = ask ? { label: ask.label, detail: ask.detail ?? '' } : friendlyToolDisplay(tool, {
+  const display = ask ? { label: ask.label, detail: ask.detail ?? '' }
+    // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
+    // ("Sent a link", before anything was approved).
+    : argumentsAsk && tool.toolName.startsWith('mcp__') ? mcpToolDisplay(tool.toolName, tool.input)
+    : friendlyToolDisplay(tool, {
     taskTargetTitle: taskTarget?.title,
     taskTargetRunning: taskTarget ? taskTarget.status === 'running' : undefined,
     targetLabel,
@@ -1553,7 +1554,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         {/* Specialists 1c: a routed child ask that could NOT nest under its
             Task card still says who is asking, so it never reads as the
             parent's own request. */}
-        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : ''}
+        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A helper wants to: ' : ''}
         {display.label}
       </span>
       {display.detail && (
@@ -1584,6 +1585,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         </button>
       )}
 
+
+      {(isAgyAsk(tool) || expanded) && <AgyAskDetails tool={tool} opened={expanded} />}
 
       {/* Specialists 1c: the consent envelope for a hire / note / resume /
           stop — what Yes allows, in plain words, ABOVE the buttons and visible
