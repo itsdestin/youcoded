@@ -4,8 +4,8 @@ How the iPhone app runs YouCoded. It is the Android app's design carried to a se
 runs **the desktop's own backend**, headless, and shows **the desktop's own page**; the Swift code is a thin
 shell. Read [Android runtime](android-runtime.md) first — this page is mostly the differences.
 
-Status: built on `session/89-iphone-app` (card #89). Started for real in an iPhone simulator by CI
-(`.github/workflows/ios-ci.yml`); not yet run on a physical iPhone.
+Status: in an open TestFlight beta since 2026-12-16 (card #89); not on the App Store yet. CI starts it for real in an iPhone
+simulator (`.github/workflows/ios-ci.yml`).
 
 ## Shape
 
@@ -51,7 +51,7 @@ the same list (`HostJsBridge.types`), pinned against the page and against Androi
 
 ## What an iPhone cannot do (and what shows instead)
 
-- **Claude Code sessions, and so a Claude plan.** `claude-code:status` answers `not-possible`; the model menu
+- **Claude Code sessions, and so a Claude plan, before iOS 27** (from iOS 27 see "the box" below). `claude-code:status` answers `not-possible`; the model menu
   greys Claude models with "Needs a computer", the Claude card says where it does work, and setup leaves out
   "Log in with Claude". A Claude plan is used from the phone by connecting to a computer (remote access today,
   the Mesh later).
@@ -87,7 +87,7 @@ pinned in `ios/runtime/package.json`). Older iPhones keep "Needs a computer". **
 - **Sign-in:** Claude Code's `BROWSER` is a small program that hands the address to the app; while a sign-in is
   open the phone listens on the port Claude Code waits on and passes the browser's return into the box.
 - **Swift:** `BoxHost.swift` opens the page when the backend asks (`boxStart`) and carries the box's internet
-  (`LabRelay.swift`). `BackendRunner` sets `YOUCODED_BOX=1` on iOS 27+.
+  (`BoxRelay.swift`). `BackendRunner` sets `YOUCODED_BOX=1` on iOS 27+.
 - **Desk test (no phone needed):** `ios/runtime/box/desk/rig.mjs` (header says how to run it), 18 checks.
 - **Not built yet:** the helpers Claude Code starts for the app (links, pages, document comments), the control
   channel, cross-session messaging, running while the app is in the background, measured memory limits.
@@ -282,12 +282,16 @@ cd /tmp/ios-backend && HOME=/tmp/h YOUCODED_USER_DATA=/tmp/u YOUCODED_HOST_OS=io
 
 ### Signing, TestFlight and the two copies (since 2026-12-10)
 
-- The app id is `com.youcoded.app`. `.github/workflows/ios-testflight.yml` builds, signs and uploads to TestFlight
-  when the one line in `ios/TESTFLIGHT_BUILD` changes on the session branch.
+- **With every release:** the `vX.Y.Z` tag that starts the desktop and Android releases also starts
+  `.github/workflows/ios-testflight.yml`, which builds, signs and uploads the public copy (app id `com.youcoded.app`).
+  Nothing waits for it, so an iPhone problem never holds up the others. "Run workflow" makes a build in between.
+- **Versions:** the tag's number, or for a build in between the next beta's number without its `-beta.N` (Apple takes
+  plain numbers only). The build number is that workflow's run counter: never rename the file.
+- **Outside testers** get a build when `.github/workflows/ios-beta.yml` is run (blank = the newest build); Apple checks the
+  first build of each version, usually within a day. The App Store is sent by hand.
 - **Two copies from one source.** "Our copy" carries the cable test tools (`ios/YouCoded/DevCable.swift`,
-  `YOUCODED_IOS_TOOLS=1`); `copy: public` in `ios/TESTFLIGHT_BUILD` builds the public copy without them. Outside
-  testers and the App Store only ever get a public build.
-- **The cable copy:** `.github/workflows/ios-cable.yml` builds our copy when `ios/CABLE_BUILD` changes, and the
+  `YOUCODED_IOS_TOOLS=1`) and is only ever built by the cable workflow; TestFlight only ever gets the public copy.
+- **The cable copy:** `.github/workflows/ios-cable.yml` ("Run workflow") builds our copy, and the
   workspace's `scripts/ios-cable/` (README there) installs it over a USB cable and drives the screen. Two rules
   paid for: the app answers only while it is on screen (`ask.sh` says NO ANSWER otherwise, never a stale reply),
   and a true-screen capture is taken only through `realshot.sh`, which first proves YouCoded is showing (a capture

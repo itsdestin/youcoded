@@ -1,6 +1,6 @@
 // Sets up TestFlight outside testing for the iPhone app through Apple's App Store Connect API, so nobody has to
 // click through App Store Connect by hand (Destin, 2026-12-13: "your singular objective is getting us to external
-// testing"). Run by .github/workflows/ios-beta.yml; reads its orders from ios/BETA_TESTING.
+// testing"). Run by .github/workflows/ios-beta.yml; its two questions (which build, send to Apple or not) are the orders.
 //
 // What it does, each step only if not already so (safe to run again):
 //   1. the tester information Apple requires: description, feedback address, privacy page;
@@ -12,7 +12,6 @@
 // WHY Node with no packages: the runner already has Node, and an Apple API token is one signed line (ES256),
 // which Node's own crypto makes. Nothing to install means nothing new that could be tampered with.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 
 const env = (k, optional) => {
   const v = process.env[k];
@@ -27,11 +26,10 @@ const CONTACT_PHONE = env('REVIEW_CONTACT_PHONE', true);
 const BUNDLE_ID = 'com.youcoded.app';
 const GROUP_NAME = 'Outside testers';
 
-// Orders: `build: <number>` (the public build's number, i.e. the TestFlight run number) and `submit: yes|no`.
-const orders = fs.readFileSync(new URL('../BETA_TESTING', import.meta.url), 'utf8');
-const pick = (k) => (orders.match(new RegExp(`^${k}:[ \\t]*(\\S+)`, 'm')) || [])[1] || '';
-const BUILD = pick('build');
-const SUBMIT = pick('submit') === 'yes';
+// The orders, from ios-beta.yml's two questions: which build (blank = the newest), and whether Apple should check it.
+const ASKED = env('BUILD', true).trim();
+if (ASKED && !/^\d+$/.test(ASKED)) throw new Error('The build must be a number (the iOS TestFlight run number)');
+const SUBMIT = env('SUBMIT', true) === 'yes';
 
 function token() {
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -170,9 +168,9 @@ async function main() {
   say(`Public link: ${group.attributes.publicLink || '(Apple shows it once a build is approved for outside testers)'}`);
 
   // 4. The build.
-  if (!BUILD) { say('No build named in ios/BETA_TESTING; stopping after setup.'); return; }
-  const build = (await api('GET', `/v1/builds?filter[app]=${app.id}&filter[version]=${BUILD}`)).data[0];
-  if (!build) throw new Error(`Build ${BUILD} is not in App Store Connect yet (Apple may still be processing it)`);
+  const build = (await api('GET', `/v1/builds?filter[app]=${app.id}&sort=-uploadedDate&limit=1${ASKED ? `&filter[version]=${ASKED}` : ''}`)).data[0];
+  if (!build) throw new Error(`Build ${ASKED || '(newest)'} is not in App Store Connect yet (Apple may still be processing it)`);
+  const BUILD = build.attributes.version;
   say(`Build ${BUILD}: ${build.attributes.processingState}${build.attributes.expired ? ' (expired)' : ''}`);
   if (build.attributes.processingState !== 'VALID') throw new Error(`Build ${BUILD} is not ready yet (${build.attributes.processingState}); run again when it is`);
 

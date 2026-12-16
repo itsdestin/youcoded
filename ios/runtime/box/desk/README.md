@@ -1,21 +1,15 @@
-# Claude Code inside the page: the experiment's scripts and first numbers
+# Claude Code inside the page: the desk test, and the first numbers
 
 Card #89. Destin, 2026-12-07: find out whether the real, unmodified Claude Code can run on an iPhone inside the app's
 web engine (the one place iOS allows fast code), and how it would feel. Decision so far: it will require iOS 27.
 
-These are throwaway measuring scripts, kept so the numbers can be re-run. They expect the `unkernel` npm package
-(MIT and GPL-2.0, Linux compiled to WebAssembly with an arm64 emulator for programs) unpacked beside them as
-`uk/package`, and its Alpine image in `cache/`; paths inside are the scratch paths they were run from.
+The experiment's own scripts and phone test pages were removed on 2026-12-16, once the app shipped the real thing
+(`../page`, `BoxHost.swift`); git history before that date has them. What is left here runs the shipped page on a computer:
 
-| File | What it measures |
+| File | What it does |
 |---|---|
-| `t1.mjs` | Under Node: boot, first install of Claude Code, start time, with and without the engine's JIT |
-| `t2.mjs` | Under Node: memory as five Claude Codes run in one box |
-| `server.mjs` | In Chromium: stands in for the app and runs the phone's own `../box.html` and `../box-worker.mjs` unchanged (same isolation headers, byte ranges, name lookups and relay wire format as `LabRunner.swift` / `LabRelay.swift`) |
-| `../box.html`, `../box-worker.mjs` | On the phone, lab stage 4 (request file containing `box`): the Linux box in a worker of a hidden page, Claude Code installed and started in it |
-| `../probe.html`, `../probe-worker.js` | On the phone (LabRunner.swift): what the web engine offers |
-| `../box-term.html` | On the phone, lab stage 5 (request file containing `term`): a bare full-screen terminal into the box with Claude Code started in it, a lasting disk, and buttons for the keys a phone lacks, paste, and opening the sign-in link. On the desk: `PAGE=box-term.html STEPS='text to wait for>>>keys to type|||…' SHOT=file.png` |
-| `iphone15promax-ios26.7.3.jsonl`, `iphone15promax-ios27.2.1.jsonl` | The phone probe's raw findings, before and after the system update |
+| `server.mjs` | In Chromium: stands in for the app and runs `../page` unchanged (same isolation headers, byte ranges, name lookups and relay wire format as `BoxPageFiles.swift` / `BoxRelay.swift`) |
+| `rig.mjs` | The test that runs through it (its header has the command) |
 
 ## Numbers (2026-12-07, this laptop unless said)
 
@@ -37,7 +31,7 @@ JSPI is there, the app-served page is cross-origin isolated and shared memory wo
 Speed and the memory ceiling are unchanged (the page is ended at about 1.9 GB plain, 2.0 GB shared). Still no 64-bit
 memory.
 
-## The box on the phone (2026-12-09, build 16, `iphone15promax-ios27.2.1-box.jsonl`)
+## The box on the phone (2026-12-09, build 16)
 
 It works. In a hidden page of the app, with the app carrying its internet: Linux up in 0.1 s; Claude Code 2.1.340
 downloaded and installed in 15 s (112 MB over Wi-Fi); `claude -p hi` up to "Not logged in" in 3.7 s, then 3.1 s

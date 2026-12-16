@@ -27,9 +27,9 @@ type Log = (message: string, reason: string) => void;
 /** Listeners that are open right now, so the phone can check all of them without knowing who owns them. */
 const open = new Set<LoopbackListener>();
 
-function bind(port: number, host: string, handler: LoopbackHandler, log: Log): Promise<http.Server> {
+function bind(port: number, host: string, make: () => net.Server, log: Log): Promise<net.Server> {
   return new Promise((resolve, reject) => {
-    const server = http.createServer(handler);
+    const server = make();
     server.once('error', reject);
     server.listen(port, host, () => {
       server.off('error', reject);
@@ -52,17 +52,29 @@ function answers(port: number): Promise<boolean> {
 
 /** Listen on the IPv4 loopback (`port` 0 = any free one) and, when possible, on the IPv6 loopback at the same port.
  *  Rejects with the IPv4 bind error (`code: 'EADDRINUSE'` when the port is taken). */
-export async function listenLoopback(port: number, handler: LoopbackHandler, log: Log = () => {}): Promise<LoopbackListener> {
-  let servers: http.Server[] = [];
+export function listenLoopback(port: number, handler: LoopbackHandler, log: Log = () => {}): Promise<LoopbackListener> {
+  return listenWith(port, () => http.createServer(handler), log);
+}
+
+/** The same listener for raw connections, passed on as they are (the iPhone's Claude Code sign-in, ios/runtime/box). */
+export function listenLoopbackSockets(port: number, onSocket: (socket: net.Socket) => void, log: Log = () => {}): Promise<LoopbackListener> {
+  return listenWith(port, () => net.createServer(onSocket), log);
+}
+
+/** Raw servers cannot drop their open connections; web ones can. */
+const dropConnections = (s: net.Server) => (s as Partial<http.Server>).closeAllConnections?.();
+
+async function listenWith(port: number, make: () => net.Server, log: Log): Promise<LoopbackListener> {
+  let servers: net.Server[] = [];
   let closed = false;
   const openBoth = async (p: number): Promise<number> => {
-    const v4 = await bind(p, '127.0.0.1', handler, log);
+    const v4 = await bind(p, '127.0.0.1', make, log);
     const address = v4.address();
     const bound = typeof address === 'object' && address ? address.port : p;
     servers = [v4];
     // Best effort: a device with IPv6 switched off, or another program on that port, just leaves the IPv4 one.
     // benign: the IPv4 listener above is already open and is the one every sign-in worked on before this file
-    try { servers.push(await bind(bound, '::1', handler, log)); } catch { /* IPv4 alone still works */ }
+    try { servers.push(await bind(bound, '::1', make, log)); } catch { /* IPv4 alone still works */ }
     return bound;
   };
   const boundPort = await openBoth(port);
@@ -74,12 +86,12 @@ export async function listenLoopback(port: number, handler: LoopbackHandler, log
   };
   const listener: LoopbackListener = {
     close(cb) { closed = true; open.delete(listener); closeAll(cb); },
-    closeAllConnections() { for (const s of servers) s.closeAllConnections?.(); },
+    closeAllConnections() { for (const s of servers) dropConnections(s); },
     address: () => ({ port: boundPort }),
     async revive() {
       if (closed || await answers(boundPort)) return false;
       log('sign-in listener stopped answering (the app was suspended); reopening it', `port ${boundPort}`);
-      for (const s of servers) s.closeAllConnections?.();
+      for (const s of servers) dropConnections(s);
       await new Promise<void>((resolve) => closeAll(() => resolve()));
       if (closed) return false;
       await openBoth(boundPort);

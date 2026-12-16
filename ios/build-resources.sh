@@ -55,33 +55,21 @@ cp "$HERE/runtime/python/python-worker.mjs" "$HERE/runtime/python/python-page.js
 # Its licence (MPL-2.0) travels with it.
 for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "$BUILD/Resources/web/pyodide/"; done 2>/dev/null || true
 
-# The hidden engine probe (YouCoded/LabRunner.swift): two small files, run only when asked for over USB.
-# Our copy only (YOUCODED_IOS_TOOLS=1, see YouCoded/DevCable.swift); the public copy carries no test pages.
-rm -rf "$BUILD/Resources/web/lab"
-mkdir -p "$BUILD/Resources/web/lab"
-if [ "${YOUCODED_IOS_TOOLS:-0}" = 1 ]; then
-  cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Resources/web/lab/"
-fi
-
-# The lab's Linux box (stage 4: runtime/lab/box.html): the "unkernel" engine from npm, and its small Alpine Linux image,
-# which is not in the npm package and is downloaded by checksum like Node (runtime/pins.env).
+# "The box" the app runs Claude Code in (runtime/box/page; BoxHost.swift opens host.html from this folder): the
+# "unkernel" engine from npm, and its small Alpine Linux image, which is not in the npm package and is downloaded by
+# checksum like Node (runtime/pins.env).
 # WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
-# NOTE the kernel is GPL-2.0 (Linux): fine for a test build on Destin's phone, a decision to make before any release.
-if [ "${YOUCODED_IOS_TOOLS:-0}" = 1 ]; then  # the lab's own test pages: our copy only
-  cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-term.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
-fi
-# "The box" the app itself uses for Claude Code (runtime/box/page; BoxHost.swift opens host.html from this same folder).
-cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$HERE/runtime/box/page/shared-probe.js" "$BUILD/Resources/web/lab/"
-# The test terminal (box-term.html) draws with the same terminal component the app's page already ships.
-mkdir -p "$BUILD/Resources/web/lab/xterm"
-cp "$DESKTOP/node_modules/@xterm/xterm/lib/xterm.js" "$DESKTOP/node_modules/@xterm/xterm/css/xterm.css" "$DESKTOP/node_modules/@xterm/addon-fit/lib/addon-fit.js" "$BUILD/Resources/web/lab/xterm/"
+# NOTE the kernel is GPL-2.0 (Linux): see docs/ios-runtime.md, "Open before any public release".
+rm -rf "$BUILD/Resources/web/box"
+mkdir -p "$BUILD/Resources/web/box"
+cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$HERE/runtime/box/page/shared-probe.js" "$BUILD/Resources/web/box/"
 UNKERNEL="$HERE/runtime/node_modules/unkernel"
 [ -f "$UNKERNEL/dist/unkernel.wasm" ] || (cd "$HERE/runtime" && npm ci --ignore-scripts --no-audit --no-fund)
-mkdir -p "$BUILD/Resources/web/lab/uk/_chunks" "$BUILD/Resources/web/lab/distro"
-cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/lab/uk/"
-for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/lab/uk/_chunks/"; done
+mkdir -p "$BUILD/Resources/web/box/uk/_chunks" "$BUILD/Resources/web/box/distro"
+cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/box/uk/"
+for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/box/uk/_chunks/"; done
 # The engine's helper threads become real files: an iPhone page cannot start one from a "blob:" address.
-node "$HERE/runtime/box/patch-unkernel.mjs" "$BUILD/Resources/web/lab/uk"
+node "$HERE/runtime/box/patch-unkernel.mjs" "$BUILD/Resources/web/box/uk"
 # shellcheck disable=SC1091
 . "$HERE/runtime/pins.env"
 ALPINE_CACHE="$BUILD/cache/alpine-$UNKERNEL_ALPINE_SHA256.erofs"
@@ -92,7 +80,7 @@ if [ ! -f "$ALPINE_CACHE" ]; then
   [ "$GOT" = "$UNKERNEL_ALPINE_SHA256" ] || { echo "[ios] the Alpine image's checksum is $GOT, expected $UNKERNEL_ALPINE_SHA256" >&2; rm -f "$ALPINE_CACHE.part"; exit 1; }
   mv "$ALPINE_CACHE.part" "$ALPINE_CACHE"
 fi
-cp "$ALPINE_CACHE" "$BUILD/Resources/web/lab/distro/alpine"
+cp "$ALPINE_CACHE" "$BUILD/Resources/web/box/distro/alpine"
 
 say "bundling the backend"
 # WHY --ignore-scripts: just-bash lists two optional native compressors (one is LGPL-licensed) with install scripts. The

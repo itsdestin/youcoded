@@ -269,9 +269,11 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       bg.setForeground(on);
       // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
       // `cannotReach` is the app saying its own knock went unanswered: reopen without asking (see `force` there).
-      if (on) void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
+      // WHY iPhone only (pre-merge review, 2026-12-16): Android's foreground service is never suspended, and a slow answer
+      // to the check would close a door that was fine and cut the page off.
+      if (on && hostOs() === 'ios') void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
       // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
-      if (on) void reviveSignInListeners();
+      if (on && hostOs() === 'ios') void reviveSignInListeners();
     });
     // WHY the backend also notices a pause by itself, on the iPhone only (2026-12-04, see pause-watch.ts): the
     // "back on screen" message above travels over a line iOS may have cut in the same pause. Android is never

@@ -1,15 +1,22 @@
 name: iOS outside testers
 
-# Sets up TestFlight outside testing (tester information, reviewer notes, the "Outside testers" group and its
-# public link) and sends a public build to Apple's tester check, through Apple's API, so nobody clicks through
-# App Store Connect by hand. The work is in ios/beta/outside-testers.mjs; the orders in ios/BETA_TESTING.
-# Changing ios/BETA_TESTING and pushing it to the branch below runs it. Never name a build of "our copy" there:
-# outside testers only ever get a public build (ios/TESTFLIGHT_BUILD with `copy: public`).
+# Hands a TestFlight build to outside testers through Apple's API, so nobody clicks through App Store Connect: tester
+# information, reviewer notes, the "Outside testers" group and its public link, internal testers, and Apple's tester
+# check. The work is in ios/beta/outside-testers.mjs. Run it after ios-testflight.yml has uploaded the build and Apple
+# has processed it (10-30 minutes). Safe to run again: it only changes what is not already so.
 on:
   workflow_dispatch:
-  push:
-    branches: ['session/89-iphone-app']
-    paths: ['ios/BETA_TESTING']
+    inputs:
+      build:
+        description: 'Build number to hand out (the iOS TestFlight run number); blank = the newest one'
+        required: false
+        default: ''
+        type: string
+      submit:
+        description: "Send it to Apple's tester check"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -32,6 +39,8 @@ jobs:
           node-version: 22
       - name: Talk to App Store Connect
         env:
+          BUILD: ${{ inputs.build }}
+          SUBMIT: ${{ inputs.submit && 'yes' || 'no' }}
           APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}

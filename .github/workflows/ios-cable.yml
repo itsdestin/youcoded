@@ -4,12 +4,14 @@ name: iPhone cable copy
 # cable from the development laptop with no TestFlight wait and nobody tapping Update (Destin, 2026-12-11, asked
 # what would let development run without him; every TestFlight build needed his hands on the phone).
 #
-# A build is requested by changing ios/CABLE_BUILD on the branch below. The finished app is kept as a workflow
+# A build is requested with "Run workflow", or by scripts/ios-cable/ship.sh (workspace repo), from any branch the
+# `macos-signing` environment allows. The finished app is kept as a workflow
 # file for 3 days, ENCRYPTED: this repository is public, anyone signed in to GitHub can download its workflow
 # files, and the app carries the test iPhone's hardware ID inside its signing profile.
 #
 # What this needs in the `macos-signing` environment, beyond what ios-testflight.yml documents:
-#   IOS_TEST_DEVICE_UDID  (variable)  the test iPhone's hardware ID
+#   IOS_TEST_DEVICE_UDID  (secret)    the test iPhone's hardware ID. WHY a secret: GitHub prints every plain variable a
+#                                     step is given, and these logs are public (found 2026-12-16).
 #   IOS_CABLE_PASSPHRASE  (secret)    the phrase the app file is encrypted with; the laptop holds the same phrase
 # The phone itself needs Developer Mode on (Settings > Privacy & Security), or iOS refuses to open the app.
 #
@@ -19,9 +21,6 @@ name: iPhone cable copy
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['session/89-iphone-app']
-    paths: ['ios/CABLE_BUILD']
 
 permissions:
   contents: read
@@ -47,7 +46,6 @@ jobs:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       APPLE_API_KEY_ID: ${{ vars.APPLE_IOS_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ vars.APPLE_API_ISSUER }}
-      IOS_TEST_DEVICE_UDID: ${{ vars.IOS_TEST_DEVICE_UDID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       - name: Set up Node.js
@@ -78,6 +76,7 @@ jobs:
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_IOS_API_KEY_BASE64 }}
           IOS_CABLE_PASSPHRASE: ${{ secrets.IOS_CABLE_PASSPHRASE }}
+          IOS_TEST_DEVICE_UDID: ${{ secrets.IOS_TEST_DEVICE_UDID }}
         run: |
           set -euo pipefail
           for k in APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID IOS_TEST_DEVICE_UDID IOS_CABLE_PASSPHRASE; do
@@ -141,7 +140,7 @@ jobs:
 
           IPA="$(ls "$RUNNER_TEMP"/export/*.ipa | head -1)"
           mkdir -p "$RUNNER_TEMP/cable"
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:IOS_CABLE_PASSPHRASE -in "$IPA" -out "$RUNNER_TEMP/cable/YouCoded.ipa.enc"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:IOS_CABLE_PASSPHRASE -in "$IPA" -out "$RUNNER_TEMP/cable/YouCoded.ipa.enc"
           echo "Cable copy $YOUCODED_IOS_BUILD_NUMBER built ($(du -h "$IPA" | cut -f1))."
       - name: Keep the encrypted app for the laptop to fetch
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7

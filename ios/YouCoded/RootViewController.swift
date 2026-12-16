@@ -135,16 +135,13 @@ final class RootViewController: UIViewController {
     private func revealPage() {
         guard !pageShown else { return }
         pageShown = true
-        // The engine probe (LabRunner.swift) does nothing unless a request file was left over USB. WHY after the
-        // page is up, and a few seconds later: its measurements must not compete with the app starting.
+        // Our copy only: see DevCable.swift. A few seconds later, so the test tools never compete with the app starting.
+        #if DEV_TOOLS
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
-            // Our copy only: see DevCable.swift.
-            #if DEV_TOOLS
-            LabRunner.shared.startIfRequested(in: self.view)
             DevCable.shared.start(webView: self.webView, in: self.view)
-            #endif
         }
+        #endif
         UIView.animate(withDuration: 0.25, animations: {
             self.webView.alpha = 1
             self.loadingView.alpha = 0

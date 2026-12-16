@@ -1,12 +1,23 @@
 name: iOS CI
 
 # The iPhone app: builds it on a Mac, runs its unit tests and starts the whole app in an iPhone simulator
-# (ios/YouCodedUITests). WHY its own workflow, not a job inside Desktop CI yet: the iPhone app is new and unreleased
-# (card #89); while it is being built it runs only where its own files change, so a problem here cannot hold up a
-# desktop or Android change. Fold it into ci-policy.mjs routing when the app ships.
+# (ios/YouCodedUITests). WHY its own workflow, never a required check: it needs a Mac for about 20 minutes, so it runs
+# only where the iPhone's own files change, and a problem here must not hold up a desktop or Android change.
 on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'desktop/src/main/headless/**'
+      - 'desktop/src/main/harness/shell-registry.ts'
+      - 'desktop/src/main/harness/tools/bash.ts'
+      - 'desktop/src/main/github-client.ts'
+      - 'desktop/src/shared/android-page-origin.ts'
+      - 'desktop/src/shared/capabilities.ts'
+      - 'desktop/src/renderer/android-page.ts'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/ios-ci.yml'
   push:
-    branches: [master, 'session/89-iphone-app']
+    branches: [master]
     paths:
       - 'ios/**'
       - 'desktop/src/main/headless/**'

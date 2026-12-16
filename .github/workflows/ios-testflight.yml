@@ -1,11 +1,15 @@
 name: iOS TestFlight
 
-# Builds the iPhone app for real iPhones, signs it with the company's Apple account and uploads it to TestFlight
-# (Apple's own way to put a not-yet-released app on a phone). Nothing here runs by itself.
+# Builds the PUBLIC iPhone app, signs it with the company's Apple account and uploads it to TestFlight (Apple's own way to
+# put a not-yet-released app on a phone).
 #
-# How to ask for a build:
-#   - "Run workflow" on this page (once this file is on master), or
-#   - before that, on the branch named below: change the one line in ios/TESTFLIGHT_BUILD and push.
+# When it runs:
+#   - with every release: the same vX.Y.Z tag that starts desktop-release.yml and android-release.yml starts this.
+#     WHY its own workflow: nothing waits for it, so a slow or failed iPhone build never holds up or half-publishes a
+#     desktop and Android release. Fix it and run it again on its own ("Re-run jobs").
+#   - "Run workflow": a build between releases, numbered like the next beta.
+# It only uploads. Handing a build to outside testers is ios-beta.yml; the App Store is done by hand.
+# Our own copy with the cable test tools is never built here (ios-cable.yml), so testers cannot be given one by mistake.
 #
 # What must be true first (none of it can be done from this repository):
 #   1. The app exists in App Store Connect with the bundle id com.youcoded.app (a one-time form on Apple's site).
@@ -14,15 +18,16 @@ name: iOS TestFlight
 #      upload builds. WHY its own key: the Mac app's key (APPLE_API_KEY_*) has the role Developer, enough to get
 #      a Mac build approved but not to sign an iPhone build, and Apple does not let a key's role be raised.
 #      Keeping two keys also means revoking one never breaks the other platform's releases.
-#   3. The `macos-signing` environment allows the branch this runs from (today: master and v* tags only).
+#   3. The `macos-signing` environment allows the branch or tag this runs from (master and v* tags).
+# Keep this file's name: the build number is this workflow's run counter, and Apple needs it to keep rising.
 on:
-  workflow_dispatch:
   push:
-    branches: ['session/89-iphone-app']
-    paths: ['ios/TESTFLIGHT_BUILD']
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read # the beta-version action counts earlier betas
 
 concurrency:
   group: ios-testflight
@@ -37,7 +42,7 @@ jobs:
     environment: macos-signing
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      # Which copy (YOUCODED_IOS_TOOLS) is chosen by the "Choose the copy" step below, from ios/TESTFLIGHT_BUILD.
+      YOUCODED_IOS_TOOLS: '0' # the public copy, always (see above)
       # Apple requires every upload of one version to carry a higher build number than the last.
       YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -64,16 +69,21 @@ jobs:
           [ -n "$XCODE" ] || { echo "No Xcode 26 on this machine; installed:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
-      # WHY a choice (card #89, Destin 2026-12-11: keep the test tools "for our own use", and outside testers come
-      # first, deck Q-1): `copy: public` builds the copy for outside testers and the App Store, with no cable test
-      # tools (ios/YouCoded/DevCable.swift); anything else, or no line, builds OUR copy with them. Outside testers
-      # must only ever be given a public build.
-      - name: Choose the copy
+      - uses: ./.github/actions/beta-version
+        if: github.event_name == 'workflow_dispatch'
+        id: beta
+      # WHY the ending is cut: Apple only takes a version of plain numbers (1.4.0), never "1.4.0-beta.2". Two builds of
+      # one version are told apart by the build number above.
+      - name: Stamp version
+        env:
+          BETA_VERSION: ${{ steps.beta.outputs.version }}
         run: |
           set -euo pipefail
-          COPY="$(sed -n 's/^copy:[[:space:]]*\([a-z]*\).*/\1/p' ios/TESTFLIGHT_BUILD | head -1)"
-          if [ "$COPY" = public ]; then echo "YOUCODED_IOS_TOOLS=0" >> "$GITHUB_ENV"; else echo "YOUCODED_IOS_TOOLS=1" >> "$GITHUB_ENV"; fi
-          echo "Building the ${COPY:-ours} copy"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then NAME="${GITHUB_REF#refs/tags/v}"; else NAME="$BETA_VERSION"; fi
+          NAME="${NAME%%-*}"
+          [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "\"$NAME\" is not a version Apple accepts" >&2; exit 1; }
+          node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "$NAME"
+          echo "iPhone version $NAME, build $YOUCODED_IOS_BUILD_NUMBER"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build the page, the backend bundle and the Xcode project

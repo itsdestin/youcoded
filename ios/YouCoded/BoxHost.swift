@@ -5,7 +5,7 @@ import WebKit
 /// is in runtime/box/bridge.ts). An iPhone app may not start programs, but the phone's own web engine may run one,
 /// so the backend asks for this page ("boxStart") the first time something needs Claude Code.
 ///
-/// Swift's whole part: open the page, carry the box's internet (LabRelay), and note in a log when the page reports
+/// Swift's whole part: open the page, carry the box's internet (BoxRelay), and note in a log when the page reports
 /// or when iOS ends it. Everything else happens between the page and the backend, over the backend's own door.
 final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// "1", or the number 2 to 8 written in Documents/Logs/box-cpus.txt (test tooling, see `open`).
@@ -27,7 +27,7 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static var supported: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
 
     private var webView: WKWebView?
-    private var relay: LabRelay?
+    private var relay: BoxRelay?
     private let log = AppPaths.home.appendingPathComponent("Logs", isDirectory: true).appendingPathComponent("box.log")
 
     /// Opens the page (again, if one is open: the backend only asks when it has no box). `host` is any view on
@@ -37,8 +37,7 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         stop()
         try? FileManager.default.removeItem(at: log)
         let configuration = WKWebViewConfiguration()
-        // The page's files are served by the same handler as the lab's (LabRunner): same folder, same headers.
-        configuration.setURLSchemeHandler(LabRunner.shared, forURLScheme: "youcoded-lab")
+        configuration.setURLSchemeHandler(BoxPageFiles.shared, forURLScheme: BoxPageFiles.scheme)
         configuration.userContentController.add(self, name: "box")
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
         view.alpha = 0.01
@@ -46,15 +45,15 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         view.navigationDelegate = self
         host.insertSubview(view, at: 0)
         webView = view
-        let relay = LabRelay()
+        let relay = BoxRelay()
         self.relay = relay
         relay.start { [weak self] port in
             DispatchQueue.main.async {
                 guard let self, self.relay === relay else { return }
                 guard let port else { self.stop(); done("The app could not open a local connection for Claude Code."); return }
                 var parts = URLComponents()
-                parts.scheme = "youcoded-lab"
-                parts.host = "lab"
+                parts.scheme = BoxPageFiles.scheme
+                parts.host = BoxPageFiles.host
                 parts.path = "/host.html"
                 parts.queryItems = [
                     URLQueryItem(name: "relay", value: String(port)), URLQueryItem(name: "token", value: relay.token),

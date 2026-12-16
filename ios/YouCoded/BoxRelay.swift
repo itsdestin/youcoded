@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// Carries the Linux box's internet connections for the hidden lab (LabRunner.swift, stage 4; card #89).
+/// Carries the Linux box's internet connections for "the box" (BoxHost.swift; card #89).
 ///
 /// WHY this exists (2026-12-08): the box runs inside a web page, and a page cannot open a plain internet connection
 /// (only web requests and WebSockets). So the box hands each connection it wants to the app, and the app opens the
@@ -17,7 +17,7 @@ import Network
 /// loaded; a connection that does not open with it is dropped.
 /// WHY "ack": a WebSocket in a page cannot say "slow down", so without it a fast download piles up in the page's
 /// memory while the box is busy. The app reads on only while fewer than `window` pieces are waiting in the page.
-final class LabRelay {
+final class BoxRelay {
     private let queue = DispatchQueue(label: "com.youcoded.lab.relay")
     private var listener: NWListener?
     private var pairs: [Int: Pair] = [:]

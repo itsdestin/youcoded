@@ -74,10 +74,7 @@ function gated(b: ClaudeBox): ClaudeBox {
     available: () => b.available(),
     ensure: async () => {
       await b.ensure();
-      if (setUp !== true) {
-        setUp = true;
-        await fs.promises.mkdir(path.dirname(READY_MARK()), { recursive: true }).then(() => fs.promises.writeFile(READY_MARK(), '')).catch(() => { /* benign: asked again next launch, which starts nothing new */ });
-      }
+      await noteClaudeBoxSetUp();
     },
     startWorker: (sessionId) => b.startWorker(sessionId),
     runClaude: async (args, timeoutMs) => {
@@ -85,6 +82,12 @@ function gated(b: ClaudeBox): ClaudeBox {
       return b.runClaude(args, timeoutMs);
     },
   };
+}
+/** Remember that Claude Code finished setting up on this phone. Called after every start that worked. */
+export async function noteClaudeBoxSetUp(): Promise<void> {
+  if (setUp === true) return;
+  setUp = true;
+  await fs.promises.mkdir(path.dirname(READY_MARK()), { recursive: true }).then(() => fs.promises.writeFile(READY_MARK(), '')).catch(() => { /* benign: asked again next launch, which starts nothing new */ });
 }
 /** Has Claude Code finished setting up on this phone at least once? Answers without starting anything. */
 export function claudeBoxSetUp(): Promise<boolean> { return boxSetUp(); }

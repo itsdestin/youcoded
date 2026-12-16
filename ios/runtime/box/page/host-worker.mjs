@@ -226,7 +226,7 @@ try {
   const haveTools = (await sh(`${HAVE_TOOLS} && echo had`, 20000)).out === 'had';
   let toolsWatch = null;
   const COMMUNITY = 'grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null';
-  const toolsScript = `${HAVE_TOOLS} && echo had || { ${COMMUNITY}; sudo apk add --no-cache ${TOOL_LIST} >/tmp/apk-tools.log 2>&1; ${HAVE_TOOLS} && echo added || echo failed; }`;
+  const toolsScript = `${HAVE_TOOLS} && echo had || { ${COMMUNITY}; sudo apk add --no-cache ${TOOL_LIST} >/tmp/apk-tools.log 2>&1 || { sleep 3; sudo apk add --no-cache ${TOOL_LIST} >/tmp/apk-tools.log 2>&1; }; ${HAVE_TOOLS} && echo added || echo failed; }`;
   if (!haveTools) {
     progress({ stage: 'tools' });
     // apk prints "(n/N) Installing name" for each package, so the count and the total both come from its own log; no
@@ -241,9 +241,16 @@ try {
       } catch { /* benign: the next tick tries again */ } finally { busy = false; }
     }, 1000);
   }
-  const tools = haveTools ? { out: 'had', err: '' } : await sh(toolsScript, 600000);
+  const tools = haveTools ? { out: 'had', err: '' } : await sh(toolsScript, 1800000).catch((e) => ({ out: 'failed', err: String(e && e.message || e) }));
   if (toolsWatch) clearInterval(toolsWatch);
   log(`tools: ${tools.out || tools.err}`);
+  // WHY this stops the start (pre-merge review, 2026-12-16): Claude Code refuses to work without bash, so a box whose
+  // tools never arrived used to report itself ready and then end every chat with no reason. A box that only lacks an
+  // extra (Python, say) still starts. apk's own last words go to setup's "Show details".
+  if (tools.out === 'failed' && (await sh('command -v bash git curl node >/dev/null 2>&1 && echo had', 20000)).out !== 'had') {
+    const said = (await sh('tail -c 400 /tmp/apk-tools.log', 5000).catch(() => ({ out: '' }))).out;
+    throw new Error(`Claude Code's tools could not be installed in the box (${(said + ' ' + tools.err).replace(/\s+/g, ' ').trim() || 'nothing printed'})`);
+  }
   // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
   // WHY up to three tries and the box's own words kept (first outside tester, TestFlight build 50, 2026-12-13): his
   // phone's first download of Claude Code ended without a version and setup said only "could not be installed in the
@@ -275,7 +282,8 @@ try {
     }
   }
   for (let attempt = 1; attempt <= 3; attempt++) {
-    cc = await sh('claude --version 2>&1', 600000).catch((e) => ({ code: null, out: '', err: String(e && e.message || e) }));
+    // 40 minutes: 110 MB on a slow connection takes well over ten; a download that stops moving is ended by register.ts.
+    cc = await sh('claude --version 2>&1', 2400000).catch((e) => ({ code: null, out: '', err: String(e && e.message || e) }));
     const last = cc.out.split('\n').pop() || '';
     log(`claude (try ${attempt}): ${last || cc.err || '(nothing printed)'}`);
     if (VERSION.test(last)) { cc.out = last; break; }

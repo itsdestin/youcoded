@@ -15,7 +15,7 @@ vi.mock('os', async (importOriginal) => {
 });
 vi.mock('../src/main/headless/host-bridge', () => ({ canRunPrograms: () => false }));
 
-import { setClaudeBox, claudeBox, resetClaudeBoxForTests } from '../src/main/claude-box';
+import { setClaudeBox, claudeBox, claudeBoxSetUp, noteClaudeBoxSetUp, resetClaudeBoxForTests } from '../src/main/claude-box';
 
 const inner = { available: () => true, ensure: vi.fn(async () => {}), startWorker: vi.fn(), runClaude: vi.fn(async () => ({ stdout: '{"loggedIn":false}', stderr: '' })) };
 
@@ -43,5 +43,11 @@ describe('the box before Claude Code was ever set up', () => {
     resetClaudeBoxForTests(); // as on the next launch
     await claudeBox()!.runClaude(['--version']);
     expect(inner.runClaude).toHaveBeenCalledTimes(2);
+  });
+
+  it('a start begun by opening a chat counts too (ios/runtime/box/register.ts says so), also after a restart', async () => {
+    await noteClaudeBoxSetUp();
+    resetClaudeBoxForTests();
+    expect(await claudeBoxSetUp()).toBe(true);
   });
 });

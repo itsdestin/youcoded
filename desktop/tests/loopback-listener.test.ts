@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
-import { listenLoopback, reviveSignInListeners } from '../src/main/providers/loopback-listener';
+import { listenLoopback, listenLoopbackSockets, reviveSignInListeners } from '../src/main/providers/loopback-listener';
 
 const get = (host: string, port: number) => new Promise<string>((resolve, reject) => {
   http.get({ host, port, path: '/', agent: false }, (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => resolve(b)); }).on('error', reject);
@@ -39,5 +39,14 @@ describe('sign-in loopback listener', () => {
       expect(await l.revive()).toBe(false);
       await expect(get('127.0.0.1', port)).rejects.toThrow();
     } finally { (http as { createServer: unknown }).createServer = real; }
+  });
+
+  it('passes raw connections on for the iPhone\'s Claude Code sign-in, on both loopback addresses', async () => {
+    const l = await listenLoopbackSockets(0, (socket) => { socket.on('error', () => {}); socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi')); });
+    const { port } = l.address() as { port: number };
+    expect(await get('127.0.0.1', port)).toBe('hi');
+    if (ipv6) expect(await get('::1', port)).toBe('hi');
+    expect(await l.revive()).toBe(false);
+    await new Promise<void>((r) => l.close(() => r()));
   });
 });

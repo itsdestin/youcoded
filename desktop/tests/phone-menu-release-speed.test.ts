@@ -20,7 +20,7 @@ describe('phone menu swipe: speed at release', () => {
   });
   it('the menu keeps sideways touches from the browser inside its own list, but not in sideways scrollers', () => {
     const css = fs.readFileSync(path.join(__dirname, '../src/renderer/styles/globals.css'), 'utf8');
-    expect(css).toContain('.session-menu[data-phone-menu] *:not(.scroll-mask-x):not(.scroll-mask-x *) { touch-action: pan-y; }');
+    expect(css).toContain('.session-menu[data-phone-menu] *:not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll)):not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll) *) { touch-action: pan-y; }');
     const strip = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SessionStrip.tsx'), 'utf8');
     expect(strip).toContain('data-phone-menu=');
   });

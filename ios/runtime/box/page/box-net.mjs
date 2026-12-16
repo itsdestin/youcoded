@@ -1,5 +1,5 @@
 // box-net.mjs — the box's internet. A page cannot open a plain internet connection, so each one the box makes is
-// handed to the app over a WebSocket to the phone itself (YouCoded/LabRelay.swift has the wire format and WHY).
+// handed to the app over a WebSocket to the phone itself (YouCoded/BoxRelay.swift has the wire format and WHY).
 // Names are looked up by the app too. `relayNet(port, token)` is what the engine takes as its network.
 export function relayNet(port, token) {
   const net = {
@@ -12,7 +12,7 @@ export function relayNet(port, token) {
       let open = false, closed = false, paused = false;
       const early = []; const held = [];
       const close = (err) => { if (closed) return; closed = true; if (err) { net.errors++; if (net.why.length < 5) net.why.push(`${addr.host}:${addr.port} ${err.message}`); } ev.onClose(err); };
-      // "ack" tells the app one piece reached the box, so it reads the next from the internet (LabRelay.swift: WHY "ack").
+      // "ack" tells the app one piece reached the box, so it reads the next from the internet (BoxRelay.swift: WHY "ack").
       const deliver = (d) => { ev.onData(d); if (ws.readyState === 1) ws.send('ack'); };
       ws.onopen = () => ws.send(`open ${token} ${addr.host} ${addr.port}`);
       ws.onmessage = (m) => {

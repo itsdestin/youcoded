@@ -7,7 +7,7 @@
 import { EventEmitter } from 'events';
 import os from 'os';
 import { Worker } from 'worker_threads';
-import { setClaudeBox, hookInlet, publishClaudeBoxProgress } from '../../../desktop/src/main/claude-box';
+import { setClaudeBox, hookInlet, noteClaudeBoxSetUp, publishClaudeBoxProgress } from '../../../desktop/src/main/claude-box';
 import { BOX_HOOK_SOCKET, BOX_OPEN_SOCKET } from './node-pty-box-names';
 import net from 'net';
 import fs from 'fs';
@@ -15,6 +15,7 @@ import path from 'path';
 import { hasHost, hostCall } from '../../../desktop/src/main/headless/host-bridge';
 import { powerSaveBlocker } from '../../../desktop/src/main/headless/electron-headless';
 import { log } from '../../../desktop/src/main/logger';
+import { listenLoopbackSockets, type LoopbackListener } from '../../../desktop/src/main/providers/loopback-listener';
 import { startBoxBridge, type BoxBridge } from './bridge';
 
 /** What the backend expects a session's worker to look like (claude-box.ts keeps the type to itself). */
@@ -26,6 +27,12 @@ declare const __ycPath: (rel: string) => string;
 let starting: Promise<BoxBridge> | null = null;
 let live: BoxBridge | null = null;
 
+/** How long a start may go without any news (a stage, a package, a share of the download) before it is given up.
+ *  WHY counted from the last news, not from the beginning (pre-merge review, 2026-12-16): the first start fetches a few
+ *  hundred MB, so on a slow connection a fixed 15 minutes closed a download that was going fine, and trying again
+ *  began it from nothing. */
+const QUIET_LIMIT_MS = 15 * 60_000;
+
 /** Start the bridge, ask the app to open the hidden page, and wait until the box says Claude Code is ready. */
 function ensure(): Promise<BoxBridge> {
   // WHY (build 23 on the phone): when the app is left for a moment iOS cuts the box's connections and the box
@@ -33,11 +40,21 @@ function ensure(): Promise<BoxBridge> {
   // once ("the box is not running"). A box that has stopped is forgotten here and started again.
   if (live && !live.isUp()) { log('INFO', 'box', 'the box had stopped; starting it again'); try { live.close(); } catch { /* benign: already closed */ } live = null; starting = null; }
   if (starting) return starting;
+  // WHY the screen is held on (Destin okayed this for setup; pre-merge review, 2026-12-16): a locked iPhone suspends the
+  // app within seconds, which cuts the box's connections and ends a first start's download. Holding it also buys iOS's
+  // short extra time when the person leaves the app (RootViewController keepAwake). A later start takes a second or two.
+  const awake = powerSaveBlocker.start();
+  let gaveUp: ((e: Error) => void) | null = null; let quiet: NodeJS.Timeout | undefined; let lastNews = '';
+  const news = () => { clearTimeout(quiet); quiet = setTimeout(() => gaveUp?.(new Error('the box did not start in time')), QUIET_LIMIT_MS); };
   const attempt = (async () => {
     const bridge = await startBoxBridge({
       home: os.homedir(), log: (line) => log('INFO', 'box', line),
       // A first start's stages and download share, for setup's card (claude-box.ts onClaudeBoxProgress).
-      onProgress: (p) => publishClaudeBoxProgress(p),
+      onProgress: (p) => {
+        // The page repeats itself every second, so only a figure that moved counts as news.
+        const said = JSON.stringify(p); if (said !== lastNews) { lastNews = said; news(); }
+        publishClaudeBoxProgress(p);
+      },
       // A hook script in the box dialled the app: hand its connection to the app's hook relay.
       onTunnel: (name, connection) => {
         if (name === 'open') return openFromBox(bridge, connection);
@@ -47,10 +64,7 @@ function ensure(): Promise<BoxBridge> {
     try {
       // The first start downloads Claude Code (about 110 MB), so this may take a minute on a slow connection.
       await hostCall('boxStart', { port: bridge.port, token: bridge.token, home: os.homedir() }, 30_000);
-      const up = await Promise.race([
-        bridge.ready,
-        new Promise<never>((_, no) => setTimeout(() => no(new Error('the box did not start in time')), 15 * 60_000)),
-      ]);
+      const up = await Promise.race([bridge.ready, new Promise<never>((_, no) => { gaveUp = no; news(); })]);
       // WHY the box's own words (first outside tester, 2026-12-13): the bare sentence left nothing to act on.
       if (!up.claude) throw new Error(`Claude Code could not be installed in the box${up.claudeError ? ` (${up.claudeError})` : ''}`);
       // Permission prompts and session start-up reach the app through Claude Code's hook scripts (node-pty-box.ts
@@ -59,12 +73,14 @@ function ensure(): Promise<BoxBridge> {
       await bridge.tunnel(BOX_OPEN_SOCKET, 'open', 5101);
       log('INFO', 'box', `ready, Claude Code ${up.claude}`);
       live = bridge;
+      // Any start that worked counts as set up, also one begun by opening a chat (which does not pass claude-box.ts's `ensure`).
+      noteClaudeBoxSetUp();
       return bridge;
     } catch (e) {
       bridge.close();
       throw e;
     }
-  })();
+  })().finally(() => { clearTimeout(quiet); powerSaveBlocker.stop(awake); });
   starting = attempt;
   // A failed start is not remembered: the next request tries again (the phone may have been offline).
   attempt.catch((e) => { log('ERROR', 'box', `start failed: ${String((e as Error)?.message ?? e)}`); if (starting === attempt) starting = null; });
@@ -94,20 +110,28 @@ function openFromBox(bridge: BoxBridge, connection: import('stream').Duplex): vo
   });
 }
 
-const passing = new Map<number, net.Server>();
+const passing = new Set<number>();
 function passPortIntoBox(bridge: BoxBridge, port: number): void {
   if (passing.has(port) || port < 1024 || port > 65535) return;
-  const server = net.createServer((socket) => {
+  passing.add(port);
+  // The person is in Safari now: iOS's short extra time keeps the box alive while they sign in (see `awake` in ensure).
+  const awake = powerSaveBlocker.start();
+  let server: LoopbackListener | null = null; let over = false;
+  const end = () => { if (over) return; over = true; clearTimeout(timer); passing.delete(port); powerSaveBlocker.stop(awake); server?.close(); };
+  // A sign-in is given ten minutes everywhere in the app; after that the port is let go.
+  const timer = setTimeout(end, 10 * 60_000);
+  timer.unref?.();
+  // WHY the shared listener: it answers on both of the phone's own addresses ("localhost" can mean either) and is
+  // reopened when iOS took it away while the app was off screen, as for the ChatGPT sign-in.
+  listenLoopbackSockets(port, (socket) => {
+    // The browser is back, so the screen no longer has to be held on; the port stays open for the page's last requests.
+    powerSaveBlocker.stop(awake);
     socket.on('error', () => { /* benign: the browser dropped the connection */ });
     bridge.dial(port).then((inBox) => { socket.pipe(inBox); inBox.pipe(socket); inBox.on('close', () => socket.destroy()); socket.on('close', () => inBox.destroy()); },
       () => socket.destroy());
-  });
-  server.on('error', (e) => { passing.delete(port); log('WARN', 'box', `could not listen for the sign-in to come back: ${String(e.message)}`); });
-  server.listen(port, '127.0.0.1');
-  passing.set(port, server);
-  // A sign-in is given ten minutes everywhere in the app; after that the port is let go.
-  const timer = setTimeout(() => { passing.delete(port); server.close(); }, 10 * 60_000);
-  timer.unref?.();
+  }, (message, reason) => log('WARN', 'box', message, { reason })).then(
+    (s) => { server = s; if (over) s.close(); },
+    (e) => { log('WARN', 'box', `could not listen for the sign-in to come back: ${String((e as Error)?.message ?? e)}`); end(); });
 }
 
 /** A session's terminal worker: pty-worker.js on a thread (pty-thread.ts), shaped like the worker PROGRAM the

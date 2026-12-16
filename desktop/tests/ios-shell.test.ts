@@ -324,3 +324,36 @@ describe('the backend bundle the app carries', () => {
     expect(read('ios/runtime/fetch-node.sh')).toContain('NODEJS_MOBILE_SHA256');
   });
 });
+
+describe('the box Claude Code runs in', () => {
+  const register = read('ios/runtime/box/register.ts');
+
+  it('keeps its page address: the installed Claude Code is stored under it, so a new one downloads everything again', () => {
+    const files = swift('BoxPageFiles.swift');
+    expect(files).toContain('static let scheme = "youcoded-lab"');
+    expect(files).toContain('static let host = "lab"');
+  });
+
+  it('holds the screen on while it starts: a locked iPhone cuts the first download off', () => {
+    const ensure = register.slice(register.indexOf('function ensure()'), register.indexOf('function openFromBox'));
+    expect(ensure).toContain('const awake = powerSaveBlocker.start();');
+    expect(ensure).toMatch(/\.finally\(\(\) => \{[^}]*powerSaveBlocker\.stop\(awake\)/);
+  });
+
+  it('counts its time limit from the last news, so a slow download that moves is never given up', () => {
+    expect(register).toMatch(/if \(said !== lastNews\) \{ lastNews = said; news\(\); \}/);
+  });
+
+  it('does not report itself ready when the tools Claude Code needs never arrived', () => {
+    const worker = read('ios/runtime/box/page/host-worker.mjs');
+    const check = worker.indexOf("tools.out === 'failed' && (await sh('command -v bash git curl node");
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(worker.indexOf('tell({ ready: true'));
+  });
+
+  it('reopening the local door on return to the screen is for the iPhone only: Android is never suspended', () => {
+    const boot = read('desktop/src/main/headless/headless-boot.ts');
+    expect(boot).toContain("if (on && hostOs() === 'ios') void remoteServer.reviveLocalListener(");
+    expect(boot).toContain("if (on && hostOs() === 'ios') void reviveSignInListeners();");
+  });
+});
