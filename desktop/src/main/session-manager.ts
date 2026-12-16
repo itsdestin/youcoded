@@ -1,4 +1,5 @@
 import { spawn, execFile, ChildProcess } from 'child_process';
+import type { ToolServerConfig } from './agy/tool-files';
 import type { ClaudeControlBridge } from './claude-control-bridge';
 import type { QueueWorkerCommand } from './claude-queue-transport';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
@@ -25,9 +26,12 @@ import { deployClaudeCodePagesMcp, personalPagesRoot } from './claude-code-pages
 let whichSync: ((cmd: string) => string) | null = null;
 try { const w = require('which'); whichSync = w.sync; } catch { /* noop */ }
 
-/** What attachAppTools set up for one chat. Carries no secret itself: each server's secret stays in its own owner-only config file. */
+/** What attachAppTools set up for one chat. `servers` holds the chat's secrets: never log it, never send it to a window. */
 export interface AppToolAttachment {
+  /** For Claude Code: the config files. */
   mcpConfigPaths: string[];
+  /** For Antigravity: what those files hold. WHY not read back from them: the link tool's file is shared and rewritten as each chat opens. */
+  servers: Record<string, ToolServerConfig>;
   /** Tools that never need a permission card, as Claude Code names them (`mcp__<server>__<tool>`). */
   allowedToolNames: string[];
   /** This chat's own document-comments server name; absent when that server could not be set up. */
@@ -773,6 +777,7 @@ export class SessionManager extends EventEmitter {
     let docCommentsServerId: string | undefined;
     const mcpConfigPaths: string[] = [];
     const allowedToolNames: string[] = [];
+    const servers: Record<string, ToolServerConfig> = {};
     // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
     // Claude Code has no link deliverable of its own. Best-effort: if the
     // deploy throws (read-only userData, disk full) the session still starts,
@@ -781,6 +786,7 @@ export class SessionManager extends EventEmitter {
     try {
       const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
       mcpConfigPaths.push(link.configPath);
+      Object.assign(servers, link.servers);
       allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
     } catch (err) {
       log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
@@ -797,6 +803,7 @@ export class SessionManager extends EventEmitter {
     try {
       const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
       mcpConfigPaths.push(docComments.configPath);
+      Object.assign(servers, docComments.servers);
       allowedToolNames.push(...docComments.allowedTools);
       // A PRIVATE event, never forwarded to the renderer/IPC (unlike
       // 'session-created', which ipc-handlers.ts sends verbatim to the
@@ -824,7 +831,7 @@ export class SessionManager extends EventEmitter {
     // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
     try {
       const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
-      if (pages) { mcpConfigPaths.push(pages.configPath); allowedToolNames.push(...pages.allowedTools); }
+      if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
     } catch (err) {
       log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
     }
@@ -833,8 +840,8 @@ export class SessionManager extends EventEmitter {
     // tools are pre-approved: the Browser asks the person with its own card,
     // the same rules native sessions get. Null until startup finished.
     const browserRelay = browserRelayAttachment();
-    if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
-    return { mcpConfigPaths, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
+    if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); Object.assign(servers, browserRelay.servers); allowedToolNames.push(...browserRelay.allowedTools); }
+    return { mcpConfigPaths, servers, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
   destroySession(id: string): boolean {

@@ -706,7 +706,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
   // WHY the same late `agy` lookup as the skills sync: the limits must come from the very program the chats run.
   const agyUsage = new AgyUsageReader({ findAgy: async () => agyForSkills?.findAgy() ?? null, log: (message, data) => log('WARN', 'AGY', message, data) });
-  const agy = new AgyManager({ usage: agyUsage, skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  const agy = new AgyManager({ dataDir: userDataDir, usage: agyUsage, skills: skillsSync, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
 
   agyForSkills = agy;
 

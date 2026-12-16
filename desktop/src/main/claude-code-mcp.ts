@@ -21,6 +21,7 @@
 // needs no packaging step and no asar unpacking — the app writes it out, and
 // the plain node process Claude Code spawns reads it from a real directory.
 // Android runs this same code (there is no second copy; claude-code-mcp.test.ts says so).
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID } from '../shared/send-user-link';
@@ -218,6 +219,8 @@ export interface ClaudeCodeMcpDeployment {
   serverPath: string;
   /** The --mcp-config file naming that server. */
   configPath: string;
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
   /** The exact CLI flags to append when spawning `claude`. */
   args: string[];
 }
@@ -255,5 +258,5 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
   // A FILE path, not inline JSON: --mcp-config accepts either, but these args
   // reach node-pty, which re-joins them into a single command line on Windows.
   // A path carries no quotes or braces that have to survive that; JSON does.
-  return { serverPath, configPath, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
+  return { serverPath, configPath, servers: config.mcpServers, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
 }

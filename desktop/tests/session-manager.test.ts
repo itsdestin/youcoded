@@ -571,6 +571,9 @@ describe('SessionManager', () => {
     expect(attached.mock.calls[0].slice(0, 2)).toEqual(['agy-1', tmpDir]);
     expect(tools.docCommentsServerId).toBe(attached.mock.calls[0][3]);
 
+    // What Antigravity is given directly is what Claude Code reads from the files.
+    const inFiles = Object.assign({}, ...tools.mcpConfigPaths.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')).mcpServers));
+    expect(tools.servers).toEqual(inFiles);
     manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;
     const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));

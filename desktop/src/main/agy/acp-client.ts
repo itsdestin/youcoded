@@ -109,8 +109,6 @@ export class AgyAcpClient extends EventEmitter {
   private readonly groups: AgyGroupRecorder | undefined;
   private requestHandler: AgyRequestHandler | null = null;
   private closed = false;
-  /** Secret values handed to agy with our tool servers (see keepSecret). */
-  private readonly secrets = new Set<string>();
   private exited = false;
   private readonly exitWaiters: Array<() => void> = [];
 
@@ -145,9 +143,8 @@ export class AgyAcpClient extends EventEmitter {
     });
     this.child.stderr.on('data', (chunk: Buffer) => {
       const text = this.errDecoder.write(chunk);
-      // WHY on the joined text: a secret split across two chunks is whole again here.
-      this.stderr = this.hideSecrets(this.stderr + text).slice(-this.stderrLimit);
-      this.emit('stderr', this.hideSecrets(text));
+      this.stderr = (this.stderr + text).slice(-this.stderrLimit);
+      this.emit('stderr', text);
     });
     // WHY: a write to a process that already died raises EPIPE on stdin; unhandled it would crash main.
     this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
@@ -223,7 +220,6 @@ export class AgyAcpClient extends EventEmitter {
   authenticate(methodId = 'oauth-personal'): Promise<unknown> { return this.request('authenticate', { methodId }); }
 
   async newSession(cwd: string, setModel?: string, systemPromptAppend?: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> {
-    this.keepSecret(mcpServers);
     // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
     // conversation, while the spec's own `systemPrompt` field is accepted and silently ignored. Used to re-seed a moved/lost chat.
     const meta = systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } } : {};
@@ -255,9 +251,9 @@ export class AgyAcpClient extends EventEmitter {
   /** Ask the agent to stop the turn; the pending prompt then resolves with stop reason `cancelled`. */
   cancel(sessionId: string): boolean { return this.notify('session/cancel', { sessionId }); }
   /** Re-attach with no replay (the agent remembers the earlier turns itself). */
-  resume(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { this.keepSecret(mcpServers); return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
+  resume(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/resume', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
   /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
-  load(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { this.keepSecret(mcpServers); return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
+  load(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
   /** Conversations agy has saved for a folder (only ones made through the CLI/ACP; editor-made ones are absent). */
   list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }); }
   closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
@@ -288,19 +284,6 @@ export class AgyAcpClient extends EventEmitter {
 
   /** Kill agy and everything it started. Never our own group: the child is its own group leader (detached), so -pid is its group alone. */
   private killTree(): void { killTree(this.child); }
-
-  /**
-   * WHY: our tool servers carry a per-chat secret in their settings. agy's error text and stderr end up in the app log and on screen,
-   * so if agy ever repeats those settings there (not seen in 1.5.32), the secret is blanked before anything else reads it.
-   */
-  private keepSecret(servers: AcpMcpServer[]): void {
-    for (const server of servers) for (const { name, value } of server.env) if (/TOKEN|SECRET|KEY/i.test(name) && value) this.secrets.add(value);
-  }
-  private hideSecrets(text: string): string {
-    let out = String(text);
-    for (const secret of this.secrets) out = out.split(secret).join('[hidden]');
-    return out;
-  }
 
   private write(message: JsonRpcMessage, done?: (error?: Error | null) => void): void {
     this.child.stdin.write(`${JSON.stringify(message)}\n`, done);
@@ -353,7 +336,7 @@ export class AgyAcpClient extends EventEmitter {
     const waiting = this.pending.get(id);
     if (!waiting) return;
     this.pending.delete(id);
-    if (message.error) waiting.reject(new AcpRpcError(message.error.code, this.hideSecrets(message.error.message), message.error.data));
+    if (message.error) waiting.reject(new AcpRpcError(message.error.code, message.error.message, message.error.data));
     else waiting.resolve(message.result);
   }
 

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,6 @@ import { mcpCallOf, withShownServerName, type AgyChatTools } from '../src/main/a
 import { AgyStore } from '../src/main/agy/store';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
 import { deployClaudeCodeLinkMcp } from '../src/main/claude-code-mcp';
-import { YOUCODED_MCP_TOKEN_ENV } from '../src/shared/doc-comments-mcp';
 import { judgeCommentAsk, resetOutsideCommentsForTests, takeCommentAnswer, trackOutsideComments } from '../src/main/cc-outside-comments';
 import type { AppToolAttachment } from '../src/main/session-manager';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
@@ -21,6 +21,9 @@ import { FAKE_AGY } from './helpers/agy-acp-harness';
 // the REAL Claude Code deploy functions; the call and ask shapes are copied from the 1.5.32 recording (tests/fixtures/agy/mcp.jsonl).
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-tools-'));
+// WHY: chats here write real private files; the person's own login-session folder must stay clean.
+fs.mkdirSync(path.join(tmp, 'runtime'));
+vi.stubEnv('XDG_RUNTIME_DIR', path.join(tmp, 'runtime'));
 const project = path.join(tmp, 'project');
 fs.mkdirSync(project);
 let counter = 0;
@@ -30,19 +33,30 @@ beforeEach(() => { resetOutsideCommentsForTests(); sessions = new EventEmitter()
 afterEach(async () => { await Promise.all(managers.splice(0).map((m) => m.destroyAll())); });
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
-/** What SessionManager.attachAppTools does for the link and comment tools, plus a Pages config (its own deploy needs a built script). */
-function attach(sessionId: string, cwd: string): AppToolAttachment & { token: string } {
+/** What SessionManager.attachAppTools does for the link and comment tools, plus Pages and Browser entries (their own deploys need more around them). */
+function attach(sessionId: string, cwd: string): AppToolAttachment & { token: string; browserToken: string } {
   const link = deployClaudeCodeLinkMcp(tmp, process.execPath);
   const comments = deployClaudeCodeDocCommentsMcp(tmp, process.execPath, cwd);
-  const pages = path.join(tmp, `pages-${counter++}.json`);
-  fs.writeFileSync(pages, JSON.stringify({ mcpServers: { 'youcoded-pages': { type: 'stdio', command: process.execPath, args: ['pages.js'] } } }));
+  const browserToken = `browser-secret-${counter++}`;
   sessions.emit('doc-comments-mcp-attached', sessionId, cwd, comments.token, comments.serverId, comments.deployDir);
   return {
-    mcpConfigPaths: [link.configPath, comments.configPath, pages],
+    mcpConfigPaths: [link.configPath, comments.configPath],
+    servers: {
+      ...link.servers, ...comments.servers,
+      'youcoded-pages': { command: process.execPath, args: ['/pages.js'] },
+      'youcoded-browser-0a1b2c3d': { command: process.execPath, args: ['/browser.js'], env: { YOUCODED_BROWSER_TOKEN: browserToken } },
+    },
     allowedToolNames: ['mcp__youcoded__SendUserLink', 'mcp__youcoded-pages__ListPages', 'mcp__youcoded-pages__ReadPageData'],
-    docCommentsServerId: comments.serverId, token: comments.token,
+    docCommentsServerId: comments.serverId, token: comments.token, browserToken,
   };
 }
+const open = async (app: AgyAppTools, id: string, cwd = project): Promise<AgyChatTools> => {
+  const tools = await app.toolsFor(id, cwd);
+  if (tools === 'closed') throw new Error('closed');
+  return tools;
+};
+/** The private file a server is pointed at: [launcher, file, name]. */
+const settingsFile = (tools: AgyChatTools): string => tools.servers[0].args[1];
 const realName = (tools: AgyChatTools, plain: string): string => {
   const hit = [...tools.shownNames].find(([, shown]) => shown === plain || shown.startsWith(`${plain}-`));
   if (!hit) throw new Error(`no server for ${plain}`);
@@ -54,47 +68,103 @@ const call = (server: string, tool: string, args: Record<string, unknown> = {}, 
 };
 
 describe('AgyAppTools.toolsFor', () => {
-  it('gives agy every server of the Claude Code set-up, in its own wording, with the chat id the Browser needs', async () => {
-    const app = new AgyAppTools();
-    let made!: ReturnType<typeof attach>;
-    app.bind(async (id, cwd) => (made = attach(id, cwd)));
-    const { servers, shownNames } = await app.toolsFor('yc-1', project);
-    expect([...shownNames.values()]).toEqual(['youcoded', made.docCommentsServerId, 'youcoded-pages']);
-    for (const s of servers) {
-      expect(Object.keys(s).sort()).toEqual(['args', 'command', 'env', 'name']);
-      expect(s.env).toContainEqual({ name: 'CLAUDE_DESKTOP_SESSION_ID', value: 'yc-1' });
-    }
-    expect(servers[1].env).toContainEqual({ name: YOUCODED_MCP_TOKEN_ENV, value: made.token });
+  const made = (id: string, cwd: string) => { const a = attach(id, cwd); last = a; return a; };
+  let last!: ReturnType<typeof attach>;
+  const app = (over: ConstructorParameters<typeof AgyAppTools>[0] = {}) => { const a = new AgyAppTools({ privateRoots: [roots], ...over }); a.bind(async (id, cwd) => made(id, cwd)); return a; };
+  const roots = path.join(tmp, 'private'); fs.mkdirSync(roots);
+
+  it('gives agy every server, and in nothing it is handed is there a secret: only the path of an owner-only file outside the project', async () => {
+    const a = app();
+    const tools = await open(a, 'yc-1');
+    expect([...tools.shownNames.values()]).toEqual(['youcoded', last.docCommentsServerId, 'youcoded-pages', 'youcoded-browser-0a1b2c3d']);
+    const handed = JSON.stringify(tools.servers);
+    for (const secret of [last.token, last.browserToken]) expect(handed).not.toContain(secret);
+    for (const s of tools.servers) { expect(Object.keys(s).sort()).toEqual(['args', 'command', 'env', 'name']); expect(s.env).toEqual([]); }
+    const file = settingsFile(tools);
+    expect(file.startsWith(roots)).toBe(true);
+    if (process.platform !== 'win32') { expect(fs.statSync(file).mode & 0o777).toBe(0o600); expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700); }
+    const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const s of tools.servers) expect(kept[s.args[2]].env.CLAUDE_DESKTOP_SESSION_ID).toBe('yc-1');
+    expect(fs.readFileSync(file, 'utf8')).toContain(last.token);
   });
 
-  it('never hands agy a fixed name somebody else could already hold, and reuses it so agy does not collect a folder per chat', async () => {
-    const app = new AgyAppTools();
-    app.bind(async (id, cwd) => attach(id, cwd));
-    const [a, b] = [await app.toolsFor('a', project), await app.toolsFor('b', project)];
-    expect(a.servers[0].name).toMatch(/^youcoded-[0-9a-f]{8}$/);
-    expect(b.servers[0].name).toBe(a.servers[0].name);
-    const nextRun = new AgyAppTools();
-    nextRun.bind(async (id, cwd) => attach(id, cwd));
-    expect((await nextRun.toolsFor('c', project)).servers[0].name).not.toBe(a.servers[0].name);
+  it('is never put inside the project, even when the project holds the first choice of folder', async () => {
+    const inner = path.join(project, 'tmp'); fs.mkdirSync(inner, { recursive: true });
+    const tools = await open(app({ privateRoots: [inner, roots] }), 'yc-1');
+    expect(settingsFile(tools).startsWith(roots)).toBe(true);
   });
 
-  it('starts without tools, and says so without quoting a config, when the set-up throws, is gone, or one file is broken', async () => {
+  it('a server really starts from that file: the launcher gives it the settings Claude Code would have', async () => {
+    const tools = await open(app(), 'yc-1');
+    const server = tools.servers.find((s) => s.name.startsWith('youcoded-doc-comments'))!;
+    fs.writeFileSync(path.join(project, 'plain.md'), 'hello');
+    const child = spawn(server.command, server.args, { cwd: tmp, stdio: ['pipe', 'pipe', 'inherit'] });
+    const answers: any[] = []; let buf = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { buf += d; const lines = buf.split('\n'); buf = lines.pop()!; answers.push(...lines.filter(Boolean).map((l) => JSON.parse(l))); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ReadFileComments', arguments: { path: 'plain.md' } } }) + '\n');
+    await vi.waitFor(() => expect(answers).toHaveLength(1), { timeout: 10_000 });
+    child.stdin.end();
+    expect(JSON.stringify(answers[0])).toContain('No comments on plain.md'); // found through the project root in the private file
+  });
+
+  it('removes the file when the chat closes, writes it again for a restart of an open one, and never after the close', async () => {
+    const a = app();
+    const tools = await open(a, 'yc-1'); const file = settingsFile(tools);
+    fs.rmSync(path.dirname(file), { recursive: true });
+    await tools.ensure!();
+    expect(fs.existsSync(file)).toBe(true);
+    await a.forget('yc-1');
+    expect(fs.existsSync(path.dirname(file))).toBe(false);
+    await tools.ensure!();
+    expect(fs.existsSync(path.dirname(file))).toBe(false);
+  });
+
+  it('gives the Browser access back when the chat closes', async () => {
+    const release = vi.fn(); const a = app();
+    a.bind(async (id, cwd) => ({ ...made(id, cwd), release }));
+    await open(a, 'yc-1');
+    expect(release).not.toHaveBeenCalled();
+    await a.forget('yc-1');
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('at app start removes what a crashed run left, and leaves a running copy of the app alone', async () => {
+    const dir = path.join(tmp, 'sweep'); const data = path.join(tmp, 'sweep-data'); fs.mkdirSync(dir);
+    const tools = await open(app({ privateRoots: [dir], dataDir: data }), 'yc-1');
+    const mine = path.dirname(settingsFile(tools)); const base = path.dirname(mine);
+    const dead = spawn(process.execPath, ['-e', '']); await new Promise((r) => dead.on('exit', r));
+    const alive = path.join(base, `${process.ppid}-aaaaaaaa`); const left = path.join(base, `${dead.pid}-bbbbbbbb`); const reused = path.join(base, `${process.pid}-cccccccc`);
+    for (const d of [alive, left, reused]) fs.mkdirSync(d);
+    await app({ privateRoots: [dir], dataDir: data, isMine: (d) => d === mine }).sweep();
+    expect([mine, alive, left, reused].map((d) => fs.existsSync(d))).toEqual([true, true, false, false]);
+  });
+
+  it('uses the same unguessable names for every chat and every run of one installation, so agy keeps four folders and no more', async () => {
+    const data = path.join(tmp, 'data-a');
+    const a = app({ dataDir: data });
+    const names = async (x: AgyAppTools, id: string) => (await open(x, id)).servers.map((s) => s.name);
+    const [first, second] = await Promise.all([names(a, 'a'), names(a, 'b')]);
+    expect(first.map((n) => n.replace(/-[0-9a-f]{8}$/, ''))).toEqual(['youcoded', 'youcoded-doc-comments', 'youcoded-pages', 'youcoded-browser']);
+    expect(new Set(first.map((n) => n.slice(-8))).size).toBe(1);
+    expect(second).toEqual(first);
+    expect(await names(app({ dataDir: data }), 'c')).toEqual(first);
+    expect(await names(app({ dataDir: path.join(tmp, 'data-b') }), 'd')).not.toEqual(first);
+  });
+
+  it('starts without tools, quoting no secret, when the set-up throws or no private file can be made; a chat that is gone is not the same', async () => {
     const log = vi.fn();
-    const throwing = new AgyAppTools(log);
-    throwing.bind(async () => { throw new Error('disk full'); });
-    expect((await throwing.toolsFor('a', project)).servers).toEqual([]);
-    const closed = new AgyAppTools(log);
-    closed.bind(async () => null);
-    expect((await closed.toolsFor('a', project)).servers).toEqual([]);
-    expect((await new AgyAppTools(log).toolsFor('a', project)).servers).toEqual([]); // nothing bound
-
-    const broken = path.join(tmp, 'broken.json');
-    fs.writeFileSync(broken, '{"mcpServers":{"x":{"env":{"T":"SECRET-MARKER" oops');
-    const partly = new AgyAppTools(log);
-    partly.bind(async (id, cwd) => { const a = attach(id, cwd); return { ...a, mcpConfigPaths: [broken, path.join(tmp, 'absent.json'), ...a.mcpConfigPaths] }; });
-    expect((await partly.toolsFor('a', project)).servers).toHaveLength(3);
-    expect(log).toHaveBeenCalledTimes(3);
-    expect(JSON.stringify(log.mock.calls)).not.toContain('SECRET-MARKER');
+    const throwing = app({ log }); throwing.bind(async () => { throw new Error('disk full'); });
+    expect(await open(throwing, 'a')).toMatchObject({ servers: [] });
+    const release = vi.fn();
+    const nowhere = app({ log, privateRoots: [path.join(tmp, 'a-file')] }); fs.writeFileSync(path.join(tmp, 'a-file'), '');
+    nowhere.bind(async (id, cwd) => ({ ...made(id, cwd), release }));
+    expect(await open(nowhere, 'a')).toMatchObject({ servers: [] });
+    expect(release).toHaveBeenCalled();
+    expect(await open(new AgyAppTools({ log }), 'a')).toMatchObject({ servers: [] }); // nothing bound
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(last.token);
+    const gone = app(); gone.bind(async () => null);
+    expect(await gone.toolsFor('a', project)).toBe('closed');
   });
 });
 
@@ -102,7 +172,7 @@ describe('which asks need a card', () => {
   async function chat() {
     const app = new AgyAppTools();
     app.bind(async (id, cwd) => attach(id, cwd));
-    const tools = await app.toolsFor('yc-1', project);
+    const tools = await open(app, 'yc-1');
     let n = 0;
     const judge = (toolCall: any) => {
       const mcpCall = mcpCallOf(toolCall, tools);
@@ -147,11 +217,11 @@ describe('which asks need a card', () => {
 
   it('is not fooled by another server with our plain name, another run\'s server, or a shell command dressed up as our tool', async () => {
     const c = await chat();
-    const other = await (async () => { const a = new AgyAppTools(); a.bind(async (id, cwd) => attach(id, cwd)); return a.toolsFor('yc-2', project); })();
+    const other = await (async () => { const a = new AgyAppTools(); a.bind(async (id, cwd) => attach(id, cwd)); return open(a, 'yc-2'); })();
     expect(c.judge(call('youcoded', 'SendUserLink')).verdict).toBeNull();
     expect(c.judge(call(realName(other, 'youcoded'), 'SendUserLink')).verdict).toBeNull();
     expect(c.judge(call(c.link, 'SendUserLink', {}, { name: 'run_command' })).verdict).toBeNull();
-    c.app.forget('yc-1');
+    await c.app.forget('yc-1');
     expect(c.judge(call(c.link, 'SendUserLink')).verdict).toBeNull();
   });
 
@@ -209,7 +279,7 @@ function rig(script: (spawn: number, tools: AgyChatTools) => Step[], over: Parti
   manager.bindAppTools(async (id, cwd) => { cwds.push(cwd); return (made = attach(id, cwd)); });
   managers.push(manager);
   const sent = (n = 0): Array<Record<string, any>> => fs.readFileSync(logs[n], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  return { manager, hooks, events, appLog, cwds, sent, attached: () => made, params: (method: string, n = 0) => sent(n).find((m) => m.method === method)?.params };
+  return { manager, hooks, events, appLog, cwds, sent, spawns: () => logs.length, attached: () => made, params: (method: string, n = 0) => sent(n).find((m) => m.method === method)?.params };
 }
 
 describe('an Antigravity chat with YouCoded\'s tools', () => {
@@ -217,13 +287,13 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     const store = new AgyStore(path.join(tmp, `store-${counter++}`));
     const first = rig(() => OPEN, { store });
     await first.manager.create('yc-1', { cwd: project });
-    expect(first.params('session/new').mcpServers).toHaveLength(3);
+    expect(first.params('session/new').mcpServers).toHaveLength(4);
     await first.manager.destroyAll();
 
     const second = rig(() => [out('initialize', 1), res(1), out('session/resume', 2), err(2, 'no such session'), out('session/load', 3), res(3, {})], { store });
     expect(await second.manager.resume('yc-1')).toMatchObject({ via: 'load' });
     expect(second.cwds).toEqual([project]);
-    expect(second.params('session/resume').mcpServers).toHaveLength(3);
+    expect(second.params('session/resume').mcpServers).toHaveLength(4);
     expect(second.params('session/load').mcpServers).toEqual(second.params('session/resume').mcpServers);
   });
 
@@ -278,12 +348,64 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     expect(judgeCommentAsk(next)).toBe('ask');
   });
 
-  it('never lets a tool secret out, even if agy repeats it in an error', async () => {
-    const r = rig((_n, tools) => [...OPEN.slice(0, 3), err(2, `bad server ${JSON.stringify(tools.servers)}`)]);
-    const error = await r.manager.create('yc-1', { cwd: project }).catch((e) => e);
-    const token = r.attached().token;
-    expect(JSON.stringify(r.params('session/new'))).toContain(token); // the test can see it: agy really was given it
-    expect(`${error.message} ${error.detail}`).toContain('[hidden]');
-    expect(`${error.message} ${error.detail} ${JSON.stringify(r.appLog.mock.calls)} ${JSON.stringify([r.events, r.hooks])}`).not.toContain(token);
+  it('a chat closed while its tools are being set up never starts agy', async () => {
+    const r = rig(() => OPEN);
+    let entered!: () => void; const reached = new Promise<void>((res) => { entered = res; }); let go!: () => void; const gate = new Promise<void>((res) => { go = res; });
+    const release = vi.fn();
+    r.manager.bindAppTools(async (id, cwd) => { entered(); await gate; return { ...attach(id, cwd), release }; });
+    const opening = r.manager.create('yc-1', { cwd: project }).catch((e) => e);
+    await reached;
+    await r.manager.destroy('yc-1');
+    go();
+    expect(await opening).toMatchObject({ code: 'start-failed', message: 'This Antigravity chat was closed while it was starting.' });
+    expect(r.spawns()).toBe(0);
+    expect(r.manager.has('yc-1')).toBe(false);
+    expect(release).toHaveBeenCalled(); // and what was set up for it is taken back
+  });
+
+  it('the same for a saved chat being reopened, for one that was gone before its tools were asked for, and for quitting the app', async () => {
+    const store = new AgyStore(path.join(tmp, `store-${counter++}`));
+    const first = rig(() => OPEN, { store });
+    await first.manager.create('yc-1', { cwd: project }); await first.manager.destroyAll();
+    const r = rig(() => OPEN, { store });
+    r.manager.bindAppTools(async (id, cwd) => { await r.manager.destroy(id); return attach(id, cwd); });
+    await expect(r.manager.resume('yc-1')).rejects.toMatchObject({ code: 'start-failed' });
+    r.manager.bindAppTools(async () => null);
+    await expect(r.manager.create('yc-2', { cwd: project })).rejects.toMatchObject({ code: 'start-failed' });
+    r.manager.bindAppTools(async (id, cwd) => { await r.manager.destroyAll(); return attach(id, cwd); });
+    await expect(r.manager.create('yc-3', { cwd: project })).rejects.toMatchObject({ code: 'start-failed' });
+    expect(r.spawns()).toBe(0);
+  });
+
+  it('a second start of a chat that is still starting is refused as already open, not raced', async () => {
+    const r = rig(() => OPEN);
+    const [one, two] = await Promise.allSettled([r.manager.create('yc-1', { cwd: project }), r.manager.create('yc-1', { cwd: project })]);
+    expect(one.status).toBe('fulfilled');
+    expect(two).toMatchObject({ status: 'rejected', reason: { name: 'AgyAlreadyOpenError' } });
+    expect(r.spawns()).toBe(1);
+  });
+
+  it('a restart after a crash puts the private file back if the system cleaned it away', async () => {
+    const r = rig((n) => n === 0 ? OPEN : [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), out('session/prompt', 3), res(3, { stopReason: 'end_turn' })]);
+    await r.manager.create('yc-1', { cwd: project });
+    const file = r.params('session/new').mcpServers[0].args[1];
+    const client = (r.manager as any).hosts.get('yc-1').client; const ended = new Promise((done) => client.once('exit', done));
+    fs.rmSync(path.dirname(file), { recursive: true });
+    process.kill(client.child.pid, 'SIGKILL'); await ended;
+    expect(await r.manager.send('yc-1', 'again')).toMatchObject({ status: 'delivered' });
+    expect(r.params('session/resume', 1).mcpServers[0].args[1]).toBe(file);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('what crosses to agy holds no tool secret, and the private file goes with the chat', async () => {
+    const r = rig(() => OPEN);
+    await r.manager.create('yc-1', { cwd: project });
+    const { token, browserToken } = r.attached();
+    const wire = JSON.stringify(r.sent());
+    expect(wire).not.toContain(token); expect(wire).not.toContain(browserToken);
+    const file = r.params('session/new').mcpServers[0].args[1];
+    expect(fs.readFileSync(file, 'utf8')).toContain(token);
+    await r.manager.destroy('yc-1');
+    expect(fs.existsSync(file)).toBe(false);
   });
 });

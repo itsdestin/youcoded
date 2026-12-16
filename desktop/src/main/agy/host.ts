@@ -92,7 +92,7 @@ export interface AgyHostOptions {
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
   | { status: 'uncertain'; reason: string }
-  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true };
+  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy is running and turned this message down. */ refused?: true };
 
 export type AgyCompactionPhase = { phase: 'start'; id: string; startedAt: number } | { phase: 'end'; id: string; outcome: 'cancelled' | 'failed' };
 /** Compact and Clear answer in the built-in assistant's own reason words, so the screen says the same thing for both. */
@@ -202,6 +202,8 @@ export class AgyHost {
   private async connect(): Promise<Client> {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     if (this.client) await this.discard(this.client); // a second start/resume replaces, never leaks, the first process
+    await this.options.tools?.ensure?.().catch(() => { /* benign: agy then starts without these tools, which it reports itself */ });
+    if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     // WHY checked again: destroy() can run while the old process is being discarded; spawning a new one then would leak it.
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     const clientOptions: AgyClientOptions = {
@@ -477,7 +479,7 @@ export class AgyHost {
           if (isSignedOut(error)) this.options.onSignedOut?.();
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
-          pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error) });
+          pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error), refused: true });
           if (steer) {
             // WHY not promptFailed: the turn this steer tried to join is still running and will finish normally. promptFailed would close
             // the running tool as unfinished and add a session-error for a turn that did not fail (seen with the real agy).

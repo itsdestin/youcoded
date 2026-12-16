@@ -1,4 +1,5 @@
 import { setBrowserAskListener } from './ipc/browser';
+import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
 import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { checkNamingModel } from './naming-model-check';
 import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
@@ -1682,8 +1683,10 @@ export function registerIpcHandlers(
     // WHY checked right before the set-up, with no await between: attaching starts this chat's comment queue, and only the chat's own
     // exit stops it. A chat closed while we looked for Node has already exited, so its queue would run until the app quits.
     if (!sessionManager.getSession(sessionId)) return null;
-    return sessionManager.attachAppTools(sessionId, cwd, nodePath);
+    const tools = sessionManager.attachAppTools(sessionId, cwd, nodePath);
+    return { ...tools, ...withOwnBrowserToken(tools.servers, sessionId) };
   });
+  void runtime.agy.sweepToolFiles();
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);

@@ -104,6 +104,7 @@
 // `mcpServers` key, never from this script's self-reported name) — only the
 // config's key needs to be the random value, so the embedded script itself
 // stays a single, unparameterized `String.raw` constant.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -984,6 +985,8 @@ function jsStringEscape(text: string): string {
 export interface DocCommentsMcpDeployment {
   serverPath: string;
   configPath: string;
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
   /** The tool name(s) safe to pre-approve unconditionally — just
    *  `ReadFileComments`; the five mutation tools are deliberately absent (see
    *  this file's own header). */
@@ -1141,5 +1144,5 @@ export function deployClaudeCodeDocCommentsMcp(
   // Card #207: nothing is pre-allowed any more. A pre-allowed read never reached the app, so a
   // read of a file outside the project could not ask first; cc-outside-comments.ts now answers an
   // in-project read "allow" at once instead, so in-project reads still never show a card.
-  return { serverPath, configPath, allowedTools: [], serverId, token, deployDir: dir };
+  return { serverPath, configPath, servers: config.mcpServers, allowedTools: [], serverId, token, deployDir: dir };
 }

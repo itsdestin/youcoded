@@ -73,9 +73,6 @@ export function sendsThroughNativeChannel(provider: string | undefined | null): 
   return isSessionProvider(provider) && provider !== 'shell' && !PROVIDER_CAPS[provider].usesPty;
 }
 
-/** Providers whose chats are given YouCoded's own tools as tool servers, and may therefore call the Browser relay. Native chats have the tools built in. */
-export function getsAppToolServers(provider: string | undefined | null): boolean { return provider === 'claude' || provider === 'antigravity'; }
-
 /**
  * A KNOWN provider that owns no PTY (native, Antigravity): nothing to show in a terminal pane, no bytes to write.
  * WHY false for absent/unknown: an absent provider is a legacy Claude record (it has a PTY); the renderer's PTY-touching

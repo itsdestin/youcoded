@@ -1,6 +1,6 @@
 // Tool-server (MCP) calls as Antigravity reports them, and whose server they belong to. Pure: no I/O.
 //
-// WHY our servers get a random name (new each time the app runs): measured against 1.5.32 (2026-12-16), when the person's own Antigravity settings
+// WHY our servers get a random ending (one per installation, tool-files.ts): measured against 1.5.32 (2026-12-16), when the person's own Antigravity settings
 // already name a server `youcoded`, agy keeps THEIR server under that name and renames ours to `youcoded_<hash>`. Judging "is this
 // our link tool?" by the fixed name would then approve somebody else's tool without asking. A name nobody can know in advance cannot
 // be taken. The chat and its saved copy show the plain name, which is what the existing cards (the link tile) recognise.
@@ -8,7 +8,12 @@ import { isRecord, type AcpMcpServer, type AcpToolCallFields } from './acp-types
 import { CLAUDE_CODE_MCP_SERVER_ID } from '../../shared/send-user-link';
 
 /** Our tool servers for one chat. `shownNames`: the random name agy was given -> the plain name shown. */
-export interface AgyChatTools { servers: AcpMcpServer[]; shownNames: ReadonlyMap<string, string> }
+export interface AgyChatTools {
+  servers: AcpMcpServer[];
+  shownNames: ReadonlyMap<string, string>;
+  /** Make sure what the servers need to start is still there; called before every (re)start of agy. */
+  ensure?(): Promise<void>;
+}
 
 /** One tool-server call. `server` is the name agy knows it by. `helperId` is set when one of agy's sub-agents made the call. */
 export interface McpCall { server: string; tool: string; args: Record<string, unknown>; helperId?: string }

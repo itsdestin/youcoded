@@ -5,7 +5,6 @@ import { app } from 'electron';
 import { log } from '../logger';
 import { wireBrowserPushes } from '../ipc/browser';
 import { browserClientIfCreated, getBrowserClient } from './browser-electron';
-import { getsAppToolServers } from '../../shared/session-capabilities';
 import { BrowserRelayServer, deployBrowserRelay, setBrowserRelayAttachment } from './claude-code-browser-mcp';
 
 interface Sessions {
@@ -28,7 +27,7 @@ export function startBrowserSupport(sessions: Sessions): void {
 async function startRelay(sessions: Sessions): Promise<void> {
   const server = new BrowserRelayServer({
     callTool: (sessionId, tool, args, opts) => getBrowserClient().callTool(sessionId, tool, args, opts),
-    isRelaySession: (id) => getsAppToolServers(sessions.getSession(id)?.provider),
+    isClaudeSession: (id) => sessions.getSession(id)?.provider === 'claude',
     log: (level, msg, data) => log(level, 'Browser', msg, data),
   });
   const socketPath = await server.start();
@@ -40,7 +39,7 @@ async function startRelay(sessions: Sessions): Promise<void> {
   // (system Node), resolved without blocking.
   let nodePath = 'node';
   try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* bare 'node' */ }
-  setBrowserRelayAttachment(await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token));
+  setBrowserRelayAttachment({ ...await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token), chatTokens: server });
 }
 
 /** What native sessions get as `services.browser`. Forks nothing until the first call. */

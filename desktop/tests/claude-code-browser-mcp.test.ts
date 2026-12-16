@@ -9,11 +9,10 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  BROWSER_RELAY_JS, BrowserRelayServer, deployBrowserRelay,
+  BROWSER_RELAY_JS, BrowserRelayServer, deployBrowserRelay, setBrowserRelayAttachment, withOwnBrowserToken,
 } from '../src/main/assistant-browser/claude-code-browser-mcp';
 import { BROWSER_TOOL_NAMES } from '../src/main/assistant-browser/browser-tool-specs';
 import { browserToolOf } from '../src/shared/browser-types';
-import { getsAppToolServers } from '../src/shared/session-capabilities';
 import { validateBrowserRequest } from '../src/main/assistant-browser/browser-tool-validation';
 
 const isWin = process.platform === 'win32';
@@ -30,7 +29,7 @@ beforeAll(async () => {
   fs.writeFileSync(shotPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   server = new BrowserRelayServer({
     socketDir: isWin ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'ycs-')),
-    isRelaySession: (id) => id === 'cc-1',
+    isClaudeSession: (id) => id === 'cc-1',
     callTool: async (sessionId, tool, args, opts) => {
       calls.push({ sessionId, tool, args, signal: opts.signal });
       if (tool === 'BrowserScreenshot') return { text: 'a picture', imagePath: shotPath };
@@ -81,9 +80,39 @@ function startRelay(sessionEnv: Record<string, string>): { child: ChildProcess; 
 }
 
 describe('Browser relay for Claude Code', () => {
-  it('is open to the chats that were given it, and to no other kind', () => {
-    expect(['claude', 'antigravity'].map(getsAppToolServers)).toEqual([true, true]);
-    expect(['native', 'shell', 'something-new', undefined].map(getsAppToolServers)).toEqual([false, false, false, false]);
+  it('a chat with its own token can act only as itself, and not at all once it has closed', async () => {
+    const ask = async (token: string, session: string) => {
+      const sock = net.connect(server.socketPath); sock.setEncoding('utf8');
+      sock.write(JSON.stringify({ token, session, tool: 'BrowserTabs', args: {} }) + '\n');
+      const line = await new Promise<string>((r) => { let b = ''; sock.on('data', (d) => { b += d; }); sock.on('end', () => r(b)); });
+      return JSON.parse(line).text as string;
+    };
+    const mine = server.issueChatToken('agy-1'); const other = server.issueChatToken('agy-2');
+    expect(mine).not.toBe(server.token);
+    expect(await ask(mine, 'agy-1')).toBe('ran BrowserTabs');
+    expect(await ask(mine, 'agy-2')).toBe('Not allowed.');
+    expect(await ask(mine, 'cc-1')).toBe('Not allowed.');
+    expect(await ask(server.token, 'agy-1')).toContain('only available'); // the Claude Code token does not open an Antigravity chat either
+    const reopened = server.issueChatToken('agy-1');
+    server.revokeChatToken('agy-1', mine); // a late close of the earlier opening
+    expect(await ask(mine, 'agy-1')).toBe('Not allowed.');
+    expect(await ask(reopened, 'agy-1')).toBe('ran BrowserTabs');
+    server.revokeChatToken('agy-1', reopened);
+    expect(await ask(reopened, 'agy-1')).toBe('Not allowed.');
+    expect(await ask(other, 'agy-2')).toBe('ran BrowserTabs');
+  });
+
+  it('never hands an Antigravity chat the token of the whole run', () => {
+    const servers = { [serverId]: { command: 'node', args: ['x.js'], env: { YOUCODED_BROWSER_TOKEN: server.token, OTHER: '1' } }, youcoded: { command: 'node', args: [] } };
+    setBrowserRelayAttachment({ configPath, serverId, allowedTools: [], servers: {}, chatTokens: server });
+    const { servers: given, release } = withOwnBrowserToken(servers, 'agy-3');
+    expect(JSON.stringify(given)).not.toContain(server.token);
+    expect(given[serverId].env).toMatchObject({ OTHER: '1', YOUCODED_BROWSER_TOKEN: expect.stringMatching(/^[0-9a-f]{48}$/) });
+    expect(servers[serverId].env!.YOUCODED_BROWSER_TOKEN).toBe(server.token); // Claude Code's own set-up is untouched
+    release();
+    setBrowserRelayAttachment({ configPath, serverId, allowedTools: [], servers: {} });
+    expect(Object.keys(withOwnBrowserToken(servers, 'agy-3').servers)).toEqual(['youcoded']); // no way to make one: no Browser, never the shared token
+    setBrowserRelayAttachment(null);
   });
 
   it('the embedded script has no template-literal syntax (it lives inside String.raw)', () => {
@@ -212,7 +241,7 @@ describe.skipIf(isWin)('BrowserRelayServer.ensureListening', () => {
   it('re-creates a deleted socket file, still private (0600)', async () => {
     const relay = new BrowserRelayServer({
       socketDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ycs-')),
-      isRelaySession: () => true,
+      isClaudeSession: () => true,
       callTool: async () => ({ text: 'ok' }),
     });
     const p = await relay.start();

@@ -78,6 +78,8 @@ export interface AgyManagerDeps {
   resolveCommand?: (command: string) => string;
   /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
+  /** The app's own data folder (keeps the tool servers' name ending). Absent = a new ending each run (unit tests). */
+  dataDir?: string;
   /** Our own copy of every chat (header + events). Absent = nothing is persisted (unit tests of unrelated behaviour). */
   store?: AgyStore;
   /** Crash backstop for agy's tool children (see orphan-groups.ts). Absent = none (unit tests of unrelated behaviour). */
@@ -126,15 +128,18 @@ export class AgyManager {
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private probing: Promise<AgyModelCacheData | null> | null = null;
   private probeFailedAt = 0;
-  /** Chats being created/resumed right now. WHY counted: a status re-check must never spawn a second agy beside a chat that is starting. */
-  private starting = 0;
+  /**
+   * Chats being created/resumed right now. WHY kept: a status re-check must never spawn a second agy beside a chat that is starting, and a
+   * chat closed before its host exists has nothing for destroy() to find, so the close is noted here and the start gives up.
+   */
+  private readonly opening = new Map<string, { closed: boolean }>();
   // WHY a swappable sink: output before the door binds is dropped, never thrown (a chat cannot exist before create() is called by that door).
   private publish: AgyPublishers;
 
   constructor(private readonly deps: AgyManagerDeps) {
     this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
     if (deps.usage) deps.usage.onChange = () => this.publish.usage?.();
-    this.appTools = new AgyAppTools(deps.log);
+    this.appTools = new AgyAppTools({ dataDir: deps.dataDir, log: deps.log });
     this.permissions = new AgyPermissions({
       appTools: this.appTools,
       answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
@@ -160,6 +165,8 @@ export class AgyManager {
 
   /** The door also hands over how YouCoded's own tools are set up for a chat. Unbound = chats start without them. */
   bindAppTools(attach: AttachAppTools): void { this.appTools.bind(attach); }
+  /** At launch: remove tool settings a crashed run left behind. */
+  sweepToolFiles(): Promise<void> { return this.appTools.sweep(); }
 
   /** At launch: end tool children a crashed run left behind. Never throws (it is a backstop, not a gate). */
   sweepOrphans(): Promise<number[]> { return this.deps.orphanGroups?.sweepStale().catch(() => [] /* benign: a backstop sweep that fails leaves exactly what a missing one would */) ?? Promise.resolve([]); }
@@ -226,15 +233,28 @@ export class AgyManager {
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
   async create(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
-    this.starting++;
-    try { return await this.createChat(sessionId, opts); } finally { this.starting--; }
+    return this.whileOpening(sessionId, (tools) => this.createChat(sessionId, opts, tools));
   }
 
-  private async createChat(sessionId: string, opts: AgyCreateOptions): Promise<{ agySessionId: string | null }> {
-    if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
+  /** Runs one start. `tools` sets the chat's tools up, or throws when the chat was closed at any point since the start began. */
+  private async whileOpening<T>(sessionId: string, start: (tools: (cwd: string) => Promise<AgyChatTools>) => Promise<T>): Promise<T> {
+    if (this.hosts.has(sessionId) || this.opening.has(sessionId)) throw new AgyAlreadyOpenError();
+    const mark = { closed: false };
+    this.opening.set(sessionId, mark);
+    try {
+      return await start(async (cwd) => {
+        const tools = await this.appTools.toolsFor(sessionId, cwd);
+        if (!mark.closed && tools !== 'closed') return tools;
+        await this.appTools.forget(sessionId);
+        throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was starting.');
+      });
+    } finally { this.opening.delete(sessionId); }
+  }
+
+  private async createChat(sessionId: string, opts: AgyCreateOptions, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null }> {
     const agyPath = await this.resolveAgy();
     await this.syncSkills();
-    const host = this.makeHost(sessionId, opts, agyPath, await this.appTools.toolsFor(sessionId, opts.cwd));
+    const host = this.makeHost(sessionId, opts, agyPath, await tools(opts.cwd));
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, opts.cwd);
@@ -243,7 +263,7 @@ export class AgyManager {
     } catch (error) {
       this.hosts.delete(sessionId);
       this.cwds.delete(sessionId);
-      this.appTools.forget(sessionId);
+      await this.appTools.forget(sessionId);
       await host.destroy();
       throw this.createError(error);
     }
@@ -258,13 +278,11 @@ export class AgyManager {
    * Throws AgyCreateError; a signed-out answer is `auth-required`, never mistaken for "gone" (the conversation may still exist).
    */
   async resume(sessionId: string, opts: { modelId?: string; effort?: string } = {}): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
-    this.starting++;
-    try { return await this.resumeChat(sessionId, opts); } finally { this.starting--; }
+    return this.whileOpening(sessionId, (tools) => this.resumeChat(sessionId, opts, tools));
   }
 
-  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string }): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
+  private async resumeChat(sessionId: string, opts: { modelId?: string; effort?: string }, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null; via: 'resume' | 'load' | 'reseed'; cwd: string }> {
     const store = this.deps.store;
-    if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
     const agyPath = await this.resolveAgy();
@@ -275,7 +293,7 @@ export class AgyManager {
     const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
     const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
     // WHY the saved chat's own folder: the comment tools are confined to the folder the chat really runs in.
-    const host = this.makeHost(sessionId, create, agyPath, await this.appTools.toolsFor(sessionId, saved.cwd), said !== null);
+    const host = this.makeHost(sessionId, create, agyPath, await tools(saved.cwd), said !== null);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, saved.cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
@@ -291,7 +309,7 @@ export class AgyManager {
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
-      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.appTools.forget(sessionId); }
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); await this.appTools.forget(sessionId); }
       await host.destroy();
       throw this.createError(error);
     }
@@ -491,11 +509,11 @@ export class AgyManager {
       // once per PROBE_RETRY_MS (counted from the observation or the last probe), and never beside a chat that is starting.
       const s = this.observed;
       const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
-      if (stale && !this.probing && this.starting === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+      if (stale && !this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
       return { data: saved, probing: false };
     }
     const failedRecently = this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;
-    if (!this.probing && !failedRecently && this.starting === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+    if (!this.probing && !failedRecently && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
     return { data: null, probing: this.probing !== null };
   }
 
@@ -607,17 +625,21 @@ export class AgyManager {
 
   /** Close one chat and its process. Idempotent. */
   async destroy(sessionId: string): Promise<void> {
+    const opening = this.opening.get(sessionId);
+    if (opening) opening.closed = true;
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
     // WHY: a read waiting for its minute would otherwise start agy after the last chat has closed.
     if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
-    this.appTools.forget(sessionId);
+    // WHY started now and awaited below: the secrets stop working at once; only removing the file takes time.
+    const toolsGone = this.appTools.forget(sessionId);
     const storeCwd = this.cwds.get(sessionId);
     this.cwds.delete(sessionId);
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;
     // the cards are then expired for the renderer (the dead-state hook already did it; this is the idempotent backstop).
     await host.destroy();
+    await toolsGone;
     this.closeCards(sessionId);
     // WHY after the host closed: its last streamed part is still merging in the store; write it before the chat is gone.
     const cwd = storeCwd;
@@ -629,6 +651,7 @@ export class AgyManager {
 
   /** App quit: close every chat. One failure never skips the rest. */
   async destroyAll(): Promise<void> {
+    for (const mark of this.opening.values()) mark.closed = true;
     const ids = [...this.hosts.keys()];
     this.deps.usage?.dispose();
     await Promise.all(ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ })));
