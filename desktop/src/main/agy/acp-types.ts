@@ -113,13 +113,23 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A JSON-RPC error answer; code -32000 is "Authentication required" in agy. */
+/** A JSON-RPC error answer, in the agent's own words. */
 export class AcpRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) {
     super(`ACP ${code}: ${message}`);
     this.name = 'AcpRpcError';
   }
 }
+
+/** JSON-RPC's generic "server error" code: agy refused, and its message says why. */
+export const isServerRefusal = (error: unknown): error is AcpRpcError => error instanceof AcpRpcError && error.code === -32000;
+
+/**
+ * agy says nobody is signed in. WHY the message too: -32000 is JSON-RPC's generic server-error code, so agy may use it for other refusals
+ * ("This account is not eligible…"), and those people would be sent round a sign-in that cannot help. "Authentication required" is the
+ * answer agy 1.5.32 really gives (tests/fixtures/agy/auth-nokeyring.jsonl). If a later agy rewords it, its own words are shown instead.
+ */
+export const isSignedOut = (error: unknown): error is AcpRpcError => isServerRefusal(error) && error.message === 'ACP -32000: Authentication required';
 
 /**
  * The process is gone or never started — distinct from a JSON-RPC error the agent answered with.

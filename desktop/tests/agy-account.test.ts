@@ -4,8 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient, buildAgyEnv } from '../src/main/agy/acp-client';
-import { AcpRpcError } from '../src/main/agy/acp-types';
-import { AgyAccount, accountFailureSentence, type AgyAccountDeps } from '../src/main/agy/account';
+import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
+import { AgyAccount, accountFailureSentence, agyAccountLocked, type AgyAccountDeps } from '../src/main/agy/account';
 import { AgyManager } from '../src/main/agy/manager';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
@@ -53,12 +53,12 @@ function spawner(fixtures: string[]) {
 function rig(fixtures: string[], over: Partial<AgyAccountDeps> = {}) {
   const s = spawner(fixtures);
   let state: ReturnType<AgyAccountDeps['observed']> = 'signed-out';
-  const signedOut = vi.fn(); const logs: unknown[] = [];
+  const accountChanged = vi.fn(); const logs: unknown[] = [];
   const account = new AgyAccount({
-    open: async () => s.make(), observed: () => state, observe: (next) => { state = next; }, busy: () => false, signedOut,
+    open: async () => s.make(), observed: () => state, observe: (next) => { state = next; }, busy: () => false, accountChanged, locked: () => false,
     log: (...a) => logs.push(a), ...over,
   });
-  return { ...s, account, signedOut, logs };
+  return { ...s, account, accountChanged, logs };
 }
 const methods = (lines: Array<Record<string, any>>) => lines.map((l) => l.method).filter(Boolean);
 
@@ -125,7 +125,39 @@ describe('signing in', () => {
   });
 });
 
+describe('a test copy of the app', () => {
+  it('is any unpackaged or dev-profile copy; only the explicit switch opens it', () => {
+    expect(agyAccountLocked(true, {})).toBe(false); // the installed app
+    expect(agyAccountLocked(false, {})).toBe(true);
+    expect(agyAccountLocked(true, { YOUCODED_PROFILE: 'dev' })).toBe(true);
+    expect(agyAccountLocked(false, { YOUCODED_ALLOW_AGY_ACCOUNT: '0' })).toBe(true);
+    expect(agyAccountLocked(false, { YOUCODED_PROFILE: 'dev', YOUCODED_ALLOW_AGY_ACCOUNT: '1' })).toBe(false);
+  });
+  it('refuses to sign in or out, says why, and never starts agy for it', async () => {
+    const r = rig([signInOk()], { locked: () => true });
+    await expect(r.account.signIn()).rejects.toThrow(/test copy of YouCoded/);
+    await expect(r.account.signOut()).rejects.toThrow(/test copy of YouCoded/);
+    expect(r.made).toHaveLength(0);
+    expect(await r.account.status()).toEqual({ state: 'signed-out', testCopy: true });
+  });
+  it('the app itself decides it from how it was started', () => {
+    const main = fs.readFileSync(fileURLToPath(new URL('../src/main/main.ts', import.meta.url)), 'utf8');
+    expect(main).toContain('agyAccountLocked: agyAccountLocked(app.isPackaged, process.env)');
+  });
+  it('a manager nobody told otherwise is locked', async () => {
+    const m = new AgyManager({ resolveCommand: () => process.execPath });
+    managers.push(m);
+    await expect(m.account.signOut()).rejects.toThrow(/test copy of YouCoded/);
+  });
+});
+
 describe('what a failed sign-in says', () => {
+  it('an agy that never answered is not called a sign-in that ended', () => {
+    expect(accountFailureSentence(new AgyProcessError('agy did not answer initialize in 60 s', 'timed-out'))).toBe("Antigravity didn't answer.");
+  });
+  it.each(['Visit accounts.google.com/o/oauth2?x=1', 'go to 127.0.0.1:4123', 'localhost:99 is waiting', 'bad code=4/0Ab', 'token=abc'])('never shows a link without a scheme, or a code: %s', (said) => {
+    expect(accountFailureSentence(new AcpRpcError(-32603, said))).toBe('Antigravity ended the sign-in before it finished.');
+  });
   const recorded = (name: string) => {
     const lines = fs.readFileSync(path.join(REAL, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const error = lines.map((l) => l.msg?.error).filter((e) => e && e.code !== -32000).at(-1);
@@ -177,19 +209,29 @@ describe('signing out', () => {
     const r = rig([script(out('initialize', 1), res(1, CAN_LOGOUT), out('logout', 2), res(2))]);
     expect(await r.account.signOut()).toBe(true);
     expect(methods(r.sent())).toEqual(['initialize', 'logout']);
-    expect(r.signedOut).toHaveBeenCalledOnce();
+    expect(r.accountChanged).toHaveBeenCalledOnce();
     expect(await r.account.status()).toEqual({ state: 'signed-out' });
   });
   it('an agy that does not offer logout is never asked', async () => {
     const r = rig([script(out('initialize', 1), res(1))]);
     await expect(r.account.signOut()).rejects.toThrow(/doesn't let YouCoded sign it out/);
     expect(methods(r.sent())).toEqual(['initialize']);
-    expect(r.signedOut).not.toHaveBeenCalled();
+    expect(r.accountChanged).not.toHaveBeenCalled();
   });
   it('a failure is said and changes nothing', async () => {
     const r = rig([script(out('initialize', 1), res(1, CAN_LOGOUT), out('logout', 2), fail(2, -32603, 'keyring locked'))]);
     await expect(r.account.signOut()).rejects.toThrow("Antigravity couldn't sign out. It said: keyring locked");
-    expect(r.signedOut).not.toHaveBeenCalled();
+    expect(await r.account.status()).toEqual({ state: 'signed-out' }); // the rig's own starting observation, untouched
+  });
+  it('agy stopping after it was told to sign out leaves the result unknown: said so, and open chats reconnect', async () => {
+    const r = rig([script(out('initialize', 1), res(1, CAN_LOGOUT), out('logout', 2))]);
+    const asked = r.account.signOut();
+    const failed = expect(asked).rejects.toThrow("Antigravity didn't confirm that it signed out.");
+    await vi.waitFor(() => expect(methods(r.sent())).toContain('logout'));
+    process.kill((r.made[0] as unknown as { child: { pid: number } }).child.pid);
+    await failed;
+    expect(await r.account.status()).toEqual({ state: 'unknown' });
+    expect(r.accountChanged).toHaveBeenCalledOnce();
   });
   it('real agy 1.5.32 does offer it', () => {
     const line = fs.readFileSync(path.join(REAL, 'signin-cancel.jsonl'), 'utf8').split('\n').map((l) => l && JSON.parse(l)).find((l) => l?.msg?.id === 1 && l.dir === 'in');
@@ -200,7 +242,7 @@ describe('signing out', () => {
 describe('a chat that loses its sign-in', () => {
   const manager = (fixtures: string[]) => {
     const s = spawner(fixtures); const events: TranscriptEvent[] = [];
-    const m = new AgyManager({ publish: { transcript: (_id, e) => events.push(e), hook: () => {}, side: () => {} }, resolveCommand: () => process.execPath, hostOptions: () => ({ clientFactory: (o) => s.make(o) }) });
+    const m = new AgyManager({ accountLocked: false, publish: { transcript: (_id, e) => events.push(e), hook: () => {}, side: () => {} }, resolveCommand: () => process.execPath, hostOptions: () => ({ clientFactory: (o) => s.make(o) }) });
     managers.push(m);
     return { ...s, m, events, cards: () => events.filter((e) => e.type === 'session-error' && (e.data as any).errorCode === 'antigravity-signin-required') };
   };
@@ -228,6 +270,52 @@ describe('a chat that loses its sign-in', () => {
     await r.m.send('yc-1', 'hello');
     expect(await r.m.send('yc-1', 'hello')).toMatchObject({ status: 'not-sent' });
     expect(r.cards()).toHaveLength(2);
+  });
+
+  it('after a sign-in every other open chat reconnects too, so it is not asked again', async () => {
+    const r = manager([refused(), started(out('session/prompt', 3), fail(3, -32000, 'Authentication required')), signInOk(), resumed()]);
+    await r.m.create('a', { cwd: tmp });
+    await r.m.create('b', { cwd: tmp });
+    await r.m.send('a', 'hello');
+    await r.m.account.signIn();
+    await vi.waitFor(async () => expect((await r.m.account.status()).state).toBe('signed-in'));
+    expect(await r.m.send('b', 'hello')).toEqual({ status: 'delivered', steered: false });
+    expect(r.cards()).toHaveLength(1);
+    expect((await r.m.account.status()).state).toBe('signed-in');
+  });
+
+  it('a late refusal from a process started before the sign-in does not mark the computer signed out again', async () => {
+    const s = started(out('session/prompt', 3), out('session/prompt', 4), fail(3, -32000, 'Authentication required'));
+    const r = manager([s, signInOk()]);
+    await r.m.create('a', { cwd: tmp });
+    const first = r.m.send('a', 'one'); // in flight on the old process
+    await vi.waitFor(() => expect(methods(r.sent(0))).toContain('session/prompt'));
+    await r.m.account.signIn();
+    await vi.waitFor(async () => expect((await r.m.account.status()).state).toBe('signed-in'));
+    void r.m.send('a', 'two'); // lets the script go on to the refusal
+    expect(await first).toMatchObject({ status: 'not-sent' });
+    expect((await r.m.account.status()).state).toBe('signed-in');
+  });
+
+  it("a -32000 that is not the recorded signed-out answer shows agy's own words and asks for no sign-in", async () => {
+    const r = manager([started(out('session/prompt', 3), fail(3, -32000, 'Account quota is unavailable.'))]);
+    await r.m.create('yc-1', { cwd: tmp });
+    await r.m.send('yc-1', 'hello');
+    expect(r.cards()).toHaveLength(0);
+    expect(r.events.find((e) => e.type === 'session-error')!.data).toMatchObject({ text: expect.stringContaining('Account quota is unavailable.') });
+    expect((await r.m.account.status()).state).toBe('signed-in');
+  });
+
+  it("the same when a chat starts or is reopened: agy's words, and the conversation is not replaced", async () => {
+    const ineligible = script(out('initialize', 1), res(1), out('session/new', 2), fail(2, -32000, 'This account is not eligible for Antigravity.'));
+    await expect(manager([ineligible]).m.create('x', { cwd: tmp })).rejects.toMatchObject({ code: 'start-failed', message: expect.stringContaining('not eligible') });
+    const r = manager([refused(), script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32000, 'This account is not eligible for Antigravity.'))]);
+    await r.m.create('yc-1', { cwd: tmp });
+    await r.m.send('yc-1', 'hello');
+    expect(await r.m.send('yc-1', 'hello')).toMatchObject({ status: 'not-sent' });
+    expect(methods(r.sent(1))).toEqual(['initialize', 'session/resume']);
+    expect(r.cards()).toHaveLength(1); // the first, real signed-out answer only
+    expect(r.events.filter((e) => e.type === 'session-error').at(-1)!.data).toMatchObject({ text: expect.stringContaining('not eligible') });
   });
 
   it('signing out reaches an open chat: its next message goes through a new process', async () => {

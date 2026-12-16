@@ -7,15 +7,13 @@ import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from './mcp-calls';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
-import { AcpRpcError, AgyProcessError, isRecord, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
-/** agy's own "authentication required" answer (JSON-RPC -32000). The only error we call "signed out". */
-const isSignedOut = (error: unknown): boolean => error instanceof AcpRpcError && error.code === -32000;
 /** How long one Compact may take before YouCoded gives up on it (agy reports no progress and sets no limit of its own). */
 export const COMPACT_LIMIT_MS = 10 * 60_000;
 /** After giving up and asking agy to cancel: how long it gets to answer before its process is replaced. */
@@ -129,7 +127,7 @@ export class AgyHost {
   // WHY: an agy process keeps the sign-in it started with. After a sign-in, a sign-out or a -32000 answer, the next message must go through a
   // NEW process (the same resume a crashed one gets) or the chat would keep failing, or keep using an account the person signed out of.
   private stale = false;
-  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; signedOut?: true }> | null = null;
+  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, OpenAsk>();
   private readonly awaiting = new Set<PendingSend>();
@@ -262,15 +260,15 @@ export class AgyHost {
       try {
         attached = await client.resume(acpSessionId, this.options.cwd, this.options.tools?.servers);
       } catch (first) {
-        if (first instanceof AgyProcessError || isSignedOut(first)) throw first;
+        if (first instanceof AgyProcessError || isServerRefusal(first)) throw first;
         via = 'load';
         this.replaying = true;
         try { attached = await client.load(acpSessionId, this.options.cwd, this.options.tools?.servers); } finally { this.replaying = false; }
       }
     } catch (error) {
-      // WHY signed-out is rethrown, not "needs reseed": agy answered -32000 (authentication required), so the conversation may well
+      // WHY a -32000 is rethrown, not "needs reseed": agy refused the account (signed out, not eligible ...), so the conversation may well
       // still exist; starting a new one would fail the same way and hide the one cause agy actually gave.
-      if (error instanceof AgyProcessError || isSignedOut(error)) { await this.discard(client); this.setState('dead'); throw error; }
+      if (error instanceof AgyProcessError || isServerRefusal(error)) { await this.discard(client); this.setState('dead'); throw error; }
       // WHY discard: a process with no session is no use to anyone; start() makes a fresh one.
       await this.discard(client);
       this.acpSessionId = null;
@@ -292,7 +290,7 @@ export class AgyHost {
     return { ok: true, via };
   }
 
-  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; signedOut?: true }> {
+  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError }> {
     this.reviving ??= (async () => {
       try {
         if (this.acpSessionId || this.needsSeed) {
@@ -312,7 +310,7 @@ export class AgyHost {
         await this.start();
         return { ok: true as const };
       } catch (error) {
-        return { ok: false as const, reason: error instanceof Error ? error.message : String(error), ...(isSignedOut(error) ? { signedOut: true as const } : {}) };
+        return { ok: false as const, reason: error instanceof Error ? error.message : String(error), ...(isServerRefusal(error) ? { refused: error } : {}) };
       } finally { this.reviving = null; }
     })();
     return this.reviving;
@@ -470,7 +468,10 @@ export class AgyHost {
       const revived = await this.revive();
       if (!revived.ok) {
         // WHY said in the chat: nothing was sent, so no turn exists to report it; without this the person only saw "not sent".
-        if (revived.signedOut) { this.options.onSignedOut?.(); this.emit(this.translator.signedOut()); }
+        if (revived.refused) {
+          if (isSignedOut(revived.refused)) this.options.onSignedOut?.();
+          this.emit(this.translator.refusal(revived.refused));
+        }
         return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
       }
     }
@@ -516,7 +517,8 @@ export class AgyHost {
             return;
           }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
-          if (isSignedOut(error)) { this.stale = true; this.options.onSignedOut?.(); }
+          // WHY not when already stale: this process still held the OLD sign-in, so its refusal says nothing about the computer's sign-in now.
+          if (isSignedOut(error) && !this.stale) { this.stale = true; this.options.onSignedOut?.(); }
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
           pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error), refused: true });

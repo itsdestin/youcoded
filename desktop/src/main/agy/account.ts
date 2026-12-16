@@ -10,7 +10,7 @@ import os from 'node:os';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import type { AgyAcpClient } from './acp-client';
 import type { AgyStatusState } from './manager';
-import { AcpRpcError, AgyProcessError, isRecord } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, isSignedOut } from './acp-types';
 
 /** How long the browser page may stay open. agy 1.5.32 ends it itself after 5 min; this is only the backstop for one that never answers,
  *  and the same 10 min as Claude Code's and ChatGPT's sign-ins (provider-sign-in-store.ts). */
@@ -23,11 +23,25 @@ const AGY_SIGN_IN_TIMED_OUT_MESSAGE = 'The sign-in timed out.';
 const AGY_NO_BROWSER_MESSAGE = "Antigravity couldn't open a browser on this computer.";
 const AGY_NOT_STARTED_MESSAGE = "Antigravity couldn't be started.";
 const AGY_SIGN_OUT_FAILED_MESSAGE = "Antigravity couldn't sign out.";
+const AGY_NO_ANSWER_MESSAGE = "Antigravity didn't answer.";
+const AGY_SIGN_OUT_UNCONFIRMED_MESSAGE = "Antigravity didn't confirm that it signed out.";
+const AGY_TEST_COPY_MESSAGE = "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer.";
 const AGY_SIGN_OUT_UNSUPPORTED_MESSAGE = "This version of Antigravity doesn't let YouCoded sign it out.";
 
 /** JSON-RPC "request cancelled": what agy answers when its sign-in was cancelled (measured). */
 const CANCELLED = -32800;
-const SIGNED_OUT = -32000;
+
+/**
+ * Must this copy of the app leave Antigravity's sign-in alone? WHY: Antigravity keeps ONE sign-in for the computer, in the system keychain,
+ * which a dev window reaches even from its private home. Signing in or out there would change the owner's real one.
+ * Unpackaged, or given a dev profile = a test copy. YOUCODED_ALLOW_AGY_ACCOUNT=1 is the explicit switch for a check that means to do it.
+ */
+export function agyAccountLocked(packaged: boolean, env: Record<string, string | undefined>): boolean {
+  return (!packaged || !!env.YOUCODED_PROFILE) && env.YOUCODED_ALLOW_AGY_ACCOUNT !== '1';
+}
+
+/** Words that could be a link, a code or a command. WHY hosts without a scheme too: "accounts.google.com/…?code=" is as much a link. */
+const UNSHOWABLE = /:\/\/|terminal|`|\b(?:code|token)=|\b[\w-]+(?:\.[\w-]+)+(?::\d+)?[/?]|\b(?:localhost|\d+\.\d+\.\d+\.\d+)\b/i;
 
 /**
  * The sentence for a sign-in (or sign-out) that did not finish. WHY not always agy's own words: its "no browser" answer tells people to run
@@ -36,13 +50,14 @@ const SIGNED_OUT = -32000;
  */
 export function accountFailureSentence(error: unknown, ended = AGY_SIGN_IN_ENDED_MESSAGE): string {
   if (error instanceof AgyProcessError && error.kind === 'spawn-failed') return AGY_NOT_STARTED_MESSAGE;
+  if (error instanceof AgyProcessError && error.kind === 'timed-out') return AGY_NO_ANSWER_MESSAGE;
   if (!(error instanceof AcpRpcError)) return ended;
   if (error.code === CANCELLED) return AGY_SIGN_IN_CANCELLED_MESSAGE;
   const said = error.message.replace(/^ACP -?\d+: /, '').trim(); // AcpRpcError puts the code in front
   if (/no browser is available/i.test(said)) return AGY_NO_BROWSER_MESSAGE;
   // agy gives up on an unanswered page by itself after 5 minutes (measured), well before our own limit.
   if (/timed out/i.test(said)) return AGY_SIGN_IN_TIMED_OUT_MESSAGE;
-  if (!said || /:\/\/|terminal|`/i.test(said)) return ended;
+  if (!said || UNSHOWABLE.test(said)) return ended;
   return `${ended} It said: ${said.slice(0, 300)}`;
 }
 
@@ -54,8 +69,10 @@ export interface AgyAccountDeps {
   observe(state: AgyStatusState): void;
   /** True while a chat is starting: its own answer says the same thing, so a check would only start a second agy beside it. */
   busy(): boolean;
-  /** The account changed: open chats must not keep using the old one. */
-  signedOut(): void;
+  /** Signed in or out: open chats hold processes with the old sign-in and must not keep using them. */
+  accountChanged(): void;
+  /** A test copy of the app: it may look, never sign in or out (agyAccountLocked). */
+  locked(): boolean;
   log?(message: string, data?: unknown): void;
   timeoutMs?: number;
 }
@@ -77,11 +94,13 @@ export class AgyAccount {
       state: seen === 'ready' ? 'signed-in' : seen,
       ...(this.attempt ? { signingIn: true as const } : {}),
       ...(this.failure ? { signInFailed: this.failure } : {}),
+      ...(this.deps.locked() ? { testCopy: true as const } : {}),
     };
   }
 
   /** Start the browser sign-in. True once Antigravity was asked (it opens the page itself); throws a sentence when it could not start. */
   signIn(): Promise<boolean> {
+    if (this.deps.locked()) return Promise.reject(new Error(AGY_TEST_COPY_MESSAGE));
     // WHY joined: a second chat, window or press waits for the same page instead of opening another.
     if (this.attempt) return this.attempt.opened;
     this.failure = null;
@@ -132,7 +151,8 @@ export class AgyAccount {
     if (this.attempt === attempt) {
       this.attempt = null;
       this.failure = failure;
-      if (!failure) this.deps.observe('ready');
+      // WHY the chats too: one that was not refused yet still runs on the old sign-in and would ask for this all over again.
+      if (!failure) { this.deps.accountChanged(); this.deps.observe('ready'); }
     }
     // Closing the pipe is also what ends agy's own local page (measured: the request is cancelled and its ports close).
     await client.close();
@@ -149,6 +169,7 @@ export class AgyAccount {
 
   /** Sign Antigravity out on this computer. Throws a sentence when it did not happen. */
   signOut(): Promise<boolean> {
+    if (this.deps.locked()) return Promise.reject(new Error(AGY_TEST_COPY_MESSAGE));
     this.signingOut ??= this.doSignOut().finally(() => { this.signingOut = null; });
     return this.signingOut;
   }
@@ -164,14 +185,20 @@ export class AgyAccount {
       const auth = isRecord(offers) && isRecord(offers.auth) ? offers.auth : null;
       if (!auth?.logout) throw new Unsupported();
       // Already signed out is what the person asked for.
-      await client.logout().catch((error) => { if (!(error instanceof AcpRpcError && error.code === SIGNED_OUT)) throw error; });
+      await client.logout().catch((error) => {
+        if (isSignedOut(error)) return;
+        // WHY here as well: once asked, agy may have signed out even though the answer was an error or never came.
+        this.deps.accountChanged();
+        if (error instanceof AgyProcessError) { this.deps.observe('unknown'); throw new Unconfirmed(); }
+        throw error;
+      });
     } catch (error) {
       this.deps.log?.('antigravity sign-out failed', { error: describe(error) });
-      if (error instanceof NotInstalled || error instanceof Unsupported) throw error;
+      if (error instanceof NotInstalled || error instanceof Unsupported || error instanceof Unconfirmed) throw error;
       throw new Error(accountFailureSentence(error, AGY_SIGN_OUT_FAILED_MESSAGE));
     } finally { await client?.close(); }
     this.deps.observe('signed-out');
-    this.deps.signedOut();
+    this.deps.accountChanged();
     return true;
   }
 
@@ -189,7 +216,7 @@ export class AgyAccount {
         // WHY not while a sign-in or sign-out is under way: its own end is newer than what this asked about.
         if (!this.attempt && !this.signingOut) this.deps.observe('ready');
       } catch (error) {
-        if (error instanceof AcpRpcError && error.code === SIGNED_OUT) { if (!this.attempt && !this.signingOut) this.deps.observe('signed-out'); }
+        if (isSignedOut(error)) { if (!this.attempt && !this.signingOut) this.deps.observe('signed-out'); }
         // Anything else says nothing about the sign-in: the last observation stands.
         else if (!(error instanceof NotInstalled)) this.deps.log?.('antigravity sign-in check failed', { error: describe(error) });
       } finally { await client?.close(); }
@@ -204,6 +231,7 @@ export class AgyAccount {
 }
 
 class NotInstalled extends Error { constructor() { super(AGY_NOT_INSTALLED_MESSAGE); } }
+class Unconfirmed extends Error { constructor() { super(AGY_SIGN_OUT_UNCONFIRMED_MESSAGE); } }
 class Unsupported extends Error { constructor() { super(AGY_SIGN_OUT_UNSUPPORTED_MESSAGE); } }
 
 /** For the log: which kind of failure, never agy's text or stderr (either could hold a sign-in link). */

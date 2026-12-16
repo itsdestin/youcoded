@@ -7,4 +7,6 @@ export interface AgyAccountStatus {
   signingIn?: true;
   /** Why the latest sign-in did not finish, as a sentence for the screen. Cleared by the next attempt and by Cancel. */
   signInFailed?: string;
+  /** This is a test copy of the app, which must not change the computer's sign-in: signing in and out are refused. */
+  testCopy?: true;
 }

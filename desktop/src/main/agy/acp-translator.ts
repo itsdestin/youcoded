@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { StructuredPatchHunk, TranscriptEvent, TranscriptUsage } from '../../shared/types';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 import {
-  AcpRpcError, AgyProcessError, isRecord,
+  AgyProcessError, isRecord, isSignedOut,
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
@@ -277,14 +277,14 @@ export class AcpTranslator {
     this.inFlight = Math.max(0, this.inFlight - 1);
     if (error instanceof AgyProcessError) return EMPTY;
     const failed = this.failOpenTools('This step did not finish.');
-    if (error instanceof AcpRpcError && error.code === -32000) return { events: [...failed, ...this.signedOut().events], side: [] };
-    const text = `Antigravity reported an error: ${error instanceof Error ? error.message : String(error)}`;
-    return { events: [...failed, this.event('session-error', { text })], side: [] };
+    return { events: [...failed, ...this.refusal(error).events], side: [] };
   }
 
-  /** agy answered -32000 (authentication required). WHY a code: the chat's card offers the sign-in itself instead of only a sentence. */
-  signedOut(): AcpTranslation {
-    return { events: [this.event('session-error', { text: 'Antigravity says you are not signed in.', errorCode: AGY_SIGN_IN_REQUIRED })], side: [] };
+  /** agy refused something. WHY a code for signed out: the chat's card then offers the sign-in itself. Anything else is agy's own words. */
+  refusal(error: unknown): AcpTranslation {
+    const data = isSignedOut(error) ? { text: 'Antigravity says you are not signed in.', errorCode: AGY_SIGN_IN_REQUIRED }
+      : { text: `Antigravity reported an error: ${error instanceof Error ? error.message : String(error)}` };
+    return { events: [this.event('session-error', data)], side: [] };
   }
 
   /**

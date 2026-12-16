@@ -15,7 +15,7 @@ import type { AgyReportChannel } from './report-channel';
 import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
-import { AcpRpcError, AgyProcessError } from './acp-types';
+import { AgyProcessError, isSignedOut } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
@@ -86,6 +86,8 @@ export interface AgyManagerDeps {
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
   /** The app's own data folder (keeps the tool servers' name ending). Absent = a new ending each run (unit tests). */
   dataDir?: string;
+  /** False only in the installed app (account.ts agyAccountLocked): anything else may not sign this computer in to or out of Antigravity. */
+  accountLocked?: boolean;
   /** Our own copy of every chat (header + events). Absent = nothing is persisted (unit tests of unrelated behaviour). */
   store?: AgyStore;
   /** Crash backstop for agy's tool children (see orphan-groups.ts). Absent = none (unit tests of unrelated behaviour). */
@@ -175,9 +177,17 @@ export class AgyManager {
     // WHY the failed probe is forgotten on 'ready': the model list that could not be fetched while signed out may be asked for again at once.
     observe: (state) => { if (state === 'ready') this.probeFailedAt = 0; this.observe(state); },
     busy: () => this.opening.size > 0 || this.probing !== null,
-    signedOut: () => { for (const host of this.hosts.values()) host.reconnectForNextMessage(); },
+    accountChanged: () => this.accountChanged(),
+    // WHY locked unless told otherwise: forgetting to say so must never let a test copy change the real sign-in.
+    locked: () => this.deps.accountLocked !== false,
     log: (message, data) => this.deps.log?.(message, data as Record<string, unknown>),
   });
+
+  /** Signed in or out: whatever belonged to the sign-in that was there before is let go of, everywhere at once. */
+  private accountChanged(): void {
+    for (const host of this.hosts.values()) host.reconnectForNextMessage();
+    this.forgetUsage();
+  }
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
@@ -474,10 +484,10 @@ export class AgyManager {
     void this.deps.store.updateHeader(cwd, sessionId, { title: update.title }).catch((e) => this.deps.log?.('antigravity title could not be saved', { sessionId, error: String(e) }));
   }
 
-  /** Name the failure from what agy or the spawn actually said. Only a -32000 answer is "signed out". */
+  /** Name the failure from what agy or the spawn actually said. Only its recorded "Authentication required" answer is "signed out". */
   private createError(error: unknown): AgyCreateError {
     if (error instanceof AgyCreateError) return error;
-    if (error instanceof AcpRpcError && error.code === -32000) {
+    if (isSignedOut(error)) {
       this.observe('signed-out'); // agy's own answer; the ONLY thing that ever sets this state
       return new AgyCreateError('auth-required', 'Antigravity says you need to sign in.', error.message);
     }

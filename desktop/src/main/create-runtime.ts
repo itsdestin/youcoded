@@ -86,6 +86,8 @@ export interface CreateRuntimeDeps {
   /** main.ts's Sign in with ChatGPT account (its file reader stays alive under the kill
    *  switch; the switch itself is applied HERE, exactly as registerIpcHandlers did). */
   chatgptAuth?: ChatGptAuth | null;
+  /** False only for the installed app; absent = a test copy or the phone backend, which may not change the computer's Antigravity sign-in. */
+  agyAccountLocked?: boolean;
   /** The session list, read for names only (title checks). Structural so this file needs
    *  no import of session-manager (which pulls in Electron). */
   sessionManager: {
@@ -711,7 +713,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Sub-agent and web-search detail for Antigravity chats. Like the skills sync, it touches nothing until someone starts such a chat.
   const agyReports = new AgyReportChannel(undefined, undefined, (message, data) => log('WARN', 'AGY', message, data));
   const agyReporter = new AgyReporterPlugin({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, homeDir: os.homedir(), log: (message, data) => log('WARN', 'AGY', message, data) });
-  const agy = new AgyManager({ dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  const agy = new AgyManager({ accountLocked: deps.agyAccountLocked, dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(path.dirname(nativeHome.root), AGY_MODELS_FILE)), orphanGroups: new AgyOrphanGroups(path.join(path.dirname(nativeHome.root), AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
 
   agyForSkills = agy;
 
