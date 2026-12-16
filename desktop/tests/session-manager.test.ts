@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 import { SessionManager, resolveShellCommand, shellDisplayName, prepareRunInTerminal } from '../src/main/session-manager';
 import * as sessionManagerModule from '../src/main/session-manager';
 import { createTransferredExitGate } from '../src/main/conversations/handoff-exit';
@@ -81,6 +82,22 @@ describe('launch gate (phone backend opens its door before its start-up chores f
       await vi.waitFor(() => expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(1));
       manager.createSession({ cwd: tmpDir, name: 'later', skipPermissions: false });
       expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(2);
+    } finally { manager.destroyAll(); }
+  });
+});
+
+describe('the environment a session starts with', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('drops the identity and control token of the session the app was started from, and keeps the rest', () => {
+    const inherited = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT', 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN'];
+    for (const name of inherited) vi.stubEnv(name, 'outer');
+    vi.stubEnv('SSH_AUTH_SOCK', '/run/agent');
+    const manager = new SessionManager();
+    try {
+      manager.createSession({ cwd: tmpDir, name: 'nested start', skipPermissions: false });
+      const { env } = vi.mocked(spawn).mock.lastCall![2] as { env: NodeJS.ProcessEnv };
+      expect(inherited.filter((name) => name in env)).toEqual([]);
+      expect(env.SSH_AUTH_SOCK).toBe('/run/agent');
     } finally { manager.destroyAll(); }
   });
 });

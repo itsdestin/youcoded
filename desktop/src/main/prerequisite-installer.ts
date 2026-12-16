@@ -5,6 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import https from 'https';
 import { log } from './logger';
+import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
 
 /**
@@ -1363,6 +1364,7 @@ export function startOAuthLogin(): OAuthLogin {
   try { if (whichSync) nodePath = whichSync('node'); } catch { /* use bare 'node' */ }
 
   const worker = spawn(nodePath, [workerPath], {
+    env: withoutInheritedSession(process.env), // WHY: same as session-manager.ts; the worker passes its environment on
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });

@@ -3,9 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AcpRpcError, AgyAcpClient, AgyProcessError, buildAgyEnv, type AgyExit } from '../src/main/agy/acp-client';
+import { withoutInheritedSession } from '../src/main/inherited-session-env';
 import type { AcpPermissionRequest } from '../src/main/agy/acp-types';
 import { AcpTranslator, permissionOutcome } from '../src/main/agy/acp-translator';
 import { FAKE_AGY, fixturePath, removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
+import { recordedLines } from './helpers/agy-replay';
 
 // The fake replays real agy 1.5.30 traffic (tests/fixtures/agy-acp/*.jsonl). Waiting is always on a promise or
 // an event the client itself raises — never a sleep.
@@ -402,23 +404,47 @@ async function waitForUpdate(run: FakeRun, match: (u: ReturnType<typeof updatesO
 }
 
 describe('AgyAcpClient environment', () => {
-  const poisoned = {
-    HOME: '/home/someone', PATH: '/usr/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', XDG_CONFIG_HOME: '/x', HTTPS_PROXY: 'http://proxy:1', NO_PROXY: 'localhost',
-    YOUCODED_CC_CONTROL_TOKEN: 'secret-token', YOUCODED_CC_CONTROL_URL: 'http://127.0.0.1:1', CLAUDE_CODE_SESSION_ID: 'abc', CLAUDECODE: '1',
-    ANTHROPIC_API_KEY: 'sk-nope', GITHUB_TOKEN: 'ghp_nope', AWS_SECRET_ACCESS_KEY: 'nope',
+  /** What the app may have been started with: the person's own settings, plus what must not go further. */
+  const own = {
+    HOME: '/home/someone', PATH: '/usr/bin', LC_ALL: 'C', HTTPS_PROXY: 'http://proxy:1',
+    // The old allow-list dropped these, so git over SSH and Android or Java builds failed inside an Antigravity chat.
+    SSH_AUTH_SOCK: '/run/agent', ANDROID_HOME: '/sdk', JAVA_HOME: '/jdk', MY_TOOL_SETTING: 'kept', CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet',
   };
+  const inheritedSession = {
+    CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'abc', CLAUDE_CODE_CHILD_SESSION: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_EXECPATH: '/c', CLAUDE_EFFORT: 'high',
+    YOUCODED_CC_CONTROL_TOKEN: 'secret-token', YOUCODED_CC_CONTROL_URL: 'http://127.0.0.1:1',
+  };
+  const appPrivate = {
+    CLAUDE_DESKTOP_SESSION_ID: 'other-chat', CLAUDE_DESKTOP_PIPE: '/pipe', CLAUDE_CODE_MESSAGING_TOKEN: 't', CLAUDE_CODE_MESSAGING_SOCKET: '/s',
+    YOUCODED_ASKPASS_SOCKET: '/ask', ANTIGRAVITY_CONVERSATION_ID: 'outer', ANTIGRAVITY_CSRF_TOKEN: 'outer',
+  };
+  const otherSignIn = { GEMINI_API_KEY: 'k', GOOGLE_API_KEY: 'k', GOOGLE_GENAI_USE_VERTEXAI: 'true', GOOGLE_GENAI_USE_ENTERPRISE: 'true', GOOGLE_GEMINI_BASE_URL: 'http://x', AGY_ADC_AUTH: '1' };
+  const poisoned = { ...own, ...inheritedSession, ...appPrivate, ...otherSignIn };
 
-  it('passes only allow-listed variables and explicit extras to the child, never YOUCODED_* or CLAUDE_CODE_*', () => {
-    const env = buildAgyEnv(poisoned, { AGY_EXTRA: '1', YOUCODED_CC_CONTROL_TOKEN: 'sneaky' });
-    expect(env).toEqual({
-      HOME: '/home/someone', PATH: '/usr/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', XDG_CONFIG_HOME: '/x',
-      HTTPS_PROXY: 'http://proxy:1', NO_PROXY: 'localhost', AGY_EXTRA: '1',
-    });
+  it('passes the whole environment on, minus other sessions, app-private channels and anything that would replace the subscription sign-in', () => {
+    expect(buildAgyEnv(poisoned)).toEqual(own);
   });
 
-  it('matches Windows variable names without regard to case', () => {
-    expect(buildAgyEnv({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows', UserProfile: 'C:\\Users\\a', Secret: 'x' }))
-      .toEqual({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows', UserProfile: 'C:\\Users\\a' });
+  it('removes exactly what a Claude Code session has removed, by the same rule', () => {
+    expect(withoutInheritedSession({ ...own, ...inheritedSession })).toEqual(own);
+    for (const name of Object.keys(inheritedSession)) expect(buildAgyEnv({ [name]: 'x' }), name).toEqual({});
+  });
+
+  it('adds what the caller passes, but never another session\'s control token or an API key', () => {
+    expect(buildAgyEnv({}, { AGY_EXTRA: '1', YOUCODED_HOOK_OUT: '/out', UNSET: undefined, YOUCODED_CC_CONTROL_TOKEN: 'sneaky', GEMINI_API_KEY: 'sneaky' }))
+      .toEqual({ AGY_EXTRA: '1', YOUCODED_HOOK_OUT: '/out' });
+  });
+
+  it('matches names without regard to case and keeps their spelling (Windows: Path, SystemRoot)', () => {
+    expect(buildAgyEnv({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows', Gemini_Api_Key: 'x', ClaudeCode: '1' })).toEqual({ Path: 'C:\\bin', SystemRoot: 'C:\\Windows' });
+  });
+
+  it('removes every identity variable a real Antigravity session gives its own commands', () => {
+    // The `misc` recording ran `env` inside a chat. The app started from such a command must not pass that chat's identity to a new one.
+    const said = recordedLines('misc').map((l) => (l.msg.params as { update?: { content?: { text?: string } } } | undefined)?.update?.content?.text ?? '').join('');
+    const listed = said.match(/\bANTIGRAVITY_[A-Z_]+/g) ?? [];
+    expect(new Set(listed).size).toBeGreaterThan(5);
+    expect(buildAgyEnv(Object.fromEntries(listed.map((name) => [name, 'x'])))).toEqual({});
   });
 
   it('does not let a poisoned parent environment reach the running program', async () => {
@@ -432,8 +458,8 @@ describe('AgyAcpClient environment', () => {
       try {
         await client.initialize();
         const seen = JSON.parse(fs.readFileSync(dump, 'utf8')) as Record<string, string>;
-        expect(Object.keys(seen).filter((k) => /^(YOUCODED_|CLAUDE|ANTHROPIC|GITHUB|AWS)/.test(k))).toEqual([]);
-        expect(seen.HOME).toBe('/home/someone');
+        for (const name of Object.keys({ ...inheritedSession, ...appPrivate, ...otherSignIn })) expect(seen, name).not.toHaveProperty(name);
+        expect(seen).toMatchObject(own);
       } finally { await client.close(); }
     } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
   });

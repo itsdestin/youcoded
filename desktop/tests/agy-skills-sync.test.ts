@@ -179,17 +179,18 @@ describe('AgySkillsSync', () => {
     expect(nc.some((e) => e.name === 'big' && /cut off/.test(e.reason))).toBe(true);
   });
 
-  it('the child never sees YOUCODED_* or CLAUDE_CODE_* variables', async () => {
+  it('the command gets the same cleaned environment as a chat', async () => {
     const r = rig({ alpha: 'standard' }, { parentEnv: { HOME: '', PATH: process.env.PATH, YOUCODED_CC_CONTROL_TOKEN: 'secret', CLAUDE_CODE_X: '1' } });
     let seen: NodeJS.ProcessEnv = {};
     const home = r.home;
     const sync = new AgySkillsSync({
-      resolveAgy: async () => process.execPath, youcodedDir: r.yc, homeDir: home, parentEnv: { HOME: home, YOUCODED_CC_CONTROL_TOKEN: 'secret', CLAUDE_CODE_X: '1', PATH: 'p' },
+      resolveAgy: async () => process.execPath, youcodedDir: r.yc, homeDir: home, parentEnv: { HOME: home, YOUCODED_CC_CONTROL_TOKEN: 'secret', GEMINI_API_KEY: 'k', SSH_AUTH_SOCK: '/run/agent', PATH: 'p' },
       run: async (_p, _a, env) => { seen = env; return { code: 0, stdout: '', stderr: '' }; },
     });
     await sync.sync();
     expect(seen.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
-    expect(seen.CLAUDE_CODE_X).toBeUndefined();
+    expect(seen.GEMINI_API_KEY).toBeUndefined();
+    expect(seen.SSH_AUTH_SOCK).toBe('/run/agent');
     expect(seen.HOME).toBe(home);
   });
 });

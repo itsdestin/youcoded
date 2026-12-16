@@ -3,6 +3,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
+import { isInheritedSessionVar } from '../inherited-session-env';
 import { killTree } from './kill-tree';
 import type { AgyGroupRecorder } from './orphan-groups';
 import {
@@ -13,31 +14,28 @@ import {
 
 export { AcpRpcError, AgyProcessError } from './acp-types';
 
-// WHY an allow-list, not process.env: the app's own environment can carry YOUCODED_CC_CONTROL_TOKEN/URL (the
-// capability to drive a Claude session), CLAUDE_CODE_* and API keys. The PTY worker strips those for `claude`
-// (pty-worker.js); agy is a third-party harness (Terms §6) and gets only what a CLI needs to run and sign in.
-const ENV_ALLOW_EXACT = new Set([
-  'HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LANGUAGE', 'TZ',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
-  // browser sign-in: agy opens the system browser itself, which needs the desktop session
-  'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'BROWSER',
-  // Windows
-  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'HOMEDRIVE', 'HOMEPATH',
-]);
-const ENV_ALLOW_PREFIX = ['LC_', 'XDG_'];
-const ENV_NEVER_PREFIX = ['YOUCODED_', 'CLAUDE_CODE_', 'CLAUDECODE'];
+// WHY the whole environment, less a short list (it used to be an allow-list): agy runs the person's own commands, and with only a few
+// names let through, git over SSH (SSH_AUTH_SOCK) and Android or Java builds (ANDROID_HOME, JAVA_HOME) failed in an Antigravity chat
+// but worked in a Claude one. Same rule as Claude Code sessions (inherited-session-env.ts), plus the two lists below.
 
-/** The child environment: allow-listed parent variables plus explicit extras; never YOUCODED_* / CLAUDE_CODE_*. */
+// Variables that would make agy work under another account than the subscription the person signed in with: an API key, the switches
+// to Google Cloud billing, another server. All are names found in the 1.5.32 program. GOOGLE_APPLICATION_CREDENTIALS and
+// GOOGLE_CLOUD_PROJECT stay: they are the person's own cloud tools' settings, and agy's messages tie that sign-in to AGY_ADC_AUTH.
+const OTHER_SIGN_IN = new Set([
+  'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_ENTERPRISE', 'GOOGLE_GEMINI_BASE_URL',
+]);
+// The app's private channels and another chat's identity. For a Claude session pty-worker.js REPLACES the CLAUDE_DESKTOP_ pair; agy gets
+// none, so an inherited one would report into a stranger's chat. ANTIGRAVITY_ names are what agy gives the commands it runs (`misc`
+// recording: conversation id, CSRF token...), inherited when the app is started from inside an Antigravity chat.
+const APP_PRIVATE_PREFIX = ['YOUCODED_', 'CLAUDE_DESKTOP_', 'CLAUDE_CODE_MESSAGING_', 'ANTIGRAVITY_'];
+
+/** The environment for `agy`: the app's own, minus the above, plus what the caller adds (a caller may name a YOUCODED_ variable on purpose). */
 export function buildAgyEnv(parent: NodeJS.ProcessEnv, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  const never = (key: string) => ENV_NEVER_PREFIX.some((p) => key.toUpperCase().startsWith(p));
-  for (const [key, value] of Object.entries(parent)) {
-    if (value === undefined || never(key)) continue;
-    const upper = key.toUpperCase(); // Windows names are case-insensitive (Path, SystemRoot)
-    // Proxy variables are conventionally spelled in either case.
-    if (ENV_ALLOW_EXACT.has(upper) || ENV_ALLOW_PREFIX.some((p) => upper.startsWith(p))) out[key] = value;
-  }
-  for (const [key, value] of Object.entries(extra)) if (value !== undefined && !never(key)) out[key] = value;
+  const never = (name: string) => isInheritedSessionVar(name) || OTHER_SIGN_IN.has(name.toUpperCase());
+  const inheritedOnly = (name: string) => APP_PRIVATE_PREFIX.some((p) => name.toUpperCase().startsWith(p));
+  for (const [name, value] of Object.entries(parent)) if (value !== undefined && !never(name) && !inheritedOnly(name)) out[name] = value;
+  for (const [name, value] of Object.entries(extra)) if (value !== undefined && !never(name)) out[name] = value;
   return out;
 }
 
@@ -49,9 +47,9 @@ export interface AgyClientOptions {
   /** Arguments after the program. Default `['acp']`. */
   args?: string[];
   cwd: string;
-  /** EXTRA variables for the child, added to the allow-listed ones (see buildAgyEnv). The parent environment is never passed whole. */
+  /** EXTRA variables for the child, added to the app's own environment (see buildAgyEnv). */
   env?: Record<string, string | undefined>;
-  /** The environment the allow-list is read from. Default `process.env`; tests inject a poisoned one. */
+  /** The environment passed on, before buildAgyEnv removes what must not go further. Default `process.env`; tests inject a poisoned one. */
   parentEnv?: NodeJS.ProcessEnv;
   /** Bytes of stderr kept (newest). Default 16 KiB. */
   stderrLimit?: number;

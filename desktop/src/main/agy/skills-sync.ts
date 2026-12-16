@@ -50,7 +50,7 @@ export interface AgySkillsSyncOptions {
   youcodedDir: string;
   /** Default `os.homedir()`. Claude's files are read under `<home>/.claude`; agy's import manifest under `<home>/.gemini/config`. */
   homeDir?: string;
-  /** Environment the child's allow-list is read from (tests). */
+  /** The environment agy's command is given, before buildAgyEnv removes what must not go further (tests). */
   parentEnv?: NodeJS.ProcessEnv;
   /** Tests run a fake script through `node`: these arguments go before the real ones. Never set in the app. */
   argsPrefix?: string[];

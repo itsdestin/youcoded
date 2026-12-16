@@ -12,6 +12,7 @@ import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/s
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
@@ -511,6 +512,8 @@ export class SessionManager extends EventEmitter {
       }
     }
     const worker = spawn(nodePath, [workerPath], {
+      // WHY: the worker hands its own environment to the program, so another session's identity is taken out here.
+      env: withoutInheritedSession(process.env),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });

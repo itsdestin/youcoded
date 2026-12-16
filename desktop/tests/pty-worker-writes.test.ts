@@ -51,9 +51,10 @@ describe('Claude control environment isolation', () => {
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBe('http://127.0.0.1:1234');
     expect(spawnedEnv.PATH).not.toBe('untrusted-path');
   });
-  it('does not leak an inherited bridge into an unsupported session or shell', () => {
-    expect(loadWorker(undefined, inherited).spawnedEnv.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
-    const { spawnedEnv } = loadWorker(undefined, inherited, process.platform, { sessionId: '', controlEnv: inherited });
+  // An INHERITED bridge never reaches the worker: the two places that start it remove it (pinned in session-manager.test.ts and
+  // claude-login-start.test.ts). What is left to the worker is not to admit one for a shell.
+  it('does not give a shell the control bridge', () => {
+    const { spawnedEnv } = loadWorker(undefined, {}, process.platform, { sessionId: '', controlEnv: inherited });
     expect(spawnedEnv.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBeUndefined();
   });

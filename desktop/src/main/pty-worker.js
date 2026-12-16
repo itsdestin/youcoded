@@ -519,30 +519,11 @@ process.on('message', (msg) => {
       }
       const shell = resolveCommand(msg.command);
       const args = msg.args || [];
-      // Fix: strip Claude Code's own session-identity env vars before spawning
-      // the child CLI. When YouCoded itself is launched from inside a Claude Code
-      // session (e.g. `bash scripts/run-dev.sh` run from the Bash tool, or any
-      // terminal that is itself a CC session), the Electron process inherits
-      // CLAUDECODE=1, CLAUDE_CODE_CHILD_SESSION=1, CLAUDE_CODE_SESSION_ID=<parent>,
-      // etc. Passing those down makes the spawned `claude` believe it is a
-      // NESTED/child session — and nested interactive CC does NOT write a
-      // top-level transcript to ~/.claude/projects/<slug>/<id>.jsonl. With no
-      // transcript file, the TranscriptWatcher (the sole source of chat-view
-      // state) has nothing to read, so chat view stays permanently empty even
-      // though the terminal/PTY shows output normally and hooks still fire.
-      // Stripping these makes every session we spawn a clean top-level session
-      // regardless of how YouCoded itself was launched.
-      // See docs/PITFALLS.md → "Local Dev & Launch Environment".
+      // WHY this process's environment is passed on as it is: whoever starts this worker already took out what belongs to another
+      // session (CLAUDECODE, CLAUDE_CODE_SESSION_ID, an inherited control token...; inherited-session-env.ts says which and why).
+      // The rule lives there because Antigravity chats, which never come through this file, need the same one.
       const childEnv = { ...process.env };
-      delete childEnv.CLAUDECODE;
-      delete childEnv.CLAUDE_CODE_CHILD_SESSION;
-      delete childEnv.CLAUDE_CODE_SESSION_ID;
-      delete childEnv.CLAUDE_CODE_ENTRYPOINT;
-      delete childEnv.CLAUDE_CODE_EXECPATH;
-      delete childEnv.CLAUDE_EFFORT;
-      // WHY: an app started from another Claude session must never inherit that
-      // session's control capability. Only this parent-issued pair is admitted.
-      for (const key of Object.keys(childEnv)) if (key.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];
+      // WHY: only this parent-issued pair is admitted.
       if (msg.sessionId && msg.controlEnv) {
         for (const key of ['YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN']) {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];

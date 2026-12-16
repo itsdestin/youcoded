@@ -16,6 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
+import { withoutInheritedSession } from '../../src/main/inherited-session-env';
 
 const WORKER_SRC = fs
   .readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'pty-worker.js'), 'utf8')
@@ -47,7 +48,8 @@ export function loadWorker(subagentModel?: string, extraEnv: Record<string, stri
   };
   const fakeProcess: any = new EventEmitter();
   Object.assign(fakeProcess, {
-    env: { ...process.env, CLAUDE_CODE_SUBAGENT_MODEL: subagentModel, ...extraEnv },
+    // What the worker's real parents give it (session-manager.ts, prerequisite-installer.ts).
+    env: { ...withoutInheritedSession(process.env), CLAUDE_CODE_SUBAGENT_MODEL: subagentModel, ...extraEnv },
     platform,
     pid: 4242,
     hrtime: process.hrtime,
