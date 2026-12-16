@@ -3414,6 +3414,16 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'USAGE_CARD_LIMITS': {
+      const session = next.get(action.sessionId);
+      if (!session?.timeline.some((e) => e.kind === 'usage-card' && e.snapshot.entryId === action.entryId)) return state;
+      next.set(action.sessionId, {
+        ...session,
+        timeline: session.timeline.map((e) => (e.kind === 'usage-card' && e.snapshot.entryId === action.entryId ? { ...e, snapshot: { ...e.snapshot, ...action.limits } } : e)),
+      });
+      return next;
+    }
+
     // /compact — inserts spinner card + sets pending flag. Claude Code does the
     // actual summarization via API; we detect completion via transcript shrink
     // OR next turn-complete (see COMPACTION_COMPLETE). Keep existing timeline —

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterAll, afterEach } from 'vitest';
 import { AgyAcpClient } from '../../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../../src/main/agy/manager';
-import type { AgyCompactionPhase } from '../../src/main/agy/host';
+import type { AgyCompactionPhase, AgyHostOptions } from '../../src/main/agy/host';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { FAKE_AGY } from './agy-acp-harness';
 
@@ -48,7 +48,7 @@ export function agyRigs() {
     return file;
   };
   /** A script is a list of steps, or the path of a recording. */
-  const rig = (scripts: Array<Step[] | string>, deps: Partial<AgyManagerDeps> = {}, publish: Partial<AgyPublishers> = {}): AgyRig => {
+  const rig = (scripts: Array<Step[] | string>, deps: Partial<AgyManagerDeps> = {}, publish: Partial<AgyPublishers> = {}, host: Partial<AgyHostOptions> = {}): AgyRig => {
     const files = scripts.map((s) => (typeof s === 'string' ? s : script(s)));
     const events: TranscriptEvent[] = []; const sides: AgyRig['sides'] = []; const states: string[] = []; const compactions: AgyCompactionPhase[] = [];
     const clients: AgyAcpClient[] = []; const logs: string[] = [];
@@ -56,6 +56,7 @@ export function agyRigs() {
       publish: { transcript: (_id, e) => events.push(e), hook: () => undefined, side: (_id, u) => sides.push(u), state: (_id, s) => states.push(s), compaction: (_id, p) => compactions.push(p), ...publish },
       resolveCommand: () => process.execPath,
       hostOptions: () => ({
+        ...host,
         clientFactory: (options) => {
           const log = path.join(tmp, `sent-${counter++}.jsonl`);
           fs.writeFileSync(log, ''); logs.push(log);

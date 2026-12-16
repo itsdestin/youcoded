@@ -37,7 +37,7 @@ describe('what is in the table and who may call it', () => {
     // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
     expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
     // Asking for newer Antigravity limits starts a program on this computer; a phone gets the same numbers from the status push.
-    expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({}))).toEqual({ reply: true, payload: false });
+    expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
     for (const name of refused.filter((n) => !n.startsWith('models:') && !n.startsWith('provider:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });

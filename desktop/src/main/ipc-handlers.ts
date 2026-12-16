@@ -1684,7 +1684,7 @@ export function registerIpcHandlers(
       // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
       if (event.type === 'context-clear') liveFacts.nativeCleared(sessionId, event.uuid, event.timestamp);
     },
-    compaction: (sessionId, phase) => liveFacts.noteNativeCompaction({ sessionId, ...phase }),
+    compaction: (sessionId, phase) => liveFacts.noteNativeCompaction({ sessionId, ...phase, ownerEnds: true }),
     hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
     side: (sessionId, update) => {
       // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint),

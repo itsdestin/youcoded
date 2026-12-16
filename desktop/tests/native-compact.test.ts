@@ -524,7 +524,7 @@ describe('native /compact focus propagation', () => {
     const remote = source('renderer/remote-shim.ts');
     const handler = source('main/ipc/native.ts'); // WHY (2026-09-30 one-core R3-5): one table entry serves both doors
     expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}\)/);
-    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}\)/);
+    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}[,)]/);
     expect(handler).toMatch(/name: IPC\.NATIVE_COMPACT, kind: 'handle',\s+handler: async \(\{ sessionId, focus \}, ctx\)/);
   });
 });

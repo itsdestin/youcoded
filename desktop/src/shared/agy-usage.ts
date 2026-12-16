@@ -3,8 +3,8 @@
 // GPT models"), so which numbers are right depends on the model the chat is on. Keep free of Node/Electron imports (main + renderer).
 import { formatDayLong, formatTime12 } from './time-format';
 
-/** `utilization` = percent USED, 0-100 (the app's convention); `resets_at` = '' when Antigravity gave no reset time (an untouched limit). */
-export interface AgyUsageWindow { utilization: number; resets_at: string }
+/** `utilization` = percent USED, 0-100 (the app's convention), or null when Antigravity named the limit without a number; `resets_at` = '' when Antigravity gave no reset time (an untouched limit). */
+export interface AgyUsageWindow { utilization: number | null; resets_at: string }
 export interface AgyUsageGroup { name: string; models: string[]; five_hour?: AgyUsageWindow; seven_day?: AgyUsageWindow }
 export type AgyUsage = AgyUsageGroup[];
 
@@ -34,7 +34,7 @@ export function pruneAgyUsage(usage: AgyUsage | null, now: number): AgyUsage | n
 export function agyLimitMessage(group: AgyUsageGroup | null, now: number): string | null {
   if (!group) return null;
   for (const [label, win] of [['weekly', group.seven_day], ['5-hour', group.five_hour]] as const) {
-    if (!win || win.utilization < 100) continue;
+    if (!win || win.utilization === null || win.utilization < 100) continue;
     const t = Date.parse(win.resets_at);
     if (Number.isFinite(t) && t <= now) continue;
     const when = Number.isFinite(t) ? ` (Resets ${label === 'weekly' ? `${formatDayLong(new Date(t))} ` : ''}@ ${formatTime12(new Date(t))})` : '';

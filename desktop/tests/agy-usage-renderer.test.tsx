@@ -33,7 +33,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 async function mount() {
   // WHY every listener: more than one part of the app may listen, in any order.
   const sides: Array<(e: any) => void> = []; const statuses: Array<(d: any) => void> = [];
-  const box = { side: (e: any) => sides.forEach((f) => f(e)), status: (d: any) => statuses.forEach((f) => f(d)), send: vi.fn().mockResolvedValue({ status: 'sent' }), refresh: vi.fn().mockResolvedValue(true) };
+  const box = { side: (e: any) => sides.forEach((f) => f(e)), status: (d: any) => statuses.forEach((f) => f(d)), send: vi.fn().mockResolvedValue({ status: 'sent' }), refresh: vi.fn().mockResolvedValue(null) };
   await mountAgyApp({ sessions: [agySession()], beforeRender: () => {
     const on = window.claude.on;
     window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { sides.push(cb); return () => {}; } : k === 'statusData' ? (cb: any) => { statuses.push(cb); return () => {}; } : Reflect.get(t, k)) });
@@ -79,6 +79,40 @@ describe('the status bar chips', () => {
     expect(await screen.findByText(/Measured across your whole Antigravity plan for this group of models/)).toBeInTheDocument();
     expect(screen.queryByText(/including specialists/)).toBeNull();
     expect(box.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('the card just opened takes the numbers it asked for; an older card keeps its own', async () => {
+    const box = await mount();
+    family(box, 'Gemini 4 Neon');
+    const bars = () => screen.getAllByText(/^5-hour limit/).map((e) => e.parentElement!.textContent!.match(/(\d+)%/)![1]);
+    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    await waitFor(() => expect(bars()).toEqual(['12']));
+    box.refresh.mockResolvedValueOnce([{ ...agyUsage[0], five_hour: win(47) }]);
+    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    await waitFor(() => expect(bars()).toEqual(['12', '47']));
+  });
+
+  it('a first open with nothing known yet fills in when the numbers arrive', async () => {
+    const box = await mount();
+    family(box, 'Gemini 4 Neon');
+    act(() => box.status({ usage: claudeUsage, chatgptUsage: null, agyUsage: null }));
+    box.refresh.mockResolvedValueOnce(agyUsage);
+    const input = screen.getByPlaceholderText('Message your assistant...');
+    fireEvent.change(input, { target: { value: '/usage' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText(/^5-hour limit/)).toBeInTheDocument();
+  });
+
+  it('a limit agy did not give a number for reads Unknown, with no bar and no percentage, on the chip and the card', async () => {
+    const box = await mount();
+    family(box, 'Gemini 4 Neon');
+    act(() => box.status({ usage: claudeUsage, chatgptUsage: null, agyUsage: [{ ...agyUsage[0], five_hour: { utilization: null, resets_at: '' } }] }));
+    expect(chip('5h:')).toBe('5h:Unknown');
+    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    const row = (await screen.findByText(/^5-hour limit/)).parentElement!;
+    expect(row.textContent).toBe('5-hour limitUnknown');
+    expect(screen.queryByRole('progressbar', { name: '5-hour limit' })).toBeNull();
+    expect(screen.getByRole('progressbar', { name: '7-day limit' })).toBeInTheDocument();
   });
 });
 

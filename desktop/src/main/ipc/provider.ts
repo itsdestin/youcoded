@@ -97,11 +97,12 @@ export const providerChannels: MainChannelDef[] = [
     name: IPC.PROVIDER_AGY_SKILLS_STATUS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: null },
     handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.skillsStatus() : null,
   }),
-  // The usage card opened in an Antigravity chat. Answers at once and never waits for agy: the numbers follow on the status push.
-  // desktopOnly: it starts a program on this computer; a phone still sees the same numbers, refreshed at every turn's end.
+  // The usage card opened in an Antigravity chat. Answers when the reading is in (null: none came); the card is already on screen by then.
+  // desktopOnly: what a phone may call is a pinned list that only Destin widens (phone-open-set.test.ts). A phone is answered null, so its card
+  // keeps the last numbers; those still refresh at every turn's end.
   defineChannel({
-    name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
-    handler: (_p, ctx) => { if (!ctx.runtime) return false; ctx.runtime.agy.refreshUsage(); return true; },
+    name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: null },
+    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.refreshUsage() : null,
   }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.
   defineChannel({ name: IPC.PROVIDER_SERVICES, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.services() : [] }),

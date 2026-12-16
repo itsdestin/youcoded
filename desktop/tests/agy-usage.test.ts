@@ -24,8 +24,31 @@ describe('parseAgyUsage', () => {
     expect(left(0)).toBe(100);
   });
 
-  it.each(['', 'not json', '{}', '{"command":{"data":{"groups":[]}}}', '{"command":{"data":{"groups":[{"name":"x","buckets":[{"window":"5h"}]}]}}}'])('answers null, never zeros, for %j', (text) => {
+  it.each(['', 'not json', '{}', '{"command":{"data":{"groups":[]}}}'])('answers null, never zeros, for %j', (text) => {
     expect(parseAgyUsage(text)).toBeNull();
+  });
+});
+
+// HOW a used-up window looks has never been recorded. agy leaves empty fields out (reset_time on an untouched limit), so it may leave out a zero too.
+describe('a window without its number (the field is taken out of the real answer)', () => {
+  const without = (text: string | null) => {
+    const raw = JSON.parse(RAW);
+    delete raw.command.data.groups[0].buckets[1].remaining_fraction;
+    if (text === null) delete raw.response; else raw.response = raw.response.replace('96%', text);
+    return JSON.stringify(raw);
+  };
+  it.each([['96%', 4], ['0%', 100], ['100%', 0], ['0.4%', 99]])('takes the percentage left from the answer\'s own text: %s', (text, used) => {
+    const [gemini, other] = parseAgyUsage(without(text))!;
+    expect(gemini.five_hour).toEqual({ utilization: used, resets_at: '2026-12-17T02:22:19Z' });
+    expect(gemini.seven_day!.utilization).toBe(5);
+    expect(other.five_hour!.utilization).toBe(0);
+  });
+  it.each([null, 'soon'])('is unknown, never full or empty, when the text does not say either (%j), and is logged', (text) => {
+    const log = vi.fn();
+    const [gemini] = parseAgyUsage(without(text), log)!;
+    expect(gemini.five_hour).toEqual({ utilization: null, resets_at: '2026-12-17T02:22:19Z' });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(agyLimitMessage({ ...gemini, seven_day: undefined }, Date.parse('2026-12-16T22:00:00Z'))).toBeNull();
   });
 });
 
@@ -132,6 +155,15 @@ describe('AgyUsageReader', () => {
     reader.clear();
     finish(ok); await settle();
     expect(reader.current()).toBeNull();
+  });
+
+  it('dispose ends a read that is still running', async () => {
+    let signal: AbortSignal | undefined;
+    const { reader } = make(vi.fn((...a: unknown[]) => { signal = a[5] as AbortSignal; return new Promise<typeof ok>(() => undefined); }) as never);
+    reader.refresh(); await settle();
+    expect(signal!.aborted).toBe(false);
+    reader.dispose();
+    expect(signal!.aborted).toBe(true);
   });
 
   it('nextReading waits for a read that starts after the question; dispose answers it and cancels the waiting read', async () => {

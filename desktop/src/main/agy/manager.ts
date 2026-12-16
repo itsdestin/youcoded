@@ -322,6 +322,7 @@ export class AgyManager {
           if (state === 'idle') this.deps.usage?.refresh();
         this.publish.state?.(sessionId, state);
       },
+      onSignedOut: () => this.observe('signed-out'),
       onTurnFailed: () => { void this.explainUsedUpPlan(sessionId, opts.cwd, host); },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
@@ -341,8 +342,17 @@ export class AgyManager {
   /** The plan's limits as last read (every model group), for the status feed; windows past their reset are left out. Null when there are none. */
   usageForStatus(): AgyUsage | null { return pruneAgyUsage(this.deps.usage?.current() ?? null, (this.deps.now ?? Date.now)()); }
 
-  /** The person opened the usage card: ask for newer numbers. Only with a chat open, so looking at usage never starts agy by itself. */
-  refreshUsage(): void { if (this.hosts.size > 0) this.deps.usage?.refresh(); }
+  /**
+   * The person opened the usage card: ask for newer numbers and answer with them when they arrive (null = none came; the card keeps what it
+   * has). Only with a chat open, so looking at usage never starts agy by itself.
+   */
+  async refreshUsage(): Promise<AgyUsage | null> {
+    if (this.hosts.size === 0 || !this.deps.usage) return null;
+    return pruneAgyUsage(await this.deps.usage.soonestReading(), (this.deps.now ?? Date.now)());
+  }
+
+  /** The signed-in account is gone or another one: its limits describe nobody here. Call it wherever the app learns that. */
+  forgetUsage(): void { this.deps.usage?.clear(); }
 
   /**
    * A turn failed. If the plan's own numbers say the limit for this chat's model is used up, say so and when it resets.
@@ -352,11 +362,12 @@ export class AgyManager {
   private async explainUsedUpPlan(sessionId: string, cwd: string, host: AgyHost): Promise<void> {
     const usage = this.deps.usage;
     if (!usage) return;
-    const sent = host.sendCount;
-    const said = (u: AgyUsage | null) => agyLimitMessage(agyGroupFor(u, host.modelName), (this.deps.now ?? Date.now)());
-    const text = said(usage.current()) ?? said(await usage.nextReading());
-    // WHY the checks: the reading can take up to a minute to arrive; a chat that was closed or has had another message since must not get a late error.
-    if (!text || this.hosts.get(sessionId) !== host || host.sendCount !== sent) return;
+    const acts = host.actCount;
+    // WHY never the numbers we already have: they are from before the failure; after an upgrade or another account they would blame the limit falsely.
+    const text = agyLimitMessage(agyGroupFor(await usage.nextReading(), host.modelName), (this.deps.now ?? Date.now)());
+    // WHY the checks: the reading can take up to a minute to arrive; a chat that was closed, cleared, compacted or has had another message since
+    // must not get a late error.
+    if (!text || this.hosts.get(sessionId) !== host || host.actCount !== acts) return;
     const event = { type: 'session-error', sessionId, uuid: randomUUID(), timestamp: Date.now(), data: { text } } as TranscriptEvent;
     this.persistEvent(sessionId, cwd, event, host);
     this.publish.transcript(sessionId, event);
@@ -386,6 +397,16 @@ export class AgyManager {
   private persistEvent(sessionId: string, cwd: string, event: TranscriptEvent, host: AgyHost): void {
     const store = this.deps.store;
     if (!store) return;
+    // WHY one write for a Clear: the new conversation's id and the line go into the file together. With two, a crash between them would reopen the
+    // old messages, with no line, over an agy that remembers none of them.
+    if (event.type === 'context-clear') {
+      const id = host.agySessionId;
+      this.lastAcpId.set(sessionId, id);
+      void store.updateHeader(cwd, sessionId, { acpSessionId: id }, event)
+        .then(async (saved) => { if (!saved) await store.append(cwd, event); }) // no readable header to change: keep at least the line
+        .catch((e) => this.deps.log?.('antigravity clear could not be saved', { sessionId, error: String(e) }));
+      return;
+    }
     // WHY the id check on every event: a crash restart that had to start a NEW agy conversation changes the id; the header must follow or resume would look for the old one.
     const acp = host.agySessionId;
     if (acp && this.lastAcpId.has(sessionId) && this.lastAcpId.get(sessionId) !== acp) {
@@ -418,7 +439,7 @@ export class AgyManager {
   private observe(state: AgyStatusState): void {
     this.observed = { state, at: (this.deps.now ?? Date.now)() };
     // WHY: the limits belong to the account that just went away; leaving them up would describe nobody.
-    if (state === 'signed-out' || state === 'not-installed') this.deps.usage?.clear();
+    if (state === 'signed-out' || state === 'not-installed') this.forgetUsage();
   }
 
   /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
@@ -566,6 +587,8 @@ export class AgyManager {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    // WHY: a read waiting for its minute would otherwise start agy after the last chat has closed.
+    if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
     const storeCwd = this.cwds.get(sessionId);
     this.cwds.delete(sessionId);
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;

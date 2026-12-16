@@ -4,7 +4,7 @@ import { shouldUseShell } from '../prerequisite-installer';
 import { killTree } from './kill-tree';
 
 export interface RunOutcome { code: number | null; stdout: string; stderr: string }
-export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number) => Promise<RunOutcome>;
+export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number, stop?: AbortSignal) => Promise<RunOutcome>;
 
 /** cmd.exe quoting for one word: wrap in double quotes, double any inside. (Our args are paths and fixed words, never user prose.) */
 const quoteForCmd = (word: string): string => `"${word.replace(/"/g, '""')}"`;
@@ -24,9 +24,10 @@ const KILL_GRACE_MS = 3000;
 /**
  * Run one command. Hard timeout kills the whole process tree (agy's own children included), output is bounded, never rejects.
  * WHY not execFile's timeout: it sends SIGTERM to the direct child only; a wedged agy ignores it and a Windows shell leaves the
- * real process behind.
+ * real process behind. `stop` (the app is closing) ends the command the same way, at once.
  */
-export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => new Promise((resolve) => {
+export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs, stop) => new Promise((resolve) => {
+  if (stop?.aborted) { resolve({ code: 1, stdout: '', stderr: 'stopped' }); return; }
   const plan = planSpawn(program, args, process.platform);
   let out = '';
   let err = '';
@@ -37,10 +38,12 @@ export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => n
     done = true;
     clearTimeout(timer);
     clearTimeout(hardCap);
+    stop?.removeEventListener('abort', onStop);
     resolve({ code: timedOut ? 1 : code ?? 1, stdout: out, stderr: timedOut ? `timed out after ${timeoutMs} ms` : err.slice(0, 2000) });
   };
   let hardCap: NodeJS.Timeout | undefined;
   let child: ReturnType<typeof spawn>;
+  const onStop = () => { killTree(child); finish(1); };
   try {
     child = spawn(plan.file, plan.args, { env, cwd, shell: plan.shell, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) { resolve({ code: 1, stdout: '', stderr: String(e) }); return; }
@@ -51,6 +54,7 @@ export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs) => n
     hardCap = setTimeout(() => finish(1), KILL_GRACE_MS);
     hardCap.unref?.();
   }, timeoutMs);
+  stop?.addEventListener('abort', onStop, { once: true });
   child.stdout?.on('data', (c: Buffer) => { if (out.length < MAX_OUTPUT) out += c.toString('utf8'); });
   child.stderr?.on('data', (c: Buffer) => { if (err.length < MAX_OUTPUT) err += c.toString('utf8'); });
   child.on('error', (e) => { err += String(e); finish(1); });

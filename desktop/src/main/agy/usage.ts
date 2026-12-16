@@ -9,29 +9,50 @@ import type { AgyUsage, AgyUsageGroup, AgyUsageWindow } from '../../shared/agy-u
 const READ_TIMEOUT_MS = 30_000;
 /** Never more often than this, however many chats ask. */
 export const USAGE_MIN_GAP_MS = 60_000;
+/** Numbers older than this are dropped as soon as a refresh fails: by then they may belong to another account or describe a long-gone limit. */
+export const USAGE_MAX_AGE_MS = 30 * 60_000;
 
-function windowOf(buckets: unknown[], id: string): AgyUsageWindow | undefined {
+/** The share left (0-1) as the answer's own text gives it: one tab-separated line per limit, "Gemini Models<TAB>Five Hour Limit Remaining<TAB>96%<TAB>...". */
+function leftInText(response: unknown, group: string, limit: unknown): number | undefined {
+  if (typeof response !== 'string' || typeof limit !== 'string') return undefined;
+  const cells = response.split('\n').map((line) => line.split('\t')).find((c) => c[0] === group && c[1] === limit);
+  const percent = /^(\d+(?:\.\d+)?)%$/.exec(cells?.[2]?.trim() ?? '');
+  return percent ? Number(percent[1]) / 100 : undefined;
+}
+
+type Log = (message: string, data?: Record<string, unknown>) => void;
+
+function windowOf(group: string, buckets: unknown[], id: string, response: unknown, log?: Log): AgyUsageWindow | undefined {
   const b = buckets.find((x): x is Record<string, unknown> => isRecord(x) && x.window === id);
-  if (!b || typeof b.remaining_fraction !== 'number' || !Number.isFinite(b.remaining_fraction)) return undefined;
+  if (!b) return undefined;
+  const resets_at = typeof b.reset_time === 'string' ? b.reset_time : '';
+  // WHY the text as a second source: agy leaves empty fields out of its answer, so a limit at exactly 0 may arrive without its number, and
+  // dropping it would hide the limit at the one moment it matters.
+  const left = typeof b.remaining_fraction === 'number' && Number.isFinite(b.remaining_fraction) ? b.remaining_fraction : leftInText(response, group, b.name);
+  if (left === undefined) {
+    log?.('antigravity gave no number for a limit', { group, window: id });
+    return { utilization: null, resets_at };
+  }
   // agy reports the fraction LEFT; every usage bar in the app shows the percent USED.
-  const used = Math.min(100, Math.max(0, (1 - b.remaining_fraction) * 100));
+  const used = Math.min(100, Math.max(0, (1 - left) * 100));
   // WHY the 99 cap: exactly 100 means "used up" to the limit message, so rounding must never turn a sliver that is left into it.
-  return { utilization: b.remaining_fraction > 0 ? Math.min(99, Math.round(used)) : 100, resets_at: typeof b.reset_time === 'string' ? b.reset_time : '' };
+  return { utilization: left > 0 ? Math.min(99, Math.round(used)) : 100, resets_at };
 }
 
 /** Parse the command's output. Null when it is not a usable answer (never a guess, never zeros). Shape: tests/fixtures/agy/usage.json. */
-export function parseAgyUsage(stdout: string): AgyUsage | null {
+export function parseAgyUsage(stdout: string, log?: Log): AgyUsage | null {
   let root: unknown;
   try { root = JSON.parse(stdout); } catch { return null; /* benign: not JSON means no reading; the caller keeps the last one */ }
-  const data = isRecord(root) && isRecord(root.command) && isRecord(root.command.data) ? root.command.data : null;
-  if (!data || !Array.isArray(data.groups)) return null;
+  if (!isRecord(root) || !isRecord(root.command) || !isRecord(root.command.data)) return null;
+  const data = root.command.data;
+  if (!Array.isArray(data.groups)) return null;
   const out: AgyUsage = [];
   for (const g of data.groups) {
     if (!isRecord(g) || typeof g.name !== 'string' || !Array.isArray(g.buckets)) continue;
     // WHY the description: it is the only place agy says which models share a limit ("Models within this group: A, B, C").
     const listed = typeof g.description === 'string' ? g.description.slice(g.description.indexOf(':') + 1) : '';
-    const five_hour = windowOf(g.buckets, '5h');
-    const seven_day = windowOf(g.buckets, 'weekly');
+    const five_hour = windowOf(g.name, g.buckets, '5h', root.response, log);
+    const seven_day = windowOf(g.name, g.buckets, 'weekly', root.response, log);
     if (!five_hour && !seven_day) continue;
     const group: AgyUsageGroup = { name: g.name, models: listed.split(',').map((m) => m.trim()).filter(Boolean), ...(five_hour ? { five_hour } : {}), ...(seven_day ? { seven_day } : {}) };
     out.push(group);
@@ -46,7 +67,7 @@ export interface AgyUsageReaderDeps {
   now?: () => number;
   /** Run `fn` after `ms`; answers a cancel. */
   later?: (fn: () => void, ms: number) => () => void;
-  log?: (message: string, data?: Record<string, unknown>) => void;
+  log?: Log;
 }
 
 const laterWithTimer = (fn: () => void, ms: number): (() => void) => {
@@ -58,7 +79,9 @@ const laterWithTimer = (fn: () => void, ms: number): (() => void) => {
 export class AgyUsageReader {
   private latest: AgyUsage | null = null;
   private lastStart = -Infinity;
-  private reading = false;
+  private reading: Promise<AgyUsage | null> | null = null;
+  private readAt = -Infinity;
+  private readonly stop = new AbortController();
   private cancelLater: (() => void) | null = null;
   private waiters: Array<(usage: AgyUsage | null) => void> = [];
   private disposed = false;
@@ -77,7 +100,7 @@ export class AgyUsageReader {
   refresh(): void {
     if (this.disposed || this.cancelLater) return;
     const wait = this.lastStart + USAGE_MIN_GAP_MS - this.now();
-    if (!this.reading && wait <= 0) { void this.read(); return; }
+    if (!this.reading && wait <= 0) { this.reading = this.read(); return; }
     this.cancelLater = (this.deps.later ?? laterWithTimer)(() => { this.cancelLater = null; this.refresh(); }, Math.max(wait, 1000));
   }
 
@@ -89,6 +112,9 @@ export class AgyUsageReader {
     return answer;
   }
 
+  /** The reading that is running now, else the next one. For a person who just asked to see the numbers. */
+  soonestReading(): Promise<AgyUsage | null> { return this.reading ?? this.nextReading(); }
+
   /** Forget the numbers (agy said the person is signed out: they belong to an account that is no longer there). */
   clear(): void {
     this.epoch += 1;
@@ -97,17 +123,22 @@ export class AgyUsageReader {
     this.onChange();
   }
 
-  dispose(): void {
-    this.disposed = true;
+  /** Nobody is left to show numbers to: drop the read that is waiting for its minute. One already running finishes by itself. */
+  stopWaiting(): void {
     this.cancelLater?.();
     this.cancelLater = null;
     for (const w of this.waiters.splice(0)) w(null);
   }
 
+  dispose(): void {
+    this.disposed = true;
+    this.stopWaiting();
+    this.stop.abort(); // the app is closing: its own timeout goes with it, so a hung `agy usage` would stay behind
+  }
+
   private now(): number { return (this.deps.now ?? Date.now)(); }
 
-  private async read(): Promise<void> {
-    this.reading = true;
+  private async read(): Promise<AgyUsage | null> {
     this.lastStart = this.now();
     const waiting = this.waiters.splice(0);
     const epoch = this.epoch;
@@ -116,18 +147,23 @@ export class AgyUsageReader {
       const agy = await this.deps.findAgy();
       if (agy) {
         // WHY the temp folder: the command is about the account; it must not pick up any project's Antigravity settings.
-        const r = await (this.deps.run ?? runAgyPlugin)(agy, ['usage', '--json'], buildAgyEnv(process.env), os.tmpdir(), READ_TIMEOUT_MS);
-        usage = r.code === 0 ? parseAgyUsage(r.stdout) : null;
+        const r = await (this.deps.run ?? runAgyPlugin)(agy, ['usage', '--json'], buildAgyEnv(process.env), os.tmpdir(), READ_TIMEOUT_MS, this.stop.signal);
+        usage = r.code === 0 ? parseAgyUsage(r.stdout, this.deps.log) : null;
         if (!usage) this.deps.log?.('antigravity usage could not be read', { code: r.code, stderr: r.stderr.slice(0, 300) });
       }
     } catch (e) { this.deps.log?.('antigravity usage could not be read', { error: String(e) }); }
-    this.reading = false;
-    // WHY a failed read keeps the last numbers: they age out by their own reset time, and a blink to nothing would look like a fault.
+    this.reading = null;
+    // WHY a failed read keeps the last numbers for a while: a blink to nothing would look like a fault. Not for ever: USAGE_MAX_AGE_MS.
     if (usage && epoch === this.epoch && !this.disposed) {
+      this.readAt = this.now();
       const changed = JSON.stringify(usage) !== JSON.stringify(this.latest);
       this.latest = usage;
       if (changed) this.onChange();
+    } else if (!usage && this.latest && !this.disposed && this.now() - this.readAt >= USAGE_MAX_AGE_MS) {
+      this.clear();
     }
-    for (const w of waiting) w(epoch === this.epoch ? usage : null);
+    const answer = epoch === this.epoch ? usage : null;
+    for (const w of waiting) w(answer);
+    return answer;
   }
 }

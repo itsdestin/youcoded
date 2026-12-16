@@ -3,6 +3,7 @@
 // left out). The failure cases use a plain JSON-RPC error or a closed process: no failed compaction has been recorded.
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { COMPACT_LIMIT_MS } from '../src/main/agy/host';
 import { AgyStore } from '../src/main/agy/store';
 import { buildReseed } from '../src/main/agy/reseed';
 import { findChannel } from '../src/main/ipc/channel-table';
@@ -145,7 +146,125 @@ describe('Compact', () => {
   });
 });
 
+describe('a Compact agy does not finish', () => {
+  /** Timers the test fires itself. */
+  const clock = () => {
+    const timers: Array<{ fn: () => void; ms: number; off: boolean }> = [];
+    const later = (fn: () => void, ms: number) => { const t = { fn, ms, off: false }; timers.push(t); return () => { t.off = true; }; };
+    return { later, timers, fire: (ms: number) => { const t = timers.find((x) => x.ms === ms && !x.off)!; t.off = true; t.fn(); } };
+  };
+  const start = async (r: AgyRig) => {
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const done = r.manager.compact('c');
+    await vi.waitFor(() => expect(prompts(r)).toHaveLength(2));
+    return { done };
+  };
+  const DID_NOT_FINISH = { ok: false, reason: 'error', detail: 'Compacting did not finish.' };
+
+  it('is asked to stop after ten minutes; the chat is released and works on', async () => {
+    const t = clock();
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), out('session/cancel'), res(4, { stopReason: 'cancelled' }), ...turn(5, 'S', 'on')]], {}, {}, { later: t.later });
+    const { done } = await start(r);
+    expect(t.timers.map((x) => x.ms)).toEqual([COMPACT_LIMIT_MS]);
+    expect(COMPACT_LIMIT_MS).toBe(10 * 60_000);
+    expect(r.compactions).toHaveLength(1); // still running: nothing has called it failed
+    t.fire(COMPACT_LIMIT_MS);
+    expect(await done).toEqual(DID_NOT_FINISH);
+    expect(r.compactions.at(-1)).toMatchObject({ phase: 'end', outcome: 'failed' });
+    expect(r.types()).not.toContain('session-error');
+    await say1(r, 'again');
+    expect(r.clients).toHaveLength(1); // the same agy
+  });
+
+  it('is released even if agy ignores that: its process is replaced at the next message, in the same conversation', async () => {
+    const t = clock();
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), out('session/cancel')], [out('initialize', 1), res(1), out('session/resume', 2), res(2), ...turn(3, 'S', 'back')]], {}, {}, { later: t.later });
+    const { done } = await start(r);
+    t.fire(COMPACT_LIMIT_MS);
+    await vi.waitFor(() => expect(t.timers).toHaveLength(2));
+    expect(await r.manager.send('c', 'too soon')).toMatchObject({ compacting: true });
+    t.fire(t.timers[1].ms);
+    expect(await done).toEqual(DID_NOT_FINISH);
+    expect(r.types()).not.toContain('session-error');
+    await say1(r, 'again');
+    expect(r.sent(1).find((m) => m.method === 'session/resume')!.params.sessionId).toBe('S');
+    expect(prompts(r, 1)).toEqual(['again']);
+  });
+
+  it('a compaction that finishes in time leaves no limit behind', async () => {
+    const t = clock();
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), res(4, { stopReason: 'end_turn' })]], {}, {}, { later: t.later });
+    const { done } = await start(r);
+    expect(await done).toEqual({ ok: true });
+    expect(t.timers.map((x) => x.off)).toEqual([true]);
+  });
+
+  it('Stop pressed while agy is being reopened for it counts: no /compact is sent', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi')], [out('initialize', 1), res(1), out('session/resume', 2), res(2), ...turn(3, 'S', 'back')]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    process.kill((r.clients[0] as unknown as { child: { pid: number } }).child.pid, 'SIGKILL');
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('dead'));
+    const running = r.manager.compact('c');
+    expect(r.manager.stop('c')).toBe(true);
+    expect(await running).toEqual({ ok: false, reason: 'interrupted' });
+    expect(r.compactions.at(-1)).toMatchObject({ outcome: 'cancelled' });
+    await say1(r, 'again');
+    expect(prompts(r, 1)).toEqual(['again']);
+  });
+
+  it('agy refusing the saved model while it reopens does not give a silent compaction an empty reply', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi')],
+      [out('initialize', 1), res(1), out('session/resume', 2), res(2), out('session/set_model', 3), err(3, -32602, 'no such model'), out('session/prompt', 4), res(4, { stopReason: 'end_turn' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    process.kill((r.clients[0] as unknown as { child: { pid: number } }).child.pid, 'SIGKILL');
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('dead'));
+    await r.manager.setModel('c', 'old-model'); // a dead chat keeps the choice and applies it when it reopens
+    const before = r.events.length;
+    expect(await r.manager.compact('c')).toEqual({ ok: true });
+    expect(r.events.slice(before).map((e) => e.type)).toEqual(['session-error', 'compact-summary']);
+  });
+});
+
 describe('Clear', () => {
+  it('pressed twice is one Clear, and both presses succeed; a Compact meanwhile waits and finds nothing to compact', async () => {
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')], opened('NEW')]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const answers = await Promise.all([r.manager.clear('c'), r.manager.clear('c'), r.manager.compact('c')]);
+    expect(answers).toEqual([{ ok: true }, { ok: true }, { ok: false, reason: 'nothing-to-compact' }]);
+    expect(r.types().filter((t) => t === 'context-clear')).toHaveLength(1);
+    expect(r.clients).toHaveLength(2);
+  });
+
+  it('tells the screen which permission mode the new conversation is in', async () => {
+    const modes = { modes: { currentModeId: 'default' } }; // as every recorded session/new answers
+    const r = rig([[...opened('OLD', modes), out('session/prompt', 3), update('OLD', { sessionUpdate: 'current_mode_update', currentModeId: 'plan' }), say('OLD', 'hi'), res(3, { stopReason: 'end_turn' })], opened('NEW', modes)]);
+    const seen = () => r.sides.flatMap((s) => (s.kind === 'mode' ? [s.currentModeId] : []));
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(seen()).toEqual(['default', 'plan']);
+    await r.manager.clear('c');
+    expect(seen()).toEqual(['default', 'plan', 'default']);
+  });
+
+  it('is saved in one write: at no moment does the file hold the new conversation without the line', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')], opened('NEW')], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const header = vi.spyOn(store, 'updateHeader');
+    const append = vi.spyOn(store, 'append');
+    await r.manager.clear('c');
+    expect(header).toHaveBeenCalledTimes(1);
+    expect(header.mock.calls[0]).toEqual([tmp, 'c', { acpSessionId: 'NEW' }, expect.objectContaining({ type: 'context-clear' })]);
+    expect(append).not.toHaveBeenCalled();
+    expect((await store.readEvents(tmp, 'c')).at(-1)!.type).toBe('context-clear');
+    expect((await store.readHeader(tmp, 'c'))!.acpSessionId).toBe('NEW');
+  });
+
   const cleared = (events: TranscriptEvent[]) => events.map((e) => e.type);
 
   it('gives the same chat a new agy conversation that is told nothing, keeps the older messages on file above one marker, and a reopen resumes the NEW one', async () => {

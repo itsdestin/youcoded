@@ -141,7 +141,12 @@ export default function UsageCard({ snapshot: s }: Props) {
   const showLines = !!(s.linesAdded || s.linesRemoved);
   const showSessionSection = showCost || showUnpriced || s.duration != null || showTokens || showLines;
   // Any window counts — a free ChatGPT plan has only a 30-day one (W-2 = a).
-  const showSubscription = s.fiveHourUtilization != null || s.sevenDayUtilization != null || !!s.otherWindows?.length;
+  // An Antigravity limit can come without a number: it has a reset field (maybe empty) and no utilization, and is drawn as Unknown.
+  const windowFrom = (utilization: number | null, resets: string | null) => (utilization != null || (s.subscriptionPlan === 'antigravity' && resets != null)
+    ? { utilization, resets_at: resets ?? '' } : null);
+  const fiveHour = windowFrom(s.fiveHourUtilization, s.fiveHourResetsAt);
+  const sevenDay = windowFrom(s.sevenDayUtilization, s.sevenDayResetsAt);
+  const showSubscription = !!fiveHour || !!sevenDay || !!s.otherWindows?.length;
   // Rule 1 taken to its end: when EVERY row is omitted the card was nothing but
   // a heading and a timestamp — furniture, and the normal state of a native
   // session that has not run a turn yet and has no Claude usage cache on disk.
@@ -276,8 +281,8 @@ export default function UsageCard({ snapshot: s }: Props) {
             {/* One recipe for the two windows (plan-windows.tsx) — the Model
                 Providers rows draw the same bars for each plan. */}
             <PlanWindows usage={{
-              five_hour: s.fiveHourUtilization != null ? { utilization: s.fiveHourUtilization, resets_at: s.fiveHourResetsAt ?? '' } : null,
-              seven_day: s.sevenDayUtilization != null ? { utilization: s.sevenDayUtilization, resets_at: s.sevenDayResetsAt ?? '' } : null,
+              five_hour: fiveHour,
+              seven_day: sevenDay,
               // Odd-length windows, drawn after the two above and labelled by
               // length (a free ChatGPT plan's "30-day limit"). Undefined when
               // the plan has none, so the two-bar output is unchanged.

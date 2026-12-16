@@ -1201,6 +1201,13 @@ export type ChatAction =
       sessionId: string;
       snapshot: UsageSnapshot;
     }
+  // The limits an Antigravity card asked for when it opened have arrived: they replace the ones it was drawn with. That one card only.
+  | {
+      type: 'USAGE_CARD_LIMITS';
+      sessionId: string;
+      entryId: string;
+      limits: Pick<UsageSnapshot, 'fiveHourUtilization' | 'fiveHourResetsAt' | 'sevenDayUtilization' | 'sevenDayResetsAt'>;
+    }
   // /clear wipes the visible timeline and inserts a thin divider. Claude Code's
   // own context reset is handled separately by forwarding /clear to the PTY.
   // Reducer uses endTurn() to fail any tools orphaned mid-turn.

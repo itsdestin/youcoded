@@ -20,16 +20,16 @@ beforeEach(() => { resetAgySideForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function mount() {
-  const sides: Array<(e: any) => void> = [];
+  const sides: Array<(e: any) => void> = []; const lives: Array<(e: any) => void> = [];
   const box = {
-    side: (e: any) => sides.forEach((f) => f(e)),
+    side: (e: any) => sides.forEach((f) => f(e)), live: (e: any) => lives.forEach((f) => f(e)), interrupt: vi.fn(),
     send: vi.fn().mockResolvedValue({ status: 'sent' }), compact: vi.fn().mockResolvedValue({ ok: true }), clear: vi.fn().mockResolvedValue({ ok: true }), pty: vi.fn(),
   };
   await mountAgyApp({ sessions: [agySession()], beforeRender: () => {
     const on = window.claude.on;
-    window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { sides.push(cb); return () => {}; } : Reflect.get(t, k)) });
+    window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { sides.push(cb); return () => {}; } : k === 'sessionLive' ? (cb: any) => { lives.push(cb); return () => {}; } : Reflect.get(t, k)) });
     const over = (api: any, with_: Record<string, unknown>) => new Proxy(api, { get: (t, k) => (k in with_ ? with_[k as string] : Reflect.get(t, k)) });
-    window.claude.native = over(window.claude.native, { send: box.send, compact: box.compact, clear: box.clear });
+    window.claude.native = over(window.claude.native, { send: box.send, compact: box.compact, clear: box.clear, interrupt: box.interrupt });
     window.claude.session = over(window.claude.session, { sendInput: box.pty });
   } });
   await screen.findByPlaceholderText('Message your assistant...'); // the chat itself is open, not just the window around it
@@ -77,6 +77,19 @@ describe('Compact and Clear in an Antigravity chat', () => {
     type('/clear');
     expect(await screen.findByText("Couldn't clear this conversation.")).toBeInTheDocument();
     expect(screen.getByText('my first words')).toBeInTheDocument();
+  });
+
+  it('shows the same Stop button a reply has while it compacts, and Stop reaches agy', async () => {
+    const box = await mount();
+    const stop = () => screen.queryByRole('button', { name: 'Stop generating' });
+    expect(stop()).toBeNull();
+    act(() => box.live({ sessionId: AGY_ID, kind: 'compact-start', id: 'op' }));
+    await waitFor(() => expect(stop()).not.toBeNull());
+    expect(stop()!.getAttribute('data-live')).toBe('true');
+    fireEvent.click(stop()!);
+    expect(box.interrupt).toHaveBeenCalledWith(AGY_ID);
+    act(() => box.live({ sessionId: AGY_ID, kind: 'compact-end', id: 'op', outcome: 'cancelled' }));
+    await waitFor(() => expect(stop()).toBeNull());
   });
 
   it('a Compact with nothing to compact says so instead of spinning', async () => {

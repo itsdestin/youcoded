@@ -563,7 +563,7 @@ export const IPC = {
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
   PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status', // what the last Antigravity skills import brought across, and what it could not
-  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage', // ask for newer Antigravity plan limits (they arrive on status:data as agyUsage)
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage', // ask for newer Antigravity plan limits (answered with them; status:data carries them too, as agyUsage)
   // ---- Sign in with ChatGPT (design 2026-09-04, backend design 2026-09-05 §5) ----
   // status → ChatGptAccountStatus (shared/chatgpt-types.ts); the three verbs →
   // boolean, or a THROWN sentence the card renders verbatim. Kill switch
@@ -1530,8 +1530,8 @@ interface ClaudeApi {
     refreshCatalog: () => Promise<{ added: number; failed: string[] }>;
     /** The last import of the user's Claude skills into Antigravity: what arrived and what did not convert. Null before any Antigravity chat. Reads saved state; runs nothing. */
     agySkillsStatus: () => Promise<import('./agy-skills-status').AgySkillsStatus | null>;
-    /** Ask for newer Antigravity plan limits. Answers at once; new numbers arrive on status:data (agyUsage). */
-    refreshAgyUsage: () => Promise<boolean>;
+    /** Ask for newer Antigravity plan limits: answers with them when they are in (up to a minute), null when none came. status:data carries them too. */
+    refreshAgyUsage: () => Promise<import('./agy-usage').AgyUsage | null>;
   };
   // Remembered "Always allow" rules (M5 2a). Keyed by PROJECT SLUG, not
   // cwd — permissions.json never stored the cwd, and the slug is lossy.

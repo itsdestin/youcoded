@@ -4,6 +4,7 @@ import { Button } from './ui/Button';
 import { useOptionalChatStore } from '../state/chat-context';
 import { stopTurn } from '../state/phone-actions';
 import { usePendingKeys } from '../state/pending-action';
+import { isAgyCompacting } from '../hooks/useStreamingGate';
 
 /** How the button moves while the turn is working. Three candidates are under
  *  review (docs/archive/design/2026-09-10-stop-button-alive/); the workbench's
@@ -53,9 +54,9 @@ export default function StopButton({ sessionId, provider, visible, live = false 
   const store = useOptionalChatStore();
   const stopping = usePendingKeys('stop:').has(`stop:${sessionId}`);
   const turn = useMemo(() => store ? {
-    running: () => store.getSession(sessionId).isThinking,
+    running: () => { const s = store.getSession(sessionId); return s.isThinking || isAgyCompacting(s, provider); },
     subscribe: (cb: () => void) => store.subscribeSession(sessionId, cb),
-  } : null, [store, sessionId]);
+  } : null, [store, sessionId, provider]);
   if (!visible) return null;
   return (
     <Button

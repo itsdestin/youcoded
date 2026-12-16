@@ -3496,7 +3496,9 @@ export function installShim(): void {
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
       // Request/response (mirrors preload.ts) — the remote UI needs the same
       // {ok, reason} so a refused compaction explains itself over remote too.
-      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }),
+      // WHY the long wait, like Claude Code's own /compact: the answer comes when the compaction is DONE, which can take minutes (Antigravity:
+      // up to ten); at the usual 30 s a phone called a working one failed.
+      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }, { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS }),
       clear: (sessionId: string) => invoke('native:clear', { sessionId }),
       invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
@@ -3552,7 +3554,7 @@ export function installShim(): void {
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
       agySkillsStatus: () => invoke('provider:agy-skills-status'),
-      refreshAgyUsage: () => invoke('provider:agy-refresh-usage'),
+      refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // up to a minute's wait plus the read itself
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
     // Visiting clients must still see the host account; openExternal separately

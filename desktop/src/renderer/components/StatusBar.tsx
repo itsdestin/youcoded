@@ -51,8 +51,9 @@ interface SessionStats {
 
 interface StatusData {
   usage: {
-    five_hour?: { utilization: number; resets_at: string };
-    seven_day?: { utilization: number; resets_at: string };
+    /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
+    five_hour?: { utilization: number | null; resets_at: string };
+    seven_day?: { utilization: number | null; resets_at: string };
     /** Plan windows of any other length, with their length in minutes (a free
      *  ChatGPT plan has one 30-day window and nothing else — W-2 = a). */
     other?: Array<{ utilization: number; resets_at: string; minutes: number }>;
@@ -334,7 +335,7 @@ function formatWindowReset(minutes: number, iso: string): string {
  *  5h and 7d chips have always had, lifted into one function so the odd-length
  *  windows (W-2 = a) draw the same way without a third copy. */
 function UsageChip({ label, utilization, reset, onClick, title }: {
-  label: string; utilization: number; reset: string; onClick: () => void; title: string;
+  label: string; utilization: number | null; reset: string; onClick: () => void; title: string;
 }) {
   return (
     <Tooltip text={title}>
@@ -343,7 +344,7 @@ function UsageChip({ label, utilization, reset, onClick, title }: {
       className="flex items-center gap-1 sm:gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors"
     >
       <span>{label}:</span>
-      <span><RowStatus dotClassName={utilizationDot(utilization)}>{utilization}%</RowStatus></span>
+      <span>{utilization === null ? 'Unknown' : <RowStatus dotClassName={utilizationDot(utilization)}>{utilization}%</RowStatus>}</span>
       <span className="text-fg-muted hidden sm:inline">{reset}</span>
     </button>
     </Tooltip>

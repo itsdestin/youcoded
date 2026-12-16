@@ -55,7 +55,7 @@ import type { ClaudeAlias } from '../../shared/model-ids';
 import type { SessionProvider } from '../../shared/types';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { takeCaretAtStart } from './pages/page-prompt-caret';
-import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
+import { useAgyCompacting, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
@@ -316,11 +316,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const dispatch = useChatDispatch();
   // WHY: a primitive cached selector keeps streaming tokens from redrawing the
   // controlled textarea. An in-flight turn keeps Stop reachable even when stalled.
-  const showStop = useStreamingGate(sessionId);
+  const agyCompacting = useAgyCompacting(sessionId, provider);
+  const replyRunning = useStreamingGate(sessionId);
+  const showStop = replyRunning || agyCompacting;
   // WHY a second gate: `showStop` keeps the button reachable through stalls and
   // permission asks; `stopLive` only animates it while the turn is really working
   // (stop-button-alive questions deck Q-1/Q-2, 2026-09-10). Same cheap selector.
-  const stopLive = useTurnIsWorking(sessionId);
+  const turnWorking = useTurnIsWorking(sessionId);
+  const stopLive = turnWorking || agyCompacting;
 
   // Per-session draft store — keeps input text and attachments separate
   // across sessions so switching away and back preserves your draft.

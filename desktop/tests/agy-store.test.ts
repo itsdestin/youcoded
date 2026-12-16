@@ -32,6 +32,27 @@ describe('AgyStore', () => {
     expect(await store.readEvents('/work/proj', 'a')).toEqual(events);
   });
 
+  it('a header change can carry one event line, written in the same replace', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const [one, clear] = [ev('user-message', { text: 'one' }), ev('context-clear', {})];
+    await store.append('/work/proj', one);
+    expect(await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, clear)).toBe(true);
+    expect(await store.readEvents('/work/proj', 'a')).toEqual([one, clear]);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-2' });
+    expect(await store.updateHeader('/work/proj', 'gone', { acpSessionId: 'X' }, clear)).toBe(false);
+  });
+
+  it('a streamed reply still being merged, or a torn last line, stays above and apart from that line', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    fs.appendFileSync(store.pathFor('/work/proj', 'a'), '{"torn');
+    const clear = ev('context-clear', {});
+    await store.append('/work/proj', ev('assistant-text', { text: 'half', partId: 'p' }));
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, clear);
+    expect((await store.readEvents('/work/proj', 'a')).map((e) => e.type)).toEqual(['assistant-text', 'context-clear']);
+  });
+
   it('retract removes exactly one event line by uuid and keeps the rest in order', async () => {
     const store = fresh();
     await store.create(header('a'));

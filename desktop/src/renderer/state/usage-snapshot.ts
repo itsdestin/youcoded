@@ -35,8 +35,9 @@ export interface StatuslineStats {
 
 /** Account-wide Claude subscription utilization, as read from the usage cache. */
 export interface SubscriptionUsage {
-  five_hour?: { utilization: number; resets_at: string };
-  seven_day?: { utilization: number; resets_at: string };
+  /** `utilization` null: an Antigravity limit named without a number. */
+  five_hour?: { utilization: number | null; resets_at: string };
+  seven_day?: { utilization: number | null; resets_at: string };
   /** Windows that are neither 5 hours nor 7 days long, tagged with their
    *  length in minutes. Only the ChatGPT plan reports these today (a free
    *  account has ONE 30-day window and nothing else — Phase 0, 2026-09-05);
@@ -65,7 +66,7 @@ export function pruneExpiredUsage(
   // One rule for every window: gone once its reset time is behind us; kept
   // when the reset is unknown or unparseable (guessing "expired" would hide a
   // real number).
-  const live = (win: { utilization: number; resets_at: string } | null | undefined) => {
+  const live = (win: { utilization: number | null; resets_at: string } | null | undefined) => {
     if (!win || win.utilization == null) return false;
     const t = win.resets_at ? Date.parse(win.resets_at) : NaN;
     return !(Number.isFinite(t) && t <= now);

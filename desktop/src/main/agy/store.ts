@@ -148,9 +148,12 @@ export class AgyStore {
   /**
    * Change header fields (the agy session id after a fresh handshake, a title). ATOMIC: the whole file is rewritten to a
    * temp file and renamed over the original, so a crash leaves the old file or the new one, never half of line 1.
+   * `line` is one event added at the end in the same replace, for a change that must never be seen without it (a Clear).
    */
-  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>): Promise<boolean> {
+  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>, line?: TranscriptEvent): Promise<boolean> {
     const file = this.pathFor(cwd, sessionId);
+    // WHY flushed first (queued ahead, in this same tick): a streamed part still being merged belongs above the line.
+    if (line) void this.flush(cwd, sessionId).catch(() => { /* benign: the part's own append already holds this rejection */ });
     return this.enqueue(file, async () => {
       let raw: string;
       try { raw = await fs.promises.readFile(file, 'utf8'); }
@@ -158,7 +161,8 @@ export class AgyStore {
       const nl = raw.indexOf('\n');
       const header = asHeader((() => { try { return JSON.parse(nl < 0 ? raw : raw.slice(0, nl)); } catch { return null; } })(), sessionId);
       if (!header) return false;
-      const rest = nl < 0 ? '' : raw.slice(nl + 1);
+      let rest = nl < 0 ? '' : raw.slice(nl + 1);
+      if (line) rest += `${rest && !rest.endsWith('\n') ? '\n' : ''}${JSON.stringify(line)}\n`;
       const tmp = `${file}.${process.pid}.tmp`;
       await fs.promises.writeFile(tmp, JSON.stringify({ ...header, ...patch }) + '\n' + rest, { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmp, file);

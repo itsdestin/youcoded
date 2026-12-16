@@ -57,7 +57,7 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
   { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
-  { channel: 'provider:agy-refresh-usage', why: 'The computer\'s own window asks for newer Antigravity plan limits when the usage card opens; a phone gets the numbers from the status push and is answered "no".' },
+  { channel: 'provider:agy-refresh-usage', why: 'The computer\'s own window asks for newer Antigravity plan limits when the usage card opens; a phone gets the numbers from the status push and is answered "none".' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 

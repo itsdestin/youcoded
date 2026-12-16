@@ -2534,15 +2534,23 @@ function AppInner() {
       // info.providerType is what the session itself says it is billed to; the
       // model-id lookup is only the fallback (see hooks/use-provider-type.ts).
       const onChatGpt = info?.provider === 'native' && resolveProviderType(info.model, info.providerType) === 'chatgpt';
-      // An Antigravity chat: its own plan's limits for its model's group, and its own context reading. Opening the card also asks for newer
-      // limits (they reach the status bar when they arrive); the card itself shows what is known now, so it never waits.
+      // An Antigravity chat: its own plan's limits for its model's group, and its own context reading. The card shows what is known now, so it
+      // never waits; opening it also asks for newer limits, and this card takes them when they arrive.
       if (info?.provider === 'antigravity') {
-        void window.claude.providers?.refreshAgyUsage?.().catch(() => { /* benign: the numbers also refresh after every turn */ });
         const side = getAgySide(sid);
-        return buildUsageSnapshot({
+        const family = side.config?.family.name;
+        const snapshot = buildUsageSnapshot({
           sessionId: sid, now: Date.now(), stats: null, contextPercent: agyContextLeft(side),
-          usage: agyGroupFor(statusData.agyUsage, side.config?.family.name), subscriptionPlan: 'antigravity', isNative: false, session: chatStateMapRef.current.get(sid),
+          usage: agyGroupFor(statusData.agyUsage, family), subscriptionPlan: 'antigravity', isNative: false, session: chatStateMapRef.current.get(sid),
         });
+        void window.claude.providers?.refreshAgyUsage?.().then((newer) => {
+          const group = agyGroupFor(newer, family);
+          if (group && snapshot) dispatch({ type: 'USAGE_CARD_LIMITS', sessionId: sid, entryId: snapshot.entryId, limits: {
+            fiveHourUtilization: group.five_hour?.utilization ?? null, fiveHourResetsAt: group.five_hour?.resets_at ?? null,
+            sevenDayUtilization: group.seven_day?.utilization ?? null, sevenDayResetsAt: group.seven_day?.resets_at ?? null,
+          } });
+        }).catch(() => { /* benign: the card keeps the numbers it has; they also refresh after every turn */ });
+        return snapshot;
       }
       return buildUsageSnapshot({
         sessionId: sid,
