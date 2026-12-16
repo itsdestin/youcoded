@@ -92,4 +92,19 @@ describe('the holder seals its head; the taker waits for it', () => {
     expect(err).toBe('');
     expect((await rowOf(B))!.hostDeviceName).toBe('B');
   }, 120_000);
+
+  it('a holder whose chat is not settled, or is held by another device now, refuses to seal (the move is refused as still checking); a chat with no host entry is logged and left to the older rule', async () => {
+    const { A } = await two([...done(1)]);
+    const fin = (await A.svc.finalTranscriptOf(CHAT))!;
+    const hc = (A.svc as unknown as { hostChange: { decision: (c: string) => Promise<unknown> } }).hostChange; const real = hc.decision.bind(hc);
+    const fake = (mv: Record<string, unknown>) => async (c: string) => { const d = (await real(c)) as { versions: Record<string, unknown>; main: string }; return { ...d, versions: { ...d.versions, [d.main]: { ...(d.versions[d.main] as object), ...mv } } }; };
+    hc.decision = fake({ pending: true, host: 'pending' });
+    await expect(A.svc.sealHead(CHAT, fin)).rejects.toThrow(/checking/);
+    hc.decision = fake({ host: 'ab'.repeat(16) });
+    await expect(A.svc.sealHead(CHAT, fin)).rejects.toThrow(/checking/);
+    hc.decision = fake({ host: null, hostEntry: null });
+    await expect(A.svc.sealHead(CHAT, fin)).resolves.toBeUndefined();
+    hc.decision = real;
+    expect(await A.svc.sealOf(CHAT), 'none of the three wrote a seal').toBeNull();
+  }, 120_000);
 });

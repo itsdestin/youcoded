@@ -1572,7 +1572,12 @@ export class MeshService {
     const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
     if (!ctl || !rep || !store) return;
     const d = await this.hostChange.decision(chat); const mv = d.versions[d.main];
-    if (!mv?.hostEntry || mv.host !== toHex(this.id.deviceId)) return;   // not the holder: nothing to seal
+    // WHY refused, not skipped (review): a move that went on UNSEALED would take its point from whatever the taker holds. A chat that is not settled yet settles by itself (a relation is written), and a chat another device holds now
+    // is no longer this device's to hand over: either way the move is refused as "still checking" (the mover asks again and sees the settled state). No host entry at all (the host was removed, or nobody claimed it) can never settle by
+    // waiting and has no holder to seal: it is logged, and the move proceeds on the older rule (Continue here's own path), which is safe because there is no other writer to lose lines to.
+    if (mv?.pending) throw new Error('checking: the chat is not settled yet');
+    if (mv && typeof mv.host === 'string' && mv.host !== toHex(this.id.deviceId)) throw new Error('checking: another device holds the chat now');
+    if (!mv?.hostEntry) { this.o.log('seal-skipped', { why: 'no-host-entry' }); return; }
     const cur = await ctl.currentSeal(chat, this.roster.decideView());
     if (cur && cur.lease === mv.hostEntry && cur.lines === fin.lines && cur.hash === fin.hash) return;
     let ends: number[] = [];
