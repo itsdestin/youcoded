@@ -40,6 +40,10 @@ export function describeReadError(error: unknown, code?: unknown): string {
   if (error === 'record-unreadable') {
     return `YouCoded couldn’t check this file (${describeFsCode(code)}).`;
   }
+  // A folder, a device or a pipe: there is nothing in it to show (main/regular-file.ts).
+  if (error === 'not-a-file') {
+    return 'YouCoded can’t show this because it isn’t an ordinary file.';
+  }
   if (error === 'artifact-not-found') {
     return 'This file could not be resolved inside the project.';
   }
