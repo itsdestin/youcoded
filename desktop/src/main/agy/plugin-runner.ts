@@ -1,4 +1,4 @@
-// The one place the skills sync starts an `agy plugin ...` command (slice 4b).
+// The one place a short `agy ...` command is started: `agy plugin` (skills sync, reporter plugin) and `agy usage`.
 import { spawn } from 'node:child_process';
 import { shouldUseShell } from '../prerequisite-installer';
 import { killTree } from './kill-tree';
@@ -26,7 +26,7 @@ const KILL_GRACE_MS = 3000;
  * WHY not execFile's timeout: it sends SIGTERM to the direct child only; a wedged agy ignores it and a Windows shell leaves the
  * real process behind. `stop` (the app is closing) ends the command the same way, at once.
  */
-export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs, stop) => new Promise((resolve) => {
+export const runAgyCommand: AgyRunner = (program, args, env, cwd, timeoutMs, stop) => new Promise((resolve) => {
   if (stop?.aborted) { resolve({ code: 1, stdout: '', stderr: 'stopped' }); return; }
   const plan = planSpawn(program, args, process.platform);
   let out = '';
@@ -60,3 +60,12 @@ export const runAgyPlugin: AgyRunner = (program, args, env, cwd, timeoutMs, stop
   child.on('error', (e) => { err += String(e); finish(1); });
   child.on('close', (code) => finish(code));
 });
+
+/** WHY one at a time: `agy plugin` commands all rewrite the same files in ~/.gemini/config, and the skills sync and the reporter plugin both run them.
+ *  Only those: a limits read (usage.ts) touches none of them, and a slow one must not hold up a chat's start. */
+let queue: Promise<unknown> = Promise.resolve();
+export const runAgyPlugin: AgyRunner = (...args) => {
+  const run = queue.then(() => runAgyCommand(...args));
+  queue = run;
+  return run;
+};
