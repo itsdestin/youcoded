@@ -151,7 +151,8 @@ import { AgyStartError } from './components/AgyStartError';
 import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
 import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
-import { agyErrorCopy, agyNoticeText } from './utils/agy-error-copy';
+import { agyErrorCopy } from './utils/agy-error-copy';
+import { agyFailureNotice } from './state/agy-sign-in-retry';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -2892,7 +2893,8 @@ function AppInner() {
     // The screen changes on the tap, not when the computer answers.
     setStartingSession(true);
     setStartFailed(null);
-    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    // WHY initialInput too: a start that fails (Antigravity not signed in) is repeated from these, and the words waiting for that chat must come along.
+    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput];
     let info: any;
     try {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
@@ -2918,7 +2920,10 @@ function AppInner() {
       const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
       if (!otherChatsOpen) setStartFailed(err?.message ? String(err.message) : '');
       if (agy && otherChatsOpen) {
-        announce(agyNoticeText(agy), { untilClosed: true, ...(agy.canRetry ? { action: { label: 'Try again', onClick: () => { const args = startArgsRef.current; if (!args) return; /* WHY: no recorded start = nothing to repeat; a bare call would create with no arguments */ setStartFailed(null); void (createSession as any)(...args); } } } : {}) });
+        // WHY the arguments are kept here, not read from startArgsRef at the press: another chat may have been started while this one waits for a sign-in.
+        const args = startArgsRef.current;
+        const { text, action } = agyFailureNotice(agy, () => { setStartFailed(null); if (args) void (createSession as any)(...args); });
+        announce(text, { untilClosed: true, ...(action ? { action } : {}) });
       }
       return;
     }
@@ -2987,9 +2992,9 @@ function AppInner() {
   const [handoffNote, setHandoffNote] = useState<{ tabId: string; text: string } | null>(null);
   const resumeScreenOpenRef = useRef(false);
   const handleResumeRef = useRef<((...a: any[]) => Promise<boolean>) | null>(null);
-  const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; stay?: boolean; durationMs?: number } = {}) => {
-    if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry }); return; }
-    if (o.stay) announce(text, { action: o.retry ? { label: 'Try again', onClick: o.retry } : undefined, untilClosed: true });
+  const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; retryLabel?: string; stay?: boolean; durationMs?: number } = {}) => {
+    if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry, retryLabel: o.retryLabel }); return; }
+    if (o.stay) announce(text, { action: o.retry ? { label: o.retryLabel ?? 'Try again', onClick: o.retry } : undefined, untilClosed: true });
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
@@ -3079,9 +3084,10 @@ function AppInner() {
       const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      raiseResumeNotice(agy ? agyNoticeText(agy) : "Couldn't resume this conversation.", { tone: 'error', stay: true,
-        // WHY none for no-saved-chat: running the same resume again cannot find a copy YouCoded does not have.
-        ...(agy && !agy.canRetry ? {} : { retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } }) });
+      const again = () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); };
+      // An Antigravity failure picks its own button: sign in (then this same resume), try again, or none (no-saved-chat can never succeed).
+      const notice = agy ? agyFailureNotice(agy, again) : { text: "Couldn't resume this conversation.", action: { label: 'Try again', onClick: again } };
+      raiseResumeNotice(notice.text, { tone: 'error', stay: true, ...(notice.action ? { retry: notice.action.onClick, retryLabel: notice.action.label } : {}) });
       return null;
     });
     if (provider === 'native') {

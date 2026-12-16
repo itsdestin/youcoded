@@ -136,9 +136,11 @@ describe('each stable error code has its own accurate words and the right button
     expect(agyErrorCopy(undefined)).toBeNull();
   });
 
-  it('not-installed points at the install page; auth-required says to sign in with agy once', () => {
+  it('not-installed points at the install page; auth-required asks for the sign-in and never for a terminal', () => {
     expect(agyErrorCopy(wrap('not-installed'))!.message).toMatch(/isn't installed.*install page/i);
-    expect(agyErrorCopy(wrap('auth-required'))!.message).toMatch(/run agy once and sign in/i);
+    bridge();
+    expect(agyErrorCopy(wrap('auth-required'))!.message).toBe('Antigravity needs you to sign in.');
+    for (const code of codes) expect(agyErrorCopy(wrap(code))!.message).not.toMatch(/terminal|run agy/i);
   });
 
   it('crash/spawn/start failures show the computer\'s own words under Details, never a guessed cause', () => {
@@ -147,7 +149,8 @@ describe('each stable error code has its own accurate words and the right button
     expect(c.message).not.toMatch(/because/i);
   });
 
-  it.each(codes.filter((c) => c !== 'no-saved-chat'))('%s renders Try again', (code) => {
+  // auth-required has the sign-in itself instead of Try again (agy-sign-in.test.tsx).
+  it.each(codes.filter((c) => c !== 'no-saved-chat' && c !== 'auth-required'))('%s renders Try again', (code) => {
     const onRetry = vi.fn();
     render(<AgyStartError copy={agyErrorCopy(wrap(code))!} onRetry={onRetry} />);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

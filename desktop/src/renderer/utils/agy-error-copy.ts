@@ -2,6 +2,14 @@
 // the computer's own message and detail (the program's stderr tail, the exit code, the operating system's text) are shown as Details, never
 // rewritten into a guessed cause (docs/error-message-standards.md).
 import { parseAgyError, type AgyErrorCode } from '../../shared/agy-errors';
+import { getCapabilities } from '../platform';
+
+/** Google's own install instructions for Antigravity (every system, kept current by Google). */
+export const AGY_INSTALL_PAGE = 'https://antigravity.google/docs/getting-started#setup';
+/** WHY "needs you to sign in", never "expired": Antigravity says only that a sign-in is required, not whether there was one before. */
+export const AGY_SIGN_IN_LINE = 'Antigravity needs you to sign in.';
+/** A phone or browser connected to the computer: the Google page opens on the computer, so it is finished there. */
+export const AGY_HOST_LINE = 'Sign in from your host computer, then try again.';
 
 export interface AgyErrorCopy {
   code: AgyErrorCode;
@@ -17,17 +25,17 @@ export interface AgyErrorCopy {
 
 // WHY plain sentences per code, and what each states:
 //  - not-installed: main looked for `agy` on this computer's PATH before spawning anything and found none.
-//  - auth-required: agy itself answered "Authentication required" (JSON-RPC -32000). Signing in is done in agy, as with its own terminal use.
+//  - auth-required: agy itself answered "Authentication required" (JSON-RPC -32000). The notice carries the sign-in itself (AgyStartError, agy-sign-in-retry.ts).
 //  - spawn-failed / crashed-on-start / start-failed: only THAT it happened; the real text rides in Details.
 //  - no-saved-chat: YouCoded's own store has no copy of this chat, so there is nothing to reopen.
 const COPY: Record<AgyErrorCode, Omit<AgyErrorCopy, 'code' | 'details'>> = {
   'not-installed': {
     // WHY "or can't be run": main raises this code both when no `agy` is found and when one is found but will not run (its path is the detail).
-    message: "Antigravity isn't installed on this computer, or can't be run. Install it from Antigravity's install page, then try again.",
+    message: "Antigravity isn't installed on this computer, or can't be run. Install it from Google's install page, then try again.",
     canRetry: true, canReport: false,
   },
   'auth-required': {
-    message: 'Antigravity needs you to sign in. Open a terminal, run agy once and sign in there, then try again.',
+    message: AGY_SIGN_IN_LINE,
     canRetry: true, canReport: false,
   },
   'spawn-failed': { message: "Antigravity couldn't be started.", canRetry: true, canReport: true },
@@ -44,7 +52,8 @@ export function agyErrorCopy(rawMessage: string | undefined | null): AgyErrorCop
   const own = [parsed.message, parsed.detail].map((s) => s.trim()).filter(Boolean).join('\n');
   // WHY auth-required hides it: the computer's sentence ("Antigravity says you need to sign in.") only repeats ours.
   const repeats = parsed.code === 'auth-required';
-  return { code: parsed.code, ...c, ...(own && !repeats ? { details: own } : {}) };
+  const where = parsed.code === 'auth-required' && !getCapabilities().openExternal ? { message: `${AGY_SIGN_IN_LINE} ${AGY_HOST_LINE}` } : {};
+  return { code: parsed.code, ...c, ...where, ...(own && !repeats ? { details: own } : {}) };
 }
 
 /**

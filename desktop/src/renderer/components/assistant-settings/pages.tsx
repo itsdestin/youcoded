@@ -11,6 +11,7 @@ import {
   ClaudeCodeBlock, ChatGptBlock, OpenRouterBlock, LocalModelsBlock, SearchProvidersBlock,
   LOCAL_MODELS_INFO,
 } from '../ModelProvidersPopup';
+import { AntigravityBlock } from '../AntigravityBlock';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
@@ -373,6 +374,7 @@ export const PAGES: PageDef[] = [
       <div className="space-y-2" data-guide-anchor="providers">
         <ClaudeCodeBlock onOpenClaudePreferences={ctx.onOpenClaudePreferences} onCloseParent={ctx.onClosePanel} />
         <ChatGptBlock />
+        <AntigravityBlock />
         <OpenRouterBlock />
       </div>
     ),

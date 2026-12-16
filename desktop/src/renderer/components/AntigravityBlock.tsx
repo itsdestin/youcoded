@@ -1,0 +1,117 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ProviderRow, signInNotice } from './ModelProvidersPopup';
+import { Button, Dialog } from './ui';
+import BrailleSpinner from './BrailleSpinner';
+import { deviceNoun, getCapabilities } from '../platform';
+import { cancelSignIn, resetSignIn, startSignIn, useSignInPhase } from '../state/provider-sign-in-store';
+import { useScreenOpen } from '../shoot-mode';
+import type { AgyAccountStatus } from '../../shared/agy-account-types';
+import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
+
+// The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
+// WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
+
+const api = (): {
+  status: (opts?: { refresh?: boolean }) => Promise<AgyAccountStatus>;
+  signOut: () => Promise<boolean>;
+} | undefined => (window as any).claude?.antigravity;
+
+export function AntigravityBlock() {
+  useScreenOpen('settings/assistant/cloud/antigravity', () => {}); // photo-only build: the card is on the Cloud page already
+  const canSignIn = getCapabilities().openExternal;
+  // WHY hidden on the phone app's own backend: Antigravity chats do not run there yet, so every button would be a dead end.
+  const shown = !!api() && deviceNoun() !== 'phone';
+  const signIn = useSignInPhase('antigravity');
+  const [status, setStatus] = useState<AgyAccountStatus | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [signOutOpen, setSignOutOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  useScreenOpen('settings/assistant/cloud/antigravity/sign-out', () => setSignOutOpen(true));
+
+  // `refresh` asks Antigravity itself: it may have been signed in or out in a terminal since the app last heard.
+  const refresh = useCallback(async () => {
+    try { setStatus(await api()?.status({ refresh: true }) ?? { state: 'unknown' }); }
+    catch { setStatus({ state: 'unknown' }); }
+  }, []);
+  useEffect(() => { resetSignIn('antigravity'); }, []); // a new sign-out must not hide behind an old outcome
+  useEffect(() => { if (shown) void refresh(); }, [shown, refresh]);
+  useEffect(() => { if (shown && signIn.phase === 'signed-in') void refresh(); }, [shown, signIn.phase, refresh]);
+  // Coming back from Google's install page: look again (finding the program costs nothing).
+  const missing = status?.state === 'not-installed';
+  useEffect(() => {
+    if (!missing) return;
+    const again = () => void refresh();
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [missing, refresh]);
+
+  if (!shown) return null;
+
+  const open = signIn.phase === 'checking' || signIn.phase === 'waiting';
+  let line: React.ReactNode = 'Checking…';
+  let detail: { text: React.ReactNode; tone?: 'muted' | 'bad' } | null = null;
+  if (open) line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
+  else if (!canSignIn) line = 'Sign in or out from your host computer.';
+  else if (status?.state === 'signed-in') line = 'Signed in with your Google account';
+  else if (status?.state === 'signed-out') {
+    line = 'Not signed in';
+    detail = { text: "Your Google plan's models, run by Antigravity." };
+  } else if (missing) {
+    // WHY both halves: the app looks for the program and checks it can run; either failing lands here.
+    line = "Antigravity isn't installed, or can't be run";
+    detail = { text: 'Install it from Google, then sign in here.' };
+  } else if (status) line = "Signed-in state couldn't be read";
+  if (signIn.phase === 'failed') detail = { text: signIn.message };
+  if (note) detail = { text: note, tone: 'bad' };
+
+  const signOut = async () => {
+    setSigningOut(true);
+    setNote(null);
+    try { if (!await api()?.signOut()) setNote("Antigravity couldn't sign out."); }
+    catch (e) { setNote(e instanceof Error ? e.message : "Antigravity couldn't sign out."); }
+    finally { setSigningOut(false); setSignOutOpen(false); resetSignIn('antigravity'); void refresh(); }
+  };
+
+  return (
+    <>
+      <ProviderRow
+        screen="settings/assistant/cloud/antigravity"
+        title="Antigravity"
+        info={{
+          label: 'About Antigravity',
+          body: (
+            <>
+              <p>Antigravity is Google's AI agent. YouCoded runs it for your Antigravity chats, using your Google account's plan.</p>
+              <p>You sign in on Google's page in your browser. Antigravity keeps the sign-in; YouCoded never sees it.</p>
+            </>
+          ),
+        }}
+        status={line}
+        detail={detail}
+        notice={signInNotice('antigravity', signIn.phase, false, canSignIn, '')}
+        action={open ? (
+          <Button variant="secondary" size="sm" onClick={() => cancelSignIn('antigravity')}>Cancel</Button>
+        ) : !canSignIn ? null : status?.state === 'signed-in' ? (
+          <Button variant="secondary" size="sm" disabled={signingOut} onClick={() => setSignOutOpen(true)}>Sign out</Button>
+        ) : status?.state === 'signed-out' ? (
+          <Button size="sm" onClick={() => void startSignIn('antigravity')}>Sign in with Google</Button>
+        ) : missing ? (
+          <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.openExternal(AGY_INSTALL_PAGE)}>Open install page</Button>
+        ) : status ? (
+          <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
+        ) : null}
+      />
+      {/* WHY asked first, unlike ChatGPT's Sign out: that one forgets a sign-in only YouCoded had. Antigravity keeps ONE sign-in for the
+          computer, so this reaches outside the app (Google's docs: it clears the saved sign-in). Same small window as Claude Code's. */}
+      <Dialog open={signOutOpen} onClose={() => setSignOutOpen(false)} title="Sign out of Antigravity" size="prompt" screen="settings/assistant/cloud/antigravity/sign-out">
+        <div className="space-y-3 text-xs text-fg leading-relaxed">
+          <p>Antigravity uses one sign-in for this whole computer, so this signs it out outside YouCoded too.</p>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" disabled={signingOut} onClick={() => setSignOutOpen(false)}>Cancel</Button>
+            <Button disabled={signingOut} onClick={() => void signOut()}>Sign out</Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+}

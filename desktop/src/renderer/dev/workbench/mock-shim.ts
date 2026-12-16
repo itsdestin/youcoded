@@ -3,6 +3,7 @@ import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/n
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
 import type { ChatGptAccountStatus } from '../../../shared/chatgpt-types';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 import type { ClaudeAccountStatus } from '../../../shared/claude-account-types';
 import type { TranscriptEvent } from '../../../shared/types';
 import type { MockStore } from './mock-store';
@@ -527,6 +528,8 @@ const NAMESPACES = [
   // Sign in with ChatGPT (design 2026-09-04) — real on all five surfaces since
   // the backend design of 2026-09-05; typed by shared/chatgpt-types.ts.
   'chatgpt',
+  // Antigravity's Google sign-in (antigravity:* in main).
+  'antigravity',
   // YouCoded Pages (Phase 1 shell) — no real backend yet, registered in mock-only.ts.
   'pages',
   // Web search keys (Tavily / Exa). Real channels (search:* in main); the fake
@@ -1455,6 +1458,23 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       claudeCodeStatus = { state: 'signed-out' };
       return true;
     },
+  };
+
+  // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
+  const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
+  let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in' };
+  let agyTimer: ReturnType<typeof setTimeout> | null = null;
+  const antigravity = {
+    status: async () => agyStatus,
+    signIn: async () => {
+      if (agyTimer) clearTimeout(agyTimer);
+      agyStatus = { state: 'signed-out', signingIn: true };
+      if (signInPin === 'failed') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-out', signInFailed: 'Antigravity ended the sign-in before it finished.' }; }, 300);
+      else if (signInPin !== 'waiting') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-in' }; }, 2500);
+      return true;
+    },
+    cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
+    signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
   };
 
   // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
@@ -4303,7 +4323,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : {}),
-    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),

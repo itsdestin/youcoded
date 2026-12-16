@@ -11,6 +11,7 @@ import { errorCardCopy, billingUrl, type ErrorCardAction } from './error-card-co
 import { BugReportPopup } from './development/BugReportPopup';
 import { ChatNoticeBubble } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
+import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 
 // Banner shown in place of ThinkingIndicator when the classifier (or a
 // process-exit event) concludes chat view is out of sync with what the user
@@ -142,6 +143,8 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
     // Review F4: a person who never connected ChatGPT is not told a sign-in "expired".
     return <ProviderSignInCard provider="chatgpt" neverSignedIn={errorCode === 'chatgpt-signin-required'} />;
   }
+  // Antigravity answered "Authentication required": the card signs in with Google right here.
+  if (state === 'error' && errorCode === AGY_SIGN_IN_REQUIRED) return <ProviderSignInCard provider="antigravity" />;
   if (state === 'error' && (errorCode === 'openrouter-key-rejected' || errorCode === 'openrouter-key-expired')) {
     // Older connections never recorded how they were made, so both ways back are offered
     // (round 2 Q-openrouter-how). Paste a new key opens the existing key window via Settings.
