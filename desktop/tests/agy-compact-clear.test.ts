@@ -390,7 +390,7 @@ describe('Compact and Clear beside open cards, background commands and the task 
     const closed = () => hooks.filter((h) => h.type !== 'PermissionRequest').map((h) => h.payload._requestId as string);
     return { r, raised, closed };
   };
-  const results = (r: AgyRig, id: string) => r.events.filter((e) => e.type === 'tool-result' && e.data.toolUseId === id).map((e) => e.data.toolResult);
+  const results = (r: AgyRig, id: string) => r.events.filter((e) => e.type === 'tool-result' && e.data.toolUseId === id).map((e) => (e.data as { toolResult?: string }).toolResult);
 
   it.each([['an approval', permission(90, 'S'), 90], ['a question', question('90', 'S'), '90']] as const)('both are refused while %s waits, and its card stays and still answers agy', async (_what, ask, id) => {
     const { r, raised, closed } = withCards([[...opened('S'), out('session/prompt', 3), ask, answerTo(id), say('S', 'done'), res(3, { stopReason: 'end_turn' })]]);
