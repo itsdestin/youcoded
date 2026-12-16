@@ -83,6 +83,17 @@ describe('PermissionsSection — the overview', () => {
     expect(screen.getByText('cmd-0')).toBeTruthy();
   });
 
+  it('lists what Antigravity chats may do apart from native ones, under the same folder\'s name and path', async () => {
+    list.mockResolvedValue([
+      { slug: '-a', cwd: '/home/d/alpha', rules: commands(1) },
+      { slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: commands(2) },
+    ]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    expect(screen.getByRole('button', { name: /^alpha(?! \()/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('0123456789abcdef');
+  });
+
   it('starts every folder collapsed, however small the list', async () => {
     // A single tiny folder used to open itself. That heuristic was cut: the
     // count on the band already says how much is inside without opening it.

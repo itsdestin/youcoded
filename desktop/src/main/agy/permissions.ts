@@ -9,32 +9,15 @@ import { protectedConfigStop } from '../harness/tools/protected-config-bash';
 import { checkPathGuard } from '../harness/tools/guards';
 import { decidePermission } from '../harness/permission-engine';
 import { rememberedRulesFor } from '../harness/harness-session';
+import { agyRuleScope, grantTargetOf, singledOut, strictShell, type GrantTarget } from './grants';
 import { DESTRUCTIVE_DENY_LIST, type PermissionRule } from '../../shared/permission-types';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
 import type { FloorStop, HookEvent } from '../../shared/types';
 import type { AgyPermissionAsk } from './host';
 import type { AgyAppTools } from './app-tools';
 
-/**
- * ONE switch for client-side "Always allow" for Antigravity chats (NOT yet approved by Destin; flagged in the slice report).
- * ON: a remembered rule auto-answers a later ask (by ACP tool kind + the command / file path), and the card offers
- * "Always allow". OFF: every ask goes to a card and no card offers "Always allow".
- * WHY client-side: agy offers only Allow / Deny (no "always" option in its own ACP), so a remembered grant can only live here.
- */
-const AGY_REMEMBERED_ALLOW_ENABLED = false;
-
-/**
- * WHY a bucket of their own: the permission store files rules by folder slug, shared with native chats. An Antigravity "Always allow"
- * must not auto-approve in a native chat of the same folder (different agent, different tools), so its rules are keyed by
- * `antigravity:<folder>`. The stored label (what Settings prints for the entry) reads as that scope.
- */
-const agyRuleScope = (cwd: string): string => `antigravity:${cwd}`;
-
 /** The marker the card sends back as `updatedPermissions[0]` when the person chose Always allow (CC-style suggestion). */
 const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
-
-/** Tools whose permission subject is unambiguous (the command line or the file path). Anything else is never remembered. */
-const REMEMBERABLE = new Set(['Bash', 'Edit', 'Write']);
 
 export type AgyAnswer = { optionId: string } | 'cancelled';
 
@@ -48,12 +31,10 @@ export interface AgyPermissionDeps {
   remember(cwd: string, rule: PermissionRule): Promise<void>;
   /** Judges asks for YouCoded's own tools by the rules Claude Code chats use. Absent = every one is an ordinary card. */
   appTools?: Pick<AgyAppTools, 'judge' | 'answered' | 'expired'>;
-  /** Default: AGY_REMEMBERED_ALLOW_ENABLED, read per ask. */
-  enabled?: () => boolean;
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
-interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean }
+interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" would cover; null = not offered, and no saved rule answers it. */ grant: GrantTarget | null }
 
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
@@ -93,8 +74,6 @@ export class AgyPermissions {
   private readonly open = new Map<string, OpenAsk>();
   constructor(private readonly deps: AgyPermissionDeps) {}
 
-  private enabled(): boolean { return (this.deps.enabled ?? (() => AGY_REMEMBERED_ALLOW_ENABLED))(); }
-
   /** The option to select for a plain Allow / Deny. By ACP kind first; the recorded ids ('allow' / 'deny') as the fallback. */
   private optionFor(ask: AgyPermissionAsk, want: 'allow' | 'deny'): string {
     const kind = want === 'allow' ? 'allow_once' : 'reject_once';
@@ -120,7 +99,8 @@ export class AgyPermissions {
   }
 
   private async judge(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
-    const cwd = this.deps.cwdOf(sessionId) ?? os.homedir();
+    const known = this.deps.cwdOf(sessionId);
+    const cwd = known ?? os.homedir();
     // WHY first: our own tools have their own rules (a link never asks, a comment outside the project always does), the same ones
     // Claude Code chats get. Silent on allow: no card was published, so there is nothing to clear.
     const own = this.deps.appTools?.judge(sessionId, ask);
@@ -130,29 +110,41 @@ export class AgyPermissions {
     const floorStop = floor.floorStop;
     const external = floor.external || own?.external === true;
     const subject = subjectOf(ask.toolName, ask.toolInput);
+    const context = { cwd, powershell: strictShell() };
     // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
-    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, { cwd }).denyListed);
-    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed };
+    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
+    const grant = floorStop || external || singledOut(ask.meta) ? null : this.grantFor(ask, known);
+    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed, grant };
     this.open.set(ask.requestId, open);
-    const rememberable = this.enabled() && REMEMBERABLE.has(ask.toolName) && subject !== undefined && !floorStop && !external;
-    if (rememberable) {
+    if (grant) {
       let rules: PermissionRule[] = [];
       try { rules = await this.deps.rulesFor(agyRuleScope(cwd)); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: String(error) }); }
       // WHY the same engine and layers as native (no mode rules, the deny-list, then remembered rules on top): a remembered grant
       // beats the deny-list exactly as it does there, and no match is an ask. Floors were judged above and never reach this.
-      const verdict = decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, { cwd });
-      if (verdict.action === 'allow' && this.open.has(ask.requestId)) {
+      const verdict = decidePermission(grant.toolName, grant.subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, context);
+      // WHY downloadGuard asks: that rule holds only while the app itself runs the download and checks every redirect; agy runs this one.
+      if (verdict.action === 'allow' && !verdict.downloadGuard && this.open.has(ask.requestId)) {
         // WHY silent: no card was ever published for it, so there is nothing for the renderer to clear.
         this.close(ask.requestId, { optionId: this.optionFor(ask, 'allow') }, null);
         return;
       }
     }
     if (!this.open.has(ask.requestId)) return; // the chat ended while the rules were being read
-    this.deps.hook(this.requestEvent(open, rememberable));
+    this.deps.hook(this.requestEvent(open));
   }
 
-  private requestEvent(open: OpenAsk, offerAlways: boolean): HookEvent {
+  /** What an "Always allow" on this ask would cover, or null when it must not be offered. */
+  private grantFor(ask: AgyPermissionAsk, cwd: string | undefined): GrantTarget | null {
+    const target = grantTargetOf(ask.call, cwd);
+    if (!target || target.toolName !== ask.toolName) return null;
+    // WHY the same subject the floors and the card read: a grant about anything else would not be what the person saw.
+    if (target.subject !== undefined && target.subject !== subjectOf(ask.toolName, ask.toolInput)) return null;
+    // Empty = the native rules say this command can never be remembered (a bare `git push`).
+    return rememberedRulesFor(target.toolName, target.subject, 'exact', cwd).length > 0 ? target : null;
+  }
+
+  private requestEvent(open: OpenAsk): HookEvent {
     return {
       sessionId: open.sessionId, type: 'PermissionRequest', timestamp: Date.now(),
       payload: {
@@ -161,7 +153,7 @@ export class AgyPermissions {
         ...(open.ask.specialist ? { specialist: open.ask.specialist } : {}), // the card then nests under the sub-agent that asks
         ...(open.floorStop ? { floorStop: open.floorStop } : {}),
         // WHY the CC-style suggestion: ToolCard offers "Always allow" for a CC ask that carries one, with no renderer change.
-        ...(offerAlways ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION] } : {}),
+        ...(open.grant ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION] } : {}),
       },
     };
   }
@@ -181,14 +173,14 @@ export class AgyPermissions {
     return this.close(requestId, { optionId: this.optionFor(open.ask, behavior) }, 'PermissionResolved');
   }
 
-  /** Save the rule(s) for an Always allow. Never for a floor, an outside-folder ask, or a tool with no exact subject. */
-  private rememberFrom(open: OpenAsk, scope: unknown): void {
-    const { toolName, toolInput } = open.ask;
-    const subject = subjectOf(toolName, toolInput);
-    if (!this.enabled() || !REMEMBERABLE.has(toolName) || subject === undefined || open.floorStop || open.external) return;
+  /** Save the rule(s) for an Always allow. `scope` is only which of the card's choices was picked; the rule is built here. */
+  private rememberFrom({ grant, cwd }: OpenAsk, scope: unknown): void {
+    if (!grant) return;
     const width: GrantScope = scope === 'wide' || scope === 'folder' ? scope : 'exact';
-    for (const rule of rememberedRulesFor(toolName, subject, width, open.cwd)) {
-      void this.deps.remember(agyRuleScope(open.cwd), rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));
+    for (const rule of rememberedRulesFor(grant.toolName, grant.subject, width, cwd)) {
+      // WHY 'glob' on a whole-tool rule: the store reads a rule without a `match` back as "exactly this text", and a rule with no text then
+      // matches nothing. (A native chat keeps its own copy in memory, so it only forgets such an answer once the app is restarted.)
+      void this.deps.remember(agyRuleScope(cwd), rule.pattern === undefined ? { ...rule, match: 'glob' } : rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));
     }
   }
 
@@ -211,6 +203,6 @@ export class AgyPermissions {
   /** Cards still waiting, for a screen that opens later. */
   pendingEventsFor(sessionId: string): HookEvent[] {
     return [...this.open.values()].filter((o) => o.sessionId === sessionId)
-      .map((o) => this.requestEvent(o, this.enabled() && REMEMBERABLE.has(o.ask.toolName) && !o.floorStop && !o.external && subjectOf(o.ask.toolName, o.ask.toolInput) !== undefined));
+      .map((o) => this.requestEvent(o));
   }
 }

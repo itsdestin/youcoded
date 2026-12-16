@@ -84,6 +84,8 @@ export interface AcpPermissionRequest {
   sessionId: string;
   toolCall: AcpToolCallFields;
   options: AcpPermissionOption[];
+  /** agy-specific: in Accept edits and Auto, why it stopped to ask (`antigravity.autoReview`). */
+  _meta?: unknown;
 }
 export type AcpPermissionOutcome =
   | { outcome: 'selected'; optionId: string }

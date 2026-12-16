@@ -648,6 +648,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // thread. CC keeps its suggestions-gated behavior unchanged.
   const isNative = requestId.startsWith('native-');
   const hasSuggestions = !!(suggestions?.length);
+  // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
+  const agyGrant = suggestions?.[0] === 'agy:always-allow';
   // canAlwaysAllow also gates on noGrantPossible (declared below with the grant
   // options) — see its definition for the one case it removes the button.
   // Full-auto's only rule-based ask is a deny-list stop — swap the generic row
@@ -686,8 +688,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => (isNative && typeof command === 'string' ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
-    [isNative, command, chainsHonoured],
+    () => ((isNative || agyGrant) && typeof command === 'string' ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    [isNative, agyGrant, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all
   // (a bare `git push`: its target is not in the command and changes underneath
@@ -700,7 +702,9 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // button, and its Always allow asks "this file or this folder?". Same list the shared module gave main, so the
   // sentence and the stored rule cannot disagree.
   const editAsk = isNative && !specialistName && isFileEditTool(toolName) && typeof filePath === 'string' && !external && !floorStop;
-  const editChoices = useMemo(() => (editAsk ? editGrantChoices(filePath) : []), [editAsk, filePath]);
+  // WHY apart from editAsk: an Antigravity edit gets the same "this file or this folder?" but not the chat-long button.
+  const editGrant = editAsk || (agyGrant && isFileEditTool(toolName) && typeof filePath === 'string');
+  const editChoices = useMemo(() => (editGrant ? editGrantChoices(filePath) : []), [editGrant, filePath]);
   const choices: Array<{ scope: GrantScope; label: string; limits: string; parts?: string[] }> = grantOptions.length > 0 ? grantOptions : editChoices;
   const noGrantPossible = isNative && typeof command === 'string' && grantOptions.length === 0;
   // Which width the user picked. Preselected narrow; irrelevant when the
@@ -758,7 +762,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // the synthetic marker the broker reads as always.
   const alwaysAllowDecision = () =>
     canChooseAdmin ? { decision: { behavior: 'allow' }, adminApprovalScope } : hasSuggestions
-      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]] }
+      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]], ...(agyGrant ? { grantScope: chosenScope } : {}) }
       // A SELECTOR, never a pattern — the session re-derives the rule. Sending a
       // pattern from here would let the renderer write the top precedence layer.
       : { decision: { behavior: 'allow' }, updatedPermissions: [NATIVE_ALWAYS_ALLOW], grantScope: chosenScope };
@@ -858,7 +862,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
               ? `${choices[0].label}${folderName ? ` in ${folderName}` : ''}?`
               : `Always allow this exact command${folderName ? ` in ${folderName}` : ''}?`}
         </p>
-        {(command ?? (editAsk ? filePath : undefined)) && (
+        {(command ?? (editGrant ? filePath : undefined)) && (
           <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all">
             {command ?? filePath}
           </p>
@@ -899,7 +903,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
               >
                 <Radio checked={chosenScope === o.scope} onChange={() => setGrantPick(o.scope)} className="mt-0.5" />
                 <span className="text-2xs text-fg-2 break-all">
-                  {o.scope === 'exact' ? (editAsk ? 'Only this file' : 'Only this exact command') : o.label}
+                  {o.scope === 'exact' ? (editGrant ? 'Only this file' : 'Only this exact command') : o.label}
                 </span>
               </button>
             ))}

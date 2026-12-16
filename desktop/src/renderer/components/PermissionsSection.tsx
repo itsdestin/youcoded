@@ -24,6 +24,7 @@ import {
   RULE_KIND_LABEL,
   type RuleKind,
 } from './permissions/describe-rule';
+import { agyScopeFolder } from '../../shared/agy-rule-scope';
 import { CROSS_PROJECT_SLUG } from '../../shared/permission-types';
 import { BACKUP_WARNING } from './backup-warning-copy';
 import { NeverAskCommands } from './permissions/NeverAskCommands';
@@ -387,7 +388,11 @@ export default function PermissionsSection() {
     void refresh();
   }, [refresh]);
 
-  const names = projects ? folderNames(projects) : new Map<string, string>();
+  // Antigravity's saved answers are filed apart from native chats' (shared/agy-rule-scope.ts): shown by their folder, and named apart.
+  // WHY named in two goes: both can hold the same folder, and one list would lengthen two names that can never differ.
+  const agyFolder = (p: StoredProject) => agyScopeFolder(p.cwd);
+  const names = projects ? folderNames(projects.filter((p) => agyFolder(p) === null)) : new Map<string, string>();
+  for (const [slug, name] of folderNames((projects ?? []).flatMap((p) => { const cwd = agyFolder(p); return cwd === null ? [] : [{ ...p, cwd }]; }))) names.set(slug, `${name} (Antigravity)`);
   const withRules = (projects ?? []).filter((project) => project.rules.length > 0);
   // Older grants this change narrowed (see describe-rule.ts narrowedNote).
   const narrowedCount = withRules.reduce((n, p) => n + p.rules.filter((r) => narrowedNote(r) !== null).length, 0);
@@ -666,7 +671,7 @@ function FolderCard({
               Your own specialists that you always allow. These apply in every folder.
             </p>
           ) : project.cwd ? (
-            <p className="text-3xs -mt-0.5 text-fg-muted truncate">{project.cwd}</p>
+            <p className="text-3xs -mt-0.5 text-fg-muted truncate">{agyScopeFolder(project.cwd) ?? project.cwd}</p>
           ) : (
             // Says the path is missing rather than inventing one — it just does
             // not explain what is shown instead, which the row already shows.

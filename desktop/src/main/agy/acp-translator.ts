@@ -14,6 +14,7 @@ import {
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
 import { QUESTION_TOOL, cardQuestions, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
+import { planCard } from './plan-file';
 import { commandOutput, namedToolShape, rawInputOf, savedImagePath, unknownToolShape, wasTerminated, withOthers } from './tool-shapes';
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
@@ -29,6 +30,9 @@ interface AgyPermissionAsk {
   /** What the safety checks judge instead of `toolName`/`toolInput`, for a file tool drawn raw. */
   checkAs?: { toolName: string; toolInput: Record<string, unknown> };
   options: AcpPermissionOption[];
+  /** agy's own message, unreworded: what decides whether an "Always allow" may cover it (grants.ts). */
+  call: AcpToolCallFields;
+  meta?: unknown;
 }
 
 type AgySideUpdate =
@@ -371,7 +375,7 @@ export class AcpTranslator {
       requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: opened?.toolUseId ?? call.toolCallId, toolName,
       toolInput: { ...toolInput, ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}) }, shownInput: toolInput,
       ...(checkAs ? { checkAs } : {}),
-      options: request.options ?? [],
+      options: request.options ?? [], call, ...(request._meta !== undefined ? { meta: request._meta } : {}),
     };
     return { events, side: [{ kind: 'permission', ask }] };
   }
@@ -432,7 +436,7 @@ export class AcpTranslator {
     const events: TranscriptEvent[] = [];
     if (!this.known.has(id)) {
       this.known.add(id);
-      const { toolName, toolInput } = toolShape(call);
+      const { toolName, toolInput } = planCard(call) ?? toolShape(call);
       const toolUseId = this.cardIdFor(call);
       this.open.set(id, { toolUseId, toolName, command: toolName === 'Bash' ? String(toolInput.command) : '' });
       events.push(this.event('tool-use', { toolUseId, toolName, toolInput }));

@@ -55,8 +55,24 @@ describe('Antigravity permission card', () => {
     respond.mockClear();
     renderCard(ask(['agy:always-allow']));
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    expect(respond).not.toHaveBeenCalled(); // first the card asks how much to allow, as a native one does
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0][1]).toMatchObject({ decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
+  });
+
+  it('offers the same widths as a native card: the command\'s, and "only this file" or its folder; the choice travels with the answer', async () => {
+    renderCard({ ...ask(['agy:always-allow']), input: { command: 'git log --oneline' } } as ToolCallState);
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    fireEvent.click(await screen.findByText('Any git log command'));
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' })); // the confirm step's own button
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    expect(respond.mock.calls[0][1]).toMatchObject({ updatedPermissions: ['agy:always-allow'], grantScope: 'wide' });
+    cleanup();
+    renderCard({ ...ask(['agy:always-allow']), toolName: 'Write', input: { file_path: '/work/p/src/a.ts', content: 'x' } } as ToolCallState);
+    expect(screen.queryByRole('button', { name: /Allow for this chat/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    expect(await screen.findByText('Only this file')).toBeInTheDocument();
   });
 
   it('the hook:event main publishes becomes an awaiting-approval card with the suggestion', () => {
