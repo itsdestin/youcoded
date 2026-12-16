@@ -25,6 +25,15 @@ import { deployClaudeCodePagesMcp, personalPagesRoot } from './claude-code-pages
 let whichSync: ((cmd: string) => string) | null = null;
 try { const w = require('which'); whichSync = w.sync; } catch { /* noop */ }
 
+/** What attachAppTools set up for one chat. Carries no secret itself: each server's secret stays in its own owner-only config file. */
+export interface AppToolAttachment {
+  mcpConfigPaths: string[];
+  /** Tools that never need a permission card, as Claude Code names them (`mcp__<server>__<tool>`). */
+  allowedToolNames: string[];
+  /** This chat's own document-comments server name; absent when that server could not be set up. */
+  docCommentsServerId?: string;
+}
+
 export interface CreateSessionOpts {
   name: string;
   cwd: string;
@@ -424,68 +433,7 @@ export class SessionManager extends EventEmitter {
       // path and tool name are pushed FIRST so session-manager.test.ts's own
       // "first --mcp-config/--allowedTools value" assertions keep working
       // unchanged.
-      const mcpConfigPaths: string[] = [];
-      const allowedToolNames: string[] = [];
-      // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
-      // Claude Code has no link deliverable of its own. Best-effort: if the
-      // deploy throws (read-only userData, disk full) the session still starts,
-      // just without the link tool. Pushing a --mcp-config path that does not
-      // exist would instead be a hard startup failure for the whole session.
-      try {
-        const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
-        mcpConfigPaths.push(link.configPath);
-        allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
-      } catch (err) {
-        log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
-      }
-      // Give this session the six document-comment tools (doc-comments build
-      // design §5, §9, T9a/T9b) — `ReadFileComments` alone is pre-approved
-      // (a read never mutates anything); the five mutation tools are
-      // deliberately NOT allow-listed here (§5.2a's Word/Excel-vs-plain-text
-      // split can't be expressed as a tool-name allow-list — see
-      // claude-code-doc-comments-mcp.ts's own header for the real mechanism,
-      // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
-      // ONE trusted project root every tool call on this surface is
-      // contained to — never a value the model can influence.
-      try {
-        const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
-        mcpConfigPaths.push(docComments.configPath);
-        allowedToolNames.push(...docComments.allowedTools);
-        // A PRIVATE event, never forwarded to the renderer/IPC (unlike
-        // 'session-created', which ipc-handlers.ts sends verbatim to the
-        // owning window) — `token` is this session's own request-
-        // authentication secret (adversarial review 2026-09-27, finding #1)
-        // and must never reach anywhere a renderer-side script (a malicious
-        // skill's injected UI, or just ordinary DevTools) could read it back
-        // and forge a pending-mutation request with it. `serverId` (finding
-        // #2) is likewise session-private: it is the exact string
-        // `shouldAutoApproveDocComment` needs to recognize THIS session's
-        // own MCP tool calls, and leaking it would only help something try
-        // to impersonate this session's server, never help the user. Both
-        // listeners live in ipc-handlers.ts (the queue) and main.ts (the
-        // permission check) — see each file's own comment at its listener.
-        // `deployDir` (T9c/T20 review, finding #3) lets ipc-handlers.ts
-        // delete this session's own deploy directory on session-exit —
-        // never sent to the renderer either, though it carries no secret of
-        // its own (a plain filesystem path).
-        this.emit('doc-comments-mcp-attached', id, resolvedCwd, docComments.token, docComments.serverId, docComments.deployDir);
-      } catch (err) {
-        log('WARN', 'SessionManager', 'doc-comments MCP deploy failed — this session starts without comment tools', { error: String(err) });
-      }
-      // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
-      // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
-      try {
-        const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
-        if (pages) { mcpConfigPaths.push(pages.configPath); allowedToolNames.push(...pages.allowedTools); }
-      } catch (err) {
-        log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
-      }
-      // The Browser (2026-10-13): the relay was deployed once at startup
-      // (claude-code-browser-mcp.ts, async — no file write here). All seven
-      // tools are pre-approved: the Browser asks the person with its own card,
-      // the same rules native sessions get. Null until startup finished.
-      const browserRelay = browserRelayAttachment();
-      if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
+      const { mcpConfigPaths, allowedToolNames } = this.attachAppTools(id, resolvedCwd, nodePath);
       if (mcpConfigPaths.length) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is
@@ -813,6 +761,80 @@ export class SessionManager extends EventEmitter {
       finish({ status: 'unknown' });
     }
     return promise;
+  }
+
+  /**
+   * Set up YouCoded's own tools (links, document comments, Pages, the Browser) for ONE chat: writes each tool server's config and
+   * returns where they are, plus the tools that need no permission card. Each is best-effort: one that fails is logged and left out.
+   * WHY one method: Claude Code gets the result as command-line flags (createSession below) and Antigravity over its own protocol
+   * (agy/app-tools.ts), so both chats get the same tools, the same per-chat secret and the same comment queue, from one place.
+   */
+  attachAppTools(id: string, resolvedCwd: string, nodePath: string): AppToolAttachment {
+    let docCommentsServerId: string | undefined;
+    const mcpConfigPaths: string[] = [];
+    const allowedToolNames: string[] = [];
+    // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
+    // Claude Code has no link deliverable of its own. Best-effort: if the
+    // deploy throws (read-only userData, disk full) the session still starts,
+    // just without the link tool. Pushing a --mcp-config path that does not
+    // exist would instead be a hard startup failure for the whole session.
+    try {
+      const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
+      mcpConfigPaths.push(link.configPath);
+      allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
+    } catch (err) {
+      log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
+    }
+    // Give this session the six document-comment tools (doc-comments build
+    // design §5, §9, T9a/T9b) — `ReadFileComments` alone is pre-approved
+    // (a read never mutates anything); the five mutation tools are
+    // deliberately NOT allow-listed here (§5.2a's Word/Excel-vs-plain-text
+    // split can't be expressed as a tool-name allow-list — see
+    // claude-code-doc-comments-mcp.ts's own header for the real mechanism,
+    // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
+    // ONE trusted project root every tool call on this surface is
+    // contained to — never a value the model can influence.
+    try {
+      const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
+      mcpConfigPaths.push(docComments.configPath);
+      allowedToolNames.push(...docComments.allowedTools);
+      // A PRIVATE event, never forwarded to the renderer/IPC (unlike
+      // 'session-created', which ipc-handlers.ts sends verbatim to the
+      // owning window) — `token` is this session's own request-
+      // authentication secret (adversarial review 2026-09-27, finding #1)
+      // and must never reach anywhere a renderer-side script (a malicious
+      // skill's injected UI, or just ordinary DevTools) could read it back
+      // and forge a pending-mutation request with it. `serverId` (finding
+      // #2) is likewise session-private: it is the exact string
+      // `shouldAutoApproveDocComment` needs to recognize THIS session's
+      // own MCP tool calls, and leaking it would only help something try
+      // to impersonate this session's server, never help the user. Both
+      // listeners live in ipc-handlers.ts (the queue) and main.ts (the
+      // permission check) — see each file's own comment at its listener.
+      // `deployDir` (T9c/T20 review, finding #3) lets ipc-handlers.ts
+      // delete this session's own deploy directory on session-exit —
+      // never sent to the renderer either, though it carries no secret of
+      // its own (a plain filesystem path).
+      docCommentsServerId = docComments.serverId;
+      this.emit('doc-comments-mcp-attached', id, resolvedCwd, docComments.token, docComments.serverId, docComments.deployDir);
+    } catch (err) {
+      log('WARN', 'SessionManager', 'doc-comments MCP deploy failed — this session starts without comment tools', { error: String(err) });
+    }
+    // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
+    // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
+    try {
+      const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
+      if (pages) { mcpConfigPaths.push(pages.configPath); allowedToolNames.push(...pages.allowedTools); }
+    } catch (err) {
+      log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
+    }
+    // The Browser (2026-10-13): the relay was deployed once at startup
+    // (claude-code-browser-mcp.ts, async — no file write here). All seven
+    // tools are pre-approved: the Browser asks the person with its own card,
+    // the same rules native sessions get. Null until startup finished.
+    const browserRelay = browserRelayAttachment();
+    if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
+    return { mcpConfigPaths, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
   destroySession(id: string): boolean {

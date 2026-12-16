@@ -16,8 +16,9 @@
 //
 // Identity: every request carries the app's run token (a secret in the 0600
 // config, never on argv) AND the desktop session id Claude Code inherited
-// (CLAUDE_DESKTOP_SESSION_ID, set by pty-worker.js). Main accepts the call only
-// for a live Claude Code session. A command the session's own Bash runs could
+// (CLAUDE_DESKTOP_SESSION_ID, set by pty-worker.js; for an Antigravity chat it is
+// in the server's own env, agy/app-tools.ts). Main accepts the call only for a
+// live session of either kind. A command the session's own Bash runs could
 // read both — it is the same session, under the same Browser asks, so it gains
 // nothing a model in that session lacks.
 //
@@ -172,8 +173,8 @@ export interface RelayAttachment {
 export interface RelayServerOptions {
   /** Run a Browser tool for a conversation (BrowserClient.callTool). */
   callTool: (sessionId: string, tool: string, args: unknown, opts: { signal: AbortSignal; vision: boolean }) => Promise<RunResult>;
-  /** Is this a live Claude Code session of this app? */
-  isClaudeSession: (sessionId: string) => boolean;
+  /** Is this a live session of this app that was given the relay (Claude Code or Antigravity)? */
+  isRelaySession: (sessionId: string) => boolean;
   log?: (level: 'INFO' | 'WARN' | 'ERROR', msg: string, data?: Record<string, unknown>) => void;
   platform?: NodeJS.Platform;
   /** Test seam: where the Unix socket directory goes. */
@@ -261,7 +262,7 @@ export class BrowserRelayServer {
       try { req = JSON.parse(buf.slice(0, nl)); } catch { reply({ text: 'Unreadable request.', isError: true }); return; }
       if (!this.tokenOk(req.token)) { reply({ text: 'Not allowed.', isError: true }); return; }
       const sessionId = typeof req.session === 'string' ? req.session : '';
-      if (!sessionId || !this.opts.isClaudeSession(sessionId)) {
+      if (!sessionId || !this.opts.isRelaySession(sessionId)) {
         reply({ text: 'The browser is only available to conversations running in this YouCoded window.', isError: true });
         return;
       }

@@ -5,6 +5,7 @@ import { app } from 'electron';
 import { log } from '../logger';
 import { wireBrowserPushes } from '../ipc/browser';
 import { browserClientIfCreated, getBrowserClient } from './browser-electron';
+import { getsAppToolServers } from '../../shared/session-capabilities';
 import { BrowserRelayServer, deployBrowserRelay, setBrowserRelayAttachment } from './claude-code-browser-mcp';
 
 interface Sessions {
@@ -27,7 +28,7 @@ export function startBrowserSupport(sessions: Sessions): void {
 async function startRelay(sessions: Sessions): Promise<void> {
   const server = new BrowserRelayServer({
     callTool: (sessionId, tool, args, opts) => getBrowserClient().callTool(sessionId, tool, args, opts),
-    isClaudeSession: (id) => sessions.getSession(id)?.provider === 'claude',
+    isRelaySession: (id) => getsAppToolServers(sessions.getSession(id)?.provider),
     log: (level, msg, data) => log(level, 'Browser', msg, data),
   });
   const socketPath = await server.start();

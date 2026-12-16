@@ -55,6 +55,9 @@ export type AcpContentBlock =
   | { type: 'image'; data: string; mimeType: string }
   | { type: string; [key: string]: unknown };
 
+/** A tool server agy starts for one conversation (`mcpServers` of session/new, resume and load). Only the stdio kind: it is what our own tools are. */
+export interface AcpMcpServer { name: string; command: string; args: string[]; env: Array<{ name: string; value: string }> }
+
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
 export type AcpToolContent =
   | { type: 'content'; content: AcpContentBlock }

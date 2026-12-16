@@ -13,6 +13,7 @@ import {
 } from '../src/main/assistant-browser/claude-code-browser-mcp';
 import { BROWSER_TOOL_NAMES } from '../src/main/assistant-browser/browser-tool-specs';
 import { browserToolOf } from '../src/shared/browser-types';
+import { getsAppToolServers } from '../src/shared/session-capabilities';
 import { validateBrowserRequest } from '../src/main/assistant-browser/browser-tool-validation';
 
 const isWin = process.platform === 'win32';
@@ -29,7 +30,7 @@ beforeAll(async () => {
   fs.writeFileSync(shotPath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
   server = new BrowserRelayServer({
     socketDir: isWin ? undefined : fs.mkdtempSync(path.join(os.tmpdir(), 'ycs-')),
-    isClaudeSession: (id) => id === 'cc-1',
+    isRelaySession: (id) => id === 'cc-1',
     callTool: async (sessionId, tool, args, opts) => {
       calls.push({ sessionId, tool, args, signal: opts.signal });
       if (tool === 'BrowserScreenshot') return { text: 'a picture', imagePath: shotPath };
@@ -80,6 +81,11 @@ function startRelay(sessionEnv: Record<string, string>): { child: ChildProcess; 
 }
 
 describe('Browser relay for Claude Code', () => {
+  it('is open to the chats that were given it, and to no other kind', () => {
+    expect(['claude', 'antigravity'].map(getsAppToolServers)).toEqual([true, true]);
+    expect(['native', 'shell', 'something-new', undefined].map(getsAppToolServers)).toEqual([false, false, false, false]);
+  });
+
   it('the embedded script has no template-literal syntax (it lives inside String.raw)', () => {
     expect(BROWSER_RELAY_JS).not.toContain('`');
     expect(BROWSER_RELAY_JS).not.toContain('${');
@@ -206,7 +212,7 @@ describe.skipIf(isWin)('BrowserRelayServer.ensureListening', () => {
   it('re-creates a deleted socket file, still private (0600)', async () => {
     const relay = new BrowserRelayServer({
       socketDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ycs-')),
-      isClaudeSession: () => true,
+      isRelaySession: () => true,
       callTool: async () => ({ text: 'ok' }),
     });
     const p = await relay.start();

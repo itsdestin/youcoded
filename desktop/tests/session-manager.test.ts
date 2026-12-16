@@ -561,6 +561,23 @@ describe('SessionManager', () => {
     }
   });
 
+  // Antigravity chats get the same tools through the same method, only worded differently (agy/app-tools.ts).
+  it('attachAppTools sets up the same tools without a Claude Code command line, for a chat in the folder it is given', () => {
+    const attached = vi.fn();
+    manager.on('doc-comments-mcp-attached', attached);
+    const tools = manager.attachAppTools('agy-1', tmpDir, 'node');
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(tools.allowedToolNames[0]).toBe('mcp__youcoded__SendUserLink');
+    expect(attached.mock.calls[0].slice(0, 2)).toEqual(['agy-1', tmpDir]);
+    expect(tools.docCommentsServerId).toBe(attached.mock.calls[0][3]);
+
+    manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));
+    expect(configs).toHaveLength(tools.mcpConfigPaths.length);
+    expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
+  });
+
   it('two sessions on the same host get DIFFERENT doc-comments server ids and tokens (finding #2)', () => {
     manager.createSession({ name: 'a', cwd: tmpDir, skipPermissions: false });
     manager.createSession({ name: 'b', cwd: tmpDir, skipPermissions: false });

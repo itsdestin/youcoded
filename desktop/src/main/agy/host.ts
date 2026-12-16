@@ -5,8 +5,9 @@
 import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
 import { AcpTranslator, permissionResult } from './acp-translator';
+import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from './mcp-calls';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
-import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import type { TranscriptEvent } from '../../shared/types';
 
@@ -23,8 +24,11 @@ const laterWithTimer = (fn: () => void, ms: number): (() => void) => { const t =
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
 type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
-/** A permission side update, as the card needs it (the translator's own ask shape). */
-export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'];
+/**
+ * A permission side update, as the card needs it (the translator's own ask shape). `mcpCall` = the tool-server call behind the ask,
+ * with the server's REAL name (what is judged; the card shows the plain name).
+ */
+export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'] & { mcpCall?: McpCall };
 /** Every non-permission side update (title, usage, commands, mode, plan, abnormal-stop, unknown). */
 // WHY `config` is added here: the host (not the translator) reads config options, because it must keep them to validate choices.
 export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState) | { kind: 'question-skipped' };
@@ -39,6 +43,8 @@ export interface AgyHostOptions {
   effort?: string;
   /** False = our saved copy says nothing was said since the chat began or was last cleared (so a resume has nothing to compact). Absent = unknown, taken as "something". */
   hadMessages?: boolean;
+  /** YouCoded's own tool servers for this chat, given to agy on every start, resume and load (also after a crash). */
+  tools?: AgyChatTools;
   /** Path to `agy`; resolved by the caller. Default: the client's own default (`agy` through the app's PATH lookup). */
   agyPath?: string;
   resolveCommand?: (command: string) => string;
@@ -156,7 +162,7 @@ export class AgyHost {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, undefined, seedContext);
+      const setup = await client.newSession(this.options.cwd, undefined, seedContext, this.options.tools?.servers);
       try {
         this.noteConfig(setup.configOptions);
         await this.applyChoice(client, setup.sessionId);
@@ -231,12 +237,12 @@ export class AgyHost {
     let attached: AcpSessionSetup | undefined;
     try {
       try {
-        attached = await client.resume(acpSessionId, this.options.cwd);
+        attached = await client.resume(acpSessionId, this.options.cwd, this.options.tools?.servers);
       } catch (first) {
         if (first instanceof AgyProcessError || isSignedOut(first)) throw first;
         via = 'load';
         this.replaying = true;
-        try { attached = await client.load(acpSessionId, this.options.cwd); } finally { this.replaying = false; }
+        try { attached = await client.load(acpSessionId, this.options.cwd, this.options.tools?.servers); } finally { this.replaying = false; }
       }
     } catch (error) {
       // WHY signed-out is rethrown, not "needs reseed": agy answered -32000 (authentication required), so the conversation may well
@@ -639,8 +645,10 @@ export class AgyHost {
     if (!u) { this.drift('unusable update', n.method); return; }
     let translation: ReturnType<AcpTranslator['update']>;
     // WHY caught: one malformed message must cost itself, not the chat (a throw here would land in the pipe's reader).
-    try { translation = this.translator.update(n.params as unknown as AcpSessionNotification); }
-    catch { this.drift('unusable update', u.sessionUpdate, u.name); return; }
+    try {
+      const params = n.params as unknown as AcpSessionNotification;
+      translation = this.translator.update('toolCallId' in u ? { ...params, update: withShownServerName(params.update as AcpToolCallFields, this.options.tools) as AcpSessionNotification['update'] } : params);
+    } catch { this.drift('unusable update', u.sessionUpdate, u.name); return; }
     for (const side of translation.side) if (side.kind === 'unknown') this.drift('unknown update', side.updateKind, u.name);
     this.emit(translation);
   }
@@ -695,8 +703,11 @@ export class AgyHost {
     this.askProvesDelivery();
     const params = request.params as unknown as AcpPermissionRequest;
     let translation: ReturnType<AcpTranslator['permissionRequest']>;
-    try { translation = this.translator.permissionRequest(request.id, params); }
-    catch {
+    let mcpCall: McpCall | undefined;
+    try {
+      translation = this.translator.permissionRequest(request.id, { ...params, toolCall: withShownServerName(params.toolCall, this.options.tools) });
+      mcpCall = mcpCallOf(params.toolCall, this.options.tools);
+    } catch {
       // WHY cancelled: an ask that cannot be drawn cannot be judged, and cancelled is the valid answer that allows nothing.
       this.drift('unusable permission request', request.method, params.toolCall.name);
       return Promise.resolve(permissionResult([], 'cancel'));
@@ -704,6 +715,8 @@ export class AgyHost {
     return new Promise<unknown>((resolve) => {
       const ask = translation.side.find((u) => u.kind === 'permission');
       if (!ask || ask.kind !== 'permission') { resolve(permissionResult([], 'cancel')); return; }
+      // WHY from agy's own message, not the translated card: the card's server name is for reading; only the real one proves whose tool it is.
+      if (mcpCall) (ask.ask as AgyPermissionAsk).mcpCall = mcpCall;
       // WHY register before emitting: a callback may answer synchronously.
       this.asks.set(ask.ask.requestId, { kind: 'permission', options: params.options ?? [], resolve });
       this.emit(translation);

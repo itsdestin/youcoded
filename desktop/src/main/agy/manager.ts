@@ -17,6 +17,8 @@ import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import { AgyQuestions } from './questions';
+import { AgyAppTools, type AttachAppTools } from './app-tools';
+import type { AgyChatTools } from './mcp-calls';
 import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
 import type { AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
@@ -119,6 +121,7 @@ export class AgyManager {
   private readonly cwds = new Map<string, string>();
   private readonly permissions: AgyPermissions;
   private readonly questions: AgyQuestions;
+  private readonly appTools: AgyAppTools;
   private agyPath: Promise<string> | null = null;
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private probing: Promise<AgyModelCacheData | null> | null = null;
@@ -131,7 +134,9 @@ export class AgyManager {
   constructor(private readonly deps: AgyManagerDeps) {
     this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
     if (deps.usage) deps.usage.onChange = () => this.publish.usage?.();
+    this.appTools = new AgyAppTools(deps.log);
     this.permissions = new AgyPermissions({
+      appTools: this.appTools,
       answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
       hook: (event) => this.publish.hook(event),
       cwdOf: (sessionId) => this.cwds.get(sessionId),
@@ -152,6 +157,9 @@ export class AgyManager {
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
+
+  /** The door also hands over how YouCoded's own tools are set up for a chat. Unbound = chats start without them. */
+  bindAppTools(attach: AttachAppTools): void { this.appTools.bind(attach); }
 
   /** At launch: end tool children a crashed run left behind. Never throws (it is a backstop, not a gate). */
   sweepOrphans(): Promise<number[]> { return this.deps.orphanGroups?.sweepStale().catch(() => [] /* benign: a backstop sweep that fails leaves exactly what a missing one would */) ?? Promise.resolve([]); }
@@ -226,7 +234,7 @@ export class AgyManager {
     if (this.hosts.has(sessionId)) throw new AgyAlreadyOpenError();
     const agyPath = await this.resolveAgy();
     await this.syncSkills();
-    const host = this.makeHost(sessionId, opts, agyPath);
+    const host = this.makeHost(sessionId, opts, agyPath, await this.appTools.toolsFor(sessionId, opts.cwd));
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, opts.cwd);
@@ -235,6 +243,7 @@ export class AgyManager {
     } catch (error) {
       this.hosts.delete(sessionId);
       this.cwds.delete(sessionId);
+      this.appTools.forget(sessionId);
       await host.destroy();
       throw this.createError(error);
     }
@@ -265,7 +274,8 @@ export class AgyManager {
     const effort = opts.effort ?? saved.effort;
     const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
     const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
-    const host = this.makeHost(sessionId, create, agyPath, said !== null);
+    // WHY the saved chat's own folder: the comment tools are confined to the folder the chat really runs in.
+    const host = this.makeHost(sessionId, create, agyPath, await this.appTools.toolsFor(sessionId, saved.cwd), said !== null);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, saved.cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
@@ -281,7 +291,7 @@ export class AgyManager {
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
-      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); }
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.appTools.forget(sessionId); }
       await host.destroy();
       throw this.createError(error);
     }
@@ -300,9 +310,9 @@ export class AgyManager {
    * every event the screen sees (the user's own line, streamed text, tools, turn ends) is written first, so what a restart
    * reads back is what was shown. A write failure is logged, never thrown: the chat must keep working.
    */
-  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, hadMessages = false): AgyHost {
+  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, tools: AgyChatTools, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
+      sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
       onTranscriptEvent: (event) => { this.noteAnswered(sessionId, event); this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
         if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
@@ -601,6 +611,7 @@ export class AgyManager {
     this.hosts.delete(sessionId);
     // WHY: a read waiting for its minute would otherwise start agy after the last chat has closed.
     if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
+    this.appTools.forget(sessionId);
     const storeCwd = this.cwds.get(sessionId);
     this.cwds.delete(sessionId);
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;

@@ -1675,6 +1675,15 @@ export function registerIpcHandlers(
 
   // Antigravity output leaves through the SAME channels as native's: transcript events on transcript:event, permission cards on
   // hook:event (same shape as the native broker's); side updates on agy:side-update (title excepted, see below).
+  // YouCoded's own tools for an Antigravity chat come from the same set-up Claude Code chats use (SessionManager.attachAppTools).
+  runtime.agy.bindAppTools(async (sessionId, cwd) => {
+    let nodePath = 'node';
+    try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* benign: bare 'node' is found through PATH */ }
+    // WHY checked right before the set-up, with no await between: attaching starts this chat's comment queue, and only the chat's own
+    // exit stops it. A chat closed while we looked for Node has already exited, so its queue would run until the app quits.
+    if (!sessionManager.getSession(sessionId)) return null;
+    return sessionManager.attachAppTools(sessionId, cwd, nodePath);
+  });
   runtime.agy.bindPublishers({
     transcript: (sessionId, event) => {
       publish(sessionId, IPC.TRANSCRIPT_EVENT, event);

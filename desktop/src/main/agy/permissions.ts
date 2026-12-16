@@ -13,6 +13,7 @@ import { DESTRUCTIVE_DENY_LIST, type PermissionRule } from '../../shared/permiss
 import type { GrantScope } from '../../shared/bash-grant-shapes';
 import type { FloorStop, HookEvent } from '../../shared/types';
 import type { AgyPermissionAsk } from './host';
+import type { AgyAppTools } from './app-tools';
 
 /**
  * ONE switch for client-side "Always allow" for Antigravity chats (NOT yet approved by Destin; flagged in the slice report).
@@ -45,6 +46,8 @@ export interface AgyPermissionDeps {
   /** Rules saved for this folder (disk), read afresh on EVERY ask so a revoke in Settings takes effect at once. */
   rulesFor(cwd: string): Promise<PermissionRule[]>;
   remember(cwd: string, rule: PermissionRule): Promise<void>;
+  /** Judges asks for YouCoded's own tools by the rules Claude Code chats use. Absent = every one is an ordinary card. */
+  appTools?: Pick<AgyAppTools, 'judge' | 'answered' | 'expired'>;
   /** Default: AGY_REMEMBERED_ALLOW_ENABLED, read per ask. */
   enabled?: () => boolean;
   log?: (message: string, data?: Record<string, unknown>) => void;
@@ -118,8 +121,14 @@ export class AgyPermissions {
 
   private async judge(sessionId: string, ask: AgyPermissionAsk): Promise<void> {
     const cwd = this.deps.cwdOf(sessionId) ?? os.homedir();
+    // WHY first: our own tools have their own rules (a link never asks, a comment outside the project always does), the same ones
+    // Claude Code chats get. Silent on allow: no card was published, so there is nothing to clear.
+    const own = this.deps.appTools?.judge(sessionId, ask);
+    if (own?.action === 'allow') { this.deps.answer(sessionId, ask.requestId, { optionId: this.optionFor(ask, 'allow') }); return; }
     const checked = ask.checkAs ?? ask;
-    const { floorStop, external } = floorFor(checked.toolName, checked.toolInput, cwd);
+    const floor = floorFor(checked.toolName, checked.toolInput, cwd);
+    const floorStop = floor.floorStop;
+    const external = floor.external || own?.external === true;
     const subject = subjectOf(ask.toolName, ask.toolInput);
     // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
@@ -162,6 +171,7 @@ export class AgyPermissions {
     if (!open) return false;
     const inner = (decision.decision as Record<string, unknown> | undefined) ?? decision;
     const behavior = inner.behavior;
+    this.deps.appTools?.answered(requestId, decision);
     // WHY anything else is `cancelled`: an unknown answer must allow nothing; cancelled is the one reply that is always valid.
     if (behavior !== 'allow' && behavior !== 'deny') return this.close(requestId, 'cancelled', 'PermissionResolved');
     if (behavior === 'allow' && Array.isArray(decision.updatedPermissions) && decision.updatedPermissions.includes(AGY_ALWAYS_ALLOW_SUGGESTION)) {
@@ -185,6 +195,7 @@ export class AgyPermissions {
     const open = this.open.get(requestId);
     if (!open) return false;
     this.open.delete(requestId);
+    if (type === 'PermissionExpired') this.deps.appTools?.expired(requestId);
     const delivered = this.deps.answer(open.sessionId, requestId, answer);
     // WHY emitted for every removal: the card and a phone's replay buffer purge on this (same as the native broker).
     if (type) this.deps.hook({ sessionId: open.sessionId, type, payload: { _requestId: requestId }, timestamp: Date.now() });
