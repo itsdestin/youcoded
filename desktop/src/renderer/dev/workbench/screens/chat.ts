@@ -159,6 +159,13 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
   // Card #342: the rebuilt popup on the practice ChatGPT/OpenRouter chat (wb-2), one entry per state.
+  // Auto-compact control drawings (design round) on the practice Claude Code chat, and the divider an automatic compaction leaves.
+  ...(['switch', 'menu', 'slider'] as const).flatMap((d) => [
+    { ...chat(`chat/context#auto-${d}`, 'dialog'), session: 'wb-1', params: { autoCompact: d }, newIn: 'after' as const },
+    { ...chat(`chat/context#auto-${d}-phone`, 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: d }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  ]),
+  { ...chat('chat#auto-compacted', 'view'), session: 'wb-1', params: { autoCompact: 'switch' }, newIn: 'after' as const },
+  { ...chat('chat#auto-compacted-chip', 'view'), session: 'wb-1', params: { autoCompact: 'switch', divider: 'chip' }, newIn: 'after' as const },
   ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z }, newIn: 'after' as const })),
   { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'tab', label: 'Count' } }], newIn: 'after' as const },
   { ...chat('chat/context#size-ask', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'summary' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }], newIn: 'after' as const },

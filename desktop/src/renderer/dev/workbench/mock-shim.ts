@@ -3698,6 +3698,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // simply never invoked, matching this channel's unwired-before-Task-9
     // behavior exactly.
     statusData: (cb) => {
+      // `?autoCompact=` gives the practice Claude Code chat real context numbers: 192k held, summarized at 400k.
+      const ccContext = new URLSearchParams(location.search).has('autoCompact');
       const fixture = statusBarFixtureFor(activeScenario);
       if (fixture) {
         cb({
@@ -3706,9 +3708,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
-          contextMap: {},
+          contextMap: ccContext ? { 'wb-1': 52 } : {},
           gitBranchMap: {},
-          sessionStatsMap: fixture.sessionStatsMap,
+          sessionStatsMap: ccContext ? { 'wb-1': { contextTokens: 400_000 } } : fixture.sessionStatsMap,
         });
       }
       return () => {};

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Textarea } from './ui';
+import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Select, Slider, Textarea, Toggle } from './ui';
 import type { ContextMode } from '../../shared/context-preferences';
 import type { SessionContext } from '../../shared/types';
 import { useEscClose } from '../hooks/use-esc-close';
@@ -137,6 +137,61 @@ function sizeFailureText(reason: string, detail?: string): string {
   return detail ? `The size did not change: ${detail}` : 'The size did not change. Try again.';
 }
 
+// PROTOTYPE (design round, context-chip-autocompact): three drawings of the Claude Code auto-compact control, chosen by
+// `?autoCompact=switch|menu|slider` in the workbench only. WHY here and not a mockup: Destin picks between real app screens.
+// Nothing is saved; the two drawings he does not pick, and the address switch, are deleted when the real control is built.
+const AUTO_WINDOW = 400_000;
+const PROTO_HINT = 'New chats with this model use it too. Bigger sizes use more of your plan.';
+function AutoCompactPrototype({ design, ring }: { design: string; ring: ReactNode }) {
+  const [size, setSize] = useState<string>('auto');
+  const hint = <p className="text-2xs text-fg-muted">{PROTO_HINT}</p>;
+  if (design === 'menu') {
+    const sizes = [100, 200, 300, 400, 500, 600, 700, 800, 900];
+    return <>
+      <div className="flex items-center gap-3">
+        {ring}
+        <div className="flex-1 min-w-0 flex items-center justify-between gap-3">
+          <div className="min-w-0 text-sm text-fg whitespace-nowrap">Compact at</div>
+          <div className="w-32 shrink-0">
+            <Select aria-label="Auto-compact at" value={size} onChange={setSize}
+              options={[{ value: 'auto', label: 'Auto (400k)' }, ...sizes.map((n) => ({ value: String(n), label: `${n}k` })), { value: '1000', label: '1M' }]} />
+          </div>
+        </div>
+      </div>
+      {hint}
+    </>;
+  }
+  if (design === 'slider') {
+    const auto = size === 'auto'; const n = auto ? AUTO_WINDOW / 1000 : Number(size);
+    return <>
+      <div className="flex items-center gap-3">
+        {ring}
+        <div className="flex-1 min-w-0 space-y-2">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-fg">Compact at</span>
+            <span className="flex items-center gap-2 text-xs text-fg-muted">Auto<Toggle checked={auto} onChange={(v: boolean) => setSize(v ? 'auto' : '400')} aria-label="Auto" /></span>
+          </div>
+          <div className="flex items-center gap-3">
+            <Slider aria-label="Auto-compact at" min={100} max={1000} step={50} value={n} disabled={auto} onChange={(v) => setSize(String(v))} />
+            <span className="w-9 text-right text-xs text-fg-muted tabular-nums">{n >= 1000 ? '1M' : `${n}k`}</span>
+          </div>
+        </div>
+      </div>
+      {hint}
+    </>;
+  }
+  return <>
+    <div className="flex items-center gap-3">
+      {ring}
+      <div className="flex-1 min-w-0">
+        <SegmentedTabs variant="nested" tall aria-label="Auto-compact at" value={size} onChange={setSize}
+          tabs={[{ id: 'auto', label: 'Auto' }, { id: '200', label: '200k' }, { id: '500', label: '500k' }, { id: '1000', label: '1M' }]} />
+      </div>
+    </div>
+    <p className="text-2xs text-fg-muted">{size === 'auto' ? 'Auto compacts near 400k on this model. ' : ''}{PROTO_HINT}</p>
+  </>;
+}
+
 export default function ContextPopup({
   open,
   onClose,
@@ -211,6 +266,7 @@ export default function ContextPopup({
     }
   };
 
+  const protoDesign = provider === 'claude' ? new URLSearchParams(window.location.search).get('autoCompact') : null; // PROTOTYPE, see AutoCompactPrototype
   const chosen = contextSize?.kind === 'chosen' ? contextSize : null;
   // WHY three cases: ChatGPT/OpenRouter chats choose their size here; a local model's
   // size is set in Local models; Claude Code and every other provider use the model's own.
@@ -264,10 +320,10 @@ export default function ContextPopup({
             <section className="space-y-2">
               <SectionLabel>Session management</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-                <div className="flex items-center gap-3">
+                {protoDesign ? <AutoCompactPrototype design={protoDesign} ring={<ContextRing percent={contextPercent} used={usedTokens} window={windowTokens} display={contextDisplay} />} /> : <div className="flex items-center gap-3">
                   <ContextRing percent={contextPercent} used={usedTokens} window={windowTokens} display={contextDisplay} />
                   {sizeControl}
-                </div>
+                </div>}
                 {chosen?.capped && windowTokens != null && (
                   <p className="text-2xs text-fg-2">This model holds up to {shortTokens(windowTokens)}, so this chat uses {shortTokens(windowTokens)}.</p>
                 )}
