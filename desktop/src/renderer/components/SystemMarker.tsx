@@ -19,8 +19,6 @@ export default function SystemMarker({ marker }: Props) {
   // WHY: an old transcript may prove compaction but have no usable source time.
   const time = marker.timestamp > 0 ? new Date(marker.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
   const expandable = !!marker.summary;
-  // PROTOTYPE (design round, context-chip-autocompact): `?divider=chip` gives the label its own panel, readable over a wallpaper.
-  const chip = new URLSearchParams(window.location.search).get('divider') === 'chip' ? ' rounded-control bg-panel border border-edge-card px-3 py-1 text-fg-2' : '';
 
   return (
     <div className="px-6 py-2 text-fg-muted">
@@ -35,7 +33,7 @@ export default function SystemMarker({ marker }: Props) {
             aria-expanded={expanded}
             // WHY: narrow chats must keep the summary action reachable, not
             // clip a long freed-token label. Desktop retains the single line.
-            className={`text-2xs whitespace-nowrap inline-flex items-center gap-1.5 hover:text-fg-2 transition-colors cursor-pointer max-sm:min-w-0 max-sm:max-w-full max-sm:flex-wrap max-sm:justify-center max-sm:whitespace-normal coarse-hit${chip}`}
+            className="text-2xs whitespace-nowrap inline-flex items-center gap-1.5 hover:text-fg-2 transition-colors cursor-pointer max-sm:min-w-0 max-sm:max-w-full max-sm:flex-wrap max-sm:justify-center max-sm:whitespace-normal coarse-hit"
           >
             <svg
               width="8"

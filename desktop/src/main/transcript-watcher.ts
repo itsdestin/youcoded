@@ -242,6 +242,8 @@ export function parseTranscriptLine(
     // an ordinary-looking plugin row before its real command/summary. Neither is a new chat turn.
     const bridgeCommand = parsed.origin?.kind === 'plugin' && parsed.origin.name === 'youcoded-control-bridge' && parsed.origin.asUser !== true;
     if (bridgeCommand && /^\/compact(?:[ \t]|$)/.test(rawUserText)) return [];
+    // A size picked in the Context popup is not something the user said. Typed in the terminal, it still shows as a command.
+    if (bridgeCommand && (slashCommandText(rawUserText) ?? rawUserText).startsWith('/autocompact')) return [];
     const switchedTo = modelSwitchFromStdout(rawUserText);
     if (switchedTo) return [{ type: 'model-switch', sessionId, uuid, timestamp, data: { model: switchedTo } }];
     if (/^\s*<command-name>/.test(rawUserText)) {

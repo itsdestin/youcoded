@@ -1,4 +1,4 @@
-import type { ClaudeControlRequest, ClaudeControlResult } from '../../shared/claude-control-types';
+import { AUTO_COMPACT_BUSY, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import { announce } from '../utils/announce';
 import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
@@ -9,7 +9,7 @@ import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../uti
  * to the console and never to the screen (review A5) — the words shown are the shared sentences, one per meaning.
  * WHY the chat's own id (not "whichever chat is open when the reply lands"): the person may have moved on while it was in flight.
  */
-function reportControlTrouble(sessionId: string, what: '/model' | '/clear' | '/compact' | 'Stop', outcome: 'refused' | 'unsure', raw?: unknown): void {
+function reportControlTrouble(sessionId: string, what: '/model' | '/clear' | '/compact' | '/autocompact' | 'Stop', outcome: 'refused' | 'unsure', raw?: unknown): void {
   if (raw !== undefined) console.warn(`[control] ${what} ${outcome}:`, raw);
   const text = what === 'Stop'
     ? (outcome === 'refused' ? STOP_REFUSED : STOP_UNSURE)
@@ -71,4 +71,12 @@ export function stopClaudeTurn(sessionId: string): void {
     return;
   }
   window.claude.session.sendInput(sessionId, '\x1b');
+}
+
+/** Ask Claude Code to summarize this chat at a new size. Claude Code saves it for new chats on the same model too. */
+export async function setAutoCompactSize(sessionId: string, size: number): Promise<'done' | 'busy' | 'failed' | 'unsure'> {
+  const result = await requestClaudeControl(sessionId, { kind: 'command', command: 'autocompact', args: String(size) });
+  if (result.status === 'accepted') return 'done';
+  if (result.status === 'unknown') return 'unsure';
+  return result.status === 'rejected' && result.message === AUTO_COMPACT_BUSY ? 'busy' : 'failed';
 }

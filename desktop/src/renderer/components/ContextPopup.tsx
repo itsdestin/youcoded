@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Select, Slider, Textarea, Toggle } from './ui';
+import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Textarea } from './ui';
 import type { ContextMode } from '../../shared/context-preferences';
 import type { SessionContext } from '../../shared/types';
+import type { AutoCompactState } from '../../shared/claude-control-types';
+import { setAutoCompactSize } from '../state/claude-control';
 import { useEscClose } from '../hooks/use-esc-close';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
@@ -44,7 +46,7 @@ export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
 export const CONTEXT_INFO_SIZE: ExplainerSection = {
   heading: 'Size',
   paragraphs: [
-    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. Claude Code chats use Claude Code’s own size, and local-model chats the size set in Local models.',
+    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. In a Claude Code chat, the size is Claude Code’s own auto-compact setting: changing it here also changes new chats with the same model. Local-model chats use the size set in Local models.',
   ],
 };
 
@@ -65,6 +67,8 @@ export interface ContextPopupProps {
   provider: 'native' | 'claude';
   /** Card #342: how a native chat's size is decided (from the host's session record). */
   contextSize: SessionContext['contextSize'];
+  /** A Claude Code chat's auto-compact size; absent until its status line has reported. */
+  autoCompact?: AutoCompactState | null;
   /** Dispatches a slash command through App.tsx's wrapper around dispatchSlashCommand. */
   onDispatch: (input: string) => void;
 }
@@ -137,60 +141,15 @@ function sizeFailureText(reason: string, detail?: string): string {
   return detail ? `The size did not change: ${detail}` : 'The size did not change. Try again.';
 }
 
-// PROTOTYPE (design round, context-chip-autocompact): three drawings of the Claude Code auto-compact control, chosen by
-// `?autoCompact=switch|menu|slider` in the workbench only. WHY here and not a mockup: Destin picks between real app screens.
-// Nothing is saved; the two drawings he does not pick, and the address switch, are deleted when the real control is built.
-const AUTO_WINDOW = 400_000;
-const PROTO_HINT = 'New chats with this model use it too. Bigger sizes use more of your plan.';
-function AutoCompactPrototype({ design, ring }: { design: string; ring: ReactNode }) {
-  const [size, setSize] = useState<string>('auto');
-  const hint = <p className="text-2xs text-fg-muted">{PROTO_HINT}</p>;
-  if (design === 'menu') {
-    const sizes = [100, 200, 300, 400, 500, 600, 700, 800, 900];
-    return <>
-      <div className="flex items-center gap-3">
-        {ring}
-        <div className="flex-1 min-w-0 flex items-center justify-between gap-3">
-          <div className="min-w-0 text-sm text-fg whitespace-nowrap">Compact at</div>
-          <div className="w-32 shrink-0">
-            <Select aria-label="Auto-compact at" value={size} onChange={setSize}
-              options={[{ value: 'auto', label: 'Auto (400k)' }, ...sizes.map((n) => ({ value: String(n), label: `${n}k` })), { value: '1000', label: '1M' }]} />
-          </div>
-        </div>
-      </div>
-      {hint}
-    </>;
-  }
-  if (design === 'slider') {
-    const auto = size === 'auto'; const n = auto ? AUTO_WINDOW / 1000 : Number(size);
-    return <>
-      <div className="flex items-center gap-3">
-        {ring}
-        <div className="flex-1 min-w-0 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-fg">Compact at</span>
-            <span className="flex items-center gap-2 text-xs text-fg-muted">Auto<Toggle checked={auto} onChange={(v: boolean) => setSize(v ? 'auto' : '400')} aria-label="Auto" /></span>
-          </div>
-          <div className="flex items-center gap-3">
-            <Slider aria-label="Auto-compact at" min={100} max={1000} step={50} value={n} disabled={auto} onChange={(v) => setSize(String(v))} />
-            <span className="w-9 text-right text-xs text-fg-muted tabular-nums">{n >= 1000 ? '1M' : `${n}k`}</span>
-          </div>
-        </div>
-      </div>
-      {hint}
-    </>;
-  }
-  return <>
-    <div className="flex items-center gap-3">
-      {ring}
-      <div className="flex-1 min-w-0">
-        <SegmentedTabs variant="nested" tall aria-label="Auto-compact at" value={size} onChange={setSize}
-          tabs={[{ id: 'auto', label: 'Auto' }, { id: '200', label: '200k' }, { id: '500', label: '500k' }, { id: '1000', label: '1M' }]} />
-      </div>
-    </div>
-    <p className="text-2xs text-fg-muted">{size === 'auto' ? 'Auto compacts near 400k on this model. ' : ''}{PROTO_HINT}</p>
-  </>;
-}
+// Claude Code's auto-compact sizes (Destin, 2026-12-16: 200k, 400k, 1M, always showing the real setting).
+const AUTO_SIZES = [200_000, 400_000, 1_000_000];
+// WHY: Claude Code starts summarizing a little before the size is full (measured ~33k before), so a chat this close is already past it.
+const AUTO_HEADROOM = 33_000;
+const AUTO_FAILURE = {
+  busy: sizeFailureText('turn-in-flight'),
+  failed: 'The size did not change. Try again.',
+  unsure: 'Couldn’t tell whether the size changed. Check it before trying again.',
+} as const;
 
 export default function ContextPopup({
   open,
@@ -201,6 +160,7 @@ export default function ContextPopup({
   windowTokens,
   provider,
   contextSize,
+  autoCompact = null,
   onDispatch,
 }: ContextPopupProps) {
   // Wire ESC key dismissal through the shared LIFO stack (EscCloseProvider).
@@ -220,6 +180,10 @@ export default function ContextPopup({
   const [pending, setPending] = useState<ContextMode | null>(null);
   const [working, setWorking] = useState<ContextMode | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // Claude Code's size: `autoPending` awaits the "already past it" question; `autoChosen` is shown until the computer confirms it.
+  const [autoPending, setAutoPending] = useState<number | null>(null);
+  const [autoChosen, setAutoChosen] = useState<number | null>(null);
+  const autoAsking = useRef(false);
 
   // Reset transient view state when the popup closes so reopening always lands on the main view.
   // `working` is left alone: a summary keeps running after the popup closes.
@@ -230,8 +194,13 @@ export default function ContextPopup({
       setInstructions('');
       setPending(null);
       setFailure(null);
+      setAutoPending(null);
     }
   }, [open]);
+  useEffect(() => {
+    if (autoChosen !== null) setAutoChosen(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the confirmed size replaces the one just picked
+  }, [autoCompact?.size]);
   // A different chat's popup never shows the last chat's question or error.
   // `currentChat` lets an answer that comes back after a chat switch be dropped (review F3).
   const currentChat = useRef(sessionId);
@@ -242,6 +211,8 @@ export default function ContextPopup({
     if (pending !== null) setPending(null);
     if (failure !== null) setFailure(null);
     if (working !== null) setWorking(null);
+    if (autoPending !== null) setAutoPending(null);
+    if (autoChosen !== null) setAutoChosen(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on a chat switch only
   }, [sessionId]);
 
@@ -266,11 +237,43 @@ export default function ContextPopup({
     }
   };
 
-  const protoDesign = provider === 'claude' ? new URLSearchParams(window.location.search).get('autoCompact') : null; // PROTOTYPE, see AutoCompactPrototype
+  const changeAutoSize = async (size: number) => {
+    if (!sessionId) return;
+    setFailure(null); setAutoPending(null); setAutoChosen(size);
+    const asked = sessionId;
+    autoAsking.current = true;
+    const outcome = await setAutoCompactSize(sessionId, size);
+    autoAsking.current = false;
+    if (currentChat.current !== asked || outcome === 'done') return;
+    setAutoChosen(null);
+    setFailure(AUTO_FAILURE[outcome]);
+  };
+  const autoSizes = autoCompact
+    // A size set elsewhere (the terminal allows any) gets its own tab: the switch always shows the real setting.
+    ? [...new Set([...AUTO_SIZES.filter((n) => n <= autoCompact.modelWindow), autoCompact.size])].sort((x, y) => x - y) : [];
+  const autoSwitch = provider === 'claude' && !!autoCompact?.enabled && !autoCompact.fixed && autoSizes.length > 1;
+
   const chosen = contextSize?.kind === 'chosen' ? contextSize : null;
   // WHY three cases: ChatGPT/OpenRouter chats choose their size here; a local model's
   // size is set in Local models; Claude Code and every other provider use the model's own.
-  const sizeControl = chosen ? (
+  const sizeControl = autoSwitch ? (
+    <div className="flex-1 min-w-0">
+      <SegmentedTabs
+        variant="nested"
+        tall
+        aria-label="Auto-compact at"
+        tabs={autoSizes.map((n) => ({ id: String(n), label: shortTokens(n) }))}
+        value={String(autoPending ?? autoChosen ?? autoCompact!.size)}
+        onChange={(id) => {
+          const size = Number(id);
+          if (autoAsking.current) return;
+          if (size === autoCompact!.size) { setAutoPending(null); setFailure(null); return; }
+          if (usedTokens != null && usedTokens >= size - AUTO_HEADROOM) { setFailure(null); setAutoPending(size); return; }
+          void changeAutoSize(size);
+        }}
+      />
+    </div>
+  ) : chosen ? (
     <div className="flex-1 min-w-0">
       <SegmentedTabs
         variant="nested"
@@ -295,7 +298,9 @@ export default function ContextPopup({
       action={<Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }}>Change</Button>}
     />
   ) : (
-    <FixedSize window={windowTokens} note={provider === 'claude' ? 'Set by Claude Code' : 'Set by this model'} />
+    <FixedSize window={windowTokens} note={provider !== 'claude' ? 'Set by this model'
+      : autoCompact && !autoCompact.enabled ? 'Auto-compact is off in Claude Code'
+        : autoCompact?.fixed ? 'Set on this computer, outside the app' : 'Set by Claude Code'} />
   );
 
   return createPortal(
@@ -320,10 +325,25 @@ export default function ContextPopup({
             <section className="space-y-2">
               <SectionLabel>Session management</SectionLabel>
               <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-                {protoDesign ? <AutoCompactPrototype design={protoDesign} ring={<ContextRing percent={contextPercent} used={usedTokens} window={windowTokens} display={contextDisplay} />} /> : <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3">
                   <ContextRing percent={contextPercent} used={usedTokens} window={windowTokens} display={contextDisplay} />
                   {sizeControl}
-                </div>}
+                </div>
+                {autoSwitch && autoPending === null && (
+                  <p className="text-2xs text-fg-muted">Summarizes itself near this size. New chats with this model use it too. Bigger sizes use more of your plan.</p>
+                )}
+                {autoPending !== null && (
+                  <Callout
+                    tone="warning"
+                    actionsPlacement="below"
+                    actions={<>
+                      <Button variant="secondary" size="sm" onClick={() => setAutoPending(null)}>Cancel</Button>
+                      <Button size="sm" onClick={() => void changeAutoSize(autoPending)}>Use {shortTokens(autoPending)}</Button>
+                    </>}
+                  >
+                    This chat holds {shortTokens(usedTokens ?? 0)}. At {shortTokens(autoPending)}, Claude Code will summarize it when you send your next message.
+                  </Callout>
+                )}
                 {chosen?.capped && windowTokens != null && (
                   <p className="text-2xs text-fg-2">This model holds up to {shortTokens(windowTokens)}, so this chat uses {shortTokens(windowTokens)}.</p>
                 )}
