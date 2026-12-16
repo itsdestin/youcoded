@@ -335,6 +335,16 @@ describe('a question nobody answered', () => {
     expect(r.tools('tool-result')).toHaveLength(1); // agy's own later `failed` adds no second result
   });
 
+  it('a turn that ends by itself closes it once, in the question\'s own words, before the turn is over', async () => {
+    const end = recordedLines('ask-accept').find((l) => l.dir === 'in' && (l.msg.result as any)?.stopReason)!;
+    const r = await asked(upToQuestion('ask-accept', undefined, [end]));
+    await vi.waitFor(() => expect(r.order.at(-1)).toBe('PermissionExpired'));
+    settled(r);
+    expect(r.tools('tool-result')[0].toolResult).toBe('This question closed before you answered it.');
+    expect(r.order.slice(-3)).toEqual(['tool-result', 'turn-complete', 'PermissionExpired']);
+    await vi.waitFor(() => expect(r.reply()?.result).toEqual({ action: 'cancel' }));
+  });
+
   it('closing the chat cancels it, and the saved copy holds a finished question for the next start', async () => {
     const store = new AgyStore(path.join(tmp, 'store'));
     const r = await asked(upToQuestion('ask-accept'), { store });

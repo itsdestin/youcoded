@@ -239,7 +239,8 @@ describe('AgyManager permissions', () => {
     const rules = { rulesFor: async () => [{ tool: 'Bash', pattern: '', action: 'allow' as const, match: 'exact' as const }], remember: async (_c: string, rule: unknown) => { saved.push(rule); } };
     const r = await ask({ rules }, {}); // rawInput {} on an execute call whose title is 'a tool'
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
-    expect(cardFor(r)!.payload.tool_input).toMatchObject({ command: '' });
+    expect(cardFor(r)!.payload.tool_name).not.toBe('Bash');
+    expect(cardFor(r)!.payload.tool_input).not.toHaveProperty('command');
     expect(cardFor(r)!.payload.permission_suggestions).toBeUndefined();
     expect(answerOf(r)).toBeUndefined();
     r.manager.respondPermission(cardFor(r)!.payload._requestId as string, { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });

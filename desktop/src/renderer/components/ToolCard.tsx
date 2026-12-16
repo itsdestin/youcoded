@@ -1396,6 +1396,9 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   );
 }
 
+/** Tools that already say what is being asked for: in the header (the command, the file, the page, the search), or, for a question, in its own buttons. */
+const SAID_WHEN_FOLDED = new Set(['Bash', 'Edit', 'Write', 'Read', 'WebFetch', 'WebSearch', 'AskUserQuestion']);
+
 interface Props {
   tool: ToolCallState;
   sessionId?: string;
@@ -1421,10 +1424,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
   // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
   const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || workflowAsk);
+  // WHY an Antigravity ask too: it asks about connected servers' tools and about tools we have no card for, where the header gives at
+  // most one argument. What the person is agreeing to is the list of arguments, so it must not be behind a click.
+  const argumentsAsk = tool.status === 'awaiting-approval' && !!tool.requestId?.startsWith('agy:') && !SAID_WHEN_FOLDED.has(tool.toolName);
+  const opensForAsk = workflowAsk || argumentsAsk;
+  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || opensForAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk || workflowAsk) setExpanded(true); }, [nestedAsk, workflowAsk]);
+  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk]);
   useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();

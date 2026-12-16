@@ -45,7 +45,9 @@ describe('what each recording shows in the chat', () => {
     const run = runs.code;
     expect(commandsAsked(run)).toEqual(['grep -rn "TODO" .', 'python -m test_calc', 'python -m test_calc']);
     const cards = run.cards();
-    expect(cards.every((c) => !c.open && !c.isError)).toBe(true);
+    expect(cards.every((c) => !c.open)).toBe(true);
+    // The first test run really failed (exit code 1): its card says so, the second one passes.
+    expect(cards.filter((c) => c.isError).map((c) => c.input.command)).toEqual(['python -m test_calc']);
     expect(cards.filter((c) => c.name === 'Read').map((c) => c.input.file_path)).toEqual(['/home/user/agy/work/src/calc.py', '/home/user/agy/work/test_calc.py']);
     expect(cards.filter((c) => c.name === 'Edit').map((c) => c.input.file_path)).toEqual(['/home/user/agy/work/src/calc.py']);
     expect(cards.filter((c) => c.name === 'Bash')[1].result).toContain('add is broken');

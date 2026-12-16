@@ -75,8 +75,8 @@ describe('AgyAcpClient tool calls and permission asks', () => {
     expect(asks[0].events.map((e) => e.type)).toEqual(['tool-use']);
     const write = events.find((e) => e.type === 'tool-result' && (e.data as { toolName?: string }).toolName === 'Write')!;
     expect(write.data).toMatchObject({ isError: false, structuredPatch: [{ newLines: 1, lines: ['+hi'] }] });
-    const bash = events.find((e) => e.type === 'tool-result' && (e.data as { toolResult: string }).toolResult.includes('Command exited with code 0'))!;
-    expect(bash.data).toMatchObject({ isError: false, toolResult: expect.stringContaining('hi') });
+    const bash = events.find((e) => e.type === 'tool-result' && (e.data as { toolName?: string }).toolName === 'Bash')!;
+    expect(bash.data).toMatchObject({ isError: false, toolResult: 'hi' }); // agy's "Command exited with code 0." wrapper is gone
     // On the wire the agent got agy's own allow_once option id back.
     expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
   });

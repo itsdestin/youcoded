@@ -39,12 +39,13 @@ describe('AcpTranslator', () => {
     expect(toolShape({ toolCallId: 'a', kind: 'read', rawInput: { Path: '/x' } })).toMatchObject({ toolName: 'Read', toolInput: { file_path: '/x' } });
     expect(toolShape({ toolCallId: 'a', kind: 'fetch', rawInput: { Url: 'https://e.test' } })).toMatchObject({ toolName: 'WebFetch', toolInput: { url: 'https://e.test' } });
     expect(toolShape({ toolCallId: 'a', kind: 'search', rawInput: { Query: 'q' } })).toMatchObject({ toolName: 'WebSearch' });
-    expect(toolShape({ toolCallId: 'a', kind: 'other', name: 'invoke_subagent', title: 'Ask helper', rawInput: { a: 1 } })).toMatchObject({ toolName: 'Ask helper', toolInput: { a: 1, agyTool: 'invoke_subagent' } });
+    expect(toolShape({ toolCallId: 'a', kind: 'other', name: 'brand_new_tool', title: 'Run brand_new_tool', rawInput: { a: 1 } })).toEqual({ toolName: 'brand_new_tool', toolInput: { a: 1 } });
     expect(toolShape({ toolCallId: 'a' }).toolName).toBe('Tool');
   });
 
-  it('never takes a Bash command or a file path from the title: no real input means an empty one', () => {
-    expect(toolShape({ toolCallId: 'a', kind: 'execute', title: 'Run rm -rf /' }).toolInput).toMatchObject({ command: '' });
+  it('never takes a Bash command or a file path from the title: no real input means no command card', () => {
+    // WHY not a Bash card with an empty command: the approval would show nothing to decide on.
+    expect(toolShape({ toolCallId: 'a', kind: 'execute', name: 'run_command', title: 'Run rm -rf /' })).toEqual({ toolName: 'run_command', toolInput: { title: 'Run rm -rf /' } });
     expect(toolShape({ toolCallId: 'a', kind: 'edit', name: 'write_file', title: 'Write /etc/passwd' }).toolInput).toMatchObject({ file_path: '' });
   });
 

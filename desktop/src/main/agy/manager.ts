@@ -307,6 +307,7 @@ export class AgyManager {
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       onSetup: (setup, via) => this.onSetup(setup, via),
+      onDrift: (what, data) => this.deps.log?.(`antigravity: ${what}`, { sessionId, ...data }),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
       ...(this.deps.store ? {
         reseed: async () => buildReseed(await this.deps.store!.readEvents(opts.cwd, sessionId)),

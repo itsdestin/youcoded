@@ -54,6 +54,8 @@ export interface AgyHostOptions {
   onUndelivered?: (info: { uuid: string; text: string }) => void;
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
+  /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
+  onDrift?: (what: string, data: { type: string; tool?: string }) => void;
 }
 
 /**
@@ -88,6 +90,7 @@ export class AgyHost {
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, OpenAsk>();
   private readonly awaiting = new Set<PendingSend>();
+  private readonly driftSeen = new Set<string>();
   private state: AgyHostState = 'starting';
   private client: Client | null = null;
   private translator: AcpTranslator;
@@ -157,6 +160,7 @@ export class AgyHost {
     // WHY identity checks in every handler: after a crash the host holds a NEW client; a late event from the old one must not touch it.
     client.on('notification', (n: AgyNotification) => { if (client === this.client) this.onNotification(n); });
     client.on('exit', (info: AgyExit) => this.onExit(client, info));
+    client.on('protocol-error', (error: Error) => this.drift('unreadable message', error.message)); // the client's own fixed words, no content
     client.setRequestHandler((request) => this.onAgentRequest(client, request));
     // WHY a fresh translator per process: its exit report and open-tool bookkeeping are per process (see AcpTranslator.processExited).
     this.translator = this.newTranslator();
@@ -327,6 +331,8 @@ export class AgyHost {
     this.destroying ??= (async () => {
       this.destroyed = true;
       this.cancelAsks();
+      // WHY: agy's commands end with it, so a saved chat must not reopen with one still "running".
+      this.emit({ events: this.translator.stopBackground(), side: [] });
       for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'This chat was closed before Antigravity confirmed the message.' });
       const client = this.client;
       this.client = null;
@@ -427,10 +433,12 @@ export class AgyHost {
   private turnEnded(client: Client, translate: () => ReturnType<AcpTranslator['update']>): void {
     if (client !== this.client) return; // a dead process's late answer: processExited already reported it
     this.inFlight = Math.max(0, this.inFlight - 1);
-    this.emit(translate());
     // WHY asks are cancelled when no prompt is left: an ask still open once the turn has ended can no longer change anything, and the
     // manager expires its card on the idle state change that follows.
+    // WHY before the turn's end is translated (as a crash and Stop do it): an unanswered question finishes its card in its own words, and
+    // the translator then closes only what is still open. The other way round the same card got two results.
     if (this.inFlight === 0) this.cancelAsks();
+    this.emit(translate());
     if (this.inFlight === 0 && this.state === 'running') this.setState('idle');
   }
 
@@ -447,12 +455,28 @@ export class AgyHost {
   private onNotification(n: AgyNotification): void {
     // WHY dropped: session/load replays the whole conversation as chunks; the chat already shows it (history is ours).
     if (this.replaying) return;
-    if (n.method !== 'session/update' || !isRecord(n.params)) return;
+    if (n.method !== 'session/update') { this.drift('unknown notification', n.method); return; }
+    if (!isRecord(n.params)) { this.drift('unusable update', n.method); return; }
     // A streamed update proves a FIRST prompt (not a steer) was accepted.
     for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
     const u = isRecord(n.params.update) ? n.params.update : null;
     if (u?.sessionUpdate === 'config_option_update') this.noteConfig(u.configOptions);
-    this.emit(this.translator.update(n.params as unknown as AcpSessionNotification));
+    if (!u) { this.drift('unusable update', n.method); return; }
+    let translation: ReturnType<AcpTranslator['update']>;
+    // WHY caught: one malformed message must cost itself, not the chat (a throw here would land in the pipe's reader).
+    try { translation = this.translator.update(n.params as unknown as AcpSessionNotification); }
+    catch { this.drift('unusable update', u.sessionUpdate, u.name); return; }
+    for (const side of translation.side) if (side.kind === 'unknown') this.drift('unknown update', side.updateKind, u.name);
+    this.emit(translation);
+  }
+
+  /** Once per kind and process: an unknown update can stream hundreds of times a turn. */
+  private drift(what: string, type: unknown, tool?: unknown): void {
+    const data = { type: String(type).slice(0, 80), ...(typeof tool === 'string' && tool ? { tool: tool.slice(0, 80) } : {}) };
+    const key = JSON.stringify([what, data]);
+    if (this.driftSeen.has(key) || this.driftSeen.size >= 100) return;
+    this.driftSeen.add(key);
+    try { this.options.onDrift?.(what, data); } catch { /* benign: a failing log must never break the chat */ }
   }
 
   private emit(translation: ReturnType<AcpTranslator['update']>): void {
@@ -486,12 +510,20 @@ export class AgyHost {
   private onAgentRequest(client: Client, request: AgyAgentRequest): Promise<unknown> {
     if (request.method === 'elicitation/create') return this.askQuestion(client, request);
     if (request.method !== 'session/request_permission' || !isRecord(request.params) || !isRecord(request.params.toolCall)) {
+      const tool = isRecord(request.params) && isRecord(request.params.toolCall) ? request.params.toolCall.name : undefined;
+      this.drift('unanswerable request', request.method, tool);
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
     if (client !== this.client || this.destroyed) return Promise.resolve(permissionResult([], 'cancel'));
     this.askProvesDelivery();
     const params = request.params as unknown as AcpPermissionRequest;
-    const translation = this.translator.permissionRequest(request.id, params);
+    let translation: ReturnType<AcpTranslator['permissionRequest']>;
+    try { translation = this.translator.permissionRequest(request.id, params); }
+    catch {
+      // WHY cancelled: an ask that cannot be drawn cannot be judged, and cancelled is the valid answer that allows nothing.
+      this.drift('unusable permission request', request.method, params.toolCall.name);
+      return Promise.resolve(permissionResult([], 'cancel'));
+    }
     return new Promise<unknown>((resolve) => {
       const ask = translation.side.find((u) => u.kind === 'permission');
       if (!ask || ask.kind !== 'permission') { resolve(permissionResult([], 'cancel')); return; }

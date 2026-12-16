@@ -12,7 +12,8 @@ import {
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
-import { QUESTION_TOOL, cardQuestions, questionsFromCall, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
+import { QUESTION_TOOL, cardQuestions, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
+import { commandOutput, namedToolShape, rawInputOf, savedImagePath, unknownToolShape, wasTerminated } from './tool-shapes';
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
 interface AgyPermissionAsk {
@@ -20,7 +21,10 @@ interface AgyPermissionAsk {
   requestId: string;
   toolUseId: string;
   toolName: string;
+  /** `shownInput` plus agy's untouched arguments as `rawInput`: what the safety checks read. */
   toolInput: Record<string, unknown>;
+  /** What the card shows: exactly the input the tool card itself was given, so the two bind to one card and nothing internal is on it. */
+  shownInput: Record<string, unknown>;
   options: AcpPermissionOption[];
 }
 
@@ -47,7 +51,13 @@ export interface TranslatorOptions {
   newUuid?: () => string;
 }
 
-interface OpenTool { toolUseId: string; toolName: string; toolInput: Record<string, unknown> }
+interface OpenTool {
+  toolUseId: string; toolName: string; status?: string;
+  /** agy marked the command as one that keeps running (`IsDaemon`). */
+  daemon: boolean;
+  /** 'background': its turn ended and it runs on. 'closed': the card was closed without a real result; a late one still fills it in. */
+  after?: 'background' | 'closed';
+}
 
 const EMPTY: AcpTranslation = { events: [], side: [] };
 
@@ -58,48 +68,54 @@ function blockText(block: AcpContentBlock | undefined): string {
 
 function str(value: unknown): string | undefined { return typeof value === 'string' && value !== '' ? value : undefined; }
 
-/** The agent's own raw input as a plain object (agy sends `rawInput` and a copy in `args`). */
-function inputOf(call: AcpToolCallFields): Record<string, unknown> {
-  const raw = isRecord(call.rawInput) ? call.rawInput : isRecord(call.args) ? call.args : {};
-  return raw;
-}
-
 function diffOf(call: AcpToolCallFields): Extract<AcpToolContent, { type: 'diff' }> | undefined {
   return (call.content ?? []).find((c): c is Extract<AcpToolContent, { type: 'diff' }> => c.type === 'diff' && typeof (c as { path?: unknown }).path === 'string');
 }
 
 /**
- * Name and input in the vocabulary our tool cards already draw, chosen by ACP `kind` (agy's names are kept in
- * `agyTool` for anything that wants them). Unknown kinds keep agy's own title so the card is never blank.
+ * Name and input in the vocabulary our tool cards already draw: tools known by name first (tool-shapes.ts), then by ACP `kind`.
+ * Anything else, and any call whose one telling argument is missing, keeps agy's tool name and raw arguments: an approval must
+ * never show an empty command, page or file.
  */
 export function toolShape(call: AcpToolCallFields): { toolName: string; toolInput: Record<string, unknown> } {
-  const raw = inputOf(call);
-  const agyTool = call.name;
+  const named = namedToolShape(call);
+  if (named) return named;
+  const raw = rawInputOf(call);
   const path = str(raw.Path) ?? str(raw.path) ?? str(raw.AbsolutePath) ?? str(raw.TargetFile) ?? str(call.locations?.[0]?.path);
-  // WHY the input is ONLY the questions: agy's question then draws, binds and finishes as the same card a native or Claude Code question does.
-  if (agyTool === 'ask_question') return { toolName: QUESTION_TOOL, toolInput: { questions: questionsFromCall(raw) } };
   switch (call.kind) {
-    case 'execute':
+    case 'execute': {
       // WHY never the title: it is agy's label for the step, not the command. A permission subject built from it could be saved as an
-      // "Always allow" rule and later approve a different command; with no real command the input is empty (and so never rememberable).
-      return { toolName: 'Bash', toolInput: { command: str(raw.CommandLine) ?? str(raw.command) ?? '', description: str(raw.toolSummary), agyTool } };
+      // "Always allow" rule and later approve a different command.
+      const command = str(raw.CommandLine) ?? str(raw.command);
+      if (!command) return unknownToolShape(call);
+      const description = str(raw.toolSummary);
+      // WHY run_in_background: agy's "keeps running" flag is what the app's background-command cards already read.
+      return { toolName: 'Bash', toolInput: { command, ...(description ? { description } : {}), ...(raw.IsDaemon === true ? { run_in_background: true } : {}) } };
+    }
     case 'edit': {
       const diff = diffOf(call);
       const file = diff?.path ?? path ?? '';
       // WHY by agy's tool name, not the diff: in the recordings `tool_call` is announced BEFORE its diff arrives
       // (the diff rides the completed update), so the card must be named from what is known at announce time.
       // An edit/replace tool (or a diff that already carries old text) is an Edit; a whole-file write is a Write.
-      if ((diff && typeof diff.oldText === 'string') || /edit|replace/i.test(agyTool ?? '')) {
-        return { toolName: 'Edit', toolInput: { file_path: file, ...(diff && typeof diff.oldText === 'string' ? { old_string: diff.oldText, new_string: diff.newText } : {}), agyTool } };
+      if ((diff && typeof diff.oldText === 'string') || /edit|replace/i.test(call.name ?? '')) {
+        // WHY agy's own Target/Replacement first: they are there from the announcement, so the approval already shows the change.
+        const change = typeof raw.Target === 'string' && typeof raw.Replacement === 'string' ? { old_string: raw.Target, new_string: raw.Replacement }
+          : diff && typeof diff.oldText === 'string' ? { old_string: diff.oldText, new_string: diff.newText } : {};
+        return { toolName: 'Edit', toolInput: { file_path: file, ...change } };
       }
-      return { toolName: 'Write', toolInput: { file_path: file, content: diff?.newText ?? str(raw.Content) ?? str(raw.content) ?? '', agyTool } };
+      return { toolName: 'Write', toolInput: { file_path: file, content: diff?.newText ?? str(raw.Content) ?? str(raw.content) ?? '' } };
     }
-    case 'read': return { toolName: 'Read', toolInput: { file_path: path ?? '', agyTool } };
-    case 'fetch': return { toolName: 'WebFetch', toolInput: { url: str(raw.Url) ?? str(raw.url) ?? str(raw.URL) ?? '', agyTool } };
-    case 'search': return { toolName: 'WebSearch', toolInput: { query: str(raw.Query) ?? str(raw.query) ?? call.title ?? '', agyTool } };
-    default:
-      // WHY agy's own title/name: an unknown tool must draw as a labelled generic card, not a blank one.
-      return { toolName: call.title ?? agyTool ?? 'Tool', toolInput: { ...raw, agyTool } };
+    case 'read': return path ? { toolName: 'Read', toolInput: { file_path: path } } : unknownToolShape(call);
+    case 'fetch': {
+      const url = str(raw.Url) ?? str(raw.url) ?? str(raw.URL);
+      return url ? { toolName: 'WebFetch', toolInput: { url } } : unknownToolShape(call);
+    }
+    case 'search': {
+      const query = str(raw.Query) ?? str(raw.query);
+      return query ? { toolName: 'WebSearch', toolInput: { query } } : unknownToolShape(call);
+    }
+    default: return unknownToolShape(call);
   }
 }
 
@@ -143,6 +159,9 @@ export class AcpTranslator {
   private readonly known = new Set<string>();
   /** Question cards already asking something: a second question never takes one over. */
   private readonly asked = new Set<string>();
+  /** This turn's task list: every `update_steps` call of a turn redraws one card (its first call's id), not a new card each time. */
+  private stepsCard: string | null = null;
+  private readonly stepsCalls = new Map<string, string>();
   private inFlight = 0;
   private exitReported = false;
   private turn = 0;
@@ -163,7 +182,7 @@ export class AcpTranslator {
 
   /** Call when a `session/prompt` request is SENT (also for a mid-turn one). */
   beginPrompt(): void {
-    if (this.inFlight === 0) this.turn += 1;
+    if (this.inFlight === 0) { this.turn += 1; this.stepsCard = null; this.stepsCalls.clear(); }
     this.inFlight += 1;
   }
 
@@ -179,9 +198,11 @@ export class AcpTranslator {
     const usage = toUsage(result.usage);
     if (result.stopReason === 'cancelled') {
       // ACP: after a cancel the client SHOULD mark unfinished tool calls cancelled.
-      events.push(...this.failOpenTools('Cancelled'));
+      // Background commands too: agy ends them with the turn it cancels (observed 1.5.32).
+      events.push(...this.failOpenTools('Cancelled'), ...this.stopBackground());
       events.push(this.event('user-interrupt', { ...(usage ? { usage } : {}) }));
     } else {
+      events.push(...this.settleOpenTools());
       events.push(this.event('turn-complete', {
         stopReason: String(result.stopReason),
         ...(this.options.model ? { model: this.options.model } : {}),
@@ -227,7 +248,7 @@ export class AcpTranslator {
     this.exitReported = true;
     this.inFlight = 0;
     const how = info.code !== null ? `exit code ${info.code}` : `signal ${info.signal ?? 'unknown'}`;
-    return { events: [...this.failOpenTools('Antigravity stopped before this step finished.'), this.event('session-error', { text: `Antigravity stopped unexpectedly (${how}).` })], side: [] };
+    return { events: [...this.failOpenTools('Antigravity stopped before this step finished.'), ...this.stopBackground(), this.event('session-error', { text: `Antigravity stopped unexpectedly (${how}).` })], side: [] };
   }
 
   /** One `session/update` notification. */
@@ -252,8 +273,8 @@ export class AcpTranslator {
         const text = blockText((u as { content: AcpContentBlock }).content);
         return text ? { events: [this.event('user-message', { text })], side: [] } : EMPTY;
       }
-      case 'tool_call': return this.toolUpdate(u as AcpToolCallFields);
-      case 'tool_call_update': return this.toolUpdate(u as AcpToolCallFields);
+      case 'tool_call':
+      case 'tool_call_update': return { events: this.toolUpdate(u as AcpToolCallFields), side: [] };
       case 'session_info_update': {
         const title = str((u as { title?: unknown }).title);
         return title ? { events: [], side: [{ kind: 'title', title }] } : EMPTY;
@@ -281,14 +302,20 @@ export class AcpTranslator {
    * and the card's respond are app-wide, so a bare agy id let Allow on chat A answer chat B's ask.
    */
   permissionRequest(requestId: string | number, request: AcpPermissionRequest): AcpTranslation {
-    const announced = this.toolUpdate(request.toolCall);
-    const shape = toolShape(request.toolCall);
+    const call = request.toolCall;
+    const events = this.toolUpdate(call);
+    const { toolName, toolInput } = toolShape(call);
+    const opened = this.open.get(call.toolCallId);
+    // WHY re-announced when the name changed: the card and the ask find each other by name. If the arguments only arrived with the
+    // ask (not seen in a recording), the same card takes the new shape instead of a second one appearing beside it.
+    // WHY never a card already asking a question: its buttons answer that question, and renaming it would take them away.
+    if (opened && opened.toolName !== toolName && !this.asked.has(opened.toolUseId)) { opened.toolName = toolName; events.push(this.event('tool-use', { toolUseId: opened.toolUseId, toolName, toolInput })); }
     const ask: AgyPermissionAsk = {
-      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: request.toolCall.toolCallId, toolName: shape.toolName,
-      // WHY rawInput too: the tool-use event keeps it, and the card/permission floor should see everything agy actually sent.
-      toolInput: { ...shape.toolInput, ...(request.toolCall.rawInput !== undefined ? { rawInput: request.toolCall.rawInput } : {}) }, options: request.options ?? [],
+      requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: opened?.toolUseId ?? call.toolCallId, toolName,
+      toolInput: { ...toolInput, ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}) }, shownInput: toolInput,
+      options: request.options ?? [],
     };
-    return { events: announced.events, side: [...announced.side, { kind: 'permission', ask }] };
+    return { events, side: [{ kind: 'permission', ask }] };
   }
 
   /**
@@ -308,7 +335,8 @@ export class AcpTranslator {
   }
 
   private questionCard(toolCallId: string | undefined, questions: AgyCardQuestion[]): { events: TranscriptEvent[]; toolUseId: string; toolInput: AgyQuestionAsk['toolInput'] } {
-    const waiting = [...this.open.values()].filter((t) => t.toolName === QUESTION_TOOL && !this.asked.has(t.toolUseId));
+    // WHY not `after`: that card was already closed at the end of its turn, and buttons on a finished card could never be pressed.
+    const waiting = [...this.open.values()].filter((t) => t.toolName === QUESTION_TOOL && !t.after && !this.asked.has(t.toolUseId));
     const call = toolCallId ? waiting.find((t) => t.toolUseId === toolCallId) : waiting.length === 1 ? waiting[0] : undefined;
     const toolUseId = call?.toolUseId ?? (toolCallId && !this.known.has(toolCallId) ? toolCallId : `question-${this.newUuid()}`);
     this.asked.add(toolUseId);
@@ -316,7 +344,7 @@ export class AcpTranslator {
     // WHY `card`: the screen finds a question's card by its input, so with other question cards open this one must not read the same as any of them.
     const toolInput = { questions, ...(waiting.length ? { card: toolUseId } : {}) };
     this.known.add(toolUseId);
-    this.open.set(toolUseId, { toolUseId, toolName: QUESTION_TOOL, toolInput });
+    this.open.set(toolUseId, { toolUseId, toolName: QUESTION_TOOL, daemon: false });
     return { events: [this.event('tool-use', { toolUseId, toolName: QUESTION_TOOL, toolInput })], toolUseId, toolInput };
   }
 
@@ -331,39 +359,111 @@ export class AcpTranslator {
     return { events: [this.event('tool-result', { toolUseId, toolName: QUESTION_TOOL, toolResult: shown, isError })], side: [] };
   }
 
-  private toolUpdate(call: AcpToolCallFields): AcpTranslation {
-    const id = call.toolCallId;
-    if (typeof id !== 'string' || id === '') return EMPTY;
-    const events: TranscriptEvent[] = [];
-    const shape = toolShape(call);
-    if (!this.known.has(id)) {
-      this.known.add(id);
-      this.open.set(id, { toolUseId: id, toolName: shape.toolName, toolInput: shape.toolInput });
-      events.push(this.event('tool-use', { toolUseId: id, toolName: shape.toolName, toolInput: { ...shape.toolInput, ...(call.rawInput !== undefined && shape.toolName !== QUESTION_TOOL ? { rawInput: call.rawInput } : {}) } }));
-    }
-    if (call.status === 'completed' || call.status === 'failed') {
-      const opened = this.open.get(id);
-      if (opened) {
-        this.open.delete(id);
-        const diff = diffOf(call);
-        const text = resultText(call);
-        events.push(this.event('tool-result', {
-          toolUseId: id,
-          toolName: opened.toolName === 'Write' || opened.toolName === 'Edit' ? opened.toolName : shape.toolName,
-          toolResult: text || (diff ? `Wrote ${diff.path}` : ''),
-          isError: call.status === 'failed',
-          ...(diff ? { structuredPatch: patchOf(diff) } : {}),
-        }));
-      }
-    }
-    return { events, side: [] };
+  private cardIdFor(call: AcpToolCallFields): string {
+    if (call.name !== 'update_steps') return call.toolCallId;
+    const known = this.stepsCalls.get(call.toolCallId);
+    if (known) return known;
+    this.stepsCard ??= call.toolCallId;
+    this.stepsCalls.set(call.toolCallId, this.stepsCard);
+    return this.stepsCard;
   }
 
-  /** Close every still-open tool card as an error so nothing keeps spinning after a cancel, failure or crash. */
+  private toolUpdate(call: AcpToolCallFields): TranscriptEvent[] {
+    const id = call.toolCallId;
+    if (typeof id !== 'string' || id === '') return [];
+    const events: TranscriptEvent[] = [];
+    if (!this.known.has(id)) {
+      this.known.add(id);
+      const { toolName, toolInput } = toolShape(call);
+      const toolUseId = this.cardIdFor(call);
+      this.open.set(id, { toolUseId, toolName, daemon: toolName === 'Bash' && toolInput.run_in_background === true });
+      events.push(this.event('tool-use', { toolUseId, toolName, toolInput }));
+    }
+    const opened = this.open.get(id);
+    if (!opened) return events;
+    if (call.status) opened.status = call.status;
+    if (call.status === 'completed' || call.status === 'failed') {
+      events.push(...this.finish(opened, call));
+      // WHY kept when it failed without a word: on Stop, agy first says only "failed" and tells what happened a moment later (recorded:
+      // cancel.jsonl). The later message fills in the card.
+      if (call.status === 'failed' && !opened.after && !resultText(call)) opened.after = 'closed';
+      else this.open.delete(id);
+    }
+    return events;
+  }
+
+  private finish(tool: OpenTool, call: AcpToolCallFields): TranscriptEvent[] {
+    const { toolUseId, toolName } = tool;
+    const failed = call.status === 'failed';
+    const diff = diffOf(call);
+    const said = resultText(call);
+    const { text, exitCode } = toolName === 'Bash' ? commandOutput(said, call.rawOutput) : { text: said, exitCode: undefined };
+    if (tool.after === 'background') {
+      // The launch was already answered at the end of its turn; this is how the command itself ended.
+      // WHY a wordless failure is "stopped": that is all agy says at first about a command it ended on Stop; one that failed by itself has a code.
+      const status = wasTerminated(text) || (failed && !text) ? 'stopped' : failed || exitCode ? 'failed' : 'completed';
+      return [
+        ...(text ? [this.event('tool-result', { toolUseId, toolName, toolResult: text, isError: false })] : []),
+        this.backgroundEnd(toolUseId, status, exitCode),
+      ];
+    }
+    const image = failed ? null : savedImagePath(call, said);
+    const result = this.event('tool-result', {
+      toolUseId, toolName, toolResult: text || (diff ? `Wrote ${diff.path}` : ''),
+      // WHY the exit code too: agy calls a command that ran "completed" even when it failed.
+      isError: failed || (exitCode !== undefined && exitCode !== 0),
+      ...(diff ? { structuredPatch: patchOf(diff) } : {}),
+    });
+    if (!image) return [result];
+    // WHY a SendUserFile pair: that is the app's card for a file made for the person, and it draws a picture as a picture.
+    const sentId = `${toolUseId}:image`;
+    return [result,
+      this.event('tool-use', { toolUseId: sentId, toolName: 'SendUserFile', toolInput: { files: [image] } }),
+      this.event('tool-result', { toolUseId: sentId, toolName: 'SendUserFile', toolResult: 'Image saved.', isError: false })];
+  }
+
+  private backgroundEnd(toolUseId: string, status: 'completed' | 'failed' | 'stopped', exitCode?: number): TranscriptEvent {
+    return this.event('background-task', { toolUseId, backgroundTask: { taskIds: [toolUseId], status, ...(exitCode !== undefined && exitCode >= 0 ? { exitCode } : {}) } });
+  }
+
+  /**
+   * A turn ended by itself with tools still open. WHY each one is settled: the chat marks an open card of a finished turn as failed.
+   *  - a command agy marked as one that keeps running, still `in_progress`: it IS running, so it gets the app's background shape.
+   *  - anything else (a question agy never raised stays `pending` for good): closed with what is known, which is only that no result came.
+   */
+  private settleOpenTools(): TranscriptEvent[] {
+    const out: TranscriptEvent[] = [];
+    for (const tool of this.open.values()) {
+      if (tool.after) continue;
+      const running = tool.daemon && tool.status === 'in_progress';
+      tool.after = running ? 'background' : 'closed';
+      out.push(this.event('tool-result', {
+        toolUseId: tool.toolUseId, toolName: tool.toolName, isError: false,
+        toolResult: running ? '' : 'The turn ended before this step reported a result.', ...(running ? { backgroundTaskId: tool.toolUseId } : {}),
+      }));
+    }
+    return out;
+  }
+
+  /** Close every tool of the running turn as an error so nothing keeps spinning after a cancel, failure or crash. */
   private failOpenTools(message: string): TranscriptEvent[] {
     const out: TranscriptEvent[] = [];
-    for (const tool of this.open.values()) out.push(this.event('tool-result', { toolUseId: tool.toolUseId, toolName: tool.toolName, toolResult: message, isError: true }));
-    this.open.clear();
+    for (const [id, tool] of this.open) {
+      if (tool.after) continue; // already answered; see `after`
+      this.open.delete(id);
+      out.push(this.event('tool-result', { toolUseId: tool.toolUseId, toolName: tool.toolName, toolResult: message, isError: true }));
+    }
+    return out;
+  }
+
+  /** agy is gone or has ended them: commands still shown as running in the background are over. */
+  stopBackground(): TranscriptEvent[] {
+    const out: TranscriptEvent[] = [];
+    for (const [id, tool] of this.open) {
+      if (tool.after !== 'background') continue;
+      this.open.delete(id);
+      out.push(this.backgroundEnd(tool.toolUseId, 'stopped'));
+    }
     return out;
   }
 }

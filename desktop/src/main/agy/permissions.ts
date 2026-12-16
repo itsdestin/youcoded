@@ -146,7 +146,7 @@ export class AgyPermissions {
     return {
       sessionId: open.sessionId, type: 'PermissionRequest', timestamp: Date.now(),
       payload: {
-        _requestId: open.ask.requestId, tool_name: open.ask.toolName, tool_input: open.ask.toolInput,
+        _requestId: open.ask.requestId, tool_name: open.ask.toolName, tool_input: open.ask.shownInput, // never `toolInput`: it carries agy's raw arguments a second time
         denyListed: open.denyListed, external: open.external,
         ...(open.floorStop ? { floorStop: open.floorStop } : {}),
         // WHY the CC-style suggestion: ToolCard offers "Always allow" for a CC ask that carries one, with no renderer change.
