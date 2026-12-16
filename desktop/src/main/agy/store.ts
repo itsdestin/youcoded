@@ -33,6 +33,8 @@ export interface AgySessionHeader {
   title?: string;
 }
 
+type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>;
+
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 
 /** Display-only events are never written (a stale error banner on resume would describe a failure that is over). */
@@ -64,6 +66,13 @@ export class AgyStore {
   private readonly chains = new Map<string, Promise<unknown>>();
   /** The streaming part still being merged, per chat (flushed at any other event, so disk order matches screen order). */
   private readonly open = new Map<string, TranscriptEvent>();
+
+  /**
+   * A Clear whose one write failed (a full disk), per file: what to change, and how many event lines stood above it.
+   * WHY kept: without it the file goes on with the OLD conversation's id and no line, and a reopen brings back what the person cleared.
+   * WHY the line's place and not "at the end": messages said since are saved meanwhile, and they belong below it.
+   */
+  private readonly owed = new Map<string, { patch: HeaderPatch; line: TranscriptEvent; above: number | null }>();
 
   /** `homeRoot` is the user's home (like NativeHome); the lane sits in `<home>/.youcoded/`. */
   constructor(homeRoot: string) { this.dir = path.join(homeRoot, '.youcoded', AGY_LANE_DIR); }
@@ -131,7 +140,7 @@ export class AgyStore {
     }
     // WHY both enqueues happen synchronously: chaining the event behind flush()'s promise lets a later call's flush slip its part in first.
     const flushed = this.flush(cwd, event.sessionId);
-    const written = this.enqueue(file, () => this.appendLine(file, event));
+    const written = this.enqueue(file, async () => { await this.payOwed(file, event.sessionId); await this.appendLine(file, event); });
     return flushed.then(() => written);
   }
 
@@ -140,9 +149,10 @@ export class AgyStore {
     const open = this.open.get(sessionId);
     const file = this.pathFor(cwd, sessionId);
     // WHY the queue tail is awaited even with no open part: callers (destroy, a read) rely on "flush returned" meaning every accepted write has landed.
+    if (!open && this.owed.has(file)) return this.enqueue(file, () => this.payOwed(file, sessionId));
     if (!open) return (this.chains.get(file) ?? Promise.resolve()).then(() => undefined);
     this.open.delete(sessionId);
-    return this.enqueue(file, () => this.appendLine(file, open));
+    return this.enqueue(file, async () => { await this.payOwed(file, sessionId); await this.appendLine(file, open); });
   }
 
   /**
@@ -150,25 +160,44 @@ export class AgyStore {
    * temp file and renamed over the original, so a crash leaves the old file or the new one, never half of line 1.
    * `line` is one event added at the end in the same replace, for a change that must never be seen without it (a Clear).
    */
-  updateHeader(cwd: string, sessionId: string, patch: Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>, line?: TranscriptEvent): Promise<boolean> {
+  updateHeader(cwd: string, sessionId: string, patch: HeaderPatch, line?: TranscriptEvent): Promise<boolean> {
     const file = this.pathFor(cwd, sessionId);
     // WHY flushed first (queued ahead, in this same tick): a streamed part still being merged belongs above the line.
     if (line) void this.flush(cwd, sessionId).catch(() => { /* benign: the part's own append already holds this rejection */ });
-    return this.enqueue(file, async () => {
+    return this.enqueue(file, () => this.replaceFile(file, sessionId, patch, line));
+  }
+
+  /** Runs inside the file's queue. Any replace also carries a Clear still owed, so the two can never overwrite each other. */
+  private async replaceFile(file: string, sessionId: string, patch: HeaderPatch, line?: TranscriptEvent): Promise<boolean> {
+    let above: number | null = null;
+    try {
       let raw: string;
       try { raw = await fs.promises.readFile(file, 'utf8'); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-      const nl = raw.indexOf('\n');
-      const header = asHeader((() => { try { return JSON.parse(nl < 0 ? raw : raw.slice(0, nl)); } catch { return null; } })(), sessionId);
+      const [first, ...lines] = raw.split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      above = lines.length;
+      const header = asHeader((() => { try { return JSON.parse(first); } catch { return null; } })(), sessionId);
       if (!header) return false;
-      let rest = nl < 0 ? '' : raw.slice(nl + 1);
-      if (line) rest += `${rest && !rest.endsWith('\n') ? '\n' : ''}${JSON.stringify(line)}\n`;
+      const owed = this.owed.get(file);
+      if (owed) lines.splice(owed.above ?? lines.length, 0, JSON.stringify(owed.line));
+      if (line) lines.push(JSON.stringify(line));
       const tmp = `${file}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmp, JSON.stringify({ ...header, ...patch }) + '\n' + rest, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.writeFile(tmp, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''), { encoding: 'utf8', mode: 0o600 });
       await fs.promises.rename(tmp, file);
+      this.owed.delete(file);
       return true;
-    });
+    } catch (error) {
+      if (line) this.owed.set(file, { patch, line, above }); // a second Clear replaces an owed one: it is the one that counts
+      throw error;
+    }
   }
+
+  /** Try an owed Clear again. WHY a failure is kept quiet: it stays owed for the next event, and the event itself must still be saved. */
+  private async payOwed(file: string, sessionId: string): Promise<void> {
+    if (this.owed.has(file)) await this.replaceFile(file, sessionId, {}).catch(() => undefined /* benign: still owed; the Clear's own failure was logged by its caller */);
+  }
+
   /**
    * Take one event line back out (the user's own line, when agy then refused the message it carried). Matched by uuid; atomic like
    * updateHeader. WHY here: the line is written when the message is sent, so a refusal must be able to remove it again.

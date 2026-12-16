@@ -303,7 +303,7 @@ export class AgyManager {
   private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
       sessionId, cwd: opts.cwd, agyPath, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
-      onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
+      onTranscriptEvent: (event) => { this.noteAnswered(sessionId, event); this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
         if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
         this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update);
@@ -440,6 +440,18 @@ export class AgyManager {
     this.observed = { state, at: (this.deps.now ?? Date.now)() };
     // WHY: the limits belong to the account that just went away; leaving them up would describe nobody.
     if (state === 'signed-out' || state === 'not-installed') this.forgetUsage();
+  }
+
+  /** What was last observed when each chat's newest message was sent. */
+  private readonly sentUnder = new Map<string, AgyStatus>();
+  /**
+   * A turn that ends normally proves agy is signed in. WHY: a refused message sets `signed-out`, and after signing in again the same chat just
+   * works, with no start or reopen to say so; the model list went on saying "signed out".
+   * WHY only for a message sent since that observation: a turn already running when the sign-out came proves nothing about now.
+   */
+  private noteAnswered(sessionId: string, event: TranscriptEvent): void {
+    if (event.type === 'user-message') this.sentUnder.set(sessionId, this.observed);
+    else if (event.type === 'turn-complete' && event.data.stopReason === 'end_turn' && this.observed.state !== 'ready' && this.sentUnder.get(sessionId) === this.observed) this.observe('ready');
   }
 
   /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
@@ -599,6 +611,7 @@ export class AgyManager {
     const cwd = storeCwd;
     this.lastAcpId.delete(sessionId);
     this.namedBy.delete(sessionId);
+    this.sentUnder.delete(sessionId);
     if (cwd && this.deps.store) await this.deps.store.flush(cwd, sessionId).catch(() => { /* benign: logged by the write itself on the next read; nothing more to do at close */ });
   }
 

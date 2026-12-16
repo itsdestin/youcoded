@@ -58,10 +58,12 @@ export async function runNativeSlashAction(
   if (action.kind !== 'compact') return false;
 
   const hostOwned = getCapabilities().sessionRecord;
+  let unknown = false;
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
   try {
     result = await window.claude.native.compact(sessionId, action.focus);
   } catch (err: any) {
+    unknown = !!err?.outcomeUnknown;
     // Surface the REAL error text rather than inventing a cause.
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
@@ -88,6 +90,9 @@ export async function runNativeSlashAction(
       afterContextTokens: null,
       aborted: true,
     });
+  // WHY no failure card: the connection dropped (a phone was locked) and the computer may well still be compacting. Its record ends the
+  // working card either way once the phone is back; on an older computer, without a record, the line above says it may have failed.
+  if (unknown) return false;
 
   // Can't-do-now refusals: the chat's strip, with the words shared by every notice that means the same thing.
   if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }

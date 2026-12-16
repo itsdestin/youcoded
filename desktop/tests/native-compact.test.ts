@@ -426,6 +426,25 @@ describe('native /compact focus propagation', () => {
     } finally { (globalThis as any).window = previous; }
   });
 
+  it('a connection lost while it compacts is not called a failure: no card, whatever the computer then says comes with its record', async () => {
+    const previous = (globalThis as any).window;
+    const lost = Object.assign(new Error('Lost the connection before the computer answered.'), { outcomeUnknown: true });
+    const compact = vi.fn().mockRejectedValue(lost);
+    (globalThis as any).window = { claude: { capabilities: { sessionRecord: true }, native: { compact } } };
+    try {
+      const dispatch = vi.fn();
+      expect(await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch })).toBe(false);
+      expect(dispatch).not.toHaveBeenCalled();
+      (globalThis as any).window.claude.capabilities.sessionRecord = false; // an older computer: the spinner ends with "may have failed"
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch.mock.calls.map(([a]) => a.type)).toEqual(['COMPACTION_COMPLETE']);
+      (globalThis as any).window.claude.capabilities.sessionRecord = true;
+      compact.mockRejectedValue(new Error('refused')); // any other rejection is still told
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch).toHaveBeenCalledWith({ type: 'CONTROL_FAILURE_CARD', sessionId: 's', op: 'compact', detail: 'refused' });
+    } finally { (globalThis as any).window = previous; }
+  });
+
   it('scopes legacy IPC cleanup to the captured pending card', async () => {
     const previous = (globalThis as any).window;
     (globalThis as any).window = { claude: { capabilities: { sessionRecord: false }, native: { compact: vi.fn(async () => ({ ok: false, reason: 'interrupted' })) } } };

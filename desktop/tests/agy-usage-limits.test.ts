@@ -111,7 +111,24 @@ describe('when the limits are read', () => {
 });
 
 describe('a signed-out account', () => {
+  it('is ready again once a message sent after signing in is answered; a turn from before the sign-out says nothing', async () => {
+    const r = rig([[...opened('A'), out('session/prompt', 3), out('session/cancel'), ...turnEnd(3)],
+      [...opened('B'), ...signedOut('session/prompt', 3), ...turn(4, 'hi')]]);
+    await r.manager.create('a', { cwd: tmp });
+    await r.manager.create('b', { cwd: tmp });
+    const sending = r.manager.send('a', 'long one');
+    await r.manager.send('b', 'hello');
+    expect(r.manager.status().state).toBe('signed-out');
+    r.clients[0].cancel('A'); // only lets the fake agy finish chat a's turn now
+    await sending;
+    await vi.waitFor(() => expect(r.types()).toContain('turn-complete'));
+    expect(r.manager.status().state).toBe('signed-out');
+    await r.manager.send('b', 'again');
+    await vi.waitFor(() => expect(r.manager.status().state).toBe('ready'));
+  });
+
   const signedOut = (method: string, id: number) => [out(method, id), err(id, -32000, 'Authentication required')];
+  const turnEnd = (id: number) => [res(id, { stopReason: 'end_turn' })];
   it.each([
     ['a message', [...opened('S', gemini), ...signedOut('session/prompt', 3)], (r: ReturnType<typeof rig>) => r.manager.send('c', 'hello')],
     ['a Compact', [...opened('S', gemini), ...turn(3, 'hi'), ...signedOut('session/prompt', 4)], async (r: ReturnType<typeof rig>) => {

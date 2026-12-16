@@ -1,5 +1,5 @@
 // AgyStore: the append-only lane for Antigravity chats (temp dirs, no agy involved).
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,6 +41,51 @@ describe('AgyStore', () => {
     expect(await store.readEvents('/work/proj', 'a')).toEqual([one, clear]);
     expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-2' });
     expect(await store.updateHeader('/work/proj', 'gone', { acpSessionId: 'X' }, clear)).toBe(false);
+  });
+
+  const typesOnDisk = async (store: AgyStore) => (await store.readEvents('/work/proj', 'a')).map((e) => (e.data as { text?: string }).text ?? e.type);
+  const failReplace = (times: number) => {
+    const spy = vi.spyOn(fs.promises, 'rename');
+    for (let i = 0; i < times; i++) spy.mockRejectedValueOnce(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
+    return spy;
+  };
+  const says = (text: string) => ev('user-message', { text });
+
+  it('a Clear that could not be saved is saved with the next event, above it', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', says('old'));
+    const spy = failReplace(1);
+    await expect(store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, ev('context-clear', {}))).rejects.toThrow('no space left');
+    await store.append('/work/proj', says('new'));
+    spy.mockRestore();
+    expect(await typesOnDisk(store)).toEqual(['old', 'context-clear', 'new']);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-2' });
+  });
+
+  it('keeps every message while that goes on failing, and the line still lands where the Clear was, once', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', says('old'));
+    const spy = failReplace(3);
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, ev('context-clear', {})).catch(() => undefined);
+    await store.append('/work/proj', says('one'));
+    await store.append('/work/proj', says('two'));
+    await store.updateHeader('/work/proj', 'a', { title: 'T' });
+    await store.append('/work/proj', says('three'));
+    spy.mockRestore();
+    expect(await typesOnDisk(store)).toEqual(['old', 'context-clear', 'one', 'two', 'three']);
+    expect(await store.readHeader('/work/proj', 'a')).toMatchObject({ acpSessionId: 'ACP-2', title: 'T' });
+  });
+
+  it('closing the chat also tries again, when nothing was said after that Clear', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    const spy = failReplace(1);
+    await store.updateHeader('/work/proj', 'a', { acpSessionId: 'ACP-2' }, ev('context-clear', {})).catch(() => undefined);
+    await store.flush('/work/proj', 'a');
+    spy.mockRestore();
+    expect(await typesOnDisk(new AgyStore(path.join(tmp, `home-${n - 1}`)))).toEqual(['context-clear']);
   });
 
   it('a streamed reply still being merged, or a torn last line, stays above and apart from that line', async () => {
