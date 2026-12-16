@@ -2605,6 +2605,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
             floorStop: action.floorStop,
             permissionMode: action.permissionMode,
             chainsHonoured: action.chainsHonoured,
+            askedBy: { childId: action.specialist.childId, agentType: action.specialist.agentType, title: action.specialist.title },
           };
           const target = inputIdx >= 0 ? inputIdx : nameIdx;
           if (target >= 0) {

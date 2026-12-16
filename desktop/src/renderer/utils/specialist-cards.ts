@@ -22,12 +22,13 @@ export function needsUserAnswer(row: AskShaped): boolean {
 }
 
 /**
- * Specialists 1c: does this Task card hold a helper's ask that is waiting on
- * the user — a permission ask OR the helper's own sudo password ask? The
+ * Specialists 1c: does this helper card (`Task` = our own engine, `Agent` = Claude Code and
+ * Antigravity) hold a helper's ask that is waiting on the user — a permission ask OR the helper's own sudo password ask? The
  * card opens itself when it does (ToolCard, AgentSections).
  */
 export function hasNestedAsk(tool: ToolCallState): boolean {
-  if (tool.toolName !== 'Task' || !tool.subagentSegments) return false;
+  // WHY both names: with `Task` alone, a Claude Code helper's ask sat inside its card and nothing at the bottom of the chat said so.
+  if ((tool.toolName !== 'Task' && tool.toolName !== 'Agent') || !tool.subagentSegments) return false;
   return tool.subagentSegments.some(s => s.type === 'tool' && needsUserAnswer(s));
 }
 
@@ -70,7 +71,7 @@ function askIdOf(row: AskShaped): string | undefined {
 }
 
 /**
- * Every helper request waiting on the user, in any Task card of the session,
+ * Every helper request waiting on the user, in any helper card of the session,
  * as top-level-shaped cards carrying `specialist` (so ToolCard says "Wren …
  * wants to:"). WHY: a helper's request used to exist only inside its Task
  * card — often a background hire's card several turns up, folded into a tool
@@ -100,9 +101,10 @@ export function helperAsksOf(toolCalls: Map<string, ToolCallState>): ToolCallSta
       out.push({
         ...segmentToToolState(seg),
         specialist: {
-          childId: card.specialistRun?.childId ?? card.agentId ?? id,
-          agentType: card.specialistRun?.agentType ?? 'specialist',
-          title: card.specialistRun?.title ?? 'A specialist',
+          // Our own engine's run record names its helper; for the others the ask itself said who asks.
+          childId: card.specialistRun?.childId ?? seg.askedBy?.childId ?? card.agentId ?? id,
+          agentType: card.specialistRun?.agentType ?? seg.askedBy?.agentType ?? 'specialist',
+          title: card.specialistRun?.title ?? seg.askedBy?.title ?? 'A specialist',
         },
       });
     }

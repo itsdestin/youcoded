@@ -422,6 +422,8 @@ export type SubagentSegment =
       floorStop?: FloorStop;
       permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
       chainsHonoured?: boolean;
+      /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
+      askedBy?: { childId: string; agentType: string; title: string };
       /** Remote access batch 2: the request id a resolution cleared this row of, kept so a
        *  later expiry (a parent's cancel sends Resolved, then Expired) still finds it. */
       resolvedRequestId?: string;
