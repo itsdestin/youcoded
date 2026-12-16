@@ -64,6 +64,14 @@ describe('what is in the table and who may call it', () => {
     expect(setModel).toHaveBeenCalledTimes(1);
   });
 
+  it('native:switch-model with a mode sets only Antigravity\'s own mode, from the computer and a phone, and never the app\'s permission mode', async () => {
+    const setMode = vi.fn(async () => ({ status: 'switched' })); const setModel = vi.fn(); const setEffort = vi.fn(); const setPermissionMode = vi.fn();
+    const rt: any = { agy: { has: () => true, setMode, setModel, setEffort }, nativeHost: { setPermissionMode } };
+    for (const ctx of [desktopCtx(rt), phoneCtx(rt)]) await call('native:switch-model', { sessionId: 'a', binding: { providerId: 'antigravity', modelId: '', mode: 'auto' } }, ctx);
+    expect(setMode.mock.calls).toEqual([['a', 'auto'], ['a', 'auto']]);
+    expect([setModel, setEffort, setPermissionMode].every((f) => f.mock.calls.length === 0)).toBe(true);
+  });
+
   it('the push channels and the capability flag are not entries', () => {
     for (const n of NOT_ENTRIES) expect(findChannel(n)).toBeUndefined();
   });

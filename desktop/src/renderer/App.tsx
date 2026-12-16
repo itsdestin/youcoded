@@ -154,6 +154,7 @@ import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-stor
 import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
+import { cycleAgyMode } from './state/agy-mode';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -3540,7 +3541,9 @@ function AppInner() {
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
     if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
-    // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. An Antigravity (or native) chat has no PTY; without
+    // Antigravity's modes are its own and are set through its process, not a terminal key (state/agy-mode.ts).
+    if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity') { void cycleAgyMode(sessionId); return; }
+    // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. A native chat has no PTY; without
     // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
     if (!isClaudeCode(sessionsRef.current.find((x) => x.id === sessionId)?.provider)) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
@@ -4286,7 +4289,7 @@ function AppInner() {
                   // WHY three named runtimes (was: native, else Claude): an Antigravity bar gets its own chips (context, mode) and never Claude's subscription chips.
                   // A shell session has no status bar of its own here, so the remaining arm is the legacy Claude Code bar.
                   provider={currentSession?.provider === 'antigravity' ? 'antigravity' : isNativeSession ? 'native' : 'claude'}
-                  // WHY none for Antigravity: its mode is shown in agy's own words by the bar itself (agy:side-update); YouCoded's Claude/native cycle is not its mode.
+                  // WHY none for Antigravity: its mode is shown in agy's own words by the bar itself (agy:side-update); YouCoded's Claude/native cycle is not its mode. Its chip still calls onCyclePermission.
                   permissionMode={isPendingTab || isPastTabId(sessionId) || currentSession?.provider === 'antigravity' ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}
                   permissionPending={!!sessionId && modePending.has(`mode:${sessionId}`)}

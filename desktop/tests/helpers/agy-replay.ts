@@ -23,8 +23,10 @@ import { FAKE_AGY } from './agy-acp-harness';
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
-export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring'] as const;
-/** `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring',
+  'mode-auto', 'mode-auto-mcp', 'mode-accept-edits', 'mode-midturn', 'mode-plan-reply'] as const;
+/** `mode-*` (1.5.32, 2026-12-16): what each mode asks about, a mode changed during a turn, and a plan answered with "Go ahead".
+ * `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
  * `cancel`: Stop while a background command and an ordinary one run. */
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
 /**
@@ -92,7 +94,13 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
   const recording = recordedLines(name);
   const requests = recording.filter((l) => l.dir === 'out' && l.msg.method !== undefined);
   const stop = requests.findIndex((l) => !APP_SENDS.has(l.msg.method!));
-  const steps = (stop < 0 ? requests : requests.slice(0, stop)).map((l) => ({ method: l.msg.method!, params: l.msg.params as Record<string, any> }));
+  const steps = (stop < 0 ? requests : requests.slice(0, stop)).map((l) => ({ method: l.msg.method!, params: l.msg.params as Record<string, any>, line: l }));
+  /** True when agy was still answering the prompt before this step: the replay must not wait for that turn to end first. */
+  const duringTurn = (step: { line: RecordedLine }): boolean => {
+    const at = recording.indexOf(step.line);
+    const prompt = recording.slice(0, at).reverse().find((l) => l.dir === 'out' && l.msg.method === 'session/prompt');
+    return !!prompt && recording.findIndex((l) => l.dir === 'in' && l.msg.method === undefined && l.msg.id === prompt.msg.id) > at;
+  };
   const chosen = (configId: string): string | undefined => steps.find((s) => s.method === 'session/set_config_option' && s.params.configId === configId)?.params.value;
 
   const run: AgyReplay = {
@@ -152,14 +160,14 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
         const prompt = step.params.prompt as AcpContentBlock[];
         run.sends.push(await orFail(options.send ? options.send(host, prompt) : host.send(promptText(prompt))));
         // WHY not just send(): it resolves on delivery; the turn is over when the host leaves `running`.
-        if (steps[i + 1]?.method !== 'session/cancel') await idle();
+        if (!(steps[i + 1] && duringTurn(steps[i + 1]))) await idle();
       } else if (step.method === 'session/cancel') {
         await orFail(new Promise<void>((resolve) => { wakeUpdates = () => { if (updates >= updatesBeforeCancel) resolve(); }; wakeUpdates(); }));
         host.stop();
         await idle();
-      } else if (step.method === 'session/set_config_option' && step.params.configId !== 'model' && step.params.configId !== 'thought_level') {
-        // The host has no call for the permission mode yet, so the recorded choice goes through the same client. (Model and level: host.start.)
-        await orFail(client.setConfigOption(host.agySessionId!, step.params.configId, step.params.value));
+      } else if (step.method === 'session/set_config_option' && step.params.configId === 'mode') { // (Model and level: host.start.)
+        await orFail(host.setMode(step.params.value));
+        await idle();
       }
     }
     const finished = new Promise<{ waitingFor: string | null }>((resolve) => {

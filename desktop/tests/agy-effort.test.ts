@@ -60,7 +60,8 @@ describe('AgyHost family and effort', () => {
     expect(await r.host.setModel('gemini-pro-orchestrator')).toEqual({ ok: true });
     const set = r.sent().filter((m) => m.method === 'session/set_config_option');
     expect(set.map((m) => m.params)).toEqual([{ sessionId: 'S', configId: 'model', value: 'gemini-pro-orchestrator' }]);
-    expect(r.configs().at(-1)).toEqual({ kind: 'config', family: { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }, levels: [] });
+    expect(r.configs().at(-1)).toMatchObject({ kind: 'config', family: { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' }, levels: [] });
+    expect(r.configs().at(-1)).not.toHaveProperty('level');
   });
 
   it('switching to carbon drops Extra and agy keeps High; the level list follows what agy answered', async () => {

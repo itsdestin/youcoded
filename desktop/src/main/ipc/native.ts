@@ -233,7 +233,9 @@ export const nativeChannels: MainChannelDef[] = [
         // WHY effort rides the same channel (no new one): `{ providerId:'antigravity', modelId:'', effort }` sets the thinking level and nothing else;
         // a binding with a modelId sets the FAMILY and never touches the level. The phone door is already open for this channel, and the answers are identical.
         if (ctx.runtime.agy.has(sessionId)) {
-          const effort = (binding as { effort?: unknown }).effort;
+          const { effort, mode } = binding as { effort?: unknown; mode?: unknown };
+          // WHY not native:set-permission-mode: that channel's word is recorded as the app's own `permissionMode`, where "auto" switches a check off.
+          if (typeof mode === 'string' && mode) return await ctx.runtime.agy.setMode(sessionId, mode);
           if (typeof effort === 'string' && effort) return await ctx.runtime.agy.setEffort(sessionId, effort);
           return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
         }

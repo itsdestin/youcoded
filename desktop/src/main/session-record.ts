@@ -211,6 +211,8 @@ interface Rec {
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
   sessionContext?: unknown;
+  /** An Antigravity chat's latest model, level and mode (its `config` side update). */
+  agyConfig?: Record<string, unknown>;
   /** A native model reached 'loaded' at some point. WHY (sync-fix3 review): the screen's Reload button needs it, and a screen that opens late never saw that state. */
   modelEverLoaded: boolean;
   facts: Omit<SessionFacts, 'awaitingCount' | 'queued'>;
@@ -714,6 +716,9 @@ export class SessionRecords {
     const out: Array<{ type: string; payload: unknown }> = [];
     if (rec.sessionContext) out.push({ type: 'native:session-context', payload: { sessionId, context: rec.sessionContext } });
     if (rec.facts.model) out.push({ type: 'session:live', payload: { sessionId, kind: 'model', model: rec.facts.model } });
+    // Antigravity says its model, level and mode only when they change; a window or phone that opens later needs the last word (WHY the mode
+    // matters most: without it the screen could not show that this chat is in Auto). It never becomes `permissionMode`: see agy-model-types.ts.
+    if (rec.agyConfig) out.push({ type: 'agy:side-update', payload: { sessionId, update: rec.agyConfig } });
     if (rec.nativeStartup) out.push({ type: 'session:live', payload: { sessionId, kind: 'native-startup', state: rec.nativeStartup } });
     if (rec.terminalMode) out.push({ type: 'session:permission-mode', payload: { sessionId, mode: rec.terminalMode } });
     // A native session's local-model state (sync-fix3): the host pushes it only when it CHANGES, so a screen that opens later (a phone, a second
@@ -815,6 +820,7 @@ export class SessionRecords {
 
   private fold(rec: Rec, type: string, payload: unknown): void {
     const f = rec.facts;
+    if (type === 'agy:side-update') { const update = asObject(asObject(payload).update); if (update.kind === 'config') rec.agyConfig = update; return; }
     if (type === 'native:session-context') { rec.sessionContext = asObject(payload).context ?? null; return; }
     if (type === 'native:permission-mode') {
       const mode = asObject(payload).mode;

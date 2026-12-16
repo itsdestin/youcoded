@@ -45,6 +45,10 @@ export interface AgyHostOptions {
   hadMessages?: boolean;
   /** YouCoded's own tool servers for this chat, given to agy on every start, resume and load (also after a crash). */
   tools?: AgyChatTools;
+  /** The mode this chat was last in, as agy confirmed it. Applied on every start and resume: a resumed agy conversation always comes back in Default. */
+  modeId?: string;
+  /** agy confirmed another mode for this chat (the person chose it, or agy changed it itself). Not called while a chat is opening. */
+  onModeChange?: (modeId: string) => void;
   /** Path to `agy`; resolved by the caller. Default: the client's own default (`agy` through the app's PATH lookup). */
   agyPath?: string;
   resolveCommand?: (command: string) => string;
@@ -181,6 +185,7 @@ export class AgyHost {
       try {
         this.noteConfig(setup.configOptions);
         await this.applyChoice(client, setup.sessionId);
+        await this.restoreMode(client, setup.sessionId);
       } catch (error) {
         // WHY close, then rethrow: the caller never receives `setup`, so it could not close the session itself and agy would keep an orphan.
         await client.closeSession(setup.sessionId).catch(() => { /* benign: the choice's own error below is what the caller needs */ });
@@ -190,7 +195,6 @@ export class AgyHost {
       this.needsSeed = false;
       this.hasContent = !!seedContext;
       this.reportSetup(setup, 'new');
-      this.reportMode(setup);
       this.setState('idle');
       return setup;
     } catch (error) {
@@ -202,15 +206,6 @@ export class AgyHost {
 
   private reportSetup(setup: AcpSessionSetup | null | undefined, via: 'new' | 'resume'): void {
     try { if (setup) this.options.onSetup?.(setup, via); } catch { /* benign: observing agy's answer must never break the chat */ }
-  }
-
-  /**
-   * The permission mode a conversation starts in. WHY read from the setup: agy sends a mode update only when the mode CHANGES, so after a Clear
-   * (a new conversation, back in agy's default) the screen would keep showing the old one.
-   */
-  private reportMode(setup: AcpSessionSetup | null | undefined): void {
-    const mode = setup?.modes?.currentModeId;
-    if (typeof mode === 'string' && mode) this.options.onSideUpdate?.({ kind: 'mode', currentModeId: mode });
   }
 
   /** Spawn a client, wire it and run `initialize`. A failed handshake closes the client again before throwing. */
@@ -282,12 +277,12 @@ export class AgyHost {
     this.hasContent ||= this.options.hadMessages !== false;
     this.noteConfig(attached?.configOptions);
     this.reportSetup(attached, 'resume');
-    this.reportMode(attached);
     // WHY the family, then the level, again: a resumed session keeps agy's last choice; what the person chose for this chat wins.
     // WHY reported, not swallowed: the person chose it; silently answering from another model is a wrong answer they cannot see.
     await this.applyChoice(client, acpSessionId).catch((error) => {
       this.emit(this.translator.modelRefused(agentWords(error)));
     });
+    try { await this.restoreMode(client, acpSessionId); } catch (error) { await this.discard(client); this.setState('dead'); throw error; }
     this.setState('idle');
     return { ok: true, via };
   }
@@ -328,6 +323,11 @@ export class AgyHost {
     const view = parseConfigOptions(configOptions);
     if (!view) return;
     this.config = view;
+    this.followMode();
+    this.publishConfig(view);
+  }
+
+  private publishConfig(view: ConfigView): void {
     const state = configState(view);
     const key = JSON.stringify(state);
     if (key === this.lastConfigKey) return;
@@ -352,6 +352,26 @@ export class AgyHost {
     }
   }
 
+  /**
+   * Put the chat back in the mode the person chose. Called each time an agy conversation is opened behind this chat (new, resumed, reseeded,
+   * or after a Clear), because agy opens every one in Default (recorded). Throws only when the process is gone.
+   * WHY the saved mode is given up when agy will not take it: the chip then says what is really on, and a later reopen must not jump from
+   * that to a mode that asks less.
+   */
+  private async restoreMode(client: Client, sessionId: string): Promise<void> {
+    const mode = this.options.modeId;
+    if (!mode || !this.config?.mode || mode === this.config.mode) return;
+    if (this.config.modes.some((m) => m.value === mode)) {
+      try { this.noteConfig((await client.setConfigOption(sessionId, 'mode', mode)).configOptions); }
+      catch (error) { if (error instanceof AgyProcessError) throw error; }
+    }
+    const real = this.config.mode;
+    if (real === mode) return;
+    this.drift('mode not restored', mode);
+    this.options.modeId = real;
+    this.options.onModeChange?.(real);
+  }
+
   /** `adopted` runs in the SAME microtask turn as agy's answer: see setModel for why it must not wait. */
   private async sendModel(client: Client, sessionId: string, modelId: string, adopted?: () => void): Promise<void> {
     if (this.isFamily(modelId)) { const answer = await client.setConfigOption(sessionId, 'model', modelId); adopted?.(); this.noteConfig(answer.configOptions); }
@@ -374,6 +394,25 @@ export class AgyHost {
   /** Set the thinking level of the open conversation (ACP `session/set_config_option` thought_level). Same rules as setModel. */
   async setEffort(level: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     return this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'thought_level', level)).configOptions); }, () => { this.options.effort = level; });
+  }
+
+  /**
+   * Put the open conversation in one of agy's own modes (ACP `session/set_config_option` mode); allowed while a turn runs (measured: it
+   * counts from the next step). Nothing changes on screen until agy's answer says so.
+   * WHY refused with no process, unlike a model: the mode decides what runs without asking, so it is never shown on a promise.
+   */
+  async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!this.client) return { ok: false, reason: 'Antigravity is not running for this chat.' };
+    if (!this.config?.modes.some((m) => m.value === modeId)) return { ok: false, reason: 'Antigravity does not offer this mode.' };
+    return this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined);
+  }
+
+  /** Follow the mode agy says the chat is in. WHY not while opening: agy first reports Default, which would overwrite the saved choice. */
+  private followMode(): void {
+    const mode = this.config?.mode;
+    if (!mode || this.state === 'starting' || mode === (this.options.modeId ?? 'default') || !this.config?.modes.some((m) => m.value === mode)) return;
+    this.options.modeId = mode;
+    this.options.onModeChange?.(mode);
   }
 
   /** The level the person chose for this chat, as agy now has it (a family switch may have reset it); undefined when they never chose one. */
@@ -710,6 +749,11 @@ export class AgyHost {
     for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
     const u = isRecord(n.params.update) ? n.params.update : null;
     if (u?.sessionUpdate === 'config_option_update') this.noteConfig(u.configOptions);
+    if (u?.sessionUpdate === 'current_mode_update' && typeof u.currentModeId === 'string' && this.config) {
+      this.config = { ...this.config, mode: u.currentModeId };
+      this.followMode();
+      this.publishConfig(this.config);
+    }
     if (!u) { this.drift('unusable update', n.method); return; }
     let translation: ReturnType<AcpTranslator['update']>;
     // WHY caught: one malformed message must cost itself, not the chat (a throw here would land in the pipe's reader).

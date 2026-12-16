@@ -1199,13 +1199,20 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
-      {/* Antigravity's own mode, in its own words (decision Q-5). The existing chip position and look; not a button, because agy's modes are changed
-          in agy, not cycled here (no invented cycle order). */}
-      {runtime === 'antigravity' && agySide.modeId && (
-        <Tooltip text="Antigravity's mode for this chat">
-          <span className="px-1.5 py-0.5 rounded-sm border border-edge-dim bg-panel text-fg-2">{agyModeWords(agySide.modeId)}</span>
-        </Tooltip>
-      )}
+      {/* Antigravity's own mode, in its own words (decision Q-5): the chip's place and look, cycling the modes it reports, in its order.
+          The tooltip is its own description and nothing more: what each mode really asks about is Antigravity's judgement, not ours to promise. */}
+      {runtime === 'antigravity' && agySide.modeId && (() => {
+        const mode = agySide.config?.modes?.find((m) => m.value === agySide.modeId);
+        const canCycle = !!onCyclePermission && (agySide.config?.modes?.length ?? 0) > 1;
+        return (
+          <Tooltip text={`${mode?.description ?? "Antigravity's mode for this chat"}${canCycle ? ' Click to change mode (Shift+Tab)' : ''}`}>
+            <button
+              onClick={canCycle ? onCyclePermission : undefined} aria-disabled={!canCycle || undefined} aria-busy={agySide.modePending || undefined}
+              className={`px-1.5 py-0.5 rounded-sm border border-edge-dim bg-panel text-fg-2 ${canCycle ? 'cursor-pointer hover:brightness-125' : 'cursor-default'} transition-colors${agySide.modePending ? ' opacity-60' : ''}`}
+            >{mode?.name ?? agyModeWords(agySide.modeId)}</button>
+          </Tooltip>
+        );
+      })()}
 
       {/* Permission mode chip — always second */}
       {permissionMode && runtime !== 'antigravity' && (

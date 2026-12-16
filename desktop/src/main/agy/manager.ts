@@ -102,8 +102,6 @@ export interface AgyManagerDeps {
   reporter?: { plugin: Pick<AgyReporterPlugin, 'beforeChat'> & AgyReporterControls; channel: Pick<AgyReportChannel, 'open'> };
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
-  /** Overrides AGY_REMEMBERED_ALLOW_ENABLED (tests). */
-  rememberedAllowEnabled?: () => boolean;
   log?: AgyPermissionDeps['log'];
   /** Extra host options per chat — tests use it to run the fake agy. Never set in the app. */
   hostOptions?: (sessionId: string) => Partial<AgyHostOptions>;
@@ -126,7 +124,7 @@ const PROBE_CLOSE_WAIT_MS = 2000;
 /** The answer to a live model/effort switch: `detail` is agy's own message when it refused. */
 type SetResult = { status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
 
-export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string }
+export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string; mode?: string }
 
 export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
@@ -157,7 +155,6 @@ export class AgyManager {
       cwdOf: (sessionId) => this.cwds.get(sessionId),
       rulesFor: deps.rules?.rulesFor ?? (async () => []),
       remember: deps.rules?.remember ?? (async () => undefined),
-      ...(deps.rememberedAllowEnabled ? { enabled: deps.rememberedAllowEnabled } : {}),
       ...(deps.log ? { log: deps.log } : {}),
     });
     this.questions = new AgyQuestions({
@@ -333,7 +330,7 @@ export class AgyManager {
     const modelId = opts.modelId ?? saved.model;
     // WHY the level is independent of the family: a person can choose only a level on agy's default family; resume re-applies just that.
     const effort = opts.effort ?? saved.effort;
-    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
+    const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
     const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
     // WHY the saved chat's own folder: the comment tools are confined to the folder the chat really runs in.
     const host = this.makeHost(sessionId, create, agyPath, await tools(saved.cwd), said !== null);
@@ -373,7 +370,8 @@ export class AgyManager {
    */
   private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, tools: AgyChatTools, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
+      sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
+      onModeChange: (mode) => { void this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }).catch((e) => this.deps.log?.('antigravity mode could not be saved', { sessionId, error: String(e) })); },
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
         if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
@@ -644,6 +642,14 @@ export class AgyManager {
     if (!result.ok) return { status: 'failed', reason: 'error', detail: result.reason };
     await this.saveChoice(sessionId, host, { effort: host.chosenEffort ?? level });
     return { status: 'switched' };
+  }
+
+  /** Put this chat in one of agy's own modes, live. The saved copy follows through onModeChange, once agy has confirmed it. */
+  async setMode(sessionId: string, mode: string): Promise<SetResult> {
+    const host = this.hosts.get(sessionId);
+    if (!host) return { status: 'failed', reason: 'not-live' };
+    const result = await host.setMode(mode);
+    return result.ok ? { status: 'switched' } : { status: 'failed', reason: 'error', detail: result.reason };
   }
 
   private async saveChoice(sessionId: string, host: AgyHost, patch: { model?: string; effort?: string }): Promise<void> {

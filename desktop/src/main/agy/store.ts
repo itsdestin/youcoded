@@ -29,11 +29,13 @@ export interface AgySessionHeader {
   model?: string;
   /** The thinking level the person chose. Absent = never chose. */
   effort?: string;
+  /** The Antigravity mode the chat was last in. Absent = never left Default. */
+  mode?: string;
   createdAt: number;
   title?: string;
 }
 
-type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'title'>>;
+type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'effort' | 'mode' | 'title'>>;
 
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 

@@ -6,6 +6,9 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, act, fireEvent } from '@testing-library/react';
 import { reduceAgySide, applyAgySideUpdate, getAgySide, useAgySide, resetAgySideForTests, forgetAgySide, agyModeWords } from '../src/renderer/state/agy-side-store';
+import { getChatNotice } from '../src/renderer/state/chat-notice-store';
+import { MODE_UNCHANGED } from '../src/renderer/utils/notice-words';
+import { cycleAgyMode, nextAgyMode } from '../src/renderer/state/agy-mode';
 import { handleAgySideUpdate, agyCommandEntries, contextRestoredLabel, planLabel, QUESTION_SKIPPED_LABEL, AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
@@ -201,6 +204,40 @@ describe('the status bar for an Antigravity chat', () => {
     bar();
     expect(screen.getByText('Accept edits')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Context: 50% remaining/ })).toBeInTheDocument();
+  });
+  const modes = [{ value: 'default', name: 'Default', description: 'Ask before edits.' }, { value: 'auto', name: 'Auto', description: 'Approve edits and safe commands; ask before irreversible actions.' }, { value: 'plan', name: 'Plan' }];
+  const config = (mode: string) => act(() => { applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'a', name: 'A' }, levels: [], mode, modes } }); });
+  const switching = () => { const answers: Array<(v: unknown) => void> = []; const switchModel = vi.fn(() => new Promise((r) => { answers.push(r); })); (window as any).claude.native = { switchModel }; return { switchModel, answers }; };
+
+  it('the mode chip asks Antigravity for its next mode, is dimmed until it answers, and changes only when Antigravity says so', async () => {
+    const { switchModel, answers } = switching();
+    config('default');
+    bar({ onCyclePermission: () => { void cycleAgyMode(S); } });
+    const chip = () => screen.getByRole('button', { name: /^(Default|Auto|Plan)$/ });
+    fireEvent.click(chip()); fireEvent.click(chip()); // a second press waits for the first
+    expect(switchModel.mock.calls).toEqual([[S, { providerId: 'antigravity', modelId: '', mode: 'auto' }, false]]);
+    expect(chip()).toHaveTextContent('Default');
+    expect(chip()).toHaveAttribute('aria-busy', 'true');
+    config('auto');
+    await act(async () => { answers[0]({ status: 'switched' }); });
+    expect(chip()).toHaveTextContent('Auto');
+    expect(chip()).not.toHaveAttribute('aria-busy');
+    config('plan');
+    expect(nextAgyMode(S)).toBe('default');
+  });
+  it('a refused change leaves the chip on the real mode and says it did not change', async () => {
+    const { answers } = switching();
+    config('default');
+    const done = cycleAgyMode(S);
+    answers[0]({ status: 'failed', reason: 'error' });
+    await done;
+    expect(getAgySide(S)).toMatchObject({ modeId: 'default', modePending: false });
+    expect(getChatNotice(S)?.text).toBe(MODE_UNCHANGED);
+  });
+  it('a chat that opened in Default and was put back in its saved mode is not shown as Default by the older mode message', () => {
+    config('auto');
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'default' } });
+    expect(getAgySide(S).modeId).toBe('auto');
   });
   it('shows no context chip before agy says a size (nothing invented)', () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['context']));

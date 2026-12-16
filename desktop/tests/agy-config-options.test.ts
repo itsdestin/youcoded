@@ -10,7 +10,7 @@ const level = { id: 'thought_level', category: 'thought_level', currentValue: 'h
 describe('parseConfigOptions', () => {
   it('reads the model family list, the current family, the levels and the current level', () => {
     expect(parseConfigOptions([model, level, { id: 'mode', category: 'mode' }])).toEqual({
-      model: 'gemini-4-neon', modelOptions: model.options, levels: level.options, level: 'high',
+      model: 'gemini-4-neon', modelOptions: model.options, levels: level.options, level: 'high', modes: [],
     });
   });
   it('a family with no thought_level option has NO levels (an empty list, not a guess)', () => {

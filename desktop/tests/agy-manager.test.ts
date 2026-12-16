@@ -5,6 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyManager, shouldTearDownAfterFailedStart, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyModelCache } from '../src/main/agy/model-cache';
+import { agyRuleScope } from '../src/main/agy/grants';
 import { AgyPermissions } from '../src/main/agy/permissions';
 import { AgyStore } from '../src/main/agy/store';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
@@ -29,11 +30,11 @@ function script(...steps: Step[]): string {
   return file;
 }
 /** A script in which agy asks permission for ONE tool call, waits for the answer, then ends the turn. */
-function askScript(toolInput: Record<string, unknown>, kind = 'execute'): string {
+function askScript(toolInput: Record<string, unknown>, kind = 'execute', name = 'run_command'): string {
   return script(
     out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3),
     { dir: 'in', msg: { jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 'S',
-      toolCall: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', kind, title: 'a tool', rawInput: toolInput, args: toolInput },
+      toolCall: { sessionUpdate: 'tool_call', toolCallId: 'c1', name, kind, title: 'a tool', rawInput: toolInput, args: toolInput },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } } },
     { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } },
     res(3, { stopReason: 'end_turn' }),
@@ -177,8 +178,7 @@ describe('AgyManager permissions', () => {
   const cardFor = (r: Rig) => r.hooks.find((h) => h.type === 'PermissionRequest');
   const answerOf = (r: Rig) => r.sent().find((m) => m.result && m.id === '1')?.result;
   async function ask(over: Partial<AgyManagerDeps> = {}, input: Record<string, unknown> = ECHO, kind = 'execute') {
-    // WHY explicit: the product default for client-side Always allow is OFF (not yet approved); these tests exercise the code behind the switch.
-    const r = rig([askScript(input, kind)], { rememberedAllowEnabled: () => true, ...over });
+    const r = rig([askScript(input, kind)], over);
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.send('yc-1', 'go');
     return r;
@@ -236,7 +236,7 @@ describe('AgyManager permissions', () => {
     expect(cardFor(r)!.payload.floorStop).toBeTruthy();
   });
 
-  it('Always allow saves a rule for this command; the switch off ignores rules and hides the button', async () => {
+  it('Always allow saves a rule for this command', async () => {
     const saved: unknown[] = [];
     const r = await ask({ rules: { rulesFor: async () => [], remember: async (_c, rule) => { saved.push(rule); } } });
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
@@ -244,18 +244,6 @@ describe('AgyManager permissions', () => {
     r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ tool: 'Bash', pattern: 'echo hi', action: 'allow' });
-    const off = await ask({ rules: allowRule('echo hi'), rememberedAllowEnabled: () => false });
-    await vi.waitFor(() => expect(cardFor(off)).toBeTruthy());
-    expect(cardFor(off)!.payload.permission_suggestions).toBeUndefined();
-  });
-
-  it('Always allow is OFF unless the switch is turned on: no button, and a remembered rule does not auto-answer', async () => {
-    const r = rig([askScript(ECHO)], { rules: allowRule('echo hi') }); // no rememberedAllowEnabled: the product default
-    await r.manager.create('yc-1', { cwd: tmp });
-    await r.manager.send('yc-1', 'go');
-    await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
-    expect(cardFor(r)!.payload.permission_suggestions).toBeUndefined();
-    expect(answerOf(r)).toBeUndefined();
   });
 
   it('a command agy did not state (only a title) is not rememberable and never auto-approved', async () => {
@@ -295,8 +283,9 @@ describe('AgyManager permissions', () => {
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     r.manager.respondPermission(cardFor(r)!.payload._requestId as string, { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
     await vi.waitFor(() => expect(savedAt).toHaveLength(1));
-    expect(asked[0]).toBe(`antigravity:${tmp}`);
-    expect(savedAt[0]).toBe(`antigravity:${tmp}`);
+    expect(asked[0]).toBe(agyRuleScope(tmp));
+    expect(savedAt[0]).toBe(asked[0]);
+    expect(asked[0]).toMatch(/^antigravity:[0-9a-f]{16}:/);
   });
 
   it('two chats whose agy asks carry the same JSON-RPC id never answer each other', async () => {
@@ -321,7 +310,7 @@ describe('AgyManager permissions', () => {
     const rules = { rulesFor: async () => [], remember: async () => undefined };
     let first = true;
     const r = rig([askScript(ECHO)], {
-      rememberedAllowEnabled: () => true, rules, log: (m) => logs.push(m),
+      rules, log: (m) => logs.push(m),
       publish: { transcript: () => undefined, side: () => undefined, hook: (h) => { if (h.type === 'PermissionRequest' && first) { first = false; throw new Error('publisher broke'); } } },
     });
     await r.manager.create('yc-1', { cwd: tmp });

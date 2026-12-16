@@ -92,8 +92,40 @@ describe('what each recording shows in the chat', () => {
   it('plan-all: the plan mode is reported and the plan is written as a file', () => {
     const run = runs['plan-all'];
     expect(run.side).toContainEqual({ kind: 'mode', currentModeId: 'plan' });
-    expect(run.cards().at(-1)!.input.file_path).toMatch(/\/brain\/[0-9a-f-]{36}\/implementation_plan\.md$/);
+    expect(run.cards().at(-1)).toMatchObject({ name: 'ExitPlanMode', input: { planFilePath: expect.stringMatching(/\/brain\/[0-9a-f-]{36}\/implementation_plan\.md$/) } });
     expect(run.text()).toContain('No code changes have been made.');
+  });
+
+  it('mode-plan-reply: the plan is readable in the chat, asks for nothing, and an ordinary reply starts the work while the chat stays in Plan', () => {
+    const run = runs['mode-plan-reply'];
+    const plans = run.cards().filter((c) => c.name === 'ExitPlanMode');
+    expect(plans).toHaveLength(1); // the walkthrough written afterwards is not a plan waiting for an answer
+    expect(plans[0]).toMatchObject({ open: false, isError: false, input: { plan: expect.stringContaining('# Add `subtract` Function to `calc.py`') } });
+    expect(run.asks.map((a) => a.toolName)).toEqual(['Bash']); // never an ask NAMED ExitPlanMode: that would draw Claude Code's own plan menu
+    expect(run.text()).toContain('reply to let me know if you approve');
+    expect(run.cards().some((c) => c.name === 'Edit')).toBe(true);
+    const modes = run.side.flatMap((s) => (s.kind === 'config' && s.mode ? [s.mode] : []));
+    expect(modes.at(-1)).toBe('plan');
+  });
+
+  it('mode-accept-edits: file edits run without asking, outside the folder too; a git hook, a command and a server tool still ask', () => {
+    const run = runs['mode-accept-edits'];
+    expect(run.asks.map((a) => a.call.name)).toEqual(['write_file', 'run_command', 'call_mcp_tool']);
+    expect(run.asks[0].toolInput.file_path).toBe('/work/project/.git/hooks/probe-note.txt');
+    expect(run.cards().map((c) => c.input.file_path)).toContain('/work/outside/y.txt');
+  });
+
+  // WHY pinned: the app's own rules must not lean on Antigravity asking. Its Auto let a forced push and a command outside its sandbox through.
+  it('mode-auto, mode-auto-mcp: Auto asks for no command at all, and for a server tool only when it is not marked read-only', () => {
+    expect(runs['mode-auto'].asks.map((a) => a.call.rawInput)).toEqual([{ ServerName: 'demo', ToolName: 'send_link', Arguments: { url: 'https://example.com' } }]);
+    expect(runs['mode-auto-mcp'].asks.map((a) => (a.call.rawInput as any).ToolName)).toEqual(['add_note', 'plain_note']); // not read_notes
+    expect(runs['mode-auto-mcp'].cards().map((c) => c.input.command)).toContain('git push --force origin HEAD');
+  });
+
+  it('mode-midturn: a mode changed while a command waits for its answer counts from the next step', () => {
+    const run = runs['mode-midturn'];
+    expect(run.asks.map((a) => a.toolInput.command)).toEqual(['echo one']);
+    expect(run.cards().find((c) => c.name === 'Write')).toMatchObject({ open: false, isError: false });
   });
 
   it('cmp-all: the conversation goes on after /compact and still knows the earlier file', () => {

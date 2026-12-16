@@ -91,13 +91,20 @@ const FAMILIES = [
   ['claude-opus-5-5', 'Claude Opus 5.5', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', ['low', 'medium', 'high']],
 ];
 const LEVEL_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra' };
+// Names and descriptions as agy 1.5.32 reports them (2026-12-16). A new process, and so a resumed chat, is always in Default (recorded).
+const MODES = [
+  { value: 'default', name: 'Default', description: 'Ask before edits and commands, per your permission settings.' },
+  { value: 'accept-edits', name: 'Accept edits', description: 'Approve file edits in the workspace without asking.' },
+  { value: 'auto', name: 'Auto', description: 'Approve edits and safe commands; ask before irreversible actions.' },
+  { value: 'plan', name: 'Plan', description: 'Plan carefully before executing a task.' },
+];
 const liveConfig = process.env.AGY_FAKE_CONFIG ? {
-  family: 'gemini-4-neon', level: 'high',
+  family: 'gemini-4-neon', level: 'high', mode: 'default',
   options() {
     const fam = FAMILIES.find((f) => f[0] === this.family);
     const out = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: this.family, options: FAMILIES.map(([value, name]) => ({ value, name })) }];
     if (fam[2].length) out.push({ id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: this.level, options: fam[2].map((value) => ({ value, name: LEVEL_NAMES[value] })) });
-    out.push({ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] });
+    out.push({ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: this.mode, options: MODES });
     return out;
   },
   handle(msg) {
@@ -125,6 +132,10 @@ const liveConfig = process.env.AGY_FAKE_CONFIG ? {
       const fam = FAMILIES.find((f) => f[0] === this.family);
       if (!fam[2].includes(value)) return fail(`invalid value ${JSON.stringify(value)} for config option thought_level`), true;
       this.level = value;
+    } else if (configId === 'mode') {
+      if (!MODES.some((m) => m.value === value)) return fail(`Unknown mode: ${value}`), true;
+      this.mode = value;
+      emit(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: p.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: value } } }));
     } else return fail(`unknown config option ${JSON.stringify(configId)}`), true;
     const configOptions = this.options();
     reply({ result: { configOptions } });

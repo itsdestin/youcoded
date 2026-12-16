@@ -1,0 +1,165 @@
+// Antigravity's own modes in a chat: chosen, confirmed, saved, put back. The fake agy reports and sets modes as 1.5.32 does (recorded
+// 2026-12-16): the same four, a `current_mode_update` per change, "Unknown mode" for any other, and Default again in every new process.
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { AgyAcpClient } from '../src/main/agy/acp-client';
+import { parseConfigOptions } from '../src/main/agy/config-options';
+import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyStore } from '../src/main/agy/store';
+import { claimOutsideApproval, resetOutsideCommentsForTests, setOutsideCommentsModeLookup, trackOutsideComments } from '../src/main/cc-outside-comments';
+import { createPublish } from '../src/main/publish';
+import { SessionRecords } from '../src/main/session-record';
+import type { AgyConfigState } from '../src/shared/agy-model-types';
+import { FAKE_AGY } from './helpers/agy-acp-harness';
+import { recordedLines } from './helpers/agy-replay';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-modes-'));
+let n = 0;
+const managers: AgyManager[] = [];
+afterEach(async () => { resetOutsideCommentsForTests(); await Promise.all(managers.splice(0).map((m) => m.destroyAll())); });
+afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+
+type Side = Parameters<AgyPublishers['side']>[1];
+const MODES = ['default', 'accept-edits', 'auto', 'plan'];
+const reported = (currentValue: string, values = MODES) => [
+  { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }] },
+  { id: 'mode', category: 'mode', currentValue, options: values.map((value) => ({ value, name: value })) },
+];
+/** A process that opens the chat in Default and then says `pushes` (each after one message we send it). */
+function script(method: 'session/new' | 'session/resume', offered = MODES, push?: object): string {
+  const file = path.join(tmp, `s-${n++}.jsonl`);
+  const line = (dir: string, msg: object) => JSON.stringify({ dir, msg: { jsonrpc: '2.0', ...msg } });
+  const lines = [line('out', { method: 'initialize', id: 1 }), line('in', { id: 1, result: { protocolVersion: 1 } }), line('out', { method, id: 2 }), line('in', { id: 2, result: { sessionId: 'S', configOptions: reported('default', offered) } })];
+  if (push) lines.push(line('out', { method: 'session/prompt', id: 3 }), line('in', { method: 'session/update', params: { sessionId: 'S', update: push } }), line('in', { id: 3, result: { stopReason: 'end_turn' } }));
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  return file;
+}
+function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')))) {
+  const sides: Side[] = []; const logs: string[] = []; const clients: AgyAcpClient[] = [];
+  const manager = new AgyManager({
+    store, resolveCommand: () => process.execPath, publish: { transcript: () => undefined, hook: () => undefined, side: (_id, u) => sides.push(u) },
+    hostOptions: () => ({ clientFactory: (o) => {
+      const log = path.join(tmp, `sent-${n++}.jsonl`); fs.writeFileSync(log, ''); logs.push(log);
+      const client = new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, scripts[Math.min(clients.length, scripts.length - 1)]], env: { AGY_FAKE_CONFIG: '1', AGY_FAKE_LOG: log }, closeGraceMs: 5000 });
+      clients.push(client);
+      return client;
+    } }),
+  });
+  managers.push(manager);
+  const configs = () => sides.flatMap((s) => (s.kind === 'config' ? [s as unknown as AgyConfigState] : []));
+  return {
+    manager, store, clients, configs, shown: () => configs().at(-1)?.mode,
+    asked: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.params?.configId === 'mode').map((m) => m.params.value),
+  };
+}
+const saved = async (store: AgyStore) => (await store.locate('yc-1'))?.mode;
+async function chosen(mode: string) {
+  const r = rig([script('session/new')]);
+  await r.manager.create('yc-1', { cwd: tmp });
+  expect(await r.manager.setMode('yc-1', mode)).toEqual({ status: 'switched' });
+  await vi.waitFor(async () => expect(await saved(r.store)).toBe(mode));
+  return r;
+}
+
+describe('choosing a mode', () => {
+  it('shows what Antigravity reports, in its words and order, and saves nothing for a chat that never chose', async () => {
+    const r = rig([script('session/new')]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    expect(r.configs().at(-1)).toMatchObject({ mode: 'default', modes: MODES.map((value) => ({ value })) });
+    expect(await saved(r.store)).toBeUndefined();
+    expect(r.asked()).toEqual([]);
+  });
+
+  it('reports and saves the mode once Antigravity has confirmed it; an unoffered mode or an ended chat changes nothing', async () => {
+    const r = await chosen('auto');
+    expect(r.shown()).toBe('auto');
+    expect(r.configs().at(-1)!.modes![2]).toEqual({ value: 'auto', name: 'Auto', description: 'Approve edits and safe commands; ask before irreversible actions.' });
+    expect(await r.manager.setMode('yc-1', 'yolo')).toMatchObject({ status: 'failed', reason: 'error' });
+    expect(r.asked()).toEqual(['auto']);
+    expect(r.shown()).toBe('auto');
+    expect(await r.manager.setMode('nope', 'plan')).toEqual({ status: 'failed', reason: 'not-live' });
+  });
+
+  it('follows and saves a mode Antigravity changed by itself', async () => {
+    const r = rig([script('session/new', MODES, { sessionUpdate: 'current_mode_update', currentModeId: 'plan' })]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.shown()).toBe('plan'));
+    await vi.waitFor(async () => expect(await saved(r.store)).toBe('plan'));
+  });
+
+  it('never offers a mode that skips every question, should an update add one', () => {
+    expect(parseConfigOptions(reported('default', [...MODES, 'yolo', 'bypass-permissions']))!.modes.map((m) => m.value)).toEqual(MODES);
+  });
+
+  it('reads the four modes real Antigravity reports', () => {
+    const setup = recordedLines('mode-auto').find((l) => l.dir === 'in' && (l.msg.result as any)?.sessionId)!.msg.result as { configOptions: unknown };
+    expect(parseConfigOptions(setup.configOptions)).toMatchObject({ mode: 'default', modes: [
+      { value: 'default', name: 'Default' }, { value: 'accept-edits', name: 'Accept edits' }, { value: 'auto', name: 'Auto' }, { value: 'plan', name: 'Plan' }] });
+  });
+});
+
+describe('the choice survives', () => {
+  it('a reopened chat: Antigravity comes back in Default, so the saved mode is set again', async () => {
+    const { store, manager } = await chosen('accept-edits');
+    await manager.destroy('yc-1');
+    const b = rig([script('session/resume')], store);
+    await b.manager.resume('yc-1');
+    expect(b.asked()).toEqual(['accept-edits']);
+    expect(b.shown()).toBe('accept-edits');
+    expect(await saved(store)).toBe('accept-edits');
+  });
+
+  it('a process that died: the next message reopens the chat in its mode', async () => {
+    const r = rig([script('session/new'), script('session/resume', MODES, { sessionUpdate: 'x' })]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.setMode('yc-1', 'plan');
+    await r.clients[0].close();
+    await r.manager.send('yc-1', 'still there?');
+    expect(r.asked(1)).toEqual(['plan']);
+    expect(r.shown()).toBe('plan');
+  });
+
+  // WHY the host directly: Clear (another piece) is a second start() of the same host, and a new conversation opens in Default.
+  it('a new conversation behind the same chat (Clear)', async () => {
+    const r = rig([script('session/new')]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.setMode('yc-1', 'auto');
+    const host = (r.manager as unknown as { hosts: Map<string, { start(): Promise<unknown> }> }).hosts.get('yc-1')!;
+    await host.start();
+    expect(r.asked(1)).toEqual(['auto']);
+    expect(r.shown()).toBe('auto');
+  });
+
+  it('unless Antigravity no longer takes it: the chip shows the real mode, and a later reopen does not jump back', async () => {
+    const { store, manager } = await chosen('auto');
+    await manager.destroy('yc-1');
+    const b = rig([script('session/resume', ['default', 'plan'])], store);
+    await b.manager.resume('yc-1');
+    expect(b.asked()).toEqual([]);
+    expect(b.shown()).toBe('default');
+    await vi.waitFor(async () => expect(await saved(store)).toBe('default'));
+  });
+});
+
+describe('Antigravity\'s mode never becomes the app\'s own permission mode', () => {
+  // WHY: cc-outside-comments.ts lets Word and Excel files outside the project through unasked when the app's mode is "auto".
+  it.each(MODES)('%s: the check on Word and Excel files outside the project stays on, and a screen that opens later learns the mode', async (mode) => {
+    const records = new SessionRecords({});
+    records.begin('yc-1');
+    const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined });
+    setOutsideCommentsModeLookup((id) => records.facts(id)?.permissionMode); // as create-runtime.ts wires it
+    const chats = new EventEmitter();
+    trackOutsideComments(chats);
+    chats.emit('doc-comments-mcp-attached', 'yc-1', tmp, 'token', 'server');
+    for (const update of [{ kind: 'config', family: { id: 'a', name: 'A' }, levels: [], mode, modes: [] }, { kind: 'mode', currentModeId: mode }]) publish('yc-1', 'agy:side-update', { sessionId: 'yc-1', update });
+    expect(records.facts('yc-1')?.permissionMode ?? null).toBeNull();
+    expect(await claimOutsideApproval('yc-1', '/elsewhere/budget.xlsx')).toBe(false);
+    publish('yc-1', 'session:permission-mode', { sessionId: 'yc-1', mode: 'auto' }); // the control: the app's OWN "auto" is what opens it
+    expect(await claimOutsideApproval('yc-1', '/elsewhere/budget.xlsx')).toBe(true);
+    expect(records.liveFill('yc-1')).toContainEqual({ type: 'agy:side-update', payload: { sessionId: 'yc-1', update: expect.objectContaining({ kind: 'config', mode }) } });
+  });
+});
