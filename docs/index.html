@@ -4792,7 +4792,11 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
           // fetching a file. `link` is read by openModal; the Download Now handlers leave it alone.
           link: { href: 'https://testflight.apple.com/join/afGu9ndS', label: 'Join the beta on TestFlight' },
           banner: '<strong>YouCoded for iPhone is in open beta.</strong> Anyone can join through TestFlight while we finish it.',
-          intro: 'Works on iPhones with iOS 16 or newer. Claude Code runs on the phone itself with iOS 27; on earlier versions it connects to your computer. YouCoded isn\'t on the App Store yet.',
+          // WHY three ways and one exception: every sign-in but the Claude plan works on any supported iPhone. Claude Code needs
+          // iOS 27 (ios/YouCoded/BoxHost.swift); older phones reach it through a computer.
+          intro: 'Works on iPhones with iOS 16 or newer. A ChatGPT plan, OpenRouter or an API key works on all of them. A Claude plan needs iOS 27, or a computer running YouCoded to connect to. YouCoded isn\'t on the App Store yet.',
+          // WHY its own list: GitHub sign-in is hidden on iPhone, and "Log in with Claude" downloads Claude Code first.
+          afterInstall: '<ol><li>Choose how to connect your AI and follow the setup prompts.</li><li>If you pick Claude, keep the app open while it downloads Claude Code the first time.</li></ol>',
           steps: [
             'Install <strong>TestFlight</strong> from the App Store. It\'s Apple\'s free app for trying betas.',
             'Tap <strong>Join the beta on TestFlight</strong> below, then <strong>Accept</strong> and <strong>Install</strong>.',
@@ -5042,7 +5046,7 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         var note = platformKey === 'dl-macos' ? macInstallNote(downloadKeyFor(platformKey)) : content.note;
         var noteHtml = note ? '<p class="install-modal-note">' + note + '</p>' : '';
         var pickerHtml = active ? renderVariantPicker(p, active) : '';
-        var afterInstallHtml = AFTER_INSTALL;
+        var afterInstallHtml = p.afterInstall || AFTER_INSTALL;
         var bannerHtml = p.banner ? '<p class="install-modal-banner" role="note">' + p.banner + '</p>' : '';
         return '' +
           bannerHtml +
