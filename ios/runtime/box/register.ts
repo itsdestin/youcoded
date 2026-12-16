@@ -44,8 +44,8 @@ function ensure(): Promise<BoxBridge> {
   // app within seconds, which cuts the box's connections and ends a first start's download. Holding it also buys iOS's
   // short extra time when the person leaves the app (RootViewController keepAwake). A later start takes a second or two.
   const awake = powerSaveBlocker.start();
-  let gaveUp: ((e: Error) => void) | null = null; let quiet: NodeJS.Timeout | undefined; let lastNews = '';
-  const news = () => { clearTimeout(quiet); quiet = setTimeout(() => gaveUp?.(new Error('the box did not start in time')), QUIET_LIMIT_MS); };
+  let gaveUp: ((e: Error) => void) | null = null; let quiet: NodeJS.Timeout | undefined; let lastNews = ''; let settled = false;
+  const news = () => { if (settled) return; clearTimeout(quiet); quiet = setTimeout(() => gaveUp?.(new Error('the box did not start in time')), QUIET_LIMIT_MS); };
   const attempt = (async () => {
     const bridge = await startBoxBridge({
       home: os.homedir(), log: (line) => log('INFO', 'box', line),
@@ -80,7 +80,7 @@ function ensure(): Promise<BoxBridge> {
       bridge.close();
       throw e;
     }
-  })().finally(() => { clearTimeout(quiet); powerSaveBlocker.stop(awake); });
+  })().finally(() => { settled = true; clearTimeout(quiet); powerSaveBlocker.stop(awake); });
   starting = attempt;
   // A failed start is not remembered: the next request tries again (the phone may have been offline).
   attempt.catch((e) => { log('ERROR', 'box', `start failed: ${String((e as Error)?.message ?? e)}`); if (starting === attempt) starting = null; });
@@ -124,8 +124,9 @@ function passPortIntoBox(bridge: BoxBridge, port: number): void {
   // WHY the shared listener: it answers on both of the phone's own addresses ("localhost" can mean either) and is
   // reopened when iOS took it away while the app was off screen, as for the ChatGPT sign-in.
   listenLoopbackSockets(port, (socket) => {
-    // The browser is back, so the screen no longer has to be held on; the port stays open for the page's last requests.
-    powerSaveBlocker.stop(awake);
+    // Held until the browser has its answer (the app is still off screen at this moment); the port itself stays open for
+    // the page's last requests.
+    socket.on('close', () => powerSaveBlocker.stop(awake));
     socket.on('error', () => { /* benign: the browser dropped the connection */ });
     bridge.dial(port).then((inBox) => { socket.pipe(inBox); inBox.pipe(socket); inBox.on('close', () => socket.destroy()); socket.on('close', () => inBox.destroy()); },
       () => socket.destroy());

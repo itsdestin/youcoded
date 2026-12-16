@@ -58,10 +58,15 @@ export function listenLoopback(port: number, handler: LoopbackHandler, log: Log 
 
 /** The same listener for raw connections, passed on as they are (the iPhone's Claude Code sign-in, ios/runtime/box). */
 export function listenLoopbackSockets(port: number, onSocket: (socket: net.Socket) => void, log: Log = () => {}): Promise<LoopbackListener> {
-  return listenWith(port, () => net.createServer(onSocket), log);
+  return listenWith(port, () => {
+    // WHY the connections are remembered: a raw server, unlike a web one, cannot drop them itself, and its `close` waits
+    // for every one of them, so a single stale connection would keep `revive` from ever opening the port again.
+    const live = new Set<net.Socket>();
+    const server = net.createServer((socket) => { live.add(socket); socket.once('close', () => live.delete(socket)); onSocket(socket); });
+    return Object.assign(server, { closeAllConnections: () => { for (const s of live) s.destroy(); } });
+  }, log);
 }
 
-/** Raw servers cannot drop their open connections; web ones can. */
 const dropConnections = (s: net.Server) => (s as Partial<http.Server>).closeAllConnections?.();
 
 async function listenWith(port: number, make: () => net.Server, log: Log): Promise<LoopbackListener> {

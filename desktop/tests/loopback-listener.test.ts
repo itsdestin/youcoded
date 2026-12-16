@@ -49,4 +49,16 @@ describe('sign-in loopback listener', () => {
     expect(await l.revive()).toBe(false);
     await new Promise<void>((r) => l.close(() => r()));
   });
+
+  it('can drop a raw connection that never ended, which would otherwise hold the port for good', async () => {
+    const l = await listenLoopbackSockets(0, (socket) => { socket.on('error', () => {}); });
+    const { port } = l.address() as { port: number };
+    const stale = net.connect({ host: '127.0.0.1', port }); stale.on('error', () => {});
+    await new Promise<void>((r) => stale.once('connect', () => r()));
+    const gone = new Promise<void>((r) => stale.once('close', () => r()));
+    await new Promise((r) => setTimeout(r, 50)); // settle: the listener's side accepts a moment after the client connects
+    l.closeAllConnections();
+    await gone;
+    await new Promise<void>((r) => l.close(() => r()));
+  });
 });
