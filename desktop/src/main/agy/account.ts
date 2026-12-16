@@ -1,0 +1,214 @@
+// The computer's Antigravity sign-in: Sign in with Google, Cancel, Sign out, and "is it signed in?".
+//
+// Antigravity does all of it. `authenticate` (method `oauth-personal`) makes agy open the browser on THIS computer and save the result in
+// its own place; we hold a short-lived `agy acp` process open while the person is in the browser and learn only "done" or "not done".
+// YouCoded never sees, stores or asks for a token (Terms §6), and a token that ever appeared in an answer would not leave this file.
+//
+// WHY its own process and not a chat's: a sign-in belongs to the computer. Closing the chat it was started from must not end it, and two
+// chats that both need it share the one browser page (a second `authenticate` in one agy process cancels the first; measured 2026-12-16).
+import os from 'node:os';
+import type { AgyAccountStatus } from '../../shared/agy-account-types';
+import type { AgyAcpClient } from './acp-client';
+import type { AgyStatusState } from './manager';
+import { AcpRpcError, AgyProcessError, isRecord } from './acp-types';
+
+/** How long the browser page may stay open. agy 1.5.32 ends it itself after 5 min; this is only the backstop for one that never answers,
+ *  and the same 10 min as Claude Code's and ChatGPT's sign-ins (provider-sign-in-store.ts). */
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+
+const AGY_NOT_INSTALLED_MESSAGE = "Antigravity isn't installed on this computer, or can't be run.";
+const AGY_SIGN_IN_ENDED_MESSAGE = 'Antigravity ended the sign-in before it finished.';
+const AGY_SIGN_IN_CANCELLED_MESSAGE = 'The sign-in was cancelled.';
+const AGY_SIGN_IN_TIMED_OUT_MESSAGE = 'The sign-in timed out.';
+const AGY_NO_BROWSER_MESSAGE = "Antigravity couldn't open a browser on this computer.";
+const AGY_NOT_STARTED_MESSAGE = "Antigravity couldn't be started.";
+const AGY_SIGN_OUT_FAILED_MESSAGE = "Antigravity couldn't sign out.";
+const AGY_SIGN_OUT_UNSUPPORTED_MESSAGE = "This version of Antigravity doesn't let YouCoded sign it out.";
+
+/** JSON-RPC "request cancelled": what agy answers when its sign-in was cancelled (measured). */
+const CANCELLED = -32800;
+const SIGNED_OUT = -32000;
+
+/**
+ * The sentence for a sign-in (or sign-out) that did not finish. WHY not always agy's own words: its "no browser" answer tells people to run
+ * a command in a terminal, and an answer could carry a link to the sign-in page; neither belongs on our screen. Anything else it says is
+ * the real cause and is shown as it is.
+ */
+export function accountFailureSentence(error: unknown, ended = AGY_SIGN_IN_ENDED_MESSAGE): string {
+  if (error instanceof AgyProcessError && error.kind === 'spawn-failed') return AGY_NOT_STARTED_MESSAGE;
+  if (!(error instanceof AcpRpcError)) return ended;
+  if (error.code === CANCELLED) return AGY_SIGN_IN_CANCELLED_MESSAGE;
+  const said = error.message.replace(/^ACP -?\d+: /, '').trim(); // AcpRpcError puts the code in front
+  if (/no browser is available/i.test(said)) return AGY_NO_BROWSER_MESSAGE;
+  // agy gives up on an unanswered page by itself after 5 minutes (measured), well before our own limit.
+  if (/timed out/i.test(said)) return AGY_SIGN_IN_TIMED_OUT_MESSAGE;
+  if (!said || /:\/\/|terminal|`/i.test(said)) return ended;
+  return `${ended} It said: ${said.slice(0, 300)}`;
+}
+
+export interface AgyAccountDeps {
+  /** Start an `agy acp` process (not yet initialized). Rejects when Antigravity is not installed. */
+  open(): Promise<AgyAcpClient>;
+  /** The latest observation any part of the app made. */
+  observed(): AgyStatusState;
+  observe(state: AgyStatusState): void;
+  /** True while a chat is starting: its own answer says the same thing, so a check would only start a second agy beside it. */
+  busy(): boolean;
+  /** The account changed: open chats must not keep using the old one. */
+  signedOut(): void;
+  log?(message: string, data?: unknown): void;
+  timeoutMs?: number;
+}
+
+export class AgyAccount {
+  /** Set from the press until the sign-in ends. Its identity is the attempt: whatever finds another value here is stale and stops. */
+  private attempt: { client: AgyAcpClient | null; opened: Promise<boolean> } | null = null;
+  private failure: string | null = null;
+  private checking: Promise<void> | null = null;
+  private signingOut: Promise<boolean> | null = null;
+
+  constructor(private readonly deps: AgyAccountDeps) {}
+
+  /** What we know now; `refresh` asks Antigravity again first (it may have been signed in or out outside the app). Never throws. */
+  async status(refresh = false): Promise<AgyAccountStatus> {
+    if (refresh && !this.attempt && !this.signingOut && !this.deps.busy()) await this.check();
+    const seen = this.deps.observed();
+    return {
+      state: seen === 'ready' ? 'signed-in' : seen,
+      ...(this.attempt ? { signingIn: true as const } : {}),
+      ...(this.failure ? { signInFailed: this.failure } : {}),
+    };
+  }
+
+  /** Start the browser sign-in. True once Antigravity was asked (it opens the page itself); throws a sentence when it could not start. */
+  signIn(): Promise<boolean> {
+    // WHY joined: a second chat, window or press waits for the same page instead of opening another.
+    if (this.attempt) return this.attempt.opened;
+    this.failure = null;
+    const attempt: NonNullable<AgyAccount['attempt']> = { client: null, opened: Promise.resolve(true) };
+    this.attempt = attempt;
+    attempt.opened = this.start(attempt);
+    return attempt.opened;
+  }
+
+  private async start(attempt: NonNullable<AgyAccount['attempt']>): Promise<boolean> {
+    let client: AgyAcpClient | null = null;
+    try {
+      await this.signingOut?.catch(() => { /* benign: the sign-out reported itself; a sign-in afterwards is still wanted */ });
+      client = await this.open();
+      // Cancelled while agy was being found: nothing was asked of it yet.
+      if (this.attempt !== attempt) { await client.close(); return true; }
+      attempt.client = client;
+      await client.initialize();
+      if (this.attempt !== attempt) return true;
+    } catch (error) {
+      await client?.close();
+      if (this.attempt !== attempt) return true; // cancelled meanwhile: the person already left
+      this.attempt = null;
+      this.deps.log?.('antigravity sign-in could not start', { error: describe(error) });
+      throw error instanceof NotInstalled ? error : new Error(accountFailureSentence(error));
+    }
+    void this.finish(attempt, client);
+    return true;
+  }
+
+  private async finish(attempt: NonNullable<AgyAccount['attempt']>, client: AgyAcpClient): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<'timed-out'>((resolve) => {
+      timer = setTimeout(() => resolve('timed-out'), this.deps.timeoutMs ?? SIGN_IN_TIMEOUT_MS);
+      (timer as { unref?: () => void }).unref?.();
+    });
+    let failure: string | null = null;
+    try {
+      const signedIn = client.authenticate().then(() => 'signed-in' as const); // the answer itself is not kept
+      if (await Promise.race([signedIn, timedOut]) === 'timed-out') {
+        signedIn.catch(() => { /* benign: closing agy below cancels the request; the timeout is already the answer */ });
+        failure = AGY_SIGN_IN_TIMED_OUT_MESSAGE;
+      }
+    } catch (error) {
+      failure = accountFailureSentence(error);
+      if (this.attempt === attempt) this.deps.log?.('antigravity sign-in did not finish', { error: describe(error) });
+    } finally { clearTimeout(timer); }
+    if (this.attempt === attempt) {
+      this.attempt = null;
+      this.failure = failure;
+      if (!failure) this.deps.observe('ready');
+    }
+    // Closing the pipe is also what ends agy's own local page (measured: the request is cancelled and its ports close).
+    await client.close();
+  }
+
+  /** Stop an open sign-in. Always true (nothing open is fine). */
+  async cancelSignIn(): Promise<boolean> {
+    const client = this.attempt?.client;
+    this.attempt = null;
+    this.failure = null;
+    await client?.close();
+    return true;
+  }
+
+  /** Sign Antigravity out on this computer. Throws a sentence when it did not happen. */
+  signOut(): Promise<boolean> {
+    this.signingOut ??= this.doSignOut().finally(() => { this.signingOut = null; });
+    return this.signingOut;
+  }
+
+  private async doSignOut(): Promise<boolean> {
+    await this.cancelSignIn();
+    await this.checking; // a check that began before must not report "signed in" after us
+    let client: AgyAcpClient | null = null;
+    try {
+      client = await this.open();
+      const offers = (await client.initialize())?.agentCapabilities;
+      // WHY checked: ACP forbids calling `logout` on an agent that does not offer it.
+      const auth = isRecord(offers) && isRecord(offers.auth) ? offers.auth : null;
+      if (!auth?.logout) throw new Unsupported();
+      // Already signed out is what the person asked for.
+      await client.logout().catch((error) => { if (!(error instanceof AcpRpcError && error.code === SIGNED_OUT)) throw error; });
+    } catch (error) {
+      this.deps.log?.('antigravity sign-out failed', { error: describe(error) });
+      if (error instanceof NotInstalled || error instanceof Unsupported) throw error;
+      throw new Error(accountFailureSentence(error, AGY_SIGN_OUT_FAILED_MESSAGE));
+    } finally { await client?.close(); }
+    this.deps.observe('signed-out');
+    this.deps.signedOut();
+    return true;
+  }
+
+  /**
+   * Ask agy whether it is signed in. WHY `session/list`: agy offers no `auth/status` (measured: method not found), answers -32000 to this one
+   * when signed out, and unlike `session/new` it leaves no empty conversation in the person's history.
+   */
+  private check(): Promise<void> {
+    this.checking ??= (async () => {
+      let client: AgyAcpClient | null = null;
+      try {
+        client = await this.open();
+        await client.initialize();
+        await client.list(os.tmpdir());
+        // WHY not while a sign-in or sign-out is under way: its own end is newer than what this asked about.
+        if (!this.attempt && !this.signingOut) this.deps.observe('ready');
+      } catch (error) {
+        if (error instanceof AcpRpcError && error.code === SIGNED_OUT) { if (!this.attempt && !this.signingOut) this.deps.observe('signed-out'); }
+        // Anything else says nothing about the sign-in: the last observation stands.
+        else if (!(error instanceof NotInstalled)) this.deps.log?.('antigravity sign-in check failed', { error: describe(error) });
+      } finally { await client?.close(); }
+    })().finally(() => { this.checking = null; });
+    return this.checking;
+  }
+
+  private open(): Promise<AgyAcpClient> {
+    // WHY every rejection: the only thing that can fail before a process exists is finding the program (the manager records that itself).
+    return this.deps.open().catch(() => { throw new NotInstalled(); });
+  }
+}
+
+class NotInstalled extends Error { constructor() { super(AGY_NOT_INSTALLED_MESSAGE); } }
+class Unsupported extends Error { constructor() { super(AGY_SIGN_OUT_UNSUPPORTED_MESSAGE); } }
+
+/** For the log: which kind of failure, never agy's text or stderr (either could hold a sign-in link). */
+function describe(error: unknown): string {
+  if (error instanceof AcpRpcError) return `agy answered ${error.code}`;
+  if (error instanceof AgyProcessError) return error.kind;
+  return error instanceof Error ? error.name : 'unknown';
+}

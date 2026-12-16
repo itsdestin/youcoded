@@ -3575,6 +3575,14 @@ export function installShim(): void {
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
     },
+    // Antigravity's own Google sign-in. Refused to a visiting phone (status answers 'unknown', the verbs false): the page opens on the
+    // computer, so its cards say to sign in there. The invokes exist for parity.
+    antigravity: {
+      status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
+      signIn: () => invoke('antigravity:sign-in'),
+      cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
+      signOut: () => invoke('antigravity:sign-out'),
+    },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session
     // actually runs on. A browser has no `claude` binary of its own, so asking

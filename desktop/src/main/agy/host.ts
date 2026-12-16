@@ -126,7 +126,10 @@ export class AgyHost {
   // WHY: set when agy no longer has the conversation (resume said so). Until a start() succeeds, every restart must carry the saved
   // copy: a bare start() would be an EMPTY conversation that persistEvent then writes into the header, losing the saved context.
   private needsSeed = false;
-  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> | null = null;
+  // WHY: an agy process keeps the sign-in it started with. After a sign-in, a sign-out or a -32000 answer, the next message must go through a
+  // NEW process (the same resume a crashed one gets) or the chat would keep failing, or keep using an account the person signed out of.
+  private stale = false;
+  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; signedOut?: true }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, OpenAsk>();
   private readonly awaiting = new Set<PendingSend>();
@@ -236,6 +239,7 @@ export class AgyHost {
     this.translator = this.newTranslator();
     this.inFlight = 0;
     this.client = client;
+    this.stale = false; // a new process reads the sign-in as it is now
     try {
       await client.initialize();
     } catch (error) {
@@ -288,7 +292,7 @@ export class AgyHost {
     return { ok: true, via };
   }
 
-  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true }> {
+  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; signedOut?: true }> {
     this.reviving ??= (async () => {
       try {
         if (this.acpSessionId || this.needsSeed) {
@@ -308,8 +312,7 @@ export class AgyHost {
         await this.start();
         return { ok: true as const };
       } catch (error) {
-        if (isSignedOut(error)) this.options.onSignedOut?.();
-        return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+        return { ok: false as const, reason: error instanceof Error ? error.message : String(error), ...(isSignedOut(error) ? { signedOut: true as const } : {}) };
       } finally { this.reviving = null; }
     })();
     return this.reviving;
@@ -460,10 +463,16 @@ export class AgyHost {
       // WHY not sent: the person wrote it for a fresh conversation; after a failed Clear it would land in the old one.
       if (!cleared.ok) return { status: 'not-sent', reason: 'The conversation could not be cleared, so the message was not sent.' };
     }
+    // WHY only between turns: a running turn is left to finish on the process it started in. connect() closes the old process first.
+    if (this.stale && this.state === 'idle' && this.inFlight === 0) this.setState('dead');
     // WHY transparent: a crashed process is replaced on the user's next message, resuming agy's own memory of the chat.
     if (!this.destroyed && (this.state === 'dead' || this.reviving)) {
       const revived = await this.revive();
-      if (!revived.ok) return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
+      if (!revived.ok) {
+        // WHY said in the chat: nothing was sent, so no turn exists to report it; without this the person only saw "not sent".
+        if (revived.signedOut) { this.options.onSignedOut?.(); this.emit(this.translator.signedOut()); }
+        return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
+      }
     }
     return this.sendNow(text, attachments);
   }
@@ -507,7 +516,7 @@ export class AgyHost {
             return;
           }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
-          if (isSignedOut(error)) this.options.onSignedOut?.();
+          if (isSignedOut(error)) { this.stale = true; this.options.onSignedOut?.(); }
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
           pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error), refused: true });
@@ -524,6 +533,9 @@ export class AgyHost {
       );
     });
   }
+
+  /** The computer's Antigravity sign-in changed: the next message between turns goes through a fresh process (see `stale`). */
+  reconnectForNextMessage(): void { this.stale = true; }
 
   /**
    * Compact the conversation by sending agy its own `/compact` (it lists that command). Nothing is written as a user message; the screens

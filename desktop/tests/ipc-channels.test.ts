@@ -1775,6 +1775,25 @@ describe('openrouter:* sign-in channel parity', () => {
   });
 });
 
+describe('antigravity:* channel parity', () => {
+  const CONSTS: Record<string, string> = {
+    'antigravity:status': 'ANTIGRAVITY_STATUS', 'antigravity:sign-in': 'ANTIGRAVITY_SIGN_IN',
+    'antigravity:cancel-sign-in': 'ANTIGRAVITY_CANCEL_SIGN_IN', 'antigravity:sign-out': 'ANTIGRAVITY_SIGN_OUT',
+  };
+  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
+  it('is invoked by preload and the remote shim, and registered by the table', () => {
+    for (const [type, name] of Object.entries(CONSTS)) {
+      expect(read('src', 'main', 'preload.ts'), type).toContain(`ipcRenderer.invoke(IPC.${name}`);
+      expect(read('src', 'renderer', 'remote-shim.ts'), type).toContain(`invoke('${type}'`);
+      expectTableEntry('antigravity', name, type);
+    }
+  });
+  // The Google page opens on the computer running YouCoded, so a visiting phone or browser is refused every verb.
+  it('a visiting phone or browser is refused all four', () => {
+    expect(read('src', 'main', 'ipc', 'antigravity.ts').match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(4);
+  });
+});
+
 describe('chatgpt:* channel parity', () => {
   const TYPES = ['chatgpt:status', 'chatgpt:sign-in', 'chatgpt:cancel-sign-in', 'chatgpt:sign-out'];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));

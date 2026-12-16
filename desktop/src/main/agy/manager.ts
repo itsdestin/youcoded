@@ -17,6 +17,7 @@ import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
+import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import { AgyQuestions } from './questions';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
@@ -166,6 +167,17 @@ export class AgyManager {
 
   /** Expire every card (permission or question) still open for a chat that ended, stopped or went idle. */
   private closeCards(sessionId: string): void { this.permissions.cancelSession(sessionId); this.questions.cancelSession(sessionId); }
+
+  /** This computer's Antigravity sign-in (Settings and every chat's card share it). */
+  readonly account = new AgyAccount({
+    open: () => this.openHelperClient('__agy-account__'),
+    observed: () => this.observed.state,
+    // WHY the failed probe is forgotten on 'ready': the model list that could not be fetched while signed out may be asked for again at once.
+    observe: (state) => { if (state === 'ready') this.probeFailedAt = 0; this.observe(state); },
+    busy: () => this.opening.size > 0 || this.probing !== null,
+    signedOut: () => { for (const host of this.hosts.values()) host.reconnectForNextMessage(); },
+    log: (message, data) => this.deps.log?.(message, data as Record<string, unknown>),
+  });
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
@@ -537,15 +549,21 @@ export class AgyManager {
     return this.probing;
   }
 
+  /** A short-lived `agy acp` that belongs to no chat (the model list, the sign-in). Only finding the program can fail here. */
+  private async openHelperClient(id: string): Promise<AgyAcpClient> {
+    const agyPath = await this.resolveAgy();
+    const extra = this.deps.hostOptions?.(id);
+    const options: AgyClientOptions = {
+      cwd: os.tmpdir(), binaryPath: agyPath, ...(this.deps.orphanGroups ? { groups: this.deps.orphanGroups } : {}), ...(extra?.clientOptions ?? {}),
+    };
+    return extra?.clientFactory ? extra.clientFactory(options) : new AgyAcpClient(options);
+  }
+
   /** initialize + session/new, record the answer, then close that conversation and the process. Never throws. */
   private async probe(cache: AgyModelCache): Promise<AgyModelCacheData | null> {
     let client: AgyAcpClient | null = null;
     try {
-      const agyPath = await this.resolveAgy();
-      const probeId = '__agy-model-probe__';
-      const extra = this.deps.hostOptions?.(probeId);
-      const options: AgyClientOptions = { cwd: os.tmpdir(), binaryPath: agyPath, ...(extra?.clientOptions ?? {}) } as AgyClientOptions;
-      client = extra?.clientFactory ? extra.clientFactory(options) : new AgyAcpClient(options);
+      client = await this.openHelperClient('__agy-model-probe__');
       await client.initialize();
       const setup = await client.newSession(os.tmpdir());
       this.observe('ready');
@@ -667,6 +685,6 @@ export class AgyManager {
     for (const mark of this.opening.values()) mark.closed = true;
     const ids = [...this.hosts.keys()];
     this.deps.usage?.dispose();
-    await Promise.all(ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ })));
+    await Promise.all([this.account.cancelSignIn(), ...ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ }))]);
   }
 }

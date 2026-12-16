@@ -17,6 +17,8 @@ export { AcpRpcError, AgyProcessError } from './acp-types';
 // WHY the whole environment, less a short list (it used to be an allow-list): agy runs the person's own commands, and with only a few
 // names let through, git over SSH (SSH_AUTH_SOCK) and Android or Java builds (ANDROID_HOME, JAVA_HOME) failed in an Antigravity chat
 // but worked in a Claude one. Same rule as Claude Code sessions (inherited-session-env.ts), plus the two lists below.
+// The sign-in needs it too: agy opens its page with `xdg-open`, which picks the browser from the desktop's variables. Without
+// KDE_SESSION_VERSION it runs a program Plasma 6 no longer has and still reports success, so no page opened (measured 2026-12-16).
 
 // Variables that would make agy work under another account than the subscription the person signed in with: an API key, the switches
 // to Google Cloud billing, another server. All are names found in the 1.5.32 program. GOOGLE_APPLICATION_CREDENTIALS and
@@ -218,6 +220,8 @@ export class AgyAcpClient extends EventEmitter {
 
   /** Browser sign-in: agy opens the browser itself; this resolves when it finishes. Never reads or stores a token. */
   authenticate(methodId = 'oauth-personal'): Promise<unknown> { return this.request('authenticate', { methodId }); }
+  /** ACP `logout`: agy forgets its own saved sign-in, for every program on this computer that uses it. Only when agy offers `auth.logout`. */
+  logout(): Promise<unknown> { return this.request('logout', {}, this.handshakeTimeoutMs); }
 
   async newSession(cwd: string, setModel?: string, systemPromptAppend?: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> {
     // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
@@ -255,7 +259,7 @@ export class AgyAcpClient extends EventEmitter {
   /** Re-attach AND replay the whole conversation as user/agent chunk notifications. */
   load(sessionId: string, cwd: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> { return this.request<AcpSessionSetup>('session/load', { sessionId, cwd, mcpServers }, this.handshakeTimeoutMs); }
   /** Conversations agy has saved for a folder (only ones made through the CLI/ACP; editor-made ones are absent). */
-  list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }); }
+  list(cwd: string): Promise<{ sessions?: Array<{ sessionId: string; cwd?: string; title?: string; updatedAt?: string }> }> { return this.request('session/list', { cwd }, this.handshakeTimeoutMs); }
   closeSession(sessionId: string): Promise<unknown> { return this.request('session/close', { sessionId }); }
 
   /**

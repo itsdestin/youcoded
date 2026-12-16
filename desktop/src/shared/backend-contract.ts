@@ -578,6 +578,13 @@ export const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  // ---- Antigravity's own Google sign-in (main/agy/account.ts) ----
+  // status ({refresh?: true} asks Antigravity again) → AgyAccountStatus; the three verbs → boolean, or a THROWN sentence for the screen.
+  // sign-in answers true once Antigravity was asked to open the browser; its end is read from status, like the other providers.
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
   // ---- Claude Code's own sign-in, read LIVE (2026-09-09) ----
   // → ClaudeAccountStatus (shared/claude-account-types.ts). Payload
   // `{refresh?: true}` drops the cache first. There is no sign-OUT verb on purpose:

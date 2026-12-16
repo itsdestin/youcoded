@@ -11,6 +11,9 @@ const AGY_ERROR_CODES = [
 ] as const;
 export type AgyErrorCode = typeof AGY_ERROR_CODES[number];
 
+/** The `errorCode` of a chat's session-error when agy answered -32000: the error card then offers the sign-in (AttentionBanner). */
+export const AGY_SIGN_IN_REQUIRED = 'antigravity-signin-required';
+
 const PREFIX = 'agy-error:';
 
 /** `agy-error:<code>: <message>` (+ the real detail on a following line when there is one). */

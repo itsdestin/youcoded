@@ -8,6 +8,7 @@ import type { AttentionSummary, AttentionReport, PerformanceConfigSnapshot, Reop
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { ClaudeAccountStatus } from '../shared/claude-account-types';
+import type { AgyAccountStatus } from '../shared/agy-account-types';
 import type { PreloadBridge } from '../shared/backend-contract';
 
 // WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
@@ -360,6 +361,10 @@ const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
   CLAUDE_CODE_STATUS: 'claude-code:status',
   CLAUDE_CODE_INSTALL: 'claude-code:install',
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
@@ -2269,6 +2274,14 @@ contextBridge.exposeInMainWorld('claude', {
     status: () => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN_STATUS)),
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_CANCEL_SIGN_IN)),
+  },
+  // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
+  // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
+  antigravity: {
+    status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => ipcRenderer.invoke(IPC.ANTIGRAVITY_STATUS, opts),
+    signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
+    cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
+    signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
   },
   // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
   // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in

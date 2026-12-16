@@ -1,5 +1,5 @@
 // models-channel-types.ts — the request/response rows of the models:*, engine:*, provider:*, search:*,
-// chatgpt:*, openrouter:*, claude-code:* and endpoints:detect channels that live in the channel table
+// chatgpt:*, openrouter:*, antigravity:*, claude-code:* and endpoints:detect channels that live in the channel table
 // (one-core R3-6).
 //
 // WHY a file of its own (2026-09-30 one-core R3-6): backend-contract.ts is at its line budget; like
@@ -15,6 +15,7 @@ import type { ProviderConfig, OpenRouterSignInStatus } from './provider-types';
 import type { ChatGptAccountStatus } from './chatgpt-types';
 import type { AgySkillsStatus } from './agy-skills-status';
 import type { AgyUsage } from './agy-usage';
+import type { AgyAccountStatus } from './agy-account-types';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { EngineBackend, EnginePrereqs, EngineSpeedSettings } from './engine-types';
 import type { ModelSettingsWrite, DetectedEndpoint, StoredModelSettings, ModelFolderInfo } from './model-manager-types';
@@ -48,6 +49,10 @@ export interface ModelsChannelTypes {
   'openrouter:sign-in-status': { request: void; response: OpenRouterSignInStatus };
   'openrouter:sign-in': { request: void; response: boolean };
   'openrouter:cancel-sign-in': { request: void; response: boolean };
+  'antigravity:status': { request: { refresh?: boolean } | undefined; response: AgyAccountStatus };
+  'antigravity:sign-in': { request: void; response: boolean };
+  'antigravity:cancel-sign-in': { request: void; response: boolean };
+  'antigravity:sign-out': { request: void; response: boolean };
   'claude-code:status': { request: { refresh?: boolean } | undefined; response: ClaudeAccountStatus };
   'claude-code:install': { request: void; response: { success: boolean; error?: string } };
   'claude-code:sign-in': { request: void; response: boolean };
