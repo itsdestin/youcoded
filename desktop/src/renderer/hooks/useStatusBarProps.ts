@@ -71,7 +71,7 @@ export function useStatusBarDispatch(a: {
       dispatch,
       timeline,
       callbacks,
-      deferUiEffectsToRuntime: provider === 'native',
+      deferUiEffectsToRuntime: provider === 'native' || provider === 'antigravity',
     });
     // Forward alsoSendToPty so Claude Code itself runs the command. We deliberately skip the
     // USER_PROMPT optimistic bubble that InputBar dispatches — for /compact and /clear, the

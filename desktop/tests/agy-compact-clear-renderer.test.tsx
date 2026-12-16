@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+// The real App with one Antigravity chat open: every way to Compact or Clear reaches the computer's own channels, and what each answer shows.
+import '@testing-library/jest-dom/vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
+vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
+vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
+vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+import { AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
+import { resetAgySideForTests } from '../src/renderer/state/agy-side-store';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+import { AGY_ID, agySession, mountAgyApp } from './helpers/mount-agy-app';
+
+// WHY warmed here: importing the whole App is a one-time cost (test-suite-hygiene), never paid inside the first test.
+beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
+beforeEach(() => { resetAgySideForTests(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+async function mount() {
+  const sides: Array<(e: any) => void> = [];
+  const box = {
+    side: (e: any) => sides.forEach((f) => f(e)),
+    send: vi.fn().mockResolvedValue({ status: 'sent' }), compact: vi.fn().mockResolvedValue({ ok: true }), clear: vi.fn().mockResolvedValue({ ok: true }), pty: vi.fn(),
+  };
+  await mountAgyApp({ sessions: [agySession()], beforeRender: () => {
+    const on = window.claude.on;
+    window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { sides.push(cb); return () => {}; } : Reflect.get(t, k)) });
+    const over = (api: any, with_: Record<string, unknown>) => new Proxy(api, { get: (t, k) => (k in with_ ? with_[k as string] : Reflect.get(t, k)) });
+    window.claude.native = over(window.claude.native, { send: box.send, compact: box.compact, clear: box.clear });
+    window.claude.session = over(window.claude.session, { sendInput: box.pty });
+  } });
+  await screen.findByPlaceholderText('Message your assistant...'); // the chat itself is open, not just the window around it
+  act(() => box.side({ sessionId: AGY_ID, update: { kind: 'usage', used: 500, size: 1000 } }));
+  return box;
+}
+const type = (text: string) => {
+  const input = screen.getByPlaceholderText('Message your assistant...');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
+const openContext = async () => fireEvent.click(await screen.findByRole('button', { name: /Context: 50% remaining/ }));
+
+describe('Compact and Clear in an Antigravity chat', () => {
+  it('the context popup offers both, and each reaches the computer, never agy as a message and never a terminal', async () => {
+    const box = await mount();
+    await openContext();
+    fireEvent.click(await screen.findByRole('button', { name: 'Compact' }));
+    await waitFor(() => expect(box.compact).toHaveBeenCalledWith(AGY_ID, undefined));
+    await openContext();
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear and start over' }));
+    await waitFor(() => expect(box.clear).toHaveBeenCalledWith(AGY_ID));
+    expect(box.send).not.toHaveBeenCalled();
+    expect(box.pty).not.toHaveBeenCalled();
+  });
+
+  it('typed, or chosen in the command drawer, they do the same; agy\'s other commands still go to agy', async () => {
+    const box = await mount();
+    type('/compact keep the API names');
+    await waitFor(() => expect(box.compact).toHaveBeenCalledWith(AGY_ID, 'keep the API names'));
+    type('/new');
+    await waitFor(() => expect(box.clear).toHaveBeenCalledTimes(1));
+    act(() => { window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId: AGY_ID, text: '/compact', send: true } })); });
+    await waitFor(() => expect(box.compact).toHaveBeenCalledTimes(2));
+    expect(box.send).not.toHaveBeenCalled();
+    type('/goal ship it');
+    await waitFor(() => expect(box.send).toHaveBeenCalledWith(AGY_ID, '/goal ship it', [], expect.any(String)));
+  });
+
+  it('nothing is cleared on screen until the computer says so, and a Clear that fails says it in the chat', async () => {
+    const box = await mount();
+    type('my first words');
+    expect(await screen.findByText('my first words')).toBeInTheDocument();
+    box.clear.mockResolvedValue({ ok: false, reason: 'error', detail: 'no room' });
+    type('/clear');
+    expect(await screen.findByText("Couldn't clear this conversation.")).toBeInTheDocument();
+    expect(screen.getByText('my first words')).toBeInTheDocument();
+  });
+
+  it('a Compact with nothing to compact says so instead of spinning', async () => {
+    const box = await mount();
+    box.compact.mockResolvedValue({ ok: false, reason: 'nothing-to-compact' });
+    type('/compact');
+    expect(await screen.findByText(/Nothing to compact yet/)).toBeInTheDocument();
+  });
+});

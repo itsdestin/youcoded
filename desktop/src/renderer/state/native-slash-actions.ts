@@ -225,6 +225,9 @@ export function routeSlashResult(provider: string | undefined, result: Dispatche
 
   // BEFORE the `handled` check on purpose — see the WHY above.
   if (isNative && result.nativeAction) return { via: 'native', action: result.nativeAction };
+  // An Antigravity chat's Compact and Clear use the same two channels (main sends them to agy). WHY only these two: any other `/name` is
+  // agy's own command or skill and must reach it as typed, never YouCoded's skill runner.
+  if (provider === 'antigravity' && (result.nativeAction?.kind === 'compact' || result.nativeAction?.kind === 'clear')) return { via: 'native', action: result.nativeAction };
   if (!result.handled) return { via: 'passthrough' };
   if (result.alsoSendToPty) {
     // A native session has no PTY, and this command has no harness equivalent

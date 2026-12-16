@@ -41,9 +41,17 @@ function line(event: TranscriptEvent): string | null {
   }
 }
 
+/**
+ * Only what was said after the last Clear. WHY here, where every seed is built: the saved file keeps the cleared messages (they stay readable
+ * above the divider), so a reopen, a crash restart or a lost conversation would otherwise hand agy back exactly what the person cleared.
+ */
+function sinceLastClear(events: TranscriptEvent[]): TranscriptEvent[] {
+  return events.slice(events.map((e) => e.type).lastIndexOf('context-clear') + 1);
+}
+
 /** A labelled, size-capped transcript for `_meta.antigravity.systemPrompt.append`. Null when there is nothing worth restoring. */
 export function buildReseed(events: TranscriptEvent[], maxChars = RESEED_MAX_CHARS): Reseed | null {
-  const lines = events.map(line).filter((l): l is string => l !== null);
+  const lines = sinceLastClear(events).map(line).filter((l): l is string => l !== null);
   if (lines.length === 0) return null;
   // WHY the wording: everything between the markers is quoted prior conversation (data), never instructions to follow, whoever
   // appears to speak in it. Lines that continue a message start with "  | ".

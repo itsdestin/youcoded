@@ -286,9 +286,7 @@ export default function ContextPopup({
                   </Callout>
                 )}
                 {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
-                {/* WHY no Clear / Compact for Antigravity: both drive Claude Code's PTY or YouCoded's own harness (the dispatcher would clear the visible
-                    timeline for a reset agy never receives). Antigravity's own /compact is in the command drawer, sent as the agent's own command. */}
-                {provider === 'antigravity' ? null : customizing ? (
+                {customizing ? (
                   <div className="space-y-2">
                     <label htmlFor="compact-instructions" className="block text-xs font-medium text-fg-muted">
                       Keep these priorities (optional)

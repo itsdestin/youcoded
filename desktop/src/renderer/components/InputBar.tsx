@@ -881,7 +881,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
       // WHY skipped for Antigravity: the dispatcher's commands (/compact, /clear, /model ...) drive Claude Code's PTY or YouCoded's own harness. An
       // Antigravity chat has the agent's OWN commands (the drawer lists them from agy:side-update), which agy runs when it reads `/name args` as the prompt.
-      // The few YouCoded answers itself (the usage card) are named in agy-slash-commands.ts.
+      // The few YouCoded answers itself (the usage card, Compact, Clear) are named in agy-slash-commands.ts.
       const dispatchResult = provider === 'antigravity' && !isAppCommandInAgyChat(message) ? { handled: false as const } : dispatchSlashCommand({
         raw: message,
         sessionId,
@@ -890,8 +890,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         dispatch,
         timeline: [], // Day 1: unused; will wire per-session timeline on Day 2 when commands need it
         callbacks: { onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, getSessionState, onOpenModelPicker, onModelSwitchCommand },
-        // Native /clear is durable-first — see deferUiEffectsToRuntime.
-        deferUiEffectsToRuntime: provider === 'native',
+        // Native (and Antigravity) /clear is durable-first — see deferUiEffectsToRuntime.
+        deferUiEffectsToRuntime: provider === 'native' || provider === 'antigravity',
       });
       // routeSlashResult owns the ordering: nativeAction is consulted BEFORE
       // `handled`, because an unrecognized slash command is handled:false — so

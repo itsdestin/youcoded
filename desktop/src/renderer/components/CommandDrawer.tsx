@@ -50,7 +50,12 @@ function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, f
   // WHY the agent's own list replaces ours for Antigravity: Claude Code's and YouCoded's commands do not exist in an agy chat, and the agent
   // advertises exactly which ones it runs (available_commands_update). Skills stay (they are plain prompts the chat can send).
   const agySide = useAgySide(provider === 'antigravity' ? sessionId ?? null : null);
-  const agyCommands = useMemo(() => agyCommandEntries(agySide.commands), [agySide.commands]);
+  // WHY /clear is added: agy has no such command, but a YouCoded chat can always be cleared, and the other chats' drawers list it.
+  const clearEntry = ownCommands.find((c) => c.name === '/clear');
+  const agyCommands = useMemo(() => {
+    const own = agyCommandEntries(agySide.commands);
+    return clearEntry && !own.some((c) => c.name === '/clear') ? [...own, clearEntry] : own;
+  }, [agySide.commands, clearEntry]);
   const drawerCommands = provider === 'antigravity' ? agyCommands : ownCommands;
   // WHY: the command list was fetched once at app start, before any chat
   // existed, so project commands never showed. Re-fetch each time it opens.

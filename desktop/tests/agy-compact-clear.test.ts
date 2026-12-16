@@ -1,0 +1,274 @@
+// Compact and Clear in an Antigravity chat: the real manager, host, translator and saved file over the fake agy.
+// cmp-all.jsonl and cmp-focus.jsonl are recordings of the real agy 1.5.32 (cmp-focus: cut from a longer run; an earlier, unrelated turn is
+// left out). The failure cases use a plain JSON-RPC error or a closed process: no failed compaction has been recorded.
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { AgyStore } from '../src/main/agy/store';
+import { buildReseed } from '../src/main/agy/reseed';
+import { findChannel } from '../src/main/ipc/channel-table';
+import type { TranscriptEvent } from '../src/shared/types';
+import { agyRigs, err, opened, out, res, say, update, type AgyRig, type Step } from './helpers/agy-manager-rig';
+
+const { tmp, rig } = agyRigs();
+const FOCUS = path.join(__dirname, 'fixtures/agy/cmp-focus.jsonl');
+let homes = 0;
+const newStore = () => new AgyStore(path.join(tmp, `home-${homes++}`));
+const turn = (id: number, sid: string, text: string): Step[] => [out('session/prompt', id), say(sid, text), res(id, { stopReason: 'end_turn' })];
+const ended = (r: AgyRig, n: number) => vi.waitFor(() => expect(r.types().filter((t) => t === 'turn-complete')).toHaveLength(n));
+const prompts = (r: AgyRig, n = 0) => r.sent(n).filter((m) => m.method === 'session/prompt').map((m) => m.params.prompt[0].text);
+const say1 = async (r: AgyRig, text = 'hello') => { const n = r.types().filter((t) => t === 'turn-complete').length; await r.manager.send('c', text); await ended(r, n + 1); };
+
+describe('Compact', () => {
+  it('sends agy its own /compact, shows no user line or empty reply, and ends in the one saved "compacted" line', async () => {
+    const store = newStore();
+    const usage = { inputTokens: 50, outputTokens: 7 };
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), res(4, { stopReason: 'end_turn', usage })]], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const before = r.events.length;
+    expect(await r.manager.compact('c')).toEqual({ ok: true });
+    expect(prompts(r)).toEqual(['hello', '/compact']);
+    expect(r.compactions).toEqual([{ phase: 'start', id: expect.any(String), startedAt: expect.any(Number) }]); // success needs no "end"
+    expect(r.events.slice(before).map((e) => e.type)).toEqual(['compact-summary']);
+    const data = r.events.at(-1)!.data as Record<string, any>;
+    expect(data.operationId).toBe(r.compactions[0].id);
+    expect(data.usage).toMatchObject({ inputTokens: 50, outputTokens: 7 });
+    expect(data.contextUsedAfter).toBeUndefined(); // agy never says what is left, so nothing is claimed
+    expect(r.states.at(-1)).toBe('idle');
+    expect((await store.readEvents(tmp, 'c')).map((e) => e.type)).toEqual(['user-message', 'assistant-text', 'turn-complete', 'compact-summary']);
+  });
+
+  it('the recording with instructions: agy\'s short reply is shown and closed, its bill counted once, the marker after it; then a Stop', async () => {
+    const r = rig([FOCUS]);
+    await r.manager.create('c', { cwd: tmp, modelId: 'gemini-4-hydrogen' });
+    await say1(r, 'The codeword is ZEBRA-7. Reply ok.');
+    const before = r.events.length;
+    expect(await r.manager.compact('c', '  Also record in the summary that the backup word is MANGO-9. ')).toEqual({ ok: true });
+    expect(prompts(r).at(-1)).toBe('/compact Also record in the summary that the backup word is MANGO-9.');
+    const during = r.events.slice(before);
+    expect([...new Set(during.map((e) => e.type))]).toEqual(['assistant-text', 'turn-complete', 'compact-summary']);
+    expect(during.filter((e) => (e.data as { usage?: unknown }).usage)).toHaveLength(1);
+    await say1(r, 'What is the backup word?');
+    expect(r.events.filter((e) => e.type === 'assistant-text').at(-1)!.data.text).toBe('MANGO-9');
+
+    const length = r.events.length;
+    const stopped = r.manager.compact('c');
+    await vi.waitFor(() => expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(4));
+    expect(r.manager.stop('c')).toBe(true);
+    expect(await stopped).toEqual({ ok: false, reason: 'interrupted' });
+    expect(r.compactions.at(-1)).toEqual({ phase: 'end', id: r.compactions.at(-2)!.id, outcome: 'cancelled' });
+    expect(r.events).toHaveLength(length); // nothing was on screen, so nothing is added
+    expect(r.manager.isRunning('c')).toBe(false);
+  });
+
+  it('is refused when there is nothing to compact, while a turn runs, and for an unknown chat; agy is told nothing', async () => {
+    const r = rig([[...opened('S'), out('session/prompt', 3), say('S', 'working')]]);
+    await r.manager.create('c', { cwd: tmp });
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'nothing-to-compact' });
+    await r.manager.send('c', 'hello');
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    expect(await r.manager.clear('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    expect(await r.manager.compact('other')).toEqual({ ok: false, reason: 'not-live' });
+    expect(await r.manager.clear('other')).toEqual({ ok: false, reason: 'not-live' });
+    expect(prompts(r)).toEqual(['hello']);
+    expect(r.compactions).toEqual([]); // a refusal never draws, or ends, a card
+  });
+
+  it('a message typed meanwhile is refused as "compacting" and never reaches agy; a second Compact and a Clear are refused too', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), out('session/cancel'), res(4, { stopReason: 'cancelled' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const running = r.manager.compact('c');
+    const send = (text: string) => findChannel('native:send')!.handler({ sessionId: 'c', text }, { runtime: { agy: r.manager } } as never);
+    expect(await send('wait for me')).toEqual({ status: 'failed', reason: 'compacting' });
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    expect(await r.manager.clear('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
+    await vi.waitFor(() => expect(prompts(r)).toEqual(['hello', '/compact']));
+    r.manager.stop('c');
+    await running;
+    expect(prompts(r)).toEqual(['hello', '/compact']);
+    expect(r.types().filter((t) => t === 'user-message')).toHaveLength(1);
+  });
+
+  it('a refusal by agy ends the card with agy\'s words and no error line in the chat; the chat goes on', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), err(4, -32603, 'boom'), ...turn(5, 'S', 'still here')]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'error', detail: expect.stringContaining('boom') });
+    expect(r.compactions.at(-1)).toMatchObject({ phase: 'end', outcome: 'failed' });
+    expect(r.types()).not.toContain('session-error');
+    await say1(r, 'again');
+  });
+
+  it('a Compact after agy has died reopens the conversation first', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi')], [out('initialize', 1), res(1), out('session/resume', 2), res(2), out('session/prompt', 3), res(3, { stopReason: 'end_turn' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    process.kill((r.clients[0] as unknown as { child: { pid: number } }).child.pid, 'SIGKILL');
+    await vi.waitFor(() => expect(r.states.at(-1)).toBe('dead'));
+    expect(await r.manager.compact('c')).toEqual({ ok: true });
+    expect(prompts(r, 1)).toEqual(['/compact']);
+  });
+
+  it('an early end (max_tokens) is a failure, never "compacted"', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), res(4, { stopReason: 'max_tokens' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'error', detail: 'Antigravity ended early (max_tokens).' });
+    expect(r.types()).not.toContain('compact-summary');
+  });
+
+  it('agy dying half-way ends the card, and the next message reopens the same conversation', async () => {
+    const r = rig([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4)], [out('initialize', 1), res(1), out('session/resume', 2), res(2), ...turn(3, 'S', 'back')]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const running = r.manager.compact('c');
+    await vi.waitFor(() => expect(prompts(r)).toHaveLength(2));
+    process.kill((r.clients[0] as unknown as { child: { pid: number } }).child.pid, 'SIGKILL');
+    expect(await running).toMatchObject({ ok: false, reason: 'error' });
+    expect(r.compactions.map((c) => c.phase)).toEqual(['start', 'end']);
+    expect(r.manager.isRunning('c')).toBe(false);
+    const sending = say1(r, 'again');
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'turn-in-flight' }); // the message reopening the chat goes first
+    await sending;
+    expect(prompts(r, 1)).toEqual(['again']);
+    expect(r.sent(1).find((m) => m.method === 'session/resume')!.params.sessionId).toBe('S');
+  });
+
+  it('a compaction agy starts on its own has no signal on record, so no marker is ever drawn from the numbers', async () => {
+    const r = rig([[...opened('S'), out('session/prompt', 3), update('S', { sessionUpdate: 'usage_update', used: 900_000, size: 1_000_000 }),
+      update('S', { sessionUpdate: 'usage_update', used: 20_000, size: 1_000_000 }), say('S', 'hi'), res(3, { stopReason: 'end_turn' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(r.types()).not.toContain('compact-summary');
+    expect(r.compactions).toEqual([]);
+  });
+});
+
+describe('Clear', () => {
+  const cleared = (events: TranscriptEvent[]) => events.map((e) => e.type);
+
+  it('gives the same chat a new agy conversation that is told nothing, keeps the older messages on file above one marker, and a reopen resumes the NEW one', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'secret plan')], [...opened('NEW'), ...turn(3, 'NEW', 'fresh')]], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    expect(await r.manager.clear('c')).toEqual({ ok: true });
+    expect(r.types().at(-1)).toBe('context-clear');
+    expect(r.manager.has('c')).toBe(true);
+    expect(r.manager.agySessionId('c')).toBe('NEW');
+    expect(JSON.stringify(r.sent(1))).not.toContain('secret plan');
+    expect(r.sides.filter((s) => s.kind === 'context-restored')).toEqual([]);
+    expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'nothing-to-compact' });
+    await say1(r, 'after');
+    expect(cleared(await store.readEvents(tmp, 'c'))).toEqual(['user-message', 'assistant-text', 'turn-complete', 'context-clear', 'user-message', 'assistant-text', 'turn-complete']);
+    expect((await store.readHeader(tmp, 'c'))!.acpSessionId).toBe('NEW');
+    expect((await store.list()).map((e) => e.sessionId)).toEqual(['c']); // one chat, not two
+
+    await r.manager.destroy('c');
+    const again = rig([[out('initialize', 1), res(1), out('session/resume', 2), res(2)]], { store });
+    expect(await again.manager.resume('c')).toMatchObject({ via: 'resume', agySessionId: 'NEW' });
+  });
+
+  it('when agy has lost the conversation after a Clear, only what was said since is handed back', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'secret plan')], [...opened('NEW'), ...turn(3, 'NEW', 'fresh words')]], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.clear('c');
+    await say1(r, 'after');
+    await r.manager.destroy('c');
+    const gone = [out('initialize', 1), res(1), out('session/resume', 2), err(2, -32602, 'not found'), out('session/load', 3), err(3, -32602, 'not found')] as Step[];
+    const again = rig([gone, opened('NEWER')], { store });
+    expect(await again.manager.resume('c')).toMatchObject({ via: 'reseed' });
+    const told = JSON.stringify(again.sent(1));
+    expect(told).toContain('fresh words');
+    expect(told).not.toContain('secret plan');
+  });
+
+  it('a chat cleared and then reopened with nothing said since starts empty, with no "restored" note', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'secret plan')], opened('NEW')], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.clear('c');
+    await r.manager.destroy('c');
+    const gone = [out('initialize', 1), res(1), out('session/resume', 2), err(2, -32602, 'not found'), out('session/load', 3), err(3, -32602, 'not found')] as Step[];
+    const again = rig([gone, opened('NEWER')], { store });
+    await again.manager.resume('c');
+    expect(JSON.stringify(again.sent(1))).not.toContain('secret plan');
+    expect(again.sides.filter((s) => s.kind === 'context-restored')).toEqual([]);
+    expect(await again.manager.compact('c')).toEqual({ ok: false, reason: 'nothing-to-compact' });
+  });
+
+  it('a Clear that fails changes nothing: no marker, and the next message goes to the old conversation', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')], [out('initialize', 1), res(1), out('session/new', 2), err(2, -32603, 'no room')],
+      [out('initialize', 1), res(1), out('session/resume', 2), res(2), ...turn(3, 'OLD', 'still me')]], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const clearing = r.manager.clear('c');
+    // Written for a fresh conversation, so it must not land in the old one.
+    const typed = r.manager.send('c', 'new topic');
+    expect(await clearing).toEqual({ ok: false, reason: 'error', detail: expect.stringContaining('no room') });
+    expect(await typed).toMatchObject({ status: 'not-sent' });
+    expect(r.types()).not.toContain('context-clear');
+    expect((await store.readHeader(tmp, 'c'))!.acpSessionId).toBe('OLD');
+    await say1(r, 'again');
+    expect(r.sent(2).find((m) => m.method === 'session/resume')!.params.sessionId).toBe('OLD');
+  });
+
+  it('a message sent while clearing waits, and lands in the new conversation below the marker', async () => {
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')], [...opened('NEW'), ...turn(3, 'NEW', 'fresh')]]);
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const clearing = r.manager.clear('c');
+    expect(await r.manager.send('c', 'new topic')).toMatchObject({ status: 'delivered' });
+    await clearing;
+    await ended(r, 2);
+    expect(r.types().slice(3)).toEqual(['context-clear', 'user-message', 'assistant-text', 'turn-complete']);
+    expect(prompts(r, 1)).toEqual(['new topic']);
+  });
+
+  it('keeps the chat\'s name: agy names its new conversation, but Clear does not rename the chat, also after a reopen', async () => {
+    const store = newStore();
+    const named = (id: number, sid: string, title: string) => [out('session/prompt', id), update(sid, { sessionUpdate: 'session_info_update', title }), say(sid, 'x'), res(id, { stopReason: 'end_turn' })] as Step[];
+    const r = rig([[...opened('OLD'), ...named(3, 'OLD', 'First')], opened('NEW')], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.clear('c');
+    await r.manager.destroy('c');
+    const again = rig([[out('initialize', 1), res(1), out('session/resume', 2), res(2), ...named(3, 'NEW', 'Second')]], { store });
+    await again.manager.resume('c');
+    await say1(again);
+    expect([...r.sides, ...again.sides].flatMap((s) => (s.kind === 'title' ? [s.title] : []))).toEqual(['First']);
+    expect((await store.readHeader(tmp, 'c'))!.title).toBe('First');
+  });
+
+  it('buildReseed keeps only what follows the LAST clear', () => {
+    const ev = (type: string, text = '') => ({ type, sessionId: 's', uuid: text, timestamp: 1, data: { text } }) as unknown as TranscriptEvent;
+    const seed = buildReseed([ev('user-message', 'one'), ev('context-clear'), ev('user-message', 'two'), ev('context-clear'), ev('user-message', 'three')])!;
+    expect(seed.included).toBe(1);
+    expect(seed.text).toContain('three');
+    expect(seed.text).not.toMatch(/User: (one|two)/);
+    expect(buildReseed([ev('user-message', 'one'), ev('context-clear')])).toBeNull();
+  });
+});
+
+describe('the channels', () => {
+  const native = { compact: vi.fn(), clear: vi.fn() };
+  const ctx = (agy: object) => ({ runtime: { agy, nativeHost: native } }) as never;
+  it('native:compact and native:clear go to agy for its chats, and to the built-in assistant for every other', async () => {
+    const agy = { has: (id: string) => id === 'a', compact: vi.fn(async () => ({ ok: true })), clear: vi.fn(async () => ({ ok: true })) };
+    await findChannel('native:compact')!.handler({ sessionId: 'a', focus: 'keep x' }, ctx(agy));
+    await findChannel('native:clear')!.handler({ sessionId: 'a' }, ctx(agy));
+    expect(agy.compact).toHaveBeenCalledWith('a', 'keep x');
+    expect(agy.clear).toHaveBeenCalledWith('a');
+    expect(native.compact).not.toHaveBeenCalled();
+    expect(native.clear).not.toHaveBeenCalled();
+    await findChannel('native:compact')!.handler({ sessionId: 'n' }, ctx(agy));
+    await findChannel('native:clear')!.handler({ sessionId: 'n' }, ctx(agy));
+    expect(native.compact).toHaveBeenCalledTimes(1);
+    expect(native.clear).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1399,7 +1399,7 @@ describe('RemoteServer specialist run + native hook replay', () => {
     };
     expect(await send('no-runtime', 'keep corrections')).toEqual({ ok: false, reason: 'not-live' });
     const compact = vi.fn(async () => ({ ok: true }));
-    giveRuntime(server, { nativeHost: { compact } });
+    giveRuntime(server, { agy: { has: () => false }, nativeHost: { compact } });
     expect(await send('focused', 'keep corrections')).toEqual({ ok: true });
     expect(compact).toHaveBeenCalledWith('s1', 'keep corrections');
     expect(await send('plain')).toEqual({ ok: true });

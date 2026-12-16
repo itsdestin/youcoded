@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import type { AgySkillsSync } from './skills-sync';
-import { AgyHost, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
+import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
 import { AcpRpcError, AgyProcessError } from './acp-types';
@@ -63,6 +63,8 @@ export interface AgyPublishers {
   hook(event: HookEvent): void;
   side(sessionId: string, update: AgyManagerSideUpdate): void;
   state?(sessionId: string, state: AgyHostState): void;
+  /** A compaction began, or ended without a summary line. A successful one ends with its `compact-summary` transcript event. */
+  compaction?(sessionId: string, phase: AgyCompactionPhase): void;
   /** The plan's limits changed (usageForStatus has the new ones). App-wide, not per chat. */
   usage?(): void;
 }
@@ -262,9 +264,11 @@ export class AgyManager {
     // WHY the level is independent of the family: a person can choose only a level on agy's default family; resume re-applies just that.
     const effort = opts.effort ?? saved.effort;
     const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}) };
-    const host = this.makeHost(sessionId, create, agyPath);
+    const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
+    const host = this.makeHost(sessionId, create, agyPath, said !== null);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, saved.cwd);
+    if (saved.title) this.namedBy.set(sessionId, '');
     try {
       let via: 'resume' | 'load' | 'reseed' = 'reseed';
       if (saved.acpSessionId) {
@@ -296,11 +300,15 @@ export class AgyManager {
    * every event the screen sees (the user's own line, streamed text, tools, turn ends) is written first, so what a restart
    * reads back is what was shown. A write failure is logged, never thrown: the chat must keep working.
    */
-  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string): AgyHost {
+  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
+      sessionId, cwd: opts.cwd, agyPath, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
-      onSideUpdate: (update) => { this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update); },
+      onSideUpdate: (update) => {
+        if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
+        this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update);
+      },
+      onCompaction: (phase) => this.publish.compaction?.(sessionId, phase),
       // WHY: the user's line is shown and saved when the message is sent; if agy then refuses it, take it back out of our copy and tell the screen.
       onUndelivered: (info) => {
         if (this.deps.store) void this.deps.store.retract(opts.cwd, sessionId, info.uuid).catch((e) => this.deps.log?.('antigravity refused message could not be removed from the saved copy', { sessionId, error: String(e) }));
@@ -355,6 +363,17 @@ export class AgyManager {
   }
 
   private readonly lastAcpId = new Map<string, string | null>();
+
+  /**
+   * Which agy conversation first named each chat ('' = one from before this run). WHY: after a Clear the chat has a new agy conversation, and agy
+   * names every conversation after its first message; without this, Clear would rename the chat, even one the person had named themselves.
+   */
+  private readonly namedBy = new Map<string, string>();
+  private takesTitle(sessionId: string, acpId: string | null): boolean {
+    const by = this.namedBy.get(sessionId);
+    if (by === undefined) { this.namedBy.set(sessionId, acpId ?? ''); return true; }
+    return by === acpId;
+  }
 
   private persistHeader(sessionId: string, opts: AgyCreateOptions, acpSessionId: string | null): Promise<void> {
     this.lastAcpId.set(sessionId, acpSessionId);
@@ -485,6 +504,16 @@ export class AgyManager {
     return host.send(text);
   }
 
+  /** Compact this chat (agy's own /compact), optionally with what to keep. Never throws; the reasons are the built-in assistant's. */
+  compact(sessionId: string, focus?: string): Promise<AgyControlResult> {
+    return this.hosts.get(sessionId)?.compact(focus) ?? Promise.resolve({ ok: false, reason: 'not-live' });
+  }
+
+  /** Clear this chat: a new agy conversation behind the same chat. Never throws. */
+  clear(sessionId: string): Promise<AgyControlResult> {
+    return this.hosts.get(sessionId)?.clear() ?? Promise.resolve({ ok: false, reason: 'not-live' });
+  }
+
   /**
    * Switch this chat's model FAMILY, live (allowed mid-turn: agy accepts it and the turn ends normally). The level is left to agy (it keeps
    * or resets it). On success the saved header follows (family, and the level agy now has if the person ever chose one), so a later resume
@@ -546,6 +575,7 @@ export class AgyManager {
     // WHY after the host closed: its last streamed part is still merging in the store; write it before the chat is gone.
     const cwd = storeCwd;
     this.lastAcpId.delete(sessionId);
+    this.namedBy.delete(sessionId);
     if (cwd && this.deps.store) await this.deps.store.flush(cwd, sessionId).catch(() => { /* benign: logged by the write itself on the next read; nothing more to do at close */ });
   }
 

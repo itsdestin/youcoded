@@ -1156,8 +1156,14 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     case 'AGY_NOTE': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      const marker = { id: action.markerId, timestamp: action.timestamp, label: action.label, variant: 'info' as const };
-      const at = session.timeline.findIndex((e) => e.kind === 'system-marker' && e.marker.id === action.markerId);
+      // WHY only below the last "Conversation cleared" line: a plan written after a Clear is a new one; editing the note above the line would
+      // change what was said before it and show nothing where the person is reading. Its id then carries the time, so the two stay apart.
+      const cleared = session.timeline.reduce((last, e, i) => (e.kind === 'system-marker' && e.marker.id.startsWith('clear-') ? i : last), -1);
+      const isNote = (id: string) => id === action.markerId || id.startsWith(`${action.markerId}@`);
+      const at = session.timeline.findIndex((e, i) => i > cleared && e.kind === 'system-marker' && isNote(e.marker.id));
+      const entry = at >= 0 ? session.timeline[at] : undefined;
+      const id = entry?.kind === 'system-marker' ? entry.marker.id : cleared >= 0 ? `${action.markerId}@${action.timestamp}` : action.markerId;
+      const marker = { id, timestamp: action.timestamp, label: action.label, variant: 'info' as const };
       if (at >= 0) {
         if ((session.timeline[at] as { marker: { label: string } }).marker.label === action.label) return state;
         const timeline = [...session.timeline];

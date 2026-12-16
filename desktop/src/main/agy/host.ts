@@ -30,6 +30,8 @@ export interface AgyHostOptions {
   modelId?: string;
   /** The thinking level the person chose, applied after the family. Absent = agy keeps its own level. */
   effort?: string;
+  /** False = our saved copy says nothing was said since the chat began or was last cleared (so a resume has nothing to compact). Absent = unknown, taken as "something". */
+  hadMessages?: boolean;
   /** Path to `agy`; resolved by the caller. Default: the client's own default (`agy` through the app's PATH lookup). */
   agyPath?: string;
   resolveCommand?: (command: string) => string;
@@ -54,6 +56,8 @@ export interface AgyHostOptions {
   onUndelivered?: (info: { uuid: string; text: string }) => void;
   /** agy answered a turn with an error, or ended it abnormally (not a crash, not signed out). The manager then checks whether a plan limit explains it. */
   onTurnFailed?: () => void;
+  /** A compaction began, or ended without a summary line (stopped, failed). A successful one ends with its `compact-summary` event. */
+  onCompaction?: (phase: AgyCompactionPhase) => void;
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
   /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
@@ -71,7 +75,11 @@ export interface AgyHostOptions {
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
   | { status: 'uncertain'; reason: string }
-  | { status: 'not-sent'; reason: string; needsReseed?: true };
+  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true };
+
+export type AgyCompactionPhase = { phase: 'start'; id: string; startedAt: number } | { phase: 'end'; id: string; outcome: 'cancelled' | 'failed' };
+/** Compact and Clear answer in the built-in assistant's own reason words, so the screen says the same thing for both. */
+export type AgyControlResult = { ok: true } | { ok: false; reason: 'not-live' | 'turn-in-flight' | 'nothing-to-compact' | 'interrupted' | 'error'; detail?: string };
 
 interface PendingSend { text: string; uuid: string; steer: boolean; settle: (result: AgySendResult) => void; done: boolean }
 
@@ -84,6 +92,11 @@ type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; o
 export class AgyHost {
   private inFlight = 0;
   private sent = 0;
+  /** The /compact we sent and are waiting for; `spoke` = agy also put something on screen during it. */
+  private compacting: { id: string; spoke: boolean } | null = null;
+  private clearing: Promise<AgyControlResult> | null = null;
+  /** Whether this agy conversation holds anything yet. A /compact in an empty one is answered by the model as a question (measured), so it is never sent. */
+  private hasContent = false;
   private replaying = false;
   private hadAsks = false;
   // WHY: set when agy no longer has the conversation (resume said so). Until a start() succeeds, every restart must carry the saved
@@ -140,6 +153,7 @@ export class AgyHost {
       }
       this.acpSessionId = setup.sessionId;
       this.needsSeed = false;
+      this.hasContent = !!seedContext;
       this.reportSetup(setup, 'new');
       this.setState('idle');
       return setup;
@@ -212,6 +226,7 @@ export class AgyHost {
       return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
     }
     this.acpSessionId = acpSessionId;
+    this.hasContent ||= this.options.hadMessages !== false;
     this.noteConfig(attached?.configOptions);
     this.reportSetup(attached, 'resume');
     // WHY the family, then the level, again: a resumed session keeps agy's last choice; what the person chose for this chat wins.
@@ -367,6 +382,13 @@ export class AgyHost {
    * is known, NOT when the turn ends; the turn's events stream through the callbacks.
    */
   async send(text: string): Promise<AgySendResult> {
+    // WHY refused, not folded in: the built-in assistant refuses a message while it compacts and the draft stays in the box; agy would steer it into the summary.
+    if (this.compacting) return { status: 'not-sent', reason: 'Antigravity is compacting this conversation.', compacting: true };
+    if (this.clearing) {
+      const cleared = await this.clearing;
+      // WHY not sent: the person wrote it for a fresh conversation; after a failed Clear it would land in the old one.
+      if (!cleared.ok) return { status: 'not-sent', reason: 'The conversation could not be cleared, so the message was not sent.' };
+    }
     // WHY transparent: a crashed process is replaced on the user's next message, resuming agy's own memory of the chat.
     if (!this.destroyed && (this.state === 'dead' || this.reviving)) {
       const revived = await this.revive();
@@ -389,6 +411,7 @@ export class AgyHost {
       this.awaiting.add(pending);
       this.inFlight += 1;
       this.sent += 1;
+      this.hasContent = true;
       this.translator.beginPrompt();
       this.setState('running');
       // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
@@ -428,6 +451,73 @@ export class AgyHost {
         },
       );
     });
+  }
+
+  /**
+   * Compact the conversation by sending agy its own `/compact` (it lists that command). Nothing is written as a user message; the screens
+   * show the compacting card from `onCompaction`, and its end. Never throws. Stop works as in any turn (session/cancel).
+   */
+  async compact(focus?: string): Promise<AgyControlResult> {
+    if (this.destroyed) return { ok: false, reason: 'not-live' };
+    // WHY reviving too: a stopped agy is restarted only for a message (or a Compact) that is already on its way and comes first.
+    if (this.inFlight > 0 || this.compacting || this.clearing || this.reviving) return { ok: false, reason: 'turn-in-flight' };
+    if (this.state === 'starting') return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
+    if (!this.hasContent) return { ok: false, reason: 'nothing-to-compact' };
+    // WHY claimed before anything is awaited: a message sent in the same moment must be refused, not slipped in ahead.
+    const operation = { id: randomUUID(), spoke: false };
+    this.compacting = operation;
+    this.options.onCompaction?.({ phase: 'start', id: operation.id, startedAt: Date.now() });
+    const stopped = (outcome: 'cancelled' | 'failed', reason: 'not-live' | 'interrupted' | 'error', detail?: string): AgyControlResult => {
+      this.options.onCompaction?.({ phase: 'end', id: operation.id, outcome });
+      return { ok: false, reason, ...(detail ? { detail } : {}) };
+    };
+    try {
+      if (this.state === 'dead') {
+        const revived = await this.revive();
+        if (!revived.ok) return stopped('failed', 'error', revived.reason);
+      }
+      const client = this.client;
+      const sessionId = this.acpSessionId;
+      if (this.destroyed || !client?.running || !sessionId) return stopped('failed', 'not-live');
+      this.inFlight += 1;
+      this.translator.beginPrompt();
+      this.setState('running');
+      const text = focus?.trim() ? `/compact ${focus.trim()}` : '/compact';
+      try {
+        const result = await client.prompt(sessionId, [{ type: 'text', text }]);
+        if (client !== this.client) return stopped('failed', 'error', 'Antigravity stopped before the conversation was compacted.');
+        this.turnEnded(client, () => this.translator.endCompaction(result, operation.id, operation.spoke));
+        if (result.stopReason === 'end_turn') return { ok: true };
+        if (result.stopReason === 'cancelled') return stopped('cancelled', 'interrupted');
+        return stopped('failed', 'error', `Antigravity ended early (${String(result.stopReason)}).`);
+      } catch (error) {
+        this.turnEnded(client, () => this.translator.compactionFailed(error, operation.spoke));
+        return stopped('failed', 'error', error instanceof Error ? error.message : String(error));
+      }
+    } finally { this.compacting = null; }
+  }
+
+  /**
+   * Clear: agy has no such command, so the chat gets a NEW agy conversation (a fresh process, like opening a chat) with nothing carried over.
+   * Our own chat, its id and its saved file stay; the `context-clear` line marks where the conversation starts now. Never throws.
+   * A Clear that fails changes nothing: agy's old conversation id is kept and the next message reopens it.
+   */
+  clear(): Promise<AgyControlResult> {
+    if (this.destroyed) return Promise.resolve({ ok: false, reason: 'not-live' });
+    if (this.inFlight > 0 || this.compacting || this.clearing || this.reviving) return Promise.resolve({ ok: false, reason: 'turn-in-flight' });
+    if (this.state === 'starting') return Promise.resolve({ ok: false, reason: 'error', detail: 'This conversation has not finished starting.' });
+    this.clearing = (async (): Promise<AgyControlResult> => {
+      try {
+        await this.start();
+        this.options.hadMessages = false;
+        // WHY only now: the screens clear when this line arrives, so a refused Clear never shows an empty chat that agy still remembers.
+        this.emit(this.translator.cleared());
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: 'error', detail: error instanceof Error ? error.message : String(error) };
+      } finally { this.clearing = null; }
+    })();
+    return this.clearing;
   }
 
   /** Delivered: settle the send (the user's line was already emitted when the prompt was written). */
@@ -490,6 +580,7 @@ export class AgyHost {
   }
 
   private emit(translation: ReturnType<AcpTranslator['update']>): void {
+    if (this.compacting && translation.events.length > 0) this.compacting.spoke = true;
     for (const event of translation.events) this.options.onTranscriptEvent(event);
     for (const side of translation.side) {
       if (side.kind === 'permission') this.options.onPermissionRequest?.(side.ask);

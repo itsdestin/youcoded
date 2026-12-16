@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, afterEach } from 'vitest';
 import { AgyAcpClient } from '../../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../../src/main/agy/manager';
+import type { AgyCompactionPhase } from '../../src/main/agy/host';
 import type { TranscriptEvent } from '../../src/shared/types';
 import { FAKE_AGY } from './agy-acp-harness';
 
@@ -26,6 +27,7 @@ export interface AgyRig {
   events: TranscriptEvent[];
   sides: Array<Parameters<AgyPublishers['side']>[1]>;
   states: string[];
+  compactions: AgyCompactionPhase[];
   clients: AgyAcpClient[];
   /** The lines process `n` was sent. */
   sent(n?: number): Array<Record<string, any>>;
@@ -45,12 +47,13 @@ export function agyRigs() {
     fs.writeFileSync(file, steps.map((s) => JSON.stringify(s)).join('\n') + '\n');
     return file;
   };
-  const rig = (scripts: Step[][], deps: Partial<AgyManagerDeps> = {}, publish: Partial<AgyPublishers> = {}): AgyRig => {
-    const files = scripts.map(script);
-    const events: TranscriptEvent[] = []; const sides: AgyRig['sides'] = []; const states: string[] = [];
+  /** A script is a list of steps, or the path of a recording. */
+  const rig = (scripts: Array<Step[] | string>, deps: Partial<AgyManagerDeps> = {}, publish: Partial<AgyPublishers> = {}): AgyRig => {
+    const files = scripts.map((s) => (typeof s === 'string' ? s : script(s)));
+    const events: TranscriptEvent[] = []; const sides: AgyRig['sides'] = []; const states: string[] = []; const compactions: AgyCompactionPhase[] = [];
     const clients: AgyAcpClient[] = []; const logs: string[] = [];
     const manager = new AgyManager({
-      publish: { transcript: (_id, e) => events.push(e), hook: () => undefined, side: (_id, u) => sides.push(u), state: (_id, s) => states.push(s), ...publish },
+      publish: { transcript: (_id, e) => events.push(e), hook: () => undefined, side: (_id, u) => sides.push(u), state: (_id, s) => states.push(s), compaction: (_id, p) => compactions.push(p), ...publish },
       resolveCommand: () => process.execPath,
       hostOptions: () => ({
         clientFactory: (options) => {
@@ -64,7 +67,7 @@ export function agyRigs() {
       ...deps,
     });
     managers.push(manager);
-    return { manager, events, sides, states, clients, types: () => events.map((e) => e.type),
+    return { manager, events, sides, states, compactions, clients, types: () => events.map((e) => e.type),
       sent: (n = 0) => fs.readFileSync(logs[n], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
   };
   return { tmp, rig };

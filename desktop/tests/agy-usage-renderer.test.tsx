@@ -31,16 +31,18 @@ beforeEach(() => { resetAgySideForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function mount() {
-  const box = { side: (_e: any) => {}, status: (_d: any) => {}, send: vi.fn().mockResolvedValue({ status: 'sent' }), refresh: vi.fn().mockResolvedValue(true) };
+  // WHY every listener: more than one part of the app may listen, in any order.
+  const sides: Array<(e: any) => void> = []; const statuses: Array<(d: any) => void> = [];
+  const box = { side: (e: any) => sides.forEach((f) => f(e)), status: (d: any) => statuses.forEach((f) => f(d)), send: vi.fn().mockResolvedValue({ status: 'sent' }), refresh: vi.fn().mockResolvedValue(true) };
   await mountAgyApp({ sessions: [agySession()], beforeRender: () => {
     const on = window.claude.on;
-    window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { box.side = cb; return () => {}; } : k === 'statusData' ? (cb: any) => { box.status = cb; return () => {}; } : Reflect.get(t, k)) });
+    window.claude.on = new Proxy(on, { get: (t, k) => (k === 'agySideUpdate' ? (cb: any) => { sides.push(cb); return () => {}; } : k === 'statusData' ? (cb: any) => { statuses.push(cb); return () => {}; } : Reflect.get(t, k)) });
     const native = window.claude.native;
     window.claude.native = new Proxy(native, { get: (t, k) => (k === 'send' ? box.send : Reflect.get(t, k)) });
     const providers = window.claude.providers;
     window.claude.providers = new Proxy(providers, { get: (t, k) => (k === 'refreshAgyUsage' ? box.refresh : Reflect.get(t, k)) });
   } });
-  await screen.findByLabelText('Settings');
+  await screen.findByPlaceholderText('Message your assistant...'); // the chat itself is open, not just the window around it
   act(() => box.status({ usage: claudeUsage, chatgptUsage: null, agyUsage }));
   return box;
 }

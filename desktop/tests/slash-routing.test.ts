@@ -55,7 +55,13 @@ describe('routeSlashResult', () => {
 
   it('an Antigravity session never gets Claude Code PTY text, and says so instead of dropping the command', () => {
     expect(routeSlashResult('antigravity', { handled: true, alsoSendToPty: '/clear\r' })).toEqual({ via: 'none-native-no-pty', command: '/clear' });
-    expect(routeSlashResult('antigravity', { handled: true, alsoSendToPty: '/x\r', nativeAction: { kind: 'clear' } })).toEqual({ via: 'none-native-no-pty', command: '/x' });
     expect(routeSlashResult('__test__', { handled: true, alsoSendToPty: '/x\r' })).toEqual({ via: 'none-native-no-pty', command: '/x' });
+  });
+
+  it('an Antigravity session runs Compact and Clear, and nothing else, through YouCoded: any other /name is agy\'s own and goes to it as typed', () => {
+    expect(routeSlashResult('antigravity', { handled: true, alsoSendToPty: '/clear\r', nativeAction: { kind: 'clear' } })).toEqual({ via: 'native', action: { kind: 'clear' } });
+    expect(routeSlashResult('antigravity', { handled: true, alsoSendToPty: '/compact x\r', nativeAction: { kind: 'compact', focus: 'x' } })).toEqual({ via: 'native', action: { kind: 'compact', focus: 'x' } });
+    expect(routeSlashResult('antigravity', { handled: false, nativeAction: { kind: 'invoke-skill', skill: 'goal' } })).toEqual({ via: 'passthrough' });
+    expect(routeSlashResult('__test__', { handled: true, alsoSendToPty: '/clear\r', nativeAction: { kind: 'clear' } })).toEqual({ via: 'none-native-no-pty', command: '/clear' });
   });
 });

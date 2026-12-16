@@ -114,7 +114,7 @@ async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<
 async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, sendId: string | undefined) {
   const result = await runtime.agy.send(sessionId, text);
   if (result.status === 'uncertain') throw new Error(result.reason);
-  if (result.status === 'not-sent') return { status: 'failed' as const, reason: 'not-live' as const };
+  if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : 'not-live' as const };
   if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
   noteMilestone('first_message');
   return { status: 'sent' as const };
@@ -178,6 +178,8 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_COMPACT, kind: 'handle',
     handler: async ({ sessionId, focus }, ctx) => {
+      // An Antigravity chat compacts with agy's own command and answers in the same reasons, so every screen says the same things.
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.compact(sessionId, focus);
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -188,6 +190,7 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_CLEAR, kind: 'handle',
     handler: ({ sessionId }, ctx) => {
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.clear(sessionId);
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },

@@ -241,6 +241,31 @@ export class AcpTranslator {
   }
 
   /**
+   * The answer to the `/compact` prompt YouCoded itself sent. Measured on the real agy: a plain /compact streams nothing, /compact with
+   * instructions also writes a short reply. `spoke` = something was shown, so the turn needs its normal ending; a silent one gets none (an
+   * empty reply would be drawn). The saved `compact-summary` line is what every screen draws the "compacted" marker from.
+   * WHY no size in it: agy's number after a compaction is what the summarising call used, not what the conversation now holds.
+   */
+  endCompaction(result: AcpPromptResult, operationId: string, spoke: boolean): AcpTranslation {
+    const closing = spoke ? this.endPrompt(result) : EMPTY;
+    if (!spoke) this.inFlight = Math.max(0, this.inFlight - 1);
+    if (result.stopReason !== 'end_turn') return closing; // stopped, or ended early: nothing was compacted
+    // WHY the bill rides only one of the two lines: both are added to the chat's totals.
+    const usage = spoke ? undefined : toUsage(result.usage);
+    return { events: [...closing.events, this.event('compact-summary', { operationId, ...(usage ? { usage } : {}) })], side: closing.side };
+  }
+
+  /** The `/compact` prompt failed. Silent unless something was already on screen: the failure itself is told by the compact card. */
+  compactionFailed(error: unknown, spoke: boolean): AcpTranslation {
+    if (spoke) return this.promptFailed(error);
+    this.inFlight = Math.max(0, this.inFlight - 1);
+    return EMPTY;
+  }
+
+  /** The person cleared the conversation: the saved line every screen resets the chat from. */
+  cleared(): AcpTranslation { return { events: [this.event('context-clear', {})], side: [] }; }
+
+  /**
    * A failed `session/prompt`. Never guesses a cause: states what agy said.
    * WHO CALLS WHAT (the host, slice 2): call this for the prompt's rejection, and `processExited` from the client's 'exit'
    * event. They can both fire for one crash (the client rejects the pending prompt with an AgyProcessError AND emits

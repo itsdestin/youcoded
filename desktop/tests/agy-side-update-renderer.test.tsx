@@ -19,7 +19,7 @@ import CommandDrawer from '../src/renderer/components/CommandDrawer';
 import InputBar from '../src/renderer/components/InputBar';
 
 vi.mock('../src/renderer/state/skill-context', () => ({
-  useSkills: () => ({ drawerSkills: [], drawerCommands: [{ name: '/clear', description: 'Claude clear', source: 'youcoded', clickable: true }], favorites: [], setFavorite: vi.fn(), chips: [], quickChips: [], installed: [], refreshCommands: () => {} }),
+  useSkills: () => ({ drawerSkills: [], drawerCommands: [{ name: '/clear', description: 'Claude clear', source: 'youcoded', clickable: true }, { name: '/config', description: 'Preferences', source: 'youcoded', clickable: true }], favorites: [], setFavorite: vi.fn(), chips: [], quickChips: [], installed: [], refreshCommands: () => {} }),
 }));
 vi.mock('../src/renderer/state/marketplace-context', () => ({ useMarketplace: () => ({ skillEntries: [] }) }));
 
@@ -98,6 +98,18 @@ describe('the quiet chat notes', () => {
     expect(notes(st.get(S))).toEqual(['Plan: one · three']);
     expect(planLabel([])).toBeNull();
   });
+  it('a plan written after Clear is a new note below the line; the one above keeps its words', () => {
+    let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S } as any);
+    const dispatch = (a: any) => { st = chatReducer(st, a); };
+    const plan = (content: string, at: number) => handleAgySideUpdate({ sessionId: S, update: { kind: 'plan', entries: [{ content }] } }, dispatch, () => at);
+    plan('old', 1);
+    dispatch({ type: 'CLEAR_TIMELINE', sessionId: S, markerId: 'clear-u1', timestamp: 2 });
+    plan('new', 3);
+    plan('newer', 4);
+    expect(notes(st.get(S))).toEqual(['Plan: old', expect.stringMatching(/clear/i), 'Plan: newer']);
+    const ids = st.get(S)!.timeline.map((e: any) => e.marker?.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
 });
 
 describe('the command drawer lists the agent\'s own commands', () => {
@@ -112,12 +124,13 @@ describe('the command drawer lists the agent\'s own commands', () => {
     (window as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
     (window as any).IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
   });
-  it('an Antigravity chat shows ITS commands and none of Claude Code\'s / YouCoded\'s', () => {
+  it('an Antigravity chat shows ITS commands plus Clear (which agy has no command for), and none of Claude Code\'s / YouCoded\'s others', () => {
     applyAgySideUpdate({ sessionId: S, update: { kind: 'commands', commands: [{ name: 'goal', description: 'Run until the goal is finished' }] } });
     const onSelectCommand = vi.fn();
     render(<CommandDrawer {...baseProps} provider="antigravity" sessionId={S} onSelectCommand={onSelectCommand} />);
     expect(screen.getByText('/goal')).toBeInTheDocument();
-    expect(screen.queryByText('/clear')).toBeNull();
+    expect(screen.getAllByText('/clear')).toHaveLength(1);
+    expect(screen.queryByText('/config')).toBeNull();
     fireEvent.click(screen.getByText('/goal'));
     expect(onSelectCommand).toHaveBeenCalledWith(expect.objectContaining({ name: '/goal' }));
   });
