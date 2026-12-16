@@ -135,6 +135,31 @@ function useOpenRouterConnectedVia(enabled: boolean): 'key' | 'browser' | undefi
   return via;
 }
 
+/** The Settings card changed or re-read the Antigravity sign-in: chat cards in this window look again. */
+export const AGY_ACCOUNT_EVENT = 'youcoded:antigravity-account';
+
+/** Is Antigravity signed in by now, whoever did it (another window, a terminal, Settings)? WHY on focus: nothing tells the app about a
+ *  sign-in made outside it, and coming back to the window is when a red card that is no longer true would be read. */
+function useAgySignedIn(enabled: boolean): boolean {
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const read = (refresh: boolean) => {
+      Promise.resolve((window as any).claude?.antigravity?.status?.(refresh ? { refresh: true } : undefined))
+        .then((s: any) => { if (alive && (s?.state === 'signed-in' || s?.state === 'signed-out')) setSignedIn(s.state === 'signed-in'); })
+        .catch(() => { /* unknown: leave the card as it is */ });
+    };
+    read(false);
+    const onFocus = () => read(true);
+    const onAccount = () => read(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener(AGY_ACCOUNT_EVENT, onAccount);
+    return () => { alive = false; window.removeEventListener('focus', onFocus); window.removeEventListener(AGY_ACCOUNT_EVENT, onAccount); };
+  }, [enabled]);
+  return signedIn;
+}
+
 /** The ChatGPT / OpenRouter / Antigravity red card when the sign-in or key was refused. */
 export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPasteKey }: {
   provider: 'chatgpt' | 'openrouter' | 'antigravity';
@@ -162,11 +187,12 @@ export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPast
     stillBroken.then((broken: boolean) => { if (alive && broken) resetSignIn(provider); }).catch(() => { /* leave it */ });
     return () => { alive = false; };
   }, [provider]);
+  const agySignedIn = useAgySignedIn(provider === 'antigravity' && getCapabilities().openExternal);
   const card = useSignInCard(provider, {
     connectedVia,
     expiredLine: provider === 'antigravity' ? AGY_SIGN_IN_LINE : provider === 'chatgpt' ? (neverSignedIn ? 'Sign in to ChatGPT to use this model.' : 'Your ChatGPT sign-in has expired.')
       : keyExpired ? 'Your OpenRouter key has expired.' : "OpenRouter didn't accept your key.",
-    alreadyBack: false,
+    alreadyBack: agySignedIn,
     onPasteKey,
     signInLabel: provider === 'openrouter' ? 'Sign in with OpenRouter' : provider === 'antigravity' ? 'Sign in with Google' : undefined,
   });

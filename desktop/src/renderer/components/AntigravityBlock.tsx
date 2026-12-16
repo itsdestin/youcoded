@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ProviderRow, signInNotice } from './ModelProvidersPopup';
+import { AGY_ACCOUNT_EVENT } from './SignInNotices';
 import { Button, Dialog } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { deviceNoun, getCapabilities } from '../platform';
@@ -30,10 +31,15 @@ export function AntigravityBlock() {
 
   // `refresh` asks Antigravity itself: it may have been signed in or out in a terminal since the app last heard.
   const refresh = useCallback(async () => {
-    try { setStatus(await api()?.status({ refresh: true }) ?? { state: 'unknown' }); }
+    try {
+      const now = await api()?.status({ refresh: true }) ?? { state: 'unknown' as const };
+      setStatus(now);
+      // WHY only then: forgetting a good outcome turned a chat's "Sign in successful" card red again just because Settings was opened.
+      if (now.state === 'signed-out') resetSignIn('antigravity');
+      window.dispatchEvent(new Event(AGY_ACCOUNT_EVENT));
+    }
     catch { setStatus({ state: 'unknown' }); }
   }, []);
-  useEffect(() => { resetSignIn('antigravity'); }, []); // a new sign-out must not hide behind an old outcome
   useEffect(() => { if (shown) void refresh(); }, [shown, refresh]);
   useEffect(() => { if (shown && signIn.phase === 'signed-in') void refresh(); }, [shown, signIn.phase, refresh]);
   // Coming back from Google's install page: look again (finding the program costs nothing).
@@ -61,6 +67,7 @@ export function AntigravityBlock() {
     line = "Antigravity isn't installed, or can't be run";
     detail = { text: 'Install it from Google, then sign in here.' };
   } else if (status) line = "Signed-in state couldn't be read";
+  if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };
   if (signIn.phase === 'failed') detail = { text: signIn.message };
   if (note) detail = { text: note, tone: 'bad' };
 
@@ -91,7 +98,7 @@ export function AntigravityBlock() {
         notice={signInNotice('antigravity', signIn.phase, false, canSignIn, '')}
         action={open ? (
           <Button variant="secondary" size="sm" onClick={() => cancelSignIn('antigravity')}>Cancel</Button>
-        ) : !canSignIn ? null : status?.state === 'signed-in' ? (
+        ) : !canSignIn || (status?.testCopy && !missing) ? null : status?.state === 'signed-in' ? (
           <Button variant="secondary" size="sm" disabled={signingOut} onClick={() => setSignOutOpen(true)}>Sign out</Button>
         ) : status?.state === 'signed-out' ? (
           <Button size="sm" onClick={() => void startSignIn('antigravity')}>Sign in with Google</Button>

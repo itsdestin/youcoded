@@ -152,7 +152,7 @@ import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
 import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
-import { agyFailureNotice } from './state/agy-sign-in-retry';
+import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -2715,6 +2715,14 @@ function AppInner() {
   // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the announcement
   // and from the create reply (a reused writer sends no announcement); the first call wins.
   adoptPastRef.current = (info: any) => {
+    // A resume run again from its notice (handleResumeSession `again`): the words given back to the past tab's box move to the reopened
+    // chat's box, unsent. WHY by id and not through `t`: the person may have looked at another chat meanwhile, which closes the past tab.
+    const conversation = info?.resumeSessionId ?? info?.id;
+    if (conversation && keepPastDraftRef.current.delete(conversation)) {
+      const from = pastTabId(conversation);
+      const has = (id: string) => { const d = inputBarRef.current?.readDraftPayload(id); return !!d && (!!d.text.trim() || d.attachments.length > 0); };
+      if (has(from) && !has(info.id)) inputBarRef.current?.transferDraft(from, info.id);
+    }
     const t = pastTabRef.current;
     if (!t?.resuming || (info?.resumeSessionId ?? info?.id) !== t.chat.sessionId) return;
     pastTabRef.current = null;
@@ -2809,10 +2817,22 @@ function AppInner() {
     reopenPhoneMenu();
   }, []));
 
+  // Conversations whose resume is being run again from a notice: their past tab's unsent words follow them (adoptPastRef).
+  const keepPastDraftRef = useRef(new Set<string>());
   // The past tab's first Send: its bubble is already up (InputBar); restart the chat behind it.
   const sendFromPastTab = useCallback((m: HeldMessage) => {
     const t = pastTabRef.current;
-    if (!t || t.resuming) return;
+    if (!t) return;
+    if (t.resuming) {
+      // WHY never just dropped: the box is already empty and the bubble drawn. While a retry from the notice runs, nothing is waiting yet, so
+      // this message goes out once the chat is open. If one IS waiting already, this one goes back in the box instead.
+      const waiting = releaseFirstMessage(t.chat.sessionId);
+      holdFirstMessage(t.chat.sessionId, waiting ?? m);
+      if (!waiting) return;
+      dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
+      queueMicrotask(() => inputBarRef.current?.fillDraft(m.words, m.paths)); // after the box has cleared itself for this send
+      return;
+    }
     const c = t.chat;
     holdFirstMessage(c.sessionId, m);
     const next = { ...t, resuming: true };
@@ -2893,8 +2913,8 @@ function AppInner() {
     // The screen changes on the tap, not when the computer answers.
     setStartingSession(true);
     setStartFailed(null);
-    // WHY initialInput too: a start that fails (Antigravity not signed in) is repeated from these, and the words waiting for that chat must come along.
-    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput];
+    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    startArgsRef.current = startArgs;
     let info: any;
     try {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
@@ -2918,13 +2938,10 @@ function AppInner() {
       // signed out ...) must still not vanish silently behind a chat that is already open.
       const agy = agyErrorCopy(err?.message);
       const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
-      if (!otherChatsOpen) setStartFailed(err?.message ? String(err.message) : '');
-      if (agy && otherChatsOpen) {
-        // WHY the arguments are kept here, not read from startArgsRef at the press: another chat may have been started while this one waits for a sign-in.
-        const args = startArgsRef.current;
-        const { text, action } = agyFailureNotice(agy, () => { setStartFailed(null); if (args) void (createSession as any)(...args); });
-        announce(text, { untilClosed: true, ...(action ? { action } : {}) });
-      }
+      // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
+      // "again" must mean the chat that failed.
+      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
+      if (agy && otherChatsOpen) reportAgyFailure({ copy: agy, retry: () => { setStartFailed(null); void (createSession as any)(...startArgs!); } });
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
@@ -3084,10 +3101,25 @@ function AppInner() {
       const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      const again = () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); };
+      const again = () => {
+        // A past chat open to read (phone-width): this is its restart, like its Send. Already restarting = that one is enough, and carries its message.
+        const past = pastTabRef.current?.chat.sessionId === claudeSessionId ? pastTabRef.current : null;
+        if (past?.resuming) return;
+        if (past) { const next = { ...past, resuming: true }; pastTabRef.current = next; setPastTab(next); }
+        keepPastDraftRef.current.add(claudeSessionId);
+        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering).then((ok) => {
+          if (ok) return;
+          keepPastDraftRef.current.delete(claudeSessionId);
+          giveBackPastMessageRef.current(claudeSessionId);
+        });
+      };
       // An Antigravity failure picks its own button: sign in (then this same resume), try again, or none (no-saved-chat can never succeed).
-      const notice = agy ? agyFailureNotice(agy, again) : { text: "Couldn't resume this conversation.", action: { label: 'Try again', onClick: again } };
-      raiseResumeNotice(notice.text, { tone: 'error', stay: true, ...(notice.action ? { retry: notice.action.onClick, retryLabel: notice.action.label } : {}) });
+      if (agy) reportAgyFailure({ copy: agy, retry: again, onScreen: (text, action) => {
+        if (!resumeScreenOpenRef.current) return false;
+        raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
+        return true;
+      } }, claudeSessionId);
+      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: again });
       return null;
     });
     if (provider === 'native') {

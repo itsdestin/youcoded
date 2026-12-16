@@ -9,8 +9,9 @@ import { AgyStartError } from '../src/renderer/components/AgyStartError';
 import { AntigravityBlock } from '../src/renderer/components/AntigravityBlock';
 import FloatingNotices from '../src/renderer/components/FloatingNotices';
 import { agyErrorCopy } from '../src/renderer/utils/agy-error-copy';
-import { agyFailureNotice } from '../src/renderer/state/agy-sign-in-retry';
+import { reportAgyFailure } from '../src/renderer/state/agy-sign-in-retry';
 import { cancelSignIn, resetSignIn } from '../src/renderer/state/provider-sign-in-store';
+import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 import type { AgyAccountStatus } from '../src/shared/agy-account-types';
@@ -34,7 +35,7 @@ beforeEach(() => {
     antigravity: { status: vi.fn(async () => status), signIn, cancelSignIn: cancel, signOut },
   };
 });
-afterEach(() => { cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });
+afterEach(() => { cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); resetFloatingNotices(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });
 
 const authCopy = () => agyErrorCopy(formatAgyError('auth-required', 'Authentication required', ''))!;
 const card = () => <AttentionBanner state="error" errorMessage="Antigravity says you are not signed in." errorCode="antigravity-signin-required" />;
@@ -126,45 +127,101 @@ describe('a chat that could not start', () => {
 });
 
 describe('the notice, when another chat is open or a resume failed', () => {
+  const report = (copy = authCopy(), retry: () => void = () => {}) => act(() => reportAgyFailure({ copy, retry }));
+  const text = () => document.body.textContent;
   it('signs in, then runs the same thing again', async () => {
     const again = vi.fn();
     render(<FloatingNotices />);
-    const notice = agyFailureNotice(authCopy(), again);
-    expect(notice.action!.label).toBe('Sign in with Google');
-    act(() => notice.action!.onClick());
-    await tick();
-    expect(document.body.textContent).toContain('Browser opened, please continue to sign in.');
+    report(authCopy(), again);
+    await press('Sign in with Google');
+    expect(text()).toContain('Browser opened, please continue to sign in.');
     status = { state: 'signed-in' };
     await tick(1600);
     expect(again).toHaveBeenCalledOnce();
-    expect(document.body.textContent).not.toContain('Browser opened');
+    expect(text()).not.toContain('Browser opened');
   });
 
-  it('Cancel stops the sign-in and starts nothing', async () => {
+  it('Cancel stops the sign-in, starts nothing, and leaves the button to start again', async () => {
     const again = vi.fn();
     render(<FloatingNotices />);
-    act(() => agyFailureNotice(authCopy(), again).action!.onClick());
-    await tick();
+    report(authCopy(), again);
+    await press('Sign in with Google');
     await press('Cancel');
     expect(cancel).toHaveBeenCalled();
     expect(again).not.toHaveBeenCalled();
-    expect(document.body.textContent).not.toContain('Browser opened');
+    expect(text()).not.toContain('Browser opened');
+    expect(screen.getByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
   });
 
-  it('a failure is said, with Try again', async () => {
+  it('a failure is said, with Try again that signs in again', async () => {
+    const again = vi.fn();
     render(<FloatingNotices />);
-    act(() => agyFailureNotice(authCopy(), () => {}).action!.onClick());
-    await tick();
+    report(authCopy(), again);
+    await press('Sign in with Google');
     status = { state: 'signed-out', signInFailed: "Antigravity couldn't open a browser on this computer." };
     await tick(1600);
-    expect(document.body.textContent).toContain("Signing in failed. Antigravity couldn't open a browser on this computer.");
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(text()).toContain("Signing in failed. Antigravity couldn't open a browser on this computer.");
+    await press('Try again');
+    status = { state: 'signed-in' };
+    await tick(1600);
+    expect(again).toHaveBeenCalledOnce();
+  });
+
+  it('a screen that shows its own failures gets it back there after Cancel', async () => {
+    const onScreen = vi.fn((_text: string, _action?: { label: string; onClick: () => void }) => true);
+    render(<FloatingNotices />);
+    act(() => reportAgyFailure({ copy: authCopy(), retry: () => {}, onScreen }, 'c1'));
+    expect(getFloatingNotices().needsYou).toHaveLength(0);
+    act(() => onScreen.mock.calls[0][1]!.onClick());
+    await tick();
+    await press('Cancel');
+    expect(onScreen).toHaveBeenCalledTimes(2);
+    expect(onScreen.mock.calls[1][1]!.label).toBe('Sign in with Google');
   });
 
   it('a chat with no saved copy still gets no button, and a connected phone gets Try again', () => {
-    expect(agyFailureNotice(agyErrorCopy(formatAgyError('no-saved-chat', 'x', ''))!, () => {}).action).toBeUndefined();
+    reportAgyFailure({ copy: agyErrorCopy(formatAgyError('no-saved-chat', 'x', ''))!, retry: () => {} });
+    expect(getFloatingNotices().needsYou.at(-1)!.action).toBeUndefined();
     (window as any).claude.capabilities = REMOTE_SCREEN_CAPABILITIES;
-    expect(agyFailureNotice(authCopy(), () => {}).action!.label).toBe('Try again');
+    reportAgyFailure({ copy: authCopy(), retry: () => {} });
+    expect(getFloatingNotices().needsYou.at(-1)!.action!.label).toBe('Try again');
+  });
+});
+
+describe('cards tell the truth about a sign-in made elsewhere', () => {
+  it('opening Settings while signed in leaves the chat card saying so', async () => {
+    const { container } = render(card());
+    await tick();
+    await press('Sign in with Google');
+    status = { state: 'signed-in' };
+    await tick(1600);
+    render(<AntigravityBlock />);
+    await tick();
+    expect(container.textContent).toContain('Sign in successful.');
+  });
+
+  it('a sign-in made in another window or in a terminal clears the red card when the person comes back', async () => {
+    const { container } = render(card());
+    await tick();
+    expect(container.textContent).toContain('Antigravity needs you to sign in.');
+    status = { state: 'signed-in' };
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await tick();
+    expect((window as any).claude.antigravity.status).toHaveBeenLastCalledWith({ refresh: true });
+    expect(container.textContent).toContain('Sign in successful.');
+  });
+
+  it('signing out in Settings ends an earlier success', async () => {
+    const { container } = render(card());
+    await tick();
+    await press('Sign in with Google');
+    status = { state: 'signed-in' };
+    await tick(1600);
+    const settings = render(<AntigravityBlock />);
+    await tick();
+    await press('Sign out', within(settings.container));
+    await press('Sign out', within(screen.getByRole('dialog')));
+    expect(container.textContent).toContain('Antigravity needs you to sign in.');
   });
 });
 
@@ -213,6 +270,16 @@ describe('the Settings card', () => {
     const second = await show();
     expect(second.container.textContent).not.toContain('Not signed in');
     expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it('a test copy of the app says it leaves the account alone, and offers no button', async () => {
+    for (const state of ['signed-in', 'signed-out'] as const) {
+      status = { state, testCopy: true };
+      const { container, unmount } = await show();
+      expect(container.textContent).toContain("This is a test copy of YouCoded, so it can't sign Antigravity in or out.");
+      expect(within(container).queryByRole('button', { name: /^Sign/ })).toBeNull();
+      unmount();
+    }
   });
 
   it('a connected browser is sent to the host computer', async () => {
