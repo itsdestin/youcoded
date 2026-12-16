@@ -23,6 +23,15 @@ describe('isAllowedWsOrigin', () => {
     expect(isAllowedWsOrigin('http://appassets.androidplatform.net', '100.64.1.2:9900')).toBe(false);
   });
 
+  it('allows the iPhone app\'s page, served from its private youcoded-app scheme, and only that exact origin', () => {
+    // WHY (hotfix 1.3.6): 1.3.5 refused this origin with a 403, so the iPhone app could never connect to a computer, and
+    // the phone read the refusal as "update YouCoded on your computer".
+    expect(isAllowedWsOrigin('youcoded-app://app', '100.64.1.2:9900')).toBe(true);
+    expect(isAllowedWsOrigin('youcoded-app://app.evil.com', '100.64.1.2:9900')).toBe(false);
+    expect(isAllowedWsOrigin('youcoded-app://other', '100.64.1.2:9900')).toBe(false);
+    expect(isAllowedWsOrigin('https://app', '100.64.1.2:9900')).toBe(false);
+  });
+
   it('refuses a genuinely cross-origin page (CSWSH)', () => {
     expect(isAllowedWsOrigin('https://evil.com', 'desktop.tailnet.ts.net:9900')).toBe(false);
     // Same hostname, different port is still cross-origin.

@@ -770,11 +770,21 @@ export default function ModelPicker({
   const hasLocal = entries.some((e) => e.local);
   useEffect(() => { if (open && loaded && !hasLocal) triggerTip('local-models'); }, [open, loaded, hasLocal]);
 
+  // WHY an active chip widens the pool (Destin, 2026-12-14): clicking a filter
+  // chip is a filter intent, not a search — narrowing the favourites pool with
+  // it showed "No favorites yet" for providers whose models exist but were
+  // never starred. The favourites-until-you-type rule (decision 2 above) is
+  // the DEFAULT view; an explicit filter reaches the whole catalogue, same as
+  // typing does. Favourites still sort first within the result (the sort below
+  // runs after the pool).
+  const activeFilter = localOnly || sources.size > 0;
+
   const rows = useMemo(() => {
     // The default view is favourites + the bottom bands (2026-09-20). While
-    // searching, the whole catalogue is the result — bands are default-view
-    // furniture, not a filter, so the pool reverts to `entries` unchanged.
-    const pool = searching
+    // searching or filtering, the whole catalogue is the result — bands are
+    // default-view furniture, not a filter, so the pool reverts to `entries`
+    // unchanged.
+    const pool = (searching || activeFilter)
       ? entries
       : entries.filter((e) => favorites.has(e.key) || (e.band !== undefined && !recommendedHidden));
     const filtered = pool.filter((e) => {
@@ -1222,7 +1232,11 @@ export default function ModelPicker({
                     </div>
                   ) : (
                     <p className="text-xs text-fg-muted text-center py-4 px-4 leading-relaxed">
-                      {searching
+                      {/* WHY the filter case says "No models match" (Destin,
+                          2026-12-14): with an active chip the pool is the whole
+                          catalogue, so an empty result means the filters matched
+                          nothing — the favourites copy would be a lie. */}
+                      {searching || activeFilter
                         ? 'No models match.'
                         : 'No favorites yet. Search for a model, then star it to keep it here.'}
                     </p>
