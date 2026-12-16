@@ -52,6 +52,7 @@ const IOS_LIBS: { lib: string; license: string; source: string }[] = [
   // where an iPhone cannot start programs. Their licence texts ship inside the app (legal/ in the backend bundle).
   { lib: 'just-bash', license: 'Apache 2.0', source: 'github.com/vercel-labs/just-bash' },
   { lib: 'just-git', license: 'MIT', source: 'github.com/blindmansion/just-git' },
+  { lib: 'Pyodide (Python)', license: 'MPL-2.0 / PSF', source: 'github.com/pyodide/pyodide' },
   // The small Linux computer Claude Code runs in on iPhone ("the box", card #89). WHY listed (Destin, 2026-12-12 deck
   // iphone-app-store Q-2 "comply-ship"): the Linux kernel inside unkernel and much of Alpine are GPL-2.0, which
   // requires naming them and saying where their source is. Versions: ios/runtime/package-lock.json, ios/runtime/pins.env.

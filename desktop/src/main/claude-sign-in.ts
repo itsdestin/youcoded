@@ -22,7 +22,7 @@ const POLL_MS = 2000;
  *  — a cold boot or a just-updated CLI — where 1.5 s failed a login that would have worked. */
 export const LOGIN_LINK_WAIT_MS = 15_000;
 /** The same on an iPhone, where the wait may also have to start the box again and then Claude Code inside it. */
-export const BOX_LOGIN_LINK_WAIT_MS = 60_000;
+const BOX_LOGIN_LINK_WAIT_MS = 60_000;
 
 /** The ONE way the app opens Claude Code's login: start `claude auth login`, wait for its link,
  *  and end the process when no link came. WHY shared (1.3.4 bug): first launch (first-run.ts) and

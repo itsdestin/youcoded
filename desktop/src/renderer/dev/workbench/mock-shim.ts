@@ -4635,8 +4635,14 @@ function createPagesMock(scenario: string): PagesBridge {
           // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
+          // WHY the app hands the frame focus (2026-12-16): since Chrome 159 an embedded page cannot take keyboard focus by itself
+          // until a person has clicked in it, so this demo (which opens the list without a click) never got it and every run waited
+          // the full 30 s. A person's click does this in real use. On the frame's `load`: its list has just been opened by then.
+          const handFocus = (e: Event) => { if (e.target instanceof HTMLIFrameElement) e.target.focus(); };
+          document.addEventListener('load', handFocus, true);
           const poll = () => {
             if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
+            document.removeEventListener('load', handFocus, true);
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };
           setTimeout(poll, 50);
