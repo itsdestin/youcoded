@@ -19,6 +19,8 @@ interface Child {
   launch: Launch;
   /** Started by another sub-agent: it shows on the same card, but the card does not wait for it. */
   nested: boolean;
+  /** Two launches were reported to have started it, so one report is false and we cannot tell which. */
+  disputed?: boolean;
   ended?: { status: EndStatus; summary?: string };
   /** The last thing it sent to the agent that started it: its final report once it has ended. */
   message?: string;
@@ -61,6 +63,8 @@ export class AgySubagents {
   private readonly extras = new Map<string, Extra>();
   /** The calls that start sub-agents, as ACP announced them. WHY from ACP: a report naming another call could put an approval on a card that shows none. */
   private readonly askers = new Map<string, Asker[]>();
+  /** The calls ACP announced as web searches: only these may be given a reported result, or a false one could be written onto a command. */
+  private readonly searches = new Set<string>();
   private keptChars = 0;
   /** Reports that cannot be shown yet (see `hold`). Bounded; dropped as the turn ends. */
   private waiting: AgyReport[] = [];
@@ -89,6 +93,8 @@ export class AgySubagents {
         if (!this.drawn.has(id)) this.drawn.set(id, 'open');
         // Both names: `Agent` is what the card of such a call is called; `agyTool` is agy's own name for it.
         if (event.data.toolName === 'Agent' || event.data.toolInput.agyTool === 'invoke_subagent') this.askers.set(id, askersOf(event.data.toolInput));
+        // agy's own name decides where the card has it, because a search of the project's files can be drawn as a web search too.
+        if (event.data.toolName === 'WebSearch' && (event.data.toolInput.agyTool ?? 'search_web') === 'search_web') this.searches.add(id);
         this.emit(event);
         this.replayWaiting();
         return;
@@ -124,7 +130,8 @@ export class AgySubagents {
   ownerOf(toolUseId: string): AgyAskOwner | undefined {
     const child = this.childOfRow(toolUseId);
     if (!child) return undefined;
-    const asker = this.askers.get(child.launch.callId)?.[child.launch.children.indexOf(child)]; // none for a sub-agent's own sub-agent
+    // WHY no name for a disputed one: an approval must not be put in the mouth of the wrong sub-agent.
+    const asker = child.disputed ? undefined : this.askers.get(child.launch.callId)?.[child.launch.children.indexOf(child)]; // none for a sub-agent's own sub-agent
     return { childId: child.id, agentType: asker?.type || 'subagent', title: asker?.title || 'A subagent', parentToolCallId: child.launch.callId };
   }
 
@@ -182,7 +189,10 @@ export class AgySubagents {
   private fromMainAgent(report: AgyReport): void {
     const call = report.call;
     if (!call || report.error || this.extras.has(call.id)) return;
-    if (call.name === 'search_web' && report.result) this.add(call.id, { result: report.result });
+    if (call.name === 'search_web' && report.result) {
+      if (this.searches.has(call.id)) this.add(call.id, { result: report.result });
+      else if (!this.drawn.has(call.id)) this.hold(report); // ACP has not said yet what this call is
+    }
     if (call.name === 'invoke_subagent') this.startChildren(call, report.result ?? '');
     if (call.name === 'send_message') this.wake(this.children.get(str(call.args.Recipient)), call.id);
   }
@@ -190,7 +200,8 @@ export class AgySubagents {
   private startChildren(call: NonNullable<AgyReport['call']>, result: string, startedBy?: Child): void {
     const launch: Launch = startedBy?.launch ?? { callId: call.id, latestCallId: call.id, children: [] };
     for (const [, id] of result.matchAll(CHILD_ID)) {
-      if (this.children.has(id)) continue;
+      const known = this.children.get(id);
+      if (known) { if (known.launch !== launch) known.disputed = true; continue; }
       const child: Child = { id, launch, nested: !!startedBy, rows: new Map() };
       this.children.set(id, child);
       if (!startedBy) launch.children.push(child);

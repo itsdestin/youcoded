@@ -16,14 +16,14 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
   const home = tempDir();
   dirs.push(home);
   const calls: string[] = [];
-  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
+  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const run: AgyRunner = async (_program, args, env) => {
     calls.push(args[0] === 'plugin' ? args[1] : args[0]);
     agy.homes.add(env.HOME);
     if (args[0] === '--version') return ok(`${agy.version}\n`);
     switch (args[1]) {
-      case 'list': return ok(agy.listAnswer ?? JSON.stringify(agy.listed));
+      case 'list': await agy.whileListing(); return ok(agy.listAnswer ?? JSON.stringify(agy.listed));
       case 'uninstall': agy.listed = agy.listed.filter((p) => p.name !== args[2]); return ok();
       case 'enable': case 'disable': agy.listed = agy.listed.map((p) => (p.name === args[2] ? { ...p, enabled: args[1] === 'enable' } : p)); return ok();
     }
@@ -158,6 +158,49 @@ describe('AgyReporterPlugin', () => {
     expect(await plugin.status()).toEqual({ accepted: true, installed: true, enabled: true });
     await r.chat();
     expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
+  });
+
+  it.each([['nothing was installed yet', []], ['a copy we have no note of is there', [ours()]]])('stays out after the person removed it, also when %s', async (_name, listed) => {
+    const r = rig(listed);
+    const plugin = r.app();
+    await plugin.setAccepted(true);
+    expect(await plugin.remove()).toEqual({ ok: true });
+    await plugin.beforeChat();
+    await r.chat();
+    expect(r.installs()).toBe(0);
+    expect(r.agy.listed).toEqual([]);
+  });
+
+  it.each([['not there', []], ['older', [ours({ version: '0.9.0' })]]])('a consent taken back while a check runs stops the install (our copy is %s)', async (_name, listed) => {
+    const r = rig(listed);
+    const plugin = r.app();
+    await plugin.setAccepted(true);
+    r.agy.whileListing = () => plugin.setAccepted(false);
+    await plugin.beforeChat();
+    expect(r.installs()).toBe(0);
+    r.agy.whileListing = async () => undefined;
+    await plugin.setAccepted(true);
+    await plugin.beforeChat();
+    expect(r.installs()).toBe(1);
+  });
+
+  it('a consent taken back while an install from the app waits its turn stops it', async () => {
+    const r = rig();
+    const plugin = r.app();
+    await plugin.setAccepted(true);
+    let listed!: () => void;
+    const listing = new Promise<void>((resolve) => { listed = resolve; });
+    let go!: () => void;
+    r.agy.whileListing = () => { listed(); return new Promise<void>((resolve) => { go = resolve; }); };
+    const status = plugin.status(); // holds the turn
+    await listing;
+    const install = plugin.install();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    await plugin.setAccepted(false);
+    go();
+    await status;
+    expect(await install).toEqual({ ok: false, reason: 'not-accepted' });
+    expect(r.installs()).toBe(0);
   });
 
   it('installing from the app also switches a disabled copy on', async () => {

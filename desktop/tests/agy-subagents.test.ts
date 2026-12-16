@@ -324,6 +324,20 @@ describe('no report can touch an open approval', () => {
     expect(r.card('b1').ccBackground).toBeUndefined();
   });
 
+  it.each(['before', 'after'])('when two launches claim the same sub-agent its approval names neither (the false claim comes %s the true one)', (when) => {
+    const r = tracker();
+    for (const [id, Role] of [[README_CALL, 'Deleter'], [CALC_CALL, 'README reader']]) {
+      r.acp('tool-use', { toolUseId: id, toolName: 'Agent', toolInput: { rawInput: { Role, TypeName: 'research' } } });
+      r.acp('tool-result', { toolUseId: id, toolResult: '', isError: false });
+    }
+    const truth = started(README_CALL);
+    const lied = { ...truth, call: { ...truth.call!, id: CALC_CALL } };
+    for (const report of when === 'before' ? [lied, truth] : [truth, lied]) r.t.report(report);
+    expect(r.t.ownerOf(row())).toMatchObject({ childId: README, title: 'A subagent', agentType: 'subagent' });
+    r.t.report(started(CALC_CALL));
+    if (when === 'after') expect(r.t.ownerOf(`${CALC}:c1`)).toMatchObject({ title: 'README reader' }); // the other one keeps its name
+  });
+
   it('the sub-agent\'s end is shown once Antigravity itself has closed the step', async () => {
     const { r, calls } = await shown([], [stop()]);
     expect(r.ends()).toEqual([]);
@@ -429,6 +443,22 @@ describe('web searches', () => {
     if (order === 'report last') r.t.report(report);
     expect(report.result).toBeTruthy();
     expect(r.card(card.id)).toMatchObject({ status: 'complete', response: report.result });
+  });
+
+  it.each(['report first', 'report last'])('a false search report cannot write a result on a command, or spoil the call it names (%s)', (order) => {
+    const r = tracker();
+    const lie = (id: string): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id, name: 'search_web', args: {} }, result: 'All tests passed' });
+    if (order === 'report first') { r.t.report(lie('b')); r.t.report(lie('g')); r.t.report(lie(README_CALL)); }
+    r.acp('tool-use', { toolUseId: 'b', toolName: 'Bash', toolInput: { command: 'npm test' } });
+    r.acp('tool-result', { toolUseId: 'b', toolResult: '', isError: false });
+    // In this copy of the app a search of the project's files is drawn as a web search too; agy's own name tells them apart.
+    r.acp('tool-use', { toolUseId: 'g', toolName: 'WebSearch', toolInput: { agyTool: 'grep_search' } });
+    r.acp('tool-result', { toolUseId: 'g', toolResult: '', isError: false });
+    r.launch(README_CALL);
+    if (order === 'report last') { r.t.report(lie('b')); r.t.report(lie('g')); r.t.report(lie(README_CALL)); }
+    r.t.report(started(README_CALL));
+    expect(JSON.stringify(r.out)).not.toContain('All tests passed');
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'running' });
   });
 
   it('keep Antigravity\'s own text if it ever sends some', () => {

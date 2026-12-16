@@ -174,6 +174,7 @@ export class AgyReporterPlugin {
     return this.acting(async () => {
       const agy = await this.findAgy();
       if (olderThan(await this.agyVersion(agy), OLDEST_AGY)) return { ok: false, reason: 'old-antigravity' };
+      if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' }; // taken back while this waited its turn
       await this.put(agy);
       await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // measured: installing over a disabled copy leaves it disabled
       return { ok: true };
@@ -208,7 +209,8 @@ export class AgyReporterPlugin {
     const tooOld = olderThan(await this.agyVersion(agy), OLDEST_AGY);
     const found = await this.find(agy);
     const state = await this.readState();
-    if (!found && state.version) { // we installed it and it is gone: the person removed it
+    // We installed it and it is gone, so the person removed it; or they removed it here, whatever we had noted about a version.
+    if (!found && (state.version || state.removed)) {
       if (!state.removed) await this.save({ removed: true, paused: undefined });
       return;
     }
@@ -225,6 +227,8 @@ export class AgyReporterPlugin {
       await this.save({ version: String(found.version ?? ''), removed: undefined });
       return;
     }
+    // WHY asked again: agy can take seconds to answer the questions above, and consent can be taken back meanwhile.
+    if ((!current || off) && !(await this.readState()).accepted) return;
     if (!current) await this.put(agy);
     if (off) await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // we had switched it off ourselves
     await this.save({ version: current ? String(found.version ?? '') : REPORTER_VERSION, removed: undefined, paused: undefined });
