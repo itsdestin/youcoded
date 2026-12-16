@@ -3,6 +3,7 @@
 // WHY the system-prompt-append form (not the first prompt): Phase 0 proved both work; the append form keeps the history out of
 // the visible first turn, so the user's next message is answered as a normal turn and nothing is re-sent to the screen.
 // WHY a cap that drops the OLDEST turns: the recent end is what the next message depends on, and agy's context is finite.
+import { QUESTION_TOOL } from './questions';
 import type { TranscriptEvent } from '../../shared/types';
 
 /** Default cap on the whole seed, in characters (about 15k tokens). A long chat keeps its newest turns and says so. */
@@ -34,7 +35,9 @@ function line(event: TranscriptEvent): string | null {
       // WHY the break replace: JSON.stringify leaves U+2028/2029/0085 raw, and this line is not quoted like a message.
       return `Assistant ran tool ${String(data.toolName ?? 'unknown').replace(/[\s\u0085]+/g, ' ')} with ${(input.length > TOOL_INPUT_MAX ? `${input.slice(0, TOOL_INPUT_MAX)}...` : input).replace(/[\r\n\u2028\u2029\u0085]/g, ' ')}`;
     }
-    default: return null; // thinking, tool results, turn markers: not needed to carry on the conversation
+    // WHY this one result: it is the only place the person's own answer is kept; without it the new conversation would ask again.
+    case 'tool-result': return data.toolName === QUESTION_TOOL && typeof data.toolResult === 'string' && data.toolResult ? quoted('Answer to the question: ', data.toolResult) : null;
+    default: return null; // thinking, other tool results, turn markers: not needed to carry on the conversation
   }
 }
 

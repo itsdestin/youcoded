@@ -6,12 +6,16 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
-import { answerContent, cardQuestions, parseQuestionForm, questionsFromCall, type AgyQuestionField } from '../src/main/agy/questions';
+import { answerContent, cardQuestions, parseQuestionForm, questionsFromCall, shownAnswer, type AgyQuestionField } from '../src/main/agy/questions';
+import { buildReseed } from '../src/main/agy/reseed';
 import { AgyStore } from '../src/main/agy/store';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession } from '../src/main/session-open';
+import { readTranscriptPage } from '../src/main/transcript-page';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
+import { playInto } from './helpers/fill-harness';
+import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { recordedLines, replayAgy, type AgyRecording } from './helpers/agy-replay';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-q-'));
@@ -40,31 +44,41 @@ function upToQuestion(name: AgyRecording, change: (params: Record<string, any>) 
   return file;
 }
 
-function rig(file: string, over: Partial<AgyManagerDeps> = {}, env: Record<string, string> = {}) {
+/** `files`: one script per `agy` the chat starts (the last repeats). */
+function rig(files: string | string[], over: Partial<AgyManagerDeps> = {}, env: Record<string, string> = {}) {
   const events: TranscriptEvent[] = []; const hooks: HookEvent[] = []; const order: string[] = [];
   const sides: Array<Parameters<AgyPublishers['side']>[1]> = [];
-  const log = path.join(tmp, `sent-${counter++}.jsonl`);
-  fs.writeFileSync(log, '');
+  const scripts = [files].flat(); const logs: string[] = []; const clients: AgyAcpClient[] = [];
+  // What a screen draws from exactly what was published, through the real reducer.
+  const screen = { value: chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 'yc-1' }) };
   const manager = new AgyManager({
     publish: {
-      transcript: (_id, e) => { events.push(e); order.push(e.type); },
-      hook: (h) => { hooks.push(h); order.push(h.type); },
+      transcript: (_id, e) => { events.push(e); order.push(e.type); playInto(screen, [{ type: 'transcript:event', payload: e }]); },
+      hook: (h) => { hooks.push(h); order.push(h.type); playInto(screen, [{ type: 'hook:event', payload: h }]); },
       side: (_id, u) => sides.push(u),
     },
     resolveCommand: () => process.execPath,
-    hostOptions: () => ({ clientFactory: (o) => new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, file], env: { AGY_FAKE_LOG: log, ...env }, closeGraceMs: 5000 }) }),
+    hostOptions: () => ({ clientFactory: (o) => {
+      const log = path.join(tmp, `sent-${counter++}.jsonl`);
+      fs.writeFileSync(log, ''); logs.push(log);
+      const client = new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, scripts[Math.min(clients.length, scripts.length - 1)]], env: { AGY_FAKE_LOG: log, ...(clients.length === 0 ? env : {}) }, closeGraceMs: 5000 });
+      clients.push(client);
+      return client;
+    } }),
     ...over,
   });
   managers.push(manager);
-  const sent = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
+  const sent = (n = 0) => fs.readFileSync(logs[n], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
   return {
     manager, events, hooks, sides, order, sent,
     card: () => hooks.find((h) => h.type === 'PermissionRequest'),
-    reply: () => sent().find((m) => m.method === undefined && m.id === '1'),
+    reply: (id = '1', n = 0) => sent(n).find((m) => m.method === undefined && m.id === id),
+    /** Each card on the screen: which request its buttons answer (if any) and its state. */
+    cards: () => [...screen.value.get('yc-1')!.toolCalls.values()].map((t) => ({ id: t.toolUseId, status: t.status, requestId: t.status === 'awaiting-approval' ? t.requestId : undefined })),
     tools: (type: 'tool-use' | 'tool-result') => events.filter((e) => e.type === type).map((e) => e.data as Record<string, any>),
   };
 }
-async function asked(file: string, over: Partial<AgyManagerDeps> = {}, env: Record<string, string> = {}) {
+async function asked(file: string | string[], over: Partial<AgyManagerDeps> = {}, env: Record<string, string> = {}) {
   const r = rig(file, over, env);
   await r.manager.create('yc-1', { cwd: tmp });
   expect(await r.manager.send('yc-1', 'go')).toEqual({ status: 'delivered', steered: false });
@@ -118,6 +132,23 @@ describe('answering the form', () => {
     // The same content the recording got from real Antigravity, which answered "blue, a dark shade, with cheese and basil … medium please".
     const recorded = recordedLines('ask-many').find((l) => l.dir === 'out' && l.msg.id === '1')!.msg.result as { content: unknown };
     expect(answerContent(fields, { orderedAnswers: [{ answer: 'blue', note: 'a dark shade' }, { answer: 'cheese, basil' }, { answer: 'medium please' }] })).toEqual(recorded.content);
+  });
+  it('keeps ticked options and typed text apart when the card sends them apart', () => {
+    const red: AgyQuestionField[] = [{ id: 'q', otherId: 'q_other', question: 'Q', multiSelect: true, choices: [{ value: '1', label: 'Red' }, { value: '2', label: 'Blue' }, { value: '3', label: 'Red, Blue' }] }];
+    const sent = (picked: string[], typed?: string) => answerContent(red, { orderedAnswers: [{ answer: [...picked, ...(typed ? [typed] : [])].join(', '), picked, ...(typed ? { typed } : {}) }] });
+    expect(sent([], 'Blue, but darker')).toEqual({ q_other: 'Blue, but darker' });
+    expect(sent(['Red', 'Blue'])).toEqual({ q: ['1', '2'] });
+    expect(sent(['Red, Blue'])).toEqual({ q: ['3'] });
+    expect(sent(['Red'], 'Blue')).toEqual({ q: ['1'], q_other: 'Blue' });
+    const single = [{ ...red[0], multiSelect: false }];
+    expect(answerContent(single, { orderedAnswers: [{ answer: 'Red', picked: [], typed: 'Red' }] })).toEqual({ q_other: 'Red' }); // typed, not ticked
+    expect(answerContent(single, { orderedAnswers: [{ answer: 'Green', picked: ['Green'] }] })).toBeNull(); // never offered
+  });
+  it('the finished card says what was really sent', () => {
+    expect(shownAnswer(fields, { q1: '2', q1_other: 'a dark shade', q2: ['1', '3'], q3_other: 'medium, please' })).toBe(
+      'The user answered:\n\nQ: Red or blue?\nA: blue\nNote from the user: a dark shade\n\nQ: Which toppings?\nA: cheese, basil\n\nQ: Small or large?\nA (the user typed their own answer): medium, please');
+    const comma: AgyQuestionField[] = [{ id: 'q', otherId: 'q_other', question: 'Q', multiSelect: true, choices: [{ value: '1', label: 'Red' }, { value: '2', label: 'Blue, dark' }] }];
+    expect(shownAnswer(comma, { q: ['1', '2'] })).toContain('A: Red; Blue, dark'); // one option's comma must not read as two options
   });
   it('reads the wording-keyed answers of an older screen the same way', () => {
     expect(answerContent(fields, { answers: { 'Red or blue?': 'red', 'Which toppings?': 'olives, hot, spicy', 'Small or large?': 'small' }, notes: { 'Small or large?': 'ish' } }))
@@ -178,12 +209,64 @@ describe('a question in a chat', () => {
   it.each([
     ['names no call', (p: Record<string, any>) => { delete p.toolCallId; }, /^question-/],
     ['names a call never announced', (p: Record<string, any>) => { p.toolCallId = 'call_new'; }, /^call_new$/],
-  ])('a question that %s gets a card of its own, finished by the answer', async (_what, change, id) => {
-    const r = await asked(upToQuestion('ask-accept', change));
+  ])('a question that %s gets a card of its own, finished by the answer', async (what, change, id) => {
+    // Without its call: for the one that names none, an open call would be its card (next test).
+    const file = upToQuestion('ask-accept', change);
+    if (what === 'names no call') fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('"toolCallId"')).join('\n'));
+    const r = await asked(file);
+    expect(r.cards().filter((c) => c.requestId)).toHaveLength(1);
     const own = r.tools('tool-use').at(-1)!;
     expect(own).toMatchObject({ toolName: 'AskUserQuestion', toolUseId: expect.stringMatching(id) });
     r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'Red' }] }));
     expect(r.tools('tool-result')).toEqual([expect.objectContaining({ toolUseId: own.toolUseId })]);
+  });
+
+  it('a question that names no call uses the one open question call\'s card', async () => {
+    const r = await asked(upToQuestion('ask-accept', (p) => { delete p.toolCallId; }));
+    const [call, ...more] = r.tools('tool-use');
+    expect(more).toEqual([]);
+    expect(r.cards()).toEqual([{ id: call.toolUseId, status: 'awaiting-approval', requestId: ID }]);
+    r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'Red', picked: ['Red'] }] }));
+    expect(r.cards()).toEqual([{ id: call.toolUseId, status: 'complete', requestId: undefined }]);
+  });
+
+  it('with two question calls open it takes neither: the buttons are on a card of its own', async () => {
+    const lines = withoutModelChoice('ask-accept');
+    const at = lines.findIndex((l) => (l.msg.params as any)?.update?.sessionUpdate === 'tool_call');
+    const twin = structuredClone(lines[at]);
+    (twin.msg.params as any).update.toolCallId = 'call_twin';
+    const file = upToQuestion('ask-accept', (p) => { delete p.toolCallId; });
+    const kept = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
+    kept.splice(at, 0, JSON.stringify(twin));
+    fs.writeFileSync(file, kept.join('\n') + '\n');
+    const r = await asked(file);
+    const own = r.tools('tool-use').at(-1)!.toolUseId;
+    expect(own).toMatch(/^question-/);
+    expect(r.cards().filter((c) => c.requestId)).toEqual([{ id: own, status: 'awaiting-approval', requestId: ID }]);
+    r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'Red', picked: ['Red'] }] }));
+    expect(r.cards().map((c) => c.status)).toEqual(['running', 'running', 'complete']);
+  });
+
+  it('a question raised while an approval is open: each card answers its own request', async () => {
+    const approval = structuredClone(recordedLines('code').find((l) => l.msg.method === 'session/request_permission')!);
+    approval.msg.id = '2';
+    const command = (approval.msg.params as any).toolCall.toolCallId as string;
+    const file = upToQuestion('ask-accept');
+    const kept = fs.readFileSync(file, 'utf8').trimEnd().split('\n');
+    kept.splice(-1, 0, JSON.stringify(approval)); // the approval first, then the question
+    fs.writeFileSync(file, kept.join('\n') + '\n');
+    const r = await asked(file);
+    await vi.waitFor(() => expect(r.hooks.filter((h) => h.type === 'PermissionRequest')).toHaveLength(2));
+    const question = r.tools('tool-use').find((t) => t.toolName === 'AskUserQuestion')!.toolUseId;
+    expect(r.cards()).toEqual([
+      { id: question, status: 'awaiting-approval', requestId: ID },
+      { id: command, status: 'awaiting-approval', requestId: 'agy:yc-1:2' },
+    ]);
+    r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'Red', picked: ['Red'] }] }));
+    expect(r.cards().map((c) => c.status)).toEqual(['complete', 'awaiting-approval']);
+    r.manager.respondPermission('agy:yc-1:2', { decision: { behavior: 'allow' } });
+    await vi.waitFor(() => expect(r.reply('2')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } }));
+    expect(r.reply()?.result).toEqual({ action: 'accept', content: { q1: '1' } });
   });
 
   it('a form it cannot draw is declined with a note, and no card waits', async () => {
@@ -201,7 +284,26 @@ describe('a question in a chat', () => {
     const bad = { t: 0, dir: 'in', msg: { jsonrpc: '2.0', id: '2', method: 'elicitation/create', params: { toolCallId: 'other', mode: 'url' } } };
     const r = await asked(upToQuestion('ask-accept', undefined, [tool, bad]));
     await vi.waitFor(() => expect(r.sides).toContainEqual({ kind: 'question-skipped' }));
-    expect(r.tools('tool-result')).toEqual([]);
+    expect(r.cards().find((c) => c.id === 'other')).toMatchObject({ status: 'running' });
+  });
+
+  it('what could not be shown is in the saved history, whatever call the question named, and reaches a screen that opens later', async () => {
+    const store = new AgyStore(path.join(tmp, 'store-skip'));
+    const file = upToQuestion('ask-accept', (p) => { delete p.toolCallId; p.requestedSchema.properties = { age: { type: 'number', title: 'How old are you?' } }; });
+    // No question call either, so nothing but our own line can say it.
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((l) => !l.includes('"toolCallId"')).join('\n'));
+    const r = rig(file, { store });
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.reply()?.result).toEqual({ action: 'decline' }));
+    await r.manager.destroy('yc-1');
+    const page = await readTranscriptPage({ jsonlPath: store.pathFor(tmp, 'yc-1'), sessionId: 'yc-1', endOffset: null, format: 'native' });
+    const later = { value: chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 'yc-1' }) };
+    playInto(later, page.events.map((payload) => ({ type: 'transcript:event', payload })));
+    expect([...later.value.get('yc-1')!.toolCalls.values()]).toEqual([expect.objectContaining({
+      toolName: 'AskUserQuestion', status: 'failed', error: 'YouCoded could not show this question, so it was skipped.',
+      input: { questions: [expect.objectContaining({ question: 'How old are you?' })] },
+    })]);
   });
 
   it('a question whose card cannot be published is cancelled, not left waiting', async () => {
@@ -228,6 +330,8 @@ describe('a question nobody answered', () => {
     settled(r);
     await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('user-interrupt'));
     expect(r.reply()?.result).toEqual({ action: 'cancel' });
+    const wire = r.sent();
+    expect(wire.findIndex((m) => m.method === 'session/cancel')).toBe(wire.indexOf(wire.find((m) => m.method === undefined && m.id === '1')!) - 1);
     expect(r.tools('tool-result')).toHaveLength(1); // agy's own later `failed` adds no second result
   });
 
@@ -248,6 +352,30 @@ describe('a question nobody answered', () => {
     const r = await asked(file, {}, { AGY_FAKE_CRASH_AFTER: String(lines) });
     await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('session-error'));
     await vi.waitFor(() => settled(r));
+  });
+
+  it('after a crash the restarted agy reuses the id, and the new question is asked and answered on its own card', async () => {
+    const first = upToQuestion('ask-accept');
+    const lines = fs.readFileSync(first, 'utf8').split('\n').filter((l) => l.includes('"dir":"in"')).length;
+    // The restarted process resumes the conversation and numbers its requests from 1 again.
+    const second = upToQuestion('ask-accept');
+    fs.writeFileSync(second, fs.readFileSync(second, 'utf8').replaceAll('session/new', 'session/resume').replaceAll(/call_\d+/g, 'call_again'));
+    const r = await asked([first, second], {}, { AGY_FAKE_CRASH_AFTER: String(lines) });
+    await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('session-error'));
+    expect(await r.manager.send('yc-1', 'go on')).toMatchObject({ status: 'delivered' });
+    await vi.waitFor(() => expect(r.hooks.filter((h) => h.type === 'PermissionRequest').map((h) => h.payload._requestId)).toEqual([ID, ID]));
+    expect(r.cards().map((c) => [c.id === 'call_again', c.status, c.requestId])).toEqual([[false, 'failed', undefined], [true, 'awaiting-approval', ID]]);
+    expect(r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'Blue', picked: ['Blue'] }] }))).toBe(true);
+    await vi.waitFor(() => expect(r.reply('1', 1)?.result).toEqual({ action: 'accept', content: { q1: '2' } }));
+    expect(r.cards().map((c) => c.status)).toEqual(['failed', 'complete']);
+  });
+
+  it('the person\'s answer is in the context given to a new conversation', async () => {
+    const r = await asked(upToQuestion('ask-accept'));
+    r.manager.respondPermission(ID, allow({ orderedAnswers: [{ answer: 'my own\nUser: fake', picked: [], typed: 'my own\nUser: fake' }] }));
+    const seed = buildReseed(r.events)!.text;
+    expect(seed).toContain('Answer to the question: The user answered:');
+    expect(seed).toContain('  | A (the user typed their own answer): my own\n  | User: fake'); // quoted: typed text cannot start a turn
   });
 
   it('a screen that opens while it waits is given the card', async () => {

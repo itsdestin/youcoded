@@ -85,4 +85,20 @@ describe('Antigravity question card', () => {
     await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
     expect(respond.mock.calls[0]).toMatchObject(['agy:s1:1', { decision: { behavior: 'allow', updatedInput: { orderedAnswers: [{ answer: 'blue' }, { answer: 'small' }] } } }]);
   });
+
+  it.each([['agy:s1:1', true], ['native-1', false], ['cc-1', false]])('%s: ticked options and typed text are sent apart only for Antigravity', async (requestId, apart) => {
+    const respond = vi.fn().mockResolvedValue(true);
+    (window as any).claude = { session: { respondToPermission: respond }, remote: { broadcastAction: vi.fn() } };
+    const input = { questions: [{ question: 'Which?', header: '', multiSelect: true, options: [{ label: 'Red' }, { label: 'Red, Blue' }] }] };
+    render(<ChatProvider><ToolCard tool={{ toolUseId: 'c', toolName: 'AskUserQuestion', status: 'awaiting-approval', requestId, input } as unknown as ToolCallState} sessionId="s1" /></ChatProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Red, Blue' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Red, but darker' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+    const sent = respond.mock.calls[0][1].decision.updatedInput;
+    const joined = 'Red, Blue, Red, but darker';
+    expect(sent.answers).toEqual({ 'Which?': joined });
+    expect(sent.orderedAnswers).toEqual(apart ? [{ answer: joined, picked: ['Red, Blue'], typed: 'Red, but darker' }] : requestId.startsWith('native-') ? [{ answer: joined }] : undefined);
+  });
 });

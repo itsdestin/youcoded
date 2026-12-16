@@ -1161,15 +1161,19 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     // `annotations[question].notes` — send that shape too so a CC session
     // receives the note through the same contract its CLI uses.
     const annotationsObj: Record<string, { notes: string }> = {};
-    const orderedAnswers: Array<{ answer: string; note?: string }> = [];
+    // `picked` / `typed` (Antigravity only): its form takes the ticked options and the typed text apart, and the joined line cannot be split
+    // again when a label holds a comma. Native and Claude Code answers are unchanged.
+    const sendApart = requestId.startsWith('agy:');
+    const orderedAnswers: Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> = [];
     for (const [qi, q] of questions.entries()) {
       const key = keyFor(q.question, qi);
       const sel = answers[key] ?? new Set<string>();
       const typed = (text[key] ?? '').trim();
       const labels = Array.from(sel).filter((l) => l !== OTHER);
+      const apart = sendApart ? { picked: [...labels], ...(typed ? { typed } : {}) } : {};
       if (sel.has(OTHER) && typed) labels.push(typed);
       answersObj[q.question] = labels.join(', ');
-      orderedAnswers.push({ answer: labels.join(', '), ...(!sel.has(OTHER) && typed ? { note: typed } : {}) });
+      orderedAnswers.push({ answer: labels.join(', '), ...(!sel.has(OTHER) && typed ? { note: typed } : {}), ...apart });
       if (!sel.has(OTHER) && typed) {
         notesObj[q.question] = typed;
         annotationsObj[q.question] = { notes: typed };

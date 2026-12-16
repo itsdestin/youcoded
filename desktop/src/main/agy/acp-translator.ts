@@ -12,7 +12,7 @@ import {
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
-import { QUESTION_TOOL, cardQuestions, questionsFromCall, type AgyQuestionAsk, type AgyQuestionField } from './questions';
+import { QUESTION_TOOL, cardQuestions, questionsFromCall, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
 interface AgyPermissionAsk {
@@ -141,6 +141,8 @@ function toUsage(usage: AcpTurnUsage | undefined): TranscriptUsage | undefined {
 export class AcpTranslator {
   private readonly open = new Map<string, OpenTool>();
   private readonly known = new Set<string>();
+  /** Question cards already asking something: a second question never takes one over. */
+  private readonly asked = new Set<string>();
   private inFlight = 0;
   private exitReported = false;
   private turn = 0;
@@ -290,18 +292,32 @@ export class AcpTranslator {
   }
 
   /**
-   * An agent->client question (`elicitation/create`). It belongs to the `ask_question` call with the same id, so that call's card becomes
-   * the question card. WHY a card of its own otherwise: a question that names no call, or another tool's call, has no card to be drawn on,
-   * and borrowing another tool's would show one tool's name over another's buttons.
+   * An agent->client question (`elicitation/create`). It belongs to the `ask_question` call with the same id, or, when it names no call,
+   * to the one such call still waiting to be asked; that call's card becomes the question card. WHY a card of its own otherwise: with
+   * several calls open we would be guessing which it is, and borrowing another tool's card would show one tool's name over another's buttons.
    */
   questionRequest(requestId: string | number, toolCallId: string | undefined, fields: AgyQuestionField[]): { events: TranscriptEvent[]; ask: AgyQuestionAsk } {
-    const toolInput = { questions: cardQuestions(fields) };
-    const ask = (toolUseId: string): AgyQuestionAsk => ({ requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId, fields, toolInput });
-    if (toolCallId && this.open.get(toolCallId)?.toolName === QUESTION_TOOL) return { events: [], ask: ask(toolCallId) };
-    const id = toolCallId && !this.known.has(toolCallId) ? toolCallId : `question-${this.newUuid()}`;
-    this.known.add(id);
-    this.open.set(id, { toolUseId: id, toolName: QUESTION_TOOL, toolInput });
-    return { events: [this.event('tool-use', { toolUseId: id, toolName: QUESTION_TOOL, toolInput })], ask: ask(id) };
+    const { events, toolUseId, toolInput } = this.questionCard(toolCallId, cardQuestions(fields));
+    return { events, ask: { requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId, fields, toolInput } };
+  }
+
+  /** A question we could not draw: its card (found or made the same way), already finished. WHY a transcript line: unlike a side note it is saved and replayed. */
+  questionSkipped(toolCallId: string | undefined, questions: AgyCardQuestion[], shown: string): AcpTranslation {
+    const { events, toolUseId } = this.questionCard(toolCallId, questions);
+    return { events: [...events, ...this.questionSettled(toolUseId, shown, true).events], side: [] };
+  }
+
+  private questionCard(toolCallId: string | undefined, questions: AgyCardQuestion[]): { events: TranscriptEvent[]; toolUseId: string; toolInput: AgyQuestionAsk['toolInput'] } {
+    const waiting = [...this.open.values()].filter((t) => t.toolName === QUESTION_TOOL && !this.asked.has(t.toolUseId));
+    const call = toolCallId ? waiting.find((t) => t.toolUseId === toolCallId) : waiting.length === 1 ? waiting[0] : undefined;
+    const toolUseId = call?.toolUseId ?? (toolCallId && !this.known.has(toolCallId) ? toolCallId : `question-${this.newUuid()}`);
+    this.asked.add(toolUseId);
+    if (call) return { events: [], toolUseId, toolInput: { questions } };
+    // WHY `card`: the screen finds a question's card by its input, so with other question cards open this one must not read the same as any of them.
+    const toolInput = { questions, ...(waiting.length ? { card: toolUseId } : {}) };
+    this.known.add(toolUseId);
+    this.open.set(toolUseId, { toolUseId, toolName: QUESTION_TOOL, toolInput });
+    return { events: [this.event('tool-use', { toolUseId, toolName: QUESTION_TOOL, toolInput })], toolUseId, toolInput };
   }
 
   /**

@@ -7,7 +7,7 @@ import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, isRecord, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup } from './acp-types';
-import { parseQuestionForm, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
+import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
@@ -512,7 +512,7 @@ export class AgyHost {
     const fields = parseQuestionForm(request.params);
     const callId = isRecord(request.params) && typeof request.params.toolCallId === 'string' && request.params.toolCallId !== '' ? request.params.toolCallId : undefined;
     if (!fields) {
-      if (callId) this.emit(this.translator.questionSettled(callId, QUESTION_UNSUPPORTED.shown, true));
+      this.emit(this.translator.questionSkipped(callId, skippedQuestions(request.params), QUESTION_UNSUPPORTED.shown));
       this.options.onSideUpdate?.({ kind: 'question-skipped' });
       return Promise.resolve(QUESTION_UNSUPPORTED.reply);
     }

@@ -2,7 +2,6 @@
 // chats give the question card, and turns the card's answer back into the form's own values. Standalone and injected (no IPC, no
 // Electron), like permissions.ts beside it: AgyManager owns one AgyQuestions and wires it to the real publishers.
 // Shapes measured against agy 1.5.32 (tests/fixtures/agy/ask-*.jsonl); `enum` lists are in the ACP elicitation schema but not yet seen from agy.
-import { formatAnswers } from '../harness/tools/ask-user-question';
 import type { HookEvent } from '../../shared/types';
 import { isRecord } from './acp-types';
 
@@ -15,7 +14,7 @@ export interface AgyQuestionField { id: string; otherId: string; question: strin
 export interface AgyCardQuestion { question: string; header: string; multiSelect: boolean; options: Array<{ label: string }> }
 
 /** A question as the card needs it. */
-export interface AgyQuestionAsk { requestId: string; toolUseId: string; fields: AgyQuestionField[]; toolInput: { questions: AgyCardQuestion[] } }
+export interface AgyQuestionAsk { requestId: string; toolUseId: string; fields: AgyQuestionField[]; toolInput: { questions: AgyCardQuestion[]; card?: string } }
 /** The ACP reply. `accept` = answered, `decline` = the person closed the card, `cancel` = it ended before anyone answered. */
 export type AgyQuestionReply = { action: 'accept'; content: Record<string, string | string[]> } | { action: 'decline' } | { action: 'cancel' };
 /** `shown` is the finished card's own text (agy reports a finished question with no text at all). */
@@ -74,7 +73,15 @@ export function questionsFromCall(raw: Record<string, unknown>): AgyCardQuestion
   }));
 }
 
-/** The chosen labels as form values, plus whatever was typed. The card sends labels joined by ", " with typed text last. */
+/** What the card sends for Antigravity: the ticked options and the typed text, each on its own. Null from a screen too old to send them. */
+function readPicked(field: AgyQuestionField, sent: Record<string, unknown>): { values: string[]; typed: string } | null {
+  if (!Array.isArray(sent.picked)) return null;
+  const picked = sent.picked.map(text);
+  const values = field.choices.filter((c) => picked.includes(c.label)).map((c) => c.value);
+  return { values: field.multiSelect ? values : values.slice(0, 1), typed: text(sent.typed) };
+}
+
+/** An older screen's answer: one line, labels joined by ", " with typed text last. A best reading; see readPicked for the exact one. */
 function readAnswer(field: AgyQuestionField, answer: string): { values: string[]; typed: string } {
   const exact = field.choices.find((c) => c.label === answer);
   if (exact) return { values: [exact.value], typed: '' };
@@ -104,13 +111,34 @@ export function answerContent(fields: AgyQuestionField[], input: unknown): Recor
   const notes = isRecord(from.notes) ? from.notes : {};
   const content: Record<string, string | string[]> = {};
   fields.forEach((field, i) => {
-    const { values, typed } = readAnswer(field, text(ordered ? ordered[i].answer : answers[field.question]));
+    const { values, typed } = (ordered && readPicked(field, ordered[i])) ?? readAnswer(field, text(ordered ? ordered[i].answer : answers[field.question]));
     // Measured: agy reads a choice AND its free text together ("blue, a dark shade"), so a note rides in the same field.
     const other = typed || text(ordered ? ordered[i].note : notes[field.question]);
     if (values.length) content[field.id] = field.multiSelect ? values : values[0];
     if (other) content[field.otherId] = other;
   });
   return Object.keys(content).length > 0 ? content : null;
+}
+
+/** The finished card's text, in native's words, from what was really sent (the card's own joined line cannot tell a comma in a label from two labels). */
+export function shownAnswer(fields: AgyQuestionField[], content: Record<string, string | string[]>): string {
+  const lines = fields.map((f) => {
+    const values = [content[f.id] ?? []].flat();
+    const labels = f.choices.filter((c) => values.includes(c.value)).map((c) => c.label);
+    const typed = content[f.otherId];
+    const picked = labels.join(labels.some((l) => l.includes(',')) ? '; ' : ', ');
+    if (!picked) return `Q: ${f.question}\nA${typed ? ` (the user typed their own answer): ${typed}` : ': (no answer)'}`;
+    return `Q: ${f.question}\nA: ${picked}${typed ? `\nNote from the user: ${typed}` : ''}`;
+  });
+  return `The user answered:\n\n${lines.join('\n\n')}`;
+}
+
+/** What an undrawable form seems to ask, for the card that says it was skipped: its titles, else agy's own line. No choices, so it can never be answered. */
+export function skippedQuestions(params: unknown): AgyCardQuestion[] {
+  const p = isRecord(params) ? params : {};
+  const schema = isRecord(p.requestedSchema) && isRecord(p.requestedSchema.properties) ? p.requestedSchema.properties : {};
+  const titles = Object.entries(schema).filter(([id]) => !id.endsWith('_other')).map(([, f]) => (isRecord(f) ? text(f.title) : '')).filter(Boolean);
+  return (titles.length ? titles : [text(p.message)].filter(Boolean)).map((question) => ({ question, header: '', multiSelect: false, options: [] }));
 }
 
 export interface AgyQuestionDeps {
@@ -150,8 +178,7 @@ export class AgyQuestions {
     const content = inner.behavior === 'allow' ? answerContent(open.ask.fields, inner.updatedInput) : null;
     // WHY cancel for anything unreadable: it claims nothing on the person's behalf, and agy is not left waiting.
     if (!content) return this.close(requestId, QUESTION_CLOSED, 'PermissionResolved');
-    const questions = open.ask.toolInput.questions as Parameters<typeof formatAnswers>[0]['questions'];
-    return this.close(requestId, { reply: { action: 'accept', content }, shown: formatAnswers({ questions }, inner.updatedInput as Record<string, unknown>) }, 'PermissionResolved');
+    return this.close(requestId, { reply: { action: 'accept', content }, shown: shownAnswer(open.ask.fields, content) }, 'PermissionResolved');
   }
 
   private close(requestId: string, answer: AgyQuestionAnswer, type: 'PermissionResolved' | 'PermissionExpired'): boolean {
