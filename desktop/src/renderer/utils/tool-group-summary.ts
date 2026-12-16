@@ -44,6 +44,11 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'created a file' : `created ${n} files`),
     active: (n) => (n === 1 ? 'creating a file' : `creating ${n} files`),
   },
+  // A write that is allowed to replace what is there (callKindKey): whether it did is not known, so neither "created" nor "replaced".
+  'write-over': {
+    done: (n) => (n === 1 ? 'wrote a file' : `wrote ${n} files`),
+    active: (n) => (n === 1 ? 'writing a file' : `writing ${n} files`),
+  },
   Edit: {
     done: (n) => (n === 1 ? 'edited a file' : `edited ${n} files`),
     active: (n) => (n === 1 ? 'editing a file' : `editing ${n} files`),
@@ -181,6 +186,11 @@ function kindKey(toolName: string): string {
   return toolName;
 }
 
+/** Was this write sent with permission to replace the file? Only Antigravity says so up front (main/agy/tool-shapes.ts). */
+export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
+  return (input?.otherArguments as Record<string, unknown> | undefined)?.Overwrite === true;
+}
+
 /** A CALL's bucket: the native Task tool is a hire only when it names no `task_id` and
  *  does not ask for the `list` — otherwise it manages an existing specialist, and its
  *  own result says whether a `task_id` prompt was a note ("Steer delivered to …") or a
@@ -188,6 +198,7 @@ function kindKey(toolName: string): string {
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
   // A message to another of Claude's sessions is not a note to a sub-agent (management-labels.ts).
   if (isSessionMessage(t)) return 'session-message';
+  if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
   if (input.list === true && !input.task_id) return 'specialist-check';

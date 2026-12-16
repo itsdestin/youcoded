@@ -256,7 +256,7 @@ describe('when a turn ends with a tool still open', () => {
     chat.apply(chat.translator.update({ sessionId: 's', update: { sessionUpdate: 'tool_call', ...call({ kind: 'execute', rawInput: { CommandLine: 'serve', IsDaemon: true } }) } as never }).events);
     chat.apply(chat.translator.endPrompt({ stopReason: 'end_turn' }).events);
     chat.apply(chat.translator.stopBackground());
-    expect(chat.cards()[0]).toMatchObject({ response: 'This command ended when Antigravity closed.', ccBackground: { status: 'stopped' } });
+    expect(chat.cards()[0]).toMatchObject({ response: 'Antigravity closed while this command was running.', ccBackground: { status: 'stopped' } });
   });
 });
 

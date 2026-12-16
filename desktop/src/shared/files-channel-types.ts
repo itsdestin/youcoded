@@ -58,7 +58,7 @@ export interface FilesChannelTypes {
   /** The computer's own windows are never offered a download: they answer { ok:false, code:'not-remote' }. */
   'artifacts:download': { request: { absolutePath: string; projectRoot?: string; artifactId?: string }; response: unknown };
   // ── Artifacts: writes (the computer's windows only; a phone is refused) ──
-  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } };
+  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } | { ok: false; error: 'not-a-file' } };
   'artifacts:rename': { request: { projectRoot: string; artifactId: string; newName: string }; response: Answer<typeof renameArtifact> };
   'artifacts:remove-record': { request: { projectRoot: string; artifactId: string }; response: Answer<typeof removeArtifactRecord> };
   'artifacts:save': {

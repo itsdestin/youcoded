@@ -4,16 +4,17 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';
 import type { AcpToolCallFields } from '../src/main/agy/acp-types';
 import { ChatProvider } from '../src/renderer/state/chat-context';
+import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 import ToolCard from '../src/renderer/components/ToolCard';
 import type { ToolCallState } from '../src/shared/types';
 import { Chat, S, call, played } from './helpers/agy-chat';
 
 beforeEach(() => { (window as any).claude = { session: { respondToPermission: vi.fn() }, remote: { broadcastAction: vi.fn() } }; });
-afterEach(() => { cleanup(); delete (window as any).claude; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (window as any).claude; });
 const draw = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId={S} /></ChatProvider>).container.textContent!;
 const asked = async (over: Partial<AcpToolCallFields>): Promise<string> => draw(await new Chat().ask(1, { sessionId: 's', toolCall: call(over), options: [] }));
 
@@ -62,6 +63,25 @@ describe('arguments a card has no place for', () => {
     expect(text).not.toMatch(/WaitMsBeforeAsync|NotificationTimeoutSeconds|IsDaemon|toolSummary/);
   });
 
+  it('a write that may replace a file says so, and is not called creating one', async () => {
+    const write = (Overwrite: boolean) => asked({ name: 'write_file', kind: 'edit', rawInput: { Path: '/w/a.ts', Content: 'x', Overwrite, ArtifactMetadata: {} } });
+    const over = await write(true);
+    expect(over).toContain('Writing a file');
+    expect(over).toContain('"Overwrite": true');
+    expect(over).not.toMatch(/Creating a file|ArtifactMetadata/);
+    cleanup();
+    const fresh = await write(false);
+    expect(fresh).toContain('Creating a file');
+    expect(fresh).not.toContain('Overwrite');
+  });
+
+  it('a group of writes that may replace a file does not say it created them', () => {
+    const write = (toolUseId: string, toolInput: Record<string, unknown>) => ({ toolUseId, toolName: 'Write', input: toolInput, status: 'complete', response: 'ok' }) as unknown as ToolCallState;
+    const over = { file_path: '/w/a.ts', content: 'x', otherArguments: { Overwrite: true } };
+    expect(buildToolGroupHeadline([write('1', over), write('2', over)])).toBe('Wrote 2 files');
+    expect(buildToolGroupHeadline([write('1', { file_path: '/w/a.ts', content: 'x' })])).toBe('Created a file');
+  });
+
   it('a search of this computer is not called a web search, and a runner we do not know is named', async () => {
     expect(await asked({ name: 'grep_search', kind: 'search', rawInput: { Query: 'x' } })).toMatch(/^(?!.*web).*grep_search/i);
     expect(await asked({ name: 'run_remote', kind: 'execute', rawInput: { CommandLine: 'ls' } })).toContain('run_remote');
@@ -96,7 +116,14 @@ describe('a command', () => {
     expect(shown()).toBe(1);
   });
 
+  // jsdom lays nothing out, so a test says how tall the text is; the box is as tall as the screen's own cap allows.
+  const textHeight = (px: number) => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(px);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(Math.min(px, 192));
+  };
+
   it('is whole when long or many lines, and says there is more to scroll to', async () => {
+    textHeight(600);
     const command = Array.from({ length: 40 }, (_, i) => `echo line-${i}`).join('\n');
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: command } });
     expect(details().querySelector('pre')!.textContent).toBe(command);
@@ -105,9 +132,28 @@ describe('a command', () => {
     await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(3000)}; rm a` } });
     expect(details()).toHaveTextContent('rm a');
     expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
+  });
+
+  it('says so whenever its box overflows (a short one on a narrow phone), and never when all of it fits', async () => {
+    textHeight(240);
+    await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(300)}` } });
+    expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
+    expect(details().querySelector('pre')).toHaveAttribute('tabindex', '0');
     cleanup();
-    await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } });
+    textHeight(180);
+    await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(600)}` } });
     expect(details()).not.toHaveTextContent('Scroll');
+  });
+
+  it('says so when the window is narrowed while it waits', async () => {
+    let resized = () => {};
+    vi.stubGlobal('ResizeObserver', class { constructor(run: () => void) { resized = run; } observe() {} unobserve() {} disconnect() {} });
+    textHeight(100);
+    await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: `echo ${'x'.repeat(300)}` } });
+    expect(details()).not.toHaveTextContent('Scroll');
+    textHeight(240);
+    act(() => resized());
+    expect(details()).toHaveTextContent('Long command. Scroll to see all of it.');
   });
 
   it('leaves a Claude Code or native ask as it was', () => {

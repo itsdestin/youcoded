@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { SectionLabel } from '../ui';
 import type { ToolCallState } from '../../../shared/types';
 
@@ -15,18 +15,30 @@ export function isAgyHelperAsk(tool: ToolCallState): boolean {
   return isAgyAsk(tool) && /^[0-9a-f][0-9a-f-]{7,}:/i.test(tool.toolUseId);
 }
 
-// About what fits in the box: past this the text scrolls, and the line under it says so (a hidden scrollbar does not).
+// More lines than the box can show at any width: then the count is worth saying.
 const BOX_LINES = 9;
-const BOX_CHARS = 500;
 
 function Whole({ text, what }: { text: string; what: string }) {
+  const box = useRef<HTMLPreElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  // WHY measured and not counted: how much fits depends on the width, and on a narrow phone a short command already wraps past the box.
+  // Before paint, so the line under the box does not push the buttons down after they are on screen; then only when the box changes size.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text]);
   const lines = text.split('\n').length;
-  const more = lines > BOX_LINES ? `${lines} lines. Scroll to see all of it.` : text.length > BOX_CHARS ? `Long ${what}. Scroll to see all of it.` : '';
+  const more = !overflows ? '' : lines > BOX_LINES ? `${lines} lines. Scroll to see all of it.` : `Long ${what}. Scroll to see all of it.`;
   return (
     <div>
       {/* The frame keeps its fill and edge whole; only the text fades where there is more (as ToolBody's ErrorBlock). */}
       <div className="bg-canvas border border-edge rounded-sm overflow-hidden">
-        <pre className="scroll-mask-y text-xs font-mono px-2 py-1 overflow-auto max-h-48 whitespace-pre-wrap break-all text-fg" tabIndex={more ? 0 : undefined}>{text}</pre>
+        <pre ref={box} className="scroll-mask-y text-xs font-mono px-2 py-1 overflow-auto max-h-48 whitespace-pre-wrap break-all text-fg" tabIndex={more ? 0 : undefined}>{text}</pre>
       </div>
       {more && <div className="mt-1 text-3xs text-fg-muted">{more}</div>}
     </div>

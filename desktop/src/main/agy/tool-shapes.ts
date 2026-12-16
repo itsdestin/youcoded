@@ -16,12 +16,12 @@ export function rawInputOf(call: AcpToolCallFields): Record<string, unknown> {
 
 /**
  * agy's own housekeeping: how long it waits, whether the command may outlive the turn (drawn as a background command), its label for the
- * step, whether a write may replace the file, its note about a plan file. Nothing here changes WHAT is done.
+ * step, its note about a plan file. Nothing here changes WHAT is done.
  * WHY a short list and not "keys we know": an argument missing from this list is SHOWN, so one agy adds next week cannot go unseen.
  */
 const HOUSEKEEPING: Record<string, readonly string[]> = {
   run_command: ['WaitMsBeforeAsync', 'NotificationTimeoutSeconds', 'IsDaemon'],
-  write_file: ['Overwrite', 'ArtifactMetadata'],
+  write_file: ['ArtifactMetadata'],
 };
 
 /**
@@ -30,7 +30,10 @@ const HOUSEKEEPING: Record<string, readonly string[]> = {
  */
 function leftOver(call: AcpToolCallFields, used: readonly string[]): Record<string, unknown> {
   const quiet = new Set([...used, 'toolSummary', ...(call.name && Object.hasOwn(HOUSEKEEPING, call.name) ? HOUSEKEEPING[call.name] : [])]);
-  return Object.fromEntries(Object.entries(rawInputOf(call)).filter(([key]) => !quiet.has(key)));
+  const raw = rawInputOf(call);
+  // WHY only when it is not true: "may replace the file" changes what is being approved; "may not" is what a write card already says.
+  if (call.name === 'write_file' && raw.Overwrite === false) quiet.add('Overwrite');
+  return Object.fromEntries(Object.entries(raw).filter(([key]) => !quiet.has(key)));
 }
 const hasLeftOver = (call: AcpToolCallFields, used: readonly string[]): boolean => Object.keys(leftOver(call, used)).length > 0;
 

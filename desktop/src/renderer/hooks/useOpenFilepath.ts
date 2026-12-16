@@ -240,8 +240,10 @@ export async function openFilepath(
       // Null for exactly one case: a path starting with ~, which the renderer has no home
       // directory to expand against.
       if (!args) { failed(unrecordable ?? 'paths that start with ~ can’t be opened from chat yet.'); return null; }
-      await (window.claude as any).artifacts.appendVersion(folder, sessionId, args);
+      const recorded = await (window.claude as any).artifacts.appendVersion(folder, sessionId, args);
       if (!isCurrent()) return null;
+      // The computer looked and it is a device, a pipe or a folder: nothing was recorded, so there is nothing to list.
+      if (recorded?.error === 'not-a-file') { failWith(describeRefusal(recorded.error, name)); return null; }
       const refreshed = await (window.claude as any).artifacts.listSession(sessionId, folder);
       if (!isCurrent()) return null;
       let selected: string | null = null;

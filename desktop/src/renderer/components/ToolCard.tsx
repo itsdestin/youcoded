@@ -42,7 +42,7 @@ import { describeChatsearchCall, COPY } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-user-link';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
-import { toolActionLabel } from '../utils/tool-group-summary';
+import { mayReplaceFile, toolActionLabel } from '../utils/tool-group-summary';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
@@ -291,7 +291,7 @@ export function friendlyToolDisplay(
       // Fix: a non-string file_path crashed basename().
       const fp = asString(input.file_path);
       return {
-        label: toolActionLabel('Write', active),
+        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active),
         detail: fp ? `· ${basename(fp)}` : '',
       };
     }

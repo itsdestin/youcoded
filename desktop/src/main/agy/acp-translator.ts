@@ -483,14 +483,15 @@ export class AcpTranslator {
     return out;
   }
 
-  /** The agy process is gone (it ended, or the chat was closed), and its background commands with it. Never for Stop: see endPrompt. */
+  /** The agy process is gone (it ended, or the chat was closed), and nothing will report on its background commands any more.
+   *  WHY the words do not say a command ended: one in a terminal session of its own can outlive agy, and nobody checks. Never for Stop: see endPrompt. */
   stopBackground(): TranscriptEvent[] {
     const out: TranscriptEvent[] = [];
     for (const [id, tool] of this.open) {
       if (tool.after !== 'background') continue;
       this.open.delete(id);
       if (tool.ended) continue; // agy had already reported it
-      out.push(this.event('tool-result', { toolUseId: tool.toolUseId, toolName: tool.toolName, toolResult: 'This command ended when Antigravity closed.', isError: false }),
+      out.push(this.event('tool-result', { toolUseId: tool.toolUseId, toolName: tool.toolName, toolResult: 'Antigravity closed while this command was running.', isError: false }),
         this.backgroundEnd(tool.toolUseId, 'stopped'));
     }
     return out;
