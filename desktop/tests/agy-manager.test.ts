@@ -783,7 +783,7 @@ describe('AgyManager.modelsNow backoff and status decay', () => {
   it('a sign-in check that fails for another reason is not tried again on every picker open, only after the backoff', async () => {
     let clock = 1000;
     const modelCache = new AgyModelCache(path.join(dir(), 'agy-models.json'));
-    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } } as never);
+    await modelCache.record({ sessionId: 'x', configOptions: configOptions('m', 'M') } as never);
     const broken = script(out('initialize', 1), res(1), out('session/list', 2), { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'Internal error' } } });
     const fine = script(out('initialize', 1), res(1), out('session/list', 2), res(2, { sessions: [] }));
     const r = rig([broken, fine], { modelCache, now: () => clock });
