@@ -39,22 +39,27 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); stopConversationStore(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 /** Open one Antigravity chat through session:create. `renames` is every name a screen was told, in order. */
-async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>> } = {}) {
+async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; agyNoticeAccepted?: true } = {}) {
   let publishers!: AgyPublishers;
   vi.spyOn(AgyManager.prototype, 'bindPublishers').mockImplementation((p) => { publishers = p; });
   vi.spyOn(AgyManager.prototype, 'create').mockResolvedValue({ agySessionId: 'agy-own-conversation-id' });
+  if (!opts.agyNoticeAccepted) vi.spyOn(AgyManager.prototype, 'requireNotice').mockResolvedValue(undefined); // accepted on this computer long ago
   if (opts.resume) vi.spyOn(AgyManager.prototype, 'resume').mockResolvedValue(opts.resume);
   const info = { id: CHAT, name: opts.resume ? RESUMING_NATIVE : 'New Session', cwd: dir, provider: 'antigravity', status: 'active', createdAt: 1, permissionMode: 'normal', skipPermissions: false };
   const sessions: any = new EventEmitter();
   Object.assign(sessions, { createSession: () => { sessions.emit('session-created', info); return info; }, destroySession: vi.fn(() => true), listSessions: () => [], getSession: () => info, sendInput: vi.fn(), resizeSession: vi.fn() });
-  const renames: string[] = [];
-  const window: any = { isDestroyed: () => false, webContents: { send: (channel: string, _id: string, name: string) => { if (channel === IPC.SESSION_RENAMED) renames.push(name); } } };
+  const renames: string[] = []; const statuses: any[] = [];
+  const window: any = { isDestroyed: () => false, webContents: { send: (channel: string, _id: string, name: string) => { if (channel === IPC.SESSION_RENAMED) renames.push(name); if (channel === IPC.STATUS_DATA) statuses.push(_id); } } };
   const skills: any = { configStore: { getPackages: () => ({}) }, install: vi.fn(), installMany: vi.fn(), ensureBundledPluginsInstalled: vi.fn(), ensureMigrated: vi.fn() };
   const ipc = { handle: vi.fn(), on: vi.fn() };
   registerWithRuntime(registerIpcHandlers, ipc, sessions, window, skills);
-  const create = ipc.handle.mock.calls.find((c) => c[0] === IPC.SESSION_CREATE)![1];
-  await create({ sender: { id: 1 } }, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(opts.resume ? { resumeSessionId: CHAT } : {}) });
-  return { publishers, renames };
+  const call = (channel: string, payload: unknown) => ipc.handle.mock.calls.find((c) => c[0] === channel)![1]({ sender: { id: 1 } }, payload);
+  if (opts.agyNoticeAccepted) { // a window is already open and was told that the notice is still needed
+    await call(IPC.SESSION_LIST, undefined);
+    await vi.waitFor(() => expect(statuses.at(-1)?.agyNotice?.needed).toBe(true));
+  }
+  await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(opts.resume ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}) });
+  return { publishers, renames, statuses, call };
 }
 
 describe('an Antigravity chat in the conversation list', () => {
@@ -68,6 +73,51 @@ describe('an Antigravity chat in the conversation list', () => {
       const records = await getConversationStore()!.list('antigravity');
       expect(records.map((r) => [r.id, r.title, r.originalPath])).toEqual([[CHAT, 'Fix the calculator', dir]]);
     });
+  });
+
+  it('still has that one record and its name after a Compact and a Clear, which starts a new Antigravity conversation', async () => {
+    const { publishers } = await openChat();
+    const say = (type: string, uuid: string, data: unknown = {}) => publishers.transcript(CHAT, { type, sessionId: CHAT, uuid, timestamp: Date.now(), data } as never);
+    say('user-message', 'u1', { text: 'hi' });
+    publishers.side(CHAT, { kind: 'title', title: 'Fix the calculator' } as never);
+    say('turn-complete', 't1');
+    publishers.compaction!(CHAT, { phase: 'start', id: 'c1', startedAt: 1 });
+    say('compact-summary', 's1', { operationId: 'c1' });
+    say('context-clear', 'k1');
+    say('user-message', 'u2', { text: 'something new' });
+    say('turn-complete', 't2');
+    await vi.waitFor(async () => {
+      const records = await getConversationStore()!.list('antigravity');
+      expect(records.map((r) => [r.id, r.title, r.originalPath])).toEqual([[CHAT, 'Fix the calculator', dir]]);
+    });
+  });
+});
+
+describe('a screen that opens an Antigravity chat later', () => {
+  it('is given the mode, the context size, the sub-agent at work, and the Compact under way', async () => {
+    const { publishers, call } = await openChat();
+    const say = (type: string, uuid: string, data: unknown) => publishers.transcript(CHAT, { type, sessionId: CHAT, uuid, timestamp: Date.now(), data } as never);
+    publishers.side(CHAT, { kind: 'config', family: { id: 'm', name: 'M' }, levels: [], mode: 'auto', modes: [] } as never);
+    publishers.side(CHAT, { kind: 'usage', used: 400, size: 1000 });
+    say('user-message', 'u1', { text: 'hi' });
+    say('tool-use', 'a1', { toolUseId: 'launch', toolName: 'Agent', toolInput: {} });
+    say('tool-use', 'a2', { toolUseId: 'step', toolName: 'Bash', toolInput: {}, parentAgentToolUseId: 'launch' });
+    publishers.compaction!(CHAT, { phase: 'start', id: 'c1', startedAt: 1 });
+    const late = JSON.stringify(await call(IPC.SESSION_OPEN, { sessionId: CHAT }));
+    for (const fact of ['"mode":"auto"', '"used":400', '"parentAgentToolUseId":"launch"', '"kind":"compact-start","id":"c1"']) expect(late).toContain(fact);
+    say('compact-summary', 's1', { operationId: 'c1' });
+    expect(JSON.stringify(await call(IPC.SESSION_OPEN, { sessionId: CHAT }))).not.toContain('compact-start');
+  });
+});
+
+describe('the first-use notice, accepted with a start', () => {
+  it('every window hears it at once, so none that opens now asks a second time', async () => {
+    let needed = true;
+    vi.spyOn(AgyManager.prototype, 'requireNotice').mockImplementation(async () => { needed = false; });
+    vi.spyOn(AgyManager.prototype, 'notice').mockImplementation(async () => ({ needed, plugin: true }));
+    const { statuses } = await openChat({ agyNoticeAccepted: true });
+    // WHY the limit: the ordinary status goes out every 10 s, and would pass this by itself.
+    await vi.waitFor(() => expect(statuses.at(-1)?.agyNotice).toEqual({ needed: false, plugin: true }), 5000);
   });
 });
 

@@ -647,6 +647,8 @@ export function registerIpcHandlers(
     // WHY before anything else of the start: the refusal must leave no tab behind, and nothing may be installed or sent before the person accepted.
     if (opts.provider === 'antigravity') {
       await runtime.agy.requireNotice(opts.agyNoticeAccepted === true).catch((e) => { throw codedAgyError(e); });
+      // WHY at once: a window that opens or reloads is handed the last status (session:list); one built before this answer would ask the person again.
+      if (opts.agyNoticeAccepted === true) statusPush.push();
       checkWindow();
     }
     // AGY-SILENT-DEFAULT: non-native => Node/Claude prerequisites; the `launchable` refusal just above stops every provider that is not claude/native/shell.
