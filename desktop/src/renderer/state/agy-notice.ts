@@ -74,11 +74,14 @@ const create = (args: SessionCreateArgs & { agyNoticeAccepted?: boolean }): Prom
   return args.resumeSessionId ? start : startedHere(start);
 };
 
-/** Start or reopen a chat. Anything but Antigravity goes straight through. Throws AgyNoticeDeclined after Cancel. */
-export async function createWithAgyNotice(args: SessionCreateArgs): Promise<any> {
+/**
+ * Start or reopen a chat. Anything but Antigravity goes straight through. Throws AgyNoticeDeclined after Cancel, and where the notice was
+ * accepted but `stillWanted` says the form behind it no longer asks for this chat (the Tab key reaches it): then the form waits for Create.
+ */
+export async function createWithAgyNotice(args: SessionCreateArgs, stillWanted: () => boolean = () => true): Promise<any> {
   if (args.provider !== 'antigravity') return create(args);
   for (;;) {
-    if (state.needed && !await ask()) throw new AgyNoticeDeclined();
+    if (state.needed && (!await ask() || !stillWanted())) throw new AgyNoticeDeclined();
     try {
       return await create(accepted ? { ...args, agyNoticeAccepted: true } : args);
     } catch (error) {

@@ -137,6 +137,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   });
   const requestKey = JSON.stringify(request);
   const askedFor = useRef<string | null>(null);
+  /** What the form asks for now; null once it is closed. For a start that waits on the notice about Antigravity. */
+  const asksFor = useRef<string | null>(null);
+  useEffect(() => { asksFor.current = requestKey; return () => { asksFor.current = null; }; }, [requestKey]);
 
   const submit = useCallback(async () => {
     if (creating) return;
@@ -150,7 +153,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     askedFor.current = requestKey;
     try {
       if (runtime === 'native' && nb.effectiveBinding) persistLastBinding(nb.effectiveBinding);
-      const info = await createWithAgyNotice(request);
+      const info = await createWithAgyNotice(request, () => asksFor.current === requestKey);
       if (info?.id) onCreated(info.id, info);
       else {
         // The create never acked. Non-committal per docs/error-message-standards.md

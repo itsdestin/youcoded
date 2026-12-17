@@ -20,7 +20,7 @@ import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget'
 import { agySession, mountAgyApp } from './helpers/mount-agy-app';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
-import { resetAgyNotice } from '../src/renderer/state/agy-notice';
+import { answerAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { addToStoredDraft, readComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { openPastChat } from '../src/renderer/state/past-chat-reader';
@@ -190,28 +190,55 @@ it('the form behind Create a page, Build a theme and Ask Your Assistant: the not
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask your assistant' })).toBeNull()); // the new chat is what shows
 });
 
+// The Tab key still reaches the form behind the notice.
+it.each([['another model is picked', true], ['the form is closed', false]])('%s while the notice waits: Continue starts nothing by itself', async (_name, kept) => {
+  pushed = true;
+  await mount([], true);
+  fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+  const go = await fillIn();
+  fireEvent.click(go());
+  await notice();
+  if (kept) {
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Orchestrator \(Neon\)/ }))[0]);
+  } else cleanup();
+  if (kept) await answer('Continue'); else await act(async () => { answerAgyNotice(true); });
+  expect(calls.filter((c) => c.agyNoticeAccepted)).toEqual([]);
+  if (!kept) return;
+  nothingOpened();
+  fireEvent.click(go());
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ provider: 'antigravity', agyNoticeAccepted: true })); // asked once only
+  expect(calls.at(-1).model).not.toBe('gemini-4-neon');
+});
+
 describe('the welcome screen', () => {
   const at = (over: Record<string, unknown>) => ({ currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 100, statusMessage: '', authMode: 'none', authComplete: false, ...over });
+  const SAVED = { 'youcoded-runtime-default': 'native', 'youcoded-last-binding': JSON.stringify({ providerId: 'chatgpt', modelId: 'gpt-5' }) };
   const setup = async (account: string) => {
     let say!: (s: unknown) => void;
     const startAuth = vi.fn();
+    const clear = vi.fn(async () => undefined);
     await mount([], false, () => {
       const c = window.claude as any;
+      for (const [key, value] of Object.entries(SAVED)) localStorage.setItem(key, value);
+      c.defaults = proxied(c.defaults, { set: clear });
       c.firstRun = proxied(c.firstRun, { getState: async () => at({}), onStateChanged: (cb: any) => { say = cb; return cb; }, startAuth });
       c.antigravity = proxied(c.antigravity, { status: async () => ({ state: account }) });
     });
     fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
-    return { startAuth, say: (over: Record<string, unknown>) => act(async () => { say(at(over)); }) };
+    return { startAuth, clear, say: (over: Record<string, unknown>) => act(async () => { say(at(over)); }) };
   };
 
   it.each([['Use Antigravity', 'signed-in'], ['Log in with Antigravity', 'signed-out']])('"%s": the notice, then the sign-in if needed, then the chat, which is not asked again', async (button, account) => {
     pushed = true;
-    const { startAuth, say } = await setup(account);
+    const { startAuth, clear, say } = await setup(account);
     fireEvent.click(await screen.findByText(button));
     await answer('Cancel');
     expect(startAuth).not.toHaveBeenCalled();
     nothingOpened();
     expect(screen.getByText('Log in with Claude')).toBeInTheDocument(); // every choice is still there to press
+    for (const [key, value] of Object.entries(SAVED)) expect(localStorage.getItem(key)).toBe(value); // a cancelled choice gives up nothing saved
+    expect(clear).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(button));
     expect(startAuth).not.toHaveBeenCalled();
     await answer('Continue');
