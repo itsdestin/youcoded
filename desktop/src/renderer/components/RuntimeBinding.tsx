@@ -99,11 +99,6 @@ export function persistLastBinding(binding: Binding): void {
   try { localStorage.setItem('youcoded-last-binding', JSON.stringify(binding)); } catch { /* storage full/blocked — non-fatal */ }
 }
 
-/** Setup ended on another provider: the remembered model belongs to one that no longer works. */
-export function forgetLastBinding(): void {
-  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* benign: storage blocked, so nothing was remembered either */ }
-}
-
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
 // runtime there's nothing to select, so the whole selector hides.
 // WHY a capability read (one-core R4-1): this was `!isAndroid() && !isRemoteMode() && native.supported`, three
@@ -266,7 +261,8 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   // providerId guard) so a stale id on a still-ready provider whose catalog no
   // longer lists it can't create a session bound to a model the <select> can't
   // display. Freeform ids pass through as typed.
-  const selectedModelId = !binding
+  // An empty modelId = setup chose the provider before its models were known: again a starting point, so that provider's first model.
+  const selectedModelId = !binding?.modelId
     ? (providerModels[0]?.id ?? '')
     : ((binding.providerId === selectedProviderId && binding.modelId
         && (needsFreeformModel || providerModels.some((m) => m.id === binding.modelId)))

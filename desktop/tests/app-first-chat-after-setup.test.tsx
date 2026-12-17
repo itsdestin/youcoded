@@ -17,13 +17,16 @@ budgetCpuPerTest();
 afterEach(cleanup);
 
 /** The real App through a setup that just finished, on a computer that was set up another way before; answers with what its first new chat asks for. */
-async function firstChat(finished: Record<string, unknown>, before: { runtime?: string; binding?: unknown; startModel?: unknown } = {}): Promise<any> {
+async function firstChat(finished: Record<string, unknown>, before: { runtime?: string; binding?: unknown; startModel?: unknown; catalogAtSetup?: unknown[] } = {}): Promise<any> {
   const create = vi.fn(async () => null);
   await mountAgyApp({ sessions: [], beforeRender: () => {
     if (before.runtime) localStorage.setItem('youcoded-runtime-default', before.runtime);
     if (before.binding) localStorage.setItem('youcoded-last-binding', JSON.stringify(before.binding));
     if (before.startModel) (window as any).__workbenchStore.setState((s: any) => ({ ...s, defaults: { ...s.defaults, startModel: before.startModel } }));
-    const { firstRun, session } = window.claude as any;
+    const { firstRun, session, providers } = window.claude as any;
+    // The first read (setup's own) answers with this; every later one with the real list.
+    let first = !!before.catalogAtSetup;
+    if (first) window.claude.providers = new Proxy(providers, { get: (t, k) => (k === 'catalog' && first ? async () => { first = false; return before.catalogAtSetup; } : Reflect.get(t, k)) });
     const state = { currentStep: 'LAUNCH_WIZARD', prerequisites: [], overallProgress: 100, statusMessage: '', authComplete: true, ...finished };
     (window.claude as any).firstRun = new Proxy(firstRun, { get: (t, k) => (k === 'getState' ? async () => state : Reflect.get(t, k)) });
     window.claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
@@ -56,6 +59,21 @@ describe('the first new chat after setup', () => {
 
   it('a saved default model that no longer works does not win over what setup ended on', async () => {
     expect(await firstChat({ authMode: 'oauth' }, { startModel: { runtime: 'native', ...OLD } })).toMatchObject({ provider: 'claude' });
+  });
+
+  const GPT = { providerId: 'chatgpt', modelId: 'gpt-5.5' }; // in the list, and not its first model
+  it('a provider picked in setup wins over a last-used and a default model of another one that still works', async () => {
+    const args = await firstChat({ authMode: 'openrouter', setupProvider: 'pv-openrouter' }, { runtime: 'native', binding: GPT, startModel: { runtime: 'native', ...GPT } });
+    expect(args).toMatchObject({ provider: 'native', binding: { providerId: 'pv-openrouter' } });
+  });
+
+  it('it also wins while its own model list has not arrived, over a ready provider that is listed first', async () => {
+    const args = await firstChat({ authMode: 'chatgpt' }, { binding: { providerId: 'pv-openrouter', modelId: 'openai/gpt-5' }, catalogAtSetup: [] });
+    expect(args).toMatchObject({ provider: 'native', binding: { providerId: 'chatgpt' } });
+  });
+
+  it('signing back in to the same provider opens on the model last used there', async () => {
+    expect(await firstChat({ authMode: 'chatgpt' }, { runtime: 'native', binding: GPT })).toMatchObject({ provider: 'native', binding: GPT });
   });
 
   it('setup that finished by itself leaves a model that still works in place', async () => {
