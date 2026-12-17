@@ -19,6 +19,7 @@ describe('what an Antigravity failure says in the log', () => {
     [new AcpRpcError(-32000, LINK), 'agy answered -32000'],
     [new AgyProcessError(LINK, 'exited', LINK), 'exited'],
     [new AgyProcessError(LINK, 'exited', LINK, 3), 'exited 3'],
+    [new AgyProcessError(LINK, 'exited', LINK, 0), 'exited 0'], // the chat's own line leaves a 0 out (agy-acp-translator.test.ts); the log keeps it
     [new AgyProcessError(LINK, 'exited', LINK, 'SIGKILL'), 'exited SIGKILL'],
     [new AgyCreateError('not-installed', LINK, LINK), 'AgyCreateError not-installed'],
     [new AgyCommandError('plugin install', { code: 1, stdout: LINK, stderr: LINK }), 'agy plugin install ended with 1'],

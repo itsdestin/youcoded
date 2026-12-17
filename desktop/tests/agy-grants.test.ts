@@ -108,6 +108,25 @@ describe('an exact command', () => {
     expect(await d.ask({ name: 'edit_file', kind: 'edit', rawInput: { Path: other, Edits: [{ Target: 'x', Replacement: 'y' }, { Target: 'z', Replacement: 'w' }] } })).toBe('ran');
   });
 
+  // WHY (2026-12-17): a several-change step can now be remembered, and every edit is judged by the shared checks first; a saved answer for
+  // the whole folder must not carry such a step past them.
+  it('several changes to a protected file keep their card and offer nothing, even after "Always allow" for the folder', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('linux');
+    const cwd = folder(); const c = chat(cwd);
+    const several = (Path: string) => ({ name: 'edit_file', kind: 'edit', rawInput: { Path, Edits: [{ Target: 'a', Replacement: 'b' }, { Target: 'c', Replacement: 'd' }] } });
+    expect(await c.always(several(path.join(cwd, 'src', 'a.ts')), 'folder')).toBe('offered');
+    expect(await c.ask(several(path.join(cwd, 'src', 'b.ts')))).toBe('ran'); // the folder answer works for an ordinary file
+    const saved = JSON.stringify(await c.store.list());
+    for (const [file, floorStop] of [[path.join(cwd, 'src', '.env'), 'secret-path'], [path.join(cwd, '.claude', 'settings.json'), 'protected-config']] as const) {
+      const { seen, card, requestId } = await c.raise(several(file));
+      expect(seen, file).toBe('card');
+      expect(card!.payload, file).toMatchObject({ floorStop, denyListed: true });
+      await c.decide(requestId, 'folder'); // an Always allow sent anyway
+    }
+    expect(await c.always(several(path.join(cwd, '.agents', 'hooks.json')), 'folder')).toBe('card');
+    expect(JSON.stringify(await c.store.list())).toBe(saved); // nothing more was saved
+  });
+
   it('an edit whose changes are not all plain changes of that one file keeps its card and offers nothing', async () => {
     const cwd = folder(); const Path = path.join(cwd, 'a.txt');
     const c = chat(cwd);

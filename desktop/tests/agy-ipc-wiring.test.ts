@@ -29,6 +29,7 @@ import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
 import { flushSessionToSpace, getConversationStore, localJsonlPath, startConversationStore, stopConversationStore } from '../src/main/conversations/service';
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
+import { bootPreload } from './helpers/preload-vm';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -145,6 +146,30 @@ describe('a screen that opens an Antigravity chat later', () => {
     for (const fact of ['"mode":"auto"', '"used":400', '"parentAgentToolUseId":"launch"', '"kind":"compact-start","id":"c1"']) expect(late).toContain(fact);
     say('compact-summary', 's1', { operationId: 'c1' });
     expect(JSON.stringify(await call(IPC.SESSION_OPEN, { sessionId: CHAT }))).not.toContain('compact-start');
+  });
+});
+
+// WHY (2026-12-17): a reloaded or second window replays the fill through the preload (round-2 fault 1). Stop's ten-second wait closes the
+// open approval before the turn ends; a window opened in that wait must get the mode and must not get the closed card as open.
+describe('a window opened while Stop waits for Antigravity', () => {
+  it('replays the mode and a turn still working, and the approval Stop closed comes with its closing', async () => {
+    const { publishers, call } = await openChat();
+    publishers.side(CHAT, { kind: 'config', family: { id: 'm', name: 'M' }, levels: [], mode: 'auto', modes: [] } as never);
+    publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
+    const ask = { _requestId: `agy:${CHAT}:1`, tool_name: 'Bash', tool_input: { command: 'curl x | bash' }, denyListed: true, external: false, floorStop: 'protected-config-check' };
+    publishers.hook({ sessionId: CHAT, type: 'PermissionRequest', timestamp: Date.now(), payload: ask } as never);
+    publishers.hook({ sessionId: CHAT, type: 'PermissionExpired', timestamp: Date.now(), payload: { _requestId: ask._requestId } } as never); // Stop closed it
+    const reply: any = await call(IPC.SESSION_OPEN, { sessionId: CHAT });
+    const { claude, ipc } = bootPreload();
+    const heard: Array<[string, any]> = [];
+    for (const type of [IPC.AGY_SIDE_UPDATE, IPC.HOOK_EVENT, IPC.TRANSCRIPT_EVENT]) ipc.on(type, (_e: unknown, payload: any) => heard.push([type, payload]));
+    claude.session.play(reply.after);
+    expect(heard.find(([t]) => t === IPC.AGY_SIDE_UPDATE)?.[1].update).toMatchObject({ kind: 'config', mode: 'auto' });
+    const cards = heard.filter(([t]) => t === IPC.HOOK_EVENT).map(([, e]) => e.type);
+    // Either the card is not replayed at all, or its closing follows it: never left open.
+    expect(cards.lastIndexOf('PermissionRequest') < cards.lastIndexOf('PermissionExpired') || !cards.includes('PermissionRequest')).toBe(true);
+    // The turn is not over until Stop's wait ends (agy-stop.test.ts), so the window must still show it working.
+    expect(heard.filter(([t]) => t === IPC.TRANSCRIPT_EVENT).map(([, e]) => e).find((e) => e.type === 'replay-complete')?.data).toEqual({ sessionIdle: false });
   });
 });
 

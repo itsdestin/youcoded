@@ -2,33 +2,10 @@
 // function hands its listeners. WHY this test exists: the earlier fix put an Antigravity chat's mode, model
 // and context size into the computer's fill (session-open.test.ts) and every renderer test stood in for `play` with "hand on everything",
 // so all passed while a reloaded or second window still showed no mode, model or limits: the preload's allow-list dropped the kind.
-import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionRecords, SESSION_SCOPED_PUSHES } from '../src/main/session-record';
 import { openSession, type OpenDeps } from '../src/main/session-open';
-
-const preloadJs = ts.transpileModule(
-  readFileSync(new URL('../src/main/preload.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-).outputText;
-
-/** Boot the preload with a real event emitter as `ipcRenderer`; return the `window.claude` it exposes and the emitter. */
-function bootPreload(): { claude: any; ipc: EventEmitter } {
-  const ipc = Object.assign(new EventEmitter(), { invoke: vi.fn(async () => undefined), send: vi.fn(), sendSync: vi.fn() });
-  ipc.setMaxListeners(0);
-  const exposed: Record<string, any> = {};
-  vm.runInNewContext(preloadJs, {
-    exports: {}, console, process: { env: {}, platform: 'linux', versions: {} }, location: { search: '' }, URLSearchParams, setTimeout, clearTimeout,
-    require: () => ({
-      contextBridge: { exposeInMainWorld: (name: string, api: unknown) => { exposed[name] = api; } },
-      ipcRenderer: ipc, webFrame: { setZoomFactor: () => {} }, webUtils: { getPathForFile: () => '' },
-    }),
-  });
-  return { claude: exposed.claude, ipc };
-}
+import { bootPreload } from './helpers/preload-vm';
 
 const S = 's1';
 const deps = (records: SessionRecords): OpenDeps => ({
