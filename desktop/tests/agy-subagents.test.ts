@@ -363,6 +363,41 @@ describe('a sub-agent is called finished only when it was told so', () => {
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' });
   });
 
+  it.each<[string, (r: ReturnType<typeof tracker>) => void]>([
+    ['a command that ended with an error', (r) => { r.acp('tool-use', { toolUseId: `${README}:c0`, toolName: 'Bash', toolInput: {} }); r.acp('tool-result', { toolUseId: `${README}:c0`, toolResult: 'deleted 3 files, 1 failed', isError: true }); }],
+    ['the same, told by a report', (r) => r.t.report(step('c0', { result: undefined, error: 'exit code 1' }))],
+  ])('something it was allowed to do ran, whatever came of it: never called not run (%s)', (_name, work) => {
+    const r = refused();
+    work(r);
+    r.t.report(stop());
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'partly-run' });
+  });
+
+  it('the same when its step came before anyone said whose it was', () => {
+    const r = tracker();
+    r.launch(README_CALL);
+    r.acp('tool-use', { toolUseId: `${README}:c0`, toolName: 'Bash', toolInput: {} });
+    r.acp('tool-result', { toolUseId: `${README}:c0`, toolResult: '1 failed', isError: true });
+    r.acp('tool-use', { toolUseId: `${README}:c1`, toolName: 'Bash', toolInput: {} });
+    r.t.refused(`${README}:c1`);
+    r.acp('tool-result', { toolUseId: `${README}:c1`, toolResult: 'user denied permission', isError: true });
+    r.t.report(started(README_CALL)); r.t.report(stop());
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'partly-run' });
+  });
+
+  // Not recorded: Google documents that a sub-agent may start its own.
+  it('a No to a sub-agent of a sub-agent shows on the card it was said on', () => {
+    const NESTED = 'eeeeeeee-0000-0000-0000-000000000001';
+    const r = tracker();
+    r.launch(README_CALL); r.t.report(started(README_CALL));
+    r.t.report(step('n', { call: { id: 'n', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${NESTED}"` }));
+    r.acp('tool-use', { toolUseId: `${NESTED}:c1`, toolName: 'Bash', toolInput: {} });
+    r.t.refused(`${NESTED}:c1`);
+    r.acp('tool-result', { toolUseId: `${NESTED}:c1`, toolResult: 'user denied permission', isError: true });
+    r.t.report(stop());
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'partly-run', summary: 'You said No to one of its steps.' });
+  });
+
   it('refused one step and did others: not called finished, and not called not run', () => {
     const r = refused();
     r.t.report(step('c2')); r.t.report(says('done what I could')); r.t.report(stop());

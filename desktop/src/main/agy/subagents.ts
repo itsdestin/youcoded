@@ -28,10 +28,6 @@ interface Child {
   message?: string;
   /** Its steps by row id. `open` / `closed` = drawn by ACP; `reported` = drawn, finished, from a report. */
   rows: Map<string, 'open' | 'closed' | 'reported'>;
-  /** A step of its own went through. */
-  worked?: boolean;
-  /** The person said No to a step of its own. */
-  refused?: boolean;
 }
 /** One `invoke_subagent` call of the main agent. Google documents that one call can start several sub-agents; they share its card. */
 interface Launch { callId: string; children: Child[]; /** The id its card knows it by: the sub-agent's own, or the call's when the card had ended before we learned it. */ taskId: string; /** Set while we do not know its sub-agents: how it ended. */ over?: End; /** The call the next end answers: the launch, or the message that woke a finished sub-agent. */ latestCallId: string; lastEnd?: string }
@@ -67,8 +63,10 @@ export class AgySubagents {
   private readonly children = new Map<string, Child>();
   /** Every sub-agent call ACP has answered or a report has explained. */
   private readonly launches = new Map<string, Launch>();
-  /** Steps the person said No to, until their sub-agent is known. */
+  /** Steps the person said No to, and the sub-agents of which any other step came to an end. WHY kept by id and not on the sub-agent:
+   *  both can be known before anyone has said whose the sub-agent is. */
   private readonly refusals = new Set<string>();
+  private readonly worked = new Set<string>();
   /** The main agent's calls that ACP has drawn. A report adds to a call only once it is on screen. */
   private readonly drawn = new Map<string, 'open' | 'empty' | 'answered' | 'failed'>();
   /** Result text of this turn's answered calls: adding a mark to a card sends its result again, which must not blank it. Emptied as the turn ends. */
@@ -122,11 +120,12 @@ export class AgySubagents {
         if (child) {
           if (child.rows.get(id) !== 'open') return;
           child.rows.set(id, 'closed');
-          if (!event.data.isError) child.worked = true;
+          this.noteWork(id);
           this.emitFor(child, event);
           this.endLaunch(child.launch); // its end may have waited for this step
           return;
         }
+        this.noteWork(id); // a sub-agent's step, when nobody has said yet whose it is
         const launched = !event.data.isError && this.askers.has(id);
         // WHY a sub-agent call is marked as still at work, report or not: its own result only says it was started, and drew a finished
         // tick on one that was refused, or that nobody ever heard from again.
@@ -159,9 +158,13 @@ export class AgySubagents {
 
   /** The person said No to this step. */
   refused(toolUseId: string): void {
-    const child = this.childOfRow(toolUseId);
-    if (child) child.refused = true;
-    else if (toolUseId.includes(':')) this.refusals.add(toolUseId);
+    if (toolUseId.includes(':')) this.refusals.add(toolUseId);
+  }
+
+  /** A step came to an end. WHY an error counts too: a command that ran and failed did run, and "Not run" would deny it. */
+  private noteWork(row: string): void {
+    const colon = row.indexOf(':');
+    if (colon > 0 && !this.refusals.has(row)) this.worked.add(row.slice(0, colon));
   }
 
   /** Work has begun again: from here a report may start something. Called by the host for a Compact, which shows no message of its own. */
@@ -183,6 +186,7 @@ export class AgySubagents {
       for (const [row, state] of child.rows) {
         if (state !== 'open') continue;
         child.rows.set(row, 'closed');
+        this.noteWork(row);
         // WHY an error only when it was stopped: a finished sub-agent's step did end, we were just not told how.
         this.emitFor(child, this.event('tool-result', { toolUseId: row, toolResult: stopped ? 'This step did not finish.' : '', isError: stopped }) as StampableEvent);
       }
@@ -250,7 +254,6 @@ export class AgySubagents {
       if (known) { if (known.launch !== launch) known.disputed = true; continue; }
       const child: Child = { id, launch, nested: !!startedBy, rows: new Map() };
       this.children.set(id, child);
-      for (const row of this.refusals) if (row.startsWith(`${id}:`)) { child.refused = true; this.refusals.delete(row); }
       if (!startedBy) launch.children.push(child);
     }
     if (!startedBy && launch.children.length) {
@@ -266,7 +269,8 @@ export class AgySubagents {
     if (!child?.ended || this.turnEnd) return;
     child.ended = undefined;
     child.message = undefined;
-    child.refused = child.worked = false;
+    this.worked.delete(child.id);
+    for (const row of this.refusals) if (row.startsWith(`${child.id}:`)) this.refusals.delete(row);
     if (child.nested) return;
     child.launch.latestCallId = callId;
     child.launch.lastEnd = undefined;
@@ -299,11 +303,12 @@ export class AgySubagents {
     const call = report.call;
     if (!call) return;
     const row = `${child.id}:${call.id}`;
+    const answer = call.name === 'send_message' && !report.error && this.isParentOf(str(call.args.Recipient), child, report.root);
+    if (!answer) this.noteWork(row); // before the next line: a step ACP drew on its own is work too
     if (this.drawn.has(row) || child.rows.has(row)) return; // ACP has this step, or we were told already
     child.rows.set(row, 'reported');
     // WHY words, not a step: what a sub-agent sends to the agent that started it is its answer.
-    if (call.name === 'send_message' && !report.error && this.isParentOf(str(call.args.Recipient), child, report.root)) { this.say(child, str(call.args.Message)); return; }
-    if (!report.error) child.worked = true;
+    if (answer) { this.say(child, str(call.args.Message)); return; }
     this.keptChars += sizeOf(report);
     const output = report.error ?? (this.keptChars > MAX_KEPT_CHARS ? '[shortened by YouCoded]' : report.result ?? '');
     const update = this.shown({
@@ -333,11 +338,33 @@ export class AgySubagents {
     // WHY it waits for ACP's open steps: one of them may be asking for approval, and a report must not make the card read finished over it.
     for (const c of this.children.values()) if (c.launch === launch && [...c.rows.values()].includes('open')) return;
     const result = launch.children.map((c) => c.message).filter(Boolean).join('\n\n');
-    const backgroundTask = { taskIds: [launch.taskId], ...howItEnded(launch, !!result), ...(result ? { result } : {}) };
+    const backgroundTask = { taskIds: [launch.taskId], ...this.howItEnded(launch, !!result), ...(result ? { result } : {}) };
     const key = JSON.stringify(backgroundTask);
     if (launch.lastEnd === key) return;
     launch.lastEnd = key;
     this.emit(this.event('background-task', { toolUseId: launch.latestCallId, backgroundTask }));
+  }
+
+  /** What is known about how a card's sub-agents ended. Finished only when each of them said so and none was refused. */
+  private howItEnded(launch: Launch, said: boolean): Pick<BackgroundTaskEnd, 'status' | 'summary' | 'ending'> {
+    const { children } = launch;
+    const ends = children.length ? children.map((c) => c.ended!) : [launch.over!];
+    const plain = ({ status, summary }: End) => ({ status, ...(summary ? { summary } : {}) });
+    const failed = ends.find((e) => e.status === 'failed');
+    if (failed) return plain(failed);
+    const unreported = ends.some((e) => e.unreported);
+    const stopped = ends.find((e) => e.status === 'stopped');
+    if (stopped) return plain(stopped);
+    // WHY everyone on the card, a sub-agent's own sub-agents too: that is where the person said No.
+    const all = [...this.children.values()].filter((c) => c.launch === launch);
+    const refused = all.filter((c) => [...this.refusals].some((row) => row.startsWith(`${c.id}:`)));
+    if (refused.length) {
+      if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
+      return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
+    }
+    if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: 'Its steps and results are not shown here.' };
+    if (unreported) return { status: 'ended', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };
+    return plain(ends[0]);
   }
 
   private replayWaiting(): void {
@@ -353,25 +380,6 @@ export class AgySubagents {
   private event<T extends TranscriptEvent['type']>(type: T, data: Extract<TranscriptEvent, { type: T }>['data']): TranscriptEvent {
     return { type, sessionId: this.sessionId, uuid: randomUUID(), timestamp: Date.now(), data } as TranscriptEvent;
   }
-}
-
-/** What is known about how a card's sub-agents ended. Finished only when each of them said so and none was refused. */
-function howItEnded(launch: Launch, said: boolean): Pick<BackgroundTaskEnd, 'status' | 'summary' | 'ending'> {
-  const { children } = launch;
-  const ends = children.length ? children.map((c) => c.ended!) : [launch.over!];
-  const plain = ({ status, summary }: End) => ({ status, ...(summary ? { summary } : {}) });
-  const failed = ends.find((e) => e.status === 'failed');
-  if (failed) return plain(failed);
-  const unreported = ends.some((e) => e.unreported);
-  const stopped = ends.find((e) => e.status === 'stopped');
-  if (stopped) return plain(stopped);
-  if (children.some((c) => c.refused)) {
-    if (children.every((c) => c.refused && !c.worked)) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
-    return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
-  }
-  if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: 'Its steps and results are not shown here.' };
-  if (unreported) return { status: 'ended', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };
-  return plain(ends[0]);
 }
 
 const sizeOf = (r: AgyReport): number => (r.result?.length ?? 0) + JSON.stringify(r.call?.args ?? {}).length;
