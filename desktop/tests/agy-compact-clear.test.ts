@@ -270,7 +270,6 @@ describe('Clear', () => {
     expect(await r.manager.clear('c')).toEqual({ ok: true });
     expect(r.types().at(-1)).toBe('context-clear');
     expect(r.manager.has('c')).toBe(true);
-    expect(r.manager.agySessionId('c')).toBe('NEW');
     expect(JSON.stringify(r.sent(1))).not.toContain('secret plan');
     expect(r.sides.filter((s) => s.kind === 'context-restored')).toEqual([]);
     expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'nothing-to-compact' });

@@ -1705,12 +1705,12 @@ export function registerIpcHandlers(
     compaction: (sessionId, phase) => liveFacts.noteNativeCompaction({ sessionId, ...phase, ownerEnds: true }),
     hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
     side: (sessionId, update) => {
-      // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint),
-      // keyed by agy's own conversation id so 2a-iii's persistence finds it. Everything else is one push for the renderer (slice 2b).
+      // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint).
+      // WHY under the CHAT's id, never agy's own conversation id: the chat's record is kept under the chat's id (the transcript line above), and a
+      // title saved under any other id makes a second, empty conversation in the Resume list that also syncs to the person's other devices.
       if (update.kind === 'title') {
-        const storeId = runtime.agy.agySessionId(sessionId);
-        if (storeId && update.title.trim()) {
-          void runtime.applyAutomaticTitle(sessionId, storeId, 'antigravity', update.title.trim())
+        if (update.title.trim()) {
+          void runtime.applyAutomaticTitle(sessionId, sessionId, 'antigravity', update.title.trim())
             .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: String(e) }));
         }
         return;

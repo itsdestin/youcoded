@@ -607,9 +607,6 @@ export class AgyManager {
     }
   }
 
-  /** agy's own id for this chat (the stable conversation id 2a-iii will persist), or null when unknown. */
-  agySessionId(sessionId: string): string | null { return this.hosts.get(sessionId)?.agySessionId ?? null; }
-
   /** Send one user message. Never throws; an unknown chat answers `not-sent`. */
   /** `attachments`: pictures and file links that go with the words (agy/attachments.ts); never part of the line the chat shows. */
   async send(sessionId: string, text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
