@@ -10,6 +10,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isAlive } from './helpers';
 
 export const AGY_GROUPS_DIR = 'antigravity-groups';
 
@@ -25,10 +26,6 @@ export type CommandLineOf = (pid: number) => Promise<string | null>;
 const defaultCommandLine: CommandLineOf = (pid) => new Promise((resolve) => {
   execFile('ps', ['-o', 'args=', '-p', String(pid)], { windowsHide: true }, (error, stdout) => resolve(error ? null : stdout.trim() || null));
 });
-
-function alive(pid: number, target: number = pid): boolean {
-  try { process.kill(target, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
-}
 
 export class AgyOrphanGroups implements AgyGroupRecorder {
   constructor(private readonly dir: string, private readonly commandLineOf: CommandLineOf = defaultCommandLine) {}
@@ -66,14 +63,14 @@ export class AgyOrphanGroups implements AgyGroupRecorder {
     for (const name of names) {
       const pgid = Number(name);
       if (!Number.isInteger(pgid) || pgid <= 1 || String(pgid) !== name) continue;
-      if (alive(pgid)) {
+      if (isAlive(pgid)) {
         const command = await this.commandLineOf(pgid);
         if (command !== null && /\bagy\b/i.test(command)) continue; // possibly another instance's live agy: leave it and its file alone
         await this.remove(pgid); // a reused pid: the leftover file means nothing
         continue;
       }
       // Leader gone. A group id is never reused as a pid while any member lives, so whatever still answers on -pgid is our orphaned tools.
-      if (alive(pgid, -pgid)) { try { process.kill(-pgid, 'SIGKILL'); swept.push(pgid); } catch { /* benign: it ended meanwhile */ } }
+      if (isAlive(-pgid)) { try { process.kill(-pgid, 'SIGKILL'); swept.push(pgid); } catch { /* benign: it ended meanwhile */ } }
       await this.remove(pgid);
     }
     return swept;

@@ -21,6 +21,7 @@ import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import { AgyQuestions } from './questions';
+import { atMost } from './helpers';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
 import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
@@ -600,7 +601,7 @@ export class AgyManager {
       if (!data) this.probeFailedAt = (this.deps.now ?? Date.now)();
       // WHY closed before the process: otherwise agy keeps the empty conversation as a live one; a slow answer is not waited for.
       const closing = client.closeSession(setup.sessionId).catch(() => { /* benign: the process is killed next either way */ });
-      await Promise.race([closing, new Promise<void>((resolve) => { const t = setTimeout(resolve, PROBE_CLOSE_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);
+      await atMost(closing, PROBE_CLOSE_WAIT_MS);
       return data;
     } catch (error) {
       if (signIn !== this.signIn) return null;

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { atomicWrite } from '../atomic-write';
 import { ensurePrivateTempDir } from '../private-temp-dir';
+import { isAlive, isInside } from './helpers';
 
 /** One tool server's start-up settings, as the app's deploy functions make them. */
 export interface ToolServerConfig { command: string; args: string[]; env?: Record<string, string> }
@@ -79,7 +80,7 @@ export class AgyToolFiles {
     const project = await real(cwd);
     const roots = this.roots();
     const outside: string[] = [];
-    for (const root of roots) if (!isInside(await real(root), project)) outside.push(root);
+    for (const root of roots) if (!isInside(project, await real(root))) outside.push(root);
     let failure: unknown = new Error('no private folder');
     // WHY a folder inside the project is still used when there is no other (a project that is the whole disk): the file is private there too.
     for (const root of outside.length ? outside : roots) {
@@ -126,7 +127,7 @@ export class AgyToolFiles {
         const dir = path.join(base, name);
         if (!pid || this.mine.has(dir) || this.opts.isMine?.(dir)) continue;
         // WHY our own number counts as left over: a number is reused, and what this run made is in `mine`.
-        if (pid !== process.pid && isRunning(pid)) continue;
+        if (pid !== process.pid && isAlive(pid)) continue;
         await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => { /* benign: its secrets stopped working with that run */ });
       }
     }
@@ -134,10 +135,3 @@ export class AgyToolFiles {
 }
 
 const real = (p: string): Promise<string> => fs.promises.realpath(p).catch(() => path.resolve(p));
-function isInside(child: string, parent: string): boolean {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
-}
-function isRunning(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
-}

@@ -144,7 +144,8 @@ describe('AgySkillsSync', () => {
   });
 
   it('a hung import does not hold the chat back; the next start retries', async () => {
-    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 600 });
+    let clock = 1_000_000;
+    const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 600, now: () => clock });
     fs.writeFileSync(path.join(r.home, 'hang'), '');
     const t0 = Date.now();
     expect(await r.sync.beforeChat(150)).toEqual({ ran: false, reason: 'timeout' });
@@ -155,7 +156,8 @@ describe('AgySkillsSync', () => {
     expect(state(r).hash).toBe('');
     fs.rmSync(path.join(r.home, 'hang'));
     expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'backoff' }); // not hammered on every start
-    expect(await r.sync.sync({ force: true })).toMatchObject({ ran: true, imported: ['alpha'] });
+    clock += 11 * 60_000;
+    expect(await r.sync.beforeChat()).toMatchObject({ ran: true, imported: ['alpha'] });
     expect(state(r).hash).not.toBe('');
   });
 
@@ -299,7 +301,7 @@ describe('a failed sync is not retried on every chat start', () => {
     expect(state(r).notConverted).toContainEqual({ name: 'beta', reason: expect.stringMatching(/no plugin\.json/) });
   });
 
-  it('after a failure the same fingerprint waits ten minutes, unless forced; a changed fingerprint retries at once', async () => {
+  it('after a failure the same fingerprint waits ten minutes; a changed fingerprint retries at once', async () => {
     let clock = 1_000_000;
     let failing = true;
     const calls: string[][] = [];
@@ -314,12 +316,9 @@ describe('a failed sync is not retried on every chat start', () => {
     clock += 5 * 60_000;
     expect(await r.sync.sync()).toMatchObject({ ran: false, reason: 'backoff' });
     expect(calls.length).toBe(n);
-    expect((await r.sync.sync({ force: true })).ran).toBe(true);
-    expect(calls.length).toBeGreaterThan(n);
-    const m = calls.length;
     setEnabled(r, 'alpha@youcoded', false); // a changed fingerprint is a new situation
     expect((await r.sync.sync()).ran).toBe(true);
-    expect(calls.length).toBeGreaterThan(m);
+    expect(calls.length).toBeGreaterThan(n);
     failing = false;
     clock += 11 * 60_000;
     expect((await r.sync.sync()).reason).toBeUndefined();

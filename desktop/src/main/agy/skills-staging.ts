@@ -1,20 +1,18 @@
-// The scratch copy AgySkillsSync makes of a plugin whose layout `agy plugin import claude` cannot see (slice 4b).
+// The scratch copy AgySkillsSync makes of a plugin whose layout `agy plugin import claude` cannot see .
 // Everything here exists so that a hostile or odd plugin name, or a hostile plugin folder, can never make us delete or read
 // outside our own scratch folder.
 import fs from 'node:fs';
 import path from 'node:path';
 import { formatMbWhole } from '../../shared/format-bytes';
+import { isInside } from './helpers';
 
 /** A plugin name that may become a folder name and a command argument: starts with a letter or digit, so never `.`, `..`, `-x` or empty. */
 export const SAFE_PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 const STAGING_DIR = 'agy-import-staging';
 
-/** True when `target` is strictly inside `root` (never equal to it, never above it, never on another drive). */
-function isStrictlyInside(root: string, target: string): boolean {
-  const rel = path.relative(path.resolve(root), path.resolve(target));
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
+/** In `root`, and not `root` itself: only then may a folder be deleted or a file be written. */
+const isStrictlyInside = (root: string, target: string): boolean => path.resolve(root) !== path.resolve(target) && isInside(root, target);
 
 export interface Stage {
   /** The unguessable folder that is created and later removed as a whole. */
@@ -87,8 +85,8 @@ async function copyDir(src: string, dst: string, b: CopyBudget): Promise<void> {
     const lst = await fs.promises.lstat(from);
     if (lst.isSymbolicLink()) {
       try { real = await fs.promises.realpath(from); } catch { b.skippedLinks++; continue; /* benign: a dangling link has nothing to copy */ }
-      // WHY the strict test on the REAL path: `..` tricks and chains of links all resolve to where the data truly is.
-      if (real !== b.realRoot && !isStrictlyInside(b.realRoot, real)) { b.skippedLinks++; continue; }
+      // WHY the test on the REAL path: `..` tricks and chains of links all resolve to where the data truly is.
+      if (!isInside(b.realRoot, real)) { b.skippedLinks++; continue; }
     }
     const st = lst.isSymbolicLink() ? await fs.promises.stat(real) : lst;
     if (st.isDirectory()) {

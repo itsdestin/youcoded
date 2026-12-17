@@ -4,6 +4,8 @@ import { shouldUseShell } from '../prerequisite-installer';
 import { killTree } from './kill-tree';
 
 export interface RunOutcome { code: number | null; stdout: string; stderr: string }
+/** What went wrong, in the command's own first line. */
+export const firstLine = (r: RunOutcome): string => (r.stderr || r.stdout).trim().split('\n')[0] || 'failed';
 export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number, stop?: AbortSignal) => Promise<RunOutcome>;
 
 /** cmd.exe quoting for one word: wrap in double quotes, double any inside. (Our args are paths and fixed words, never user prose.) */

@@ -3,14 +3,10 @@
 import os from 'node:os';
 import path from 'node:path';
 import { realpathNearestSync } from '../harness/tools/guards';
+import { isInside } from './helpers';
 
 /** Recorded (1.5.32): `<home>/.gemini/antigravity-cli/{mcp,brain,…}`. */
 const FOLDER = ['.gemini', 'antigravity-cli'];
-
-const inside = (root: string, file: string): boolean => {
-  const way = path.relative(root, file);
-  return way.split(path.sep)[0] !== '..' && !path.isAbsolute(way);
-};
 
 /** `cwd` = the chat's folder, `home` = the home folder its agy runs with. In doubt the answer is no: the read is then drawn like any other. */
 export function ownFilesOf(cwd: string, home: string = os.homedir()): (file: string) => boolean {
@@ -24,7 +20,7 @@ export function ownFilesOf(cwd: string, home: string = os.homedir()): (file: str
     const [real, root, folder] = [realpathNearestSync(file), realpathNearestSync(typed), realpathNearestSync(cwd)];
     if (!real || !root || !folder) return false;
     // WHY: a chat opened on a folder in there is about the files in there.
-    if (inside(root, folder) || inside(typed, path.resolve(cwd))) return false;
-    return real !== root && inside(root, real);
+    if (isInside(root, folder) || isInside(typed, path.resolve(cwd))) return false;
+    return real !== root && isInside(root, real);
   };
 }

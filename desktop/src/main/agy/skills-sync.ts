@@ -1,4 +1,4 @@
-// AgySkillsSync (slice 4): an Antigravity chat has the same enabled skills as the user's Claude Code chats.
+// AgySkillsSync: an Antigravity chat has the same enabled skills as the user's Claude Code chats.
 // Mechanism = Google's own importer, `agy plugin import claude` (plus `agy plugin import <dir>` for plugins whose layout the
 // importer cannot see, and `agy plugin uninstall` for removals — the importer never removes). Measured facts:
 // docs/active/investigations/2026-12-13-agy-session-provider/05-answers-and-phase0.md §9.
@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgySkillsStatus } from '../../shared/agy-skills-status';
-import { runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
+import { atMost } from './helpers';
+import { firstLine, runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { copyPluginSafely, createStage, removeStage, SAFE_PLUGIN_NAME, StageLimitError, sweepStaging, type Stage } from './skills-staging';
@@ -40,8 +41,6 @@ export interface SkillsSyncResult {
   removed?: string[];
   error?: string;
 }
-
-export type { AgyRunner };
 
 export interface AgySkillsSyncOptions {
   /** The absolute path of `agy`, or null when it is not installed (the same lookup AgyManager uses). */
@@ -74,7 +73,6 @@ const FAILURE_BACKOFF_MS = 10 * 60_000;
 
 export class AgySkillsSync {
   private inflight: Promise<SkillsSyncResult> | null = null;
-  private queuedForce: boolean | null = null;
   private timer: NodeJS.Timeout | null = null;
   private usedMemo: boolean | null = null;
   private readonly home: string;
@@ -127,13 +125,9 @@ export class AgySkillsSync {
     // WHY only once agy is found: a computer without Antigravity never gets the file, so nothing is ever kept current for it.
     if (!(await this.opts.resolveAgy().catch(() => null /* benign: a failed lookup means no agy; the chat's own start reports it */))) return { ran: false, reason: 'no-agy' };
     await this.markUsed();
-    const work = this.sync();
-    let timer: NodeJS.Timeout | undefined;
-    const limit = new Promise<{ ran: false; reason: 'timeout' }>((resolve) => { timer = setTimeout(() => resolve({ ran: false, reason: 'timeout' }), waitMs); timer.unref?.(); });
-    const result = await Promise.race([work, limit]);
-    if (timer) clearTimeout(timer);
-    if (result.reason === 'timeout') this.opts.log?.('antigravity skills sync is still running; the chat starts without waiting', { waitMs });
-    return result;
+    const result = await atMost(this.sync(), waitMs);
+    if (!result) this.opts.log?.('antigravity skills sync is still running; the chat starts without waiting', { waitMs });
+    return result ?? { ran: false, reason: 'timeout' };
   }
 
   /** Skills changed in Claude Code. Does nothing at all until an Antigravity chat has ever started (so it never creates ~/.gemini). */
@@ -160,9 +154,9 @@ export class AgySkillsSync {
    * Bring agy's plugins in line with Claude's enabled ones. Concurrent calls share the run in flight (a change that lands
    * meanwhile queues exactly one more run, which finds the hash unchanged and spawns nothing if the first already caught it).
    */
-  sync(options: { force?: boolean } = {}): Promise<SkillsSyncResult> {
+  sync(): Promise<SkillsSyncResult> {
     if (this.inflight) { this.rerunNeeded = true; return this.inflight; }
-    const run = this.runOnce(options.force === true).finally(() => {
+    const run = this.runOnce().finally(() => {
       this.inflight = null;
       if (this.rerunNeeded) { this.rerunNeeded = false; void this.sync().catch(() => { /* benign: runOnce never rejects; belt and braces */ }); }
     });
@@ -172,9 +166,9 @@ export class AgySkillsSync {
 
   private rerunNeeded = false;
 
-  private async runOnce(force: boolean): Promise<SkillsSyncResult> {
+  private async runOnce(): Promise<SkillsSyncResult> {
     this.deadlineAt = this.now() + (this.opts.deadlineMs ?? 90_000);
-    try { return await this.doSync(force); }
+    try { return await this.doSync(); }
     catch (error) {
       this.opts.log?.('antigravity skills sync failed', { error: String(error) });
       return { ran: true, reason: 'failed', error: String(error) };
@@ -182,8 +176,6 @@ export class AgySkillsSync {
   }
 
   private now(): number { return this.opts.now?.() ?? Date.now(); }
-
-  private cmdTimeout(): number { return this.opts.commandTimeoutMs ?? 20_000; }
 
   private deadlineAt = Infinity;
 
@@ -193,10 +185,10 @@ export class AgySkillsSync {
     const remaining = this.deadlineAt - this.now();
     if (remaining <= 0) return { code: 1, stdout: '', stderr: 'timed out: the whole sync ran past its time limit' };
     const env = buildAgyEnv(this.opts.parentEnv ?? process.env);
-    return this.run(program, [...(this.opts.argsPrefix ?? []), ...args], env, this.home, Math.min(this.cmdTimeout(), remaining));
+    return this.run(program, [...(this.opts.argsPrefix ?? []), ...args], env, this.home, Math.min(this.opts.commandTimeoutMs ?? 20_000, remaining));
   }
 
-  private async doSync(force: boolean): Promise<SkillsSyncResult> {
+  private async doSync(): Promise<SkillsSyncResult> {
     const agy = await this.opts.resolveAgy();
     if (!agy) return { ran: false, reason: 'no-agy' };
     const enabled = await readEnabledPlugins(path.join(this.home, '.claude'));
@@ -204,20 +196,18 @@ export class AgySkillsSync {
     if (!enabled) return { ran: false, reason: 'settings-unreadable' };
     const hash = await computeSkillsHash(enabled);
     const state = await this.readState();
-    if (state && state.hash === hash && !state.lastError && !force) return { ran: false, reason: 'unchanged' };
-    // WHY the same fingerprint only: a change in Claude's plugins is a new situation and retries at once; forced runs always go.
-    if (!force && state?.failedAt && state.failedHash === hash && this.now() - state.failedAt < FAILURE_BACKOFF_MS) return { ran: false, reason: 'backoff' };
+    if (state && state.hash === hash && !state.lastError) return { ran: false, reason: 'unchanged' };
+    // WHY the same fingerprint only: a change in Claude's plugins is a new situation and retries at once.
+    if (state?.failedAt && state.failedHash === hash && this.now() - state.failedAt < FAILURE_BACKOFF_MS) return { ran: false, reason: 'backoff' };
     // WHY --force whenever the fingerprint moved (or on the first import): a plain import SKIPS plugins agy already has,
     // so an edited or upgraded plugin would never reach it. --force re-copies and leaves no duplicates (measured).
-    const useForce = force || !state || state.hash !== hash;
-    const outputs: string[] = [];
+    const useForce = !state || state.hash !== hash;
     const failures: string[] = [];
     const imported = new Set<string>();
     const warningsBy = new Map<string, string[]>();
     const skippedBy = new Map<string, string>();
     const take = (r: RunOutcome, label: string) => {
-      outputs.push(r.stdout);
-      if (r.code !== 0) failures.push(`${label}: ${(r.stderr || r.stdout).trim().split('\n')[0] ?? 'failed'}`);
+      if (r.code !== 0) failures.push(`${label}: ${firstLine(r)}`);
       for (const line of parseImportOutput(r.stdout)) {
         if (line.status !== 'other') imported.add(line.name);
         if (line.warnings.length) warningsBy.set(line.name, [...(warningsBy.get(line.name) ?? []), ...line.warnings]);
@@ -294,7 +284,7 @@ export class AgySkillsSync {
       // WHY the name check: it becomes an argument; a manifest we do not fully trust must not smuggle in an option.
       if (!SAFE_PLUGIN_NAME.test(entry.name)) continue;
       const r = await this.agyCommand(agy, ['plugin', 'uninstall', entry.name]);
-      if (r.code === 0) removed.push(entry.name); else failures.push(`uninstall ${entry.name}: ${(r.stderr || r.stdout).trim().split('\n')[0] ?? 'failed'}`);
+      if (r.code === 0) removed.push(entry.name); else failures.push(`uninstall ${entry.name}: ${firstLine(r)}`);
     }
     return removed;
   }

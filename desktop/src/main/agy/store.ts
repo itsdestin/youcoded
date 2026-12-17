@@ -12,6 +12,7 @@
 // Pure fs, root injected: tests hand it a temp dir.
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../atomic-write';
 import { nativeStoreSlug } from '../slug-encoding';
 import type { TranscriptEvent } from '../../shared/types';
 
@@ -25,7 +26,7 @@ export interface AgySessionHeader {
   /** agy's id for the conversation: what `session/resume` takes. Null until the first handshake answers. */
   acpSessionId: string | null;
   cwd: string;
-  /** The family id the person chose (or, in an older chat, a legacy composite id). Absent = never chose: agy's own default. */
+  /** The family id the person chose. Absent = never chose: agy's own default. */
   model?: string;
   /** The thinking level the person chose. Absent = never chose. */
   effort?: string;
@@ -184,9 +185,7 @@ export class AgyStore {
       const owed = this.owed.get(file);
       if (owed) lines.splice(owed.above ?? lines.length, 0, JSON.stringify(owed.line));
       if (line) lines.push(JSON.stringify(line));
-      const tmp = `${file}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmp, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''), { encoding: 'utf8', mode: 0o600 });
-      await fs.promises.rename(tmp, file);
+      await atomicWrite(file, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''), { mode: 0o600 });
       this.owed.delete(file);
       return true;
     } catch (error) {
@@ -214,9 +213,7 @@ export class AgyStore {
       const lines = raw.split('\n');
       const kept = lines.filter((l) => { try { return (JSON.parse(l) as { uuid?: unknown }).uuid !== uuid; } catch { return true; } });
       if (kept.length === lines.length) return false;
-      const tmp = `${file}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmp, kept.join('\n'), { encoding: 'utf8', mode: 0o600 });
-      await fs.promises.rename(tmp, file);
+      await atomicWrite(file, kept.join('\n'), { mode: 0o600 });
       return true;
     });
   }

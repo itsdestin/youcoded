@@ -3,6 +3,7 @@
 import os from 'node:os';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
+import { later } from './helpers';
 import { runAgyCommand, type AgyRunner } from './plugin-runner';
 import type { AgyUsage, AgyUsageGroup, AgyUsageWindow } from '../../shared/agy-usage';
 
@@ -70,12 +71,6 @@ export interface AgyUsageReaderDeps {
   log?: Log;
 }
 
-const laterWithTimer = (fn: () => void, ms: number): (() => void) => {
-  const t = setTimeout(fn, ms);
-  t.unref?.(); // WHY: a waiting usage read must never keep the app open
-  return () => clearTimeout(t);
-};
-
 export class AgyUsageReader {
   private latest: AgyUsage | null = null;
   private lastStart = -Infinity;
@@ -101,7 +96,7 @@ export class AgyUsageReader {
     if (this.disposed || this.cancelLater) return;
     const wait = this.lastStart + USAGE_MIN_GAP_MS - this.now();
     if (!this.reading && wait <= 0) { this.reading = this.read(); return; }
-    this.cancelLater = (this.deps.later ?? laterWithTimer)(() => { this.cancelLater = null; this.refresh(); }, Math.max(wait, 1000));
+    this.cancelLater = (this.deps.later ?? later)(() => { this.cancelLater = null; this.refresh(); }, Math.max(wait, 1000));
   }
 
   /** The next reading that STARTS from now on (null if it fails). Used after a failed turn, when an older reading proves nothing. */

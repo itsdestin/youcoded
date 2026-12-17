@@ -4,7 +4,7 @@
 // starts and probe at most once, when nothing is cached yet.
 // Plain data only (ids and display names agy itself sent); no credentials. Atomic write (temp + rename), owner-only file.
 import fs from 'node:fs';
-import path from 'node:path';
+import { atomicWrite } from '../atomic-write';
 import type { AcpSessionSetup } from './acp-types';
 import { choices, levelsFromComposite, parseConfigOptions } from './config-options';
 import { isRecord } from './acp-types';
@@ -67,15 +67,7 @@ export class AgyModelCache {
     const before = opts.keepCurrent ? await this.read() : null;
     const keep = before && list.families.some((f) => f.id === before.current.family);
     const data: AgyModelCacheData = { ...list, ...(keep ? { current: before.current } : {}), at: this.now() };
-    await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.${process.pid}.${this.now()}.tmp`;
-    try {
-      await fs.promises.writeFile(temp, JSON.stringify(data), { mode: 0o600 });
-      await fs.promises.rename(temp, this.file);
-    } catch (error) {
-      await fs.promises.rm(temp, { force: true }).catch(() => { /* benign: the temp file is already gone */ });
-      throw error;
-    }
+    await atomicWrite(this.file, JSON.stringify(data), { mode: 0o600 });
     return data;
   }
 }

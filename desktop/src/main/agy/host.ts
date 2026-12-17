@@ -9,6 +9,7 @@ import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from 
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, agentWords, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
+import { later } from './helpers';
 import { ownFilesOf } from './own-files';
 import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
@@ -21,7 +22,6 @@ export const COMPACT_LIMIT_MS = 10 * 60_000;
 const COMPACT_CANCEL_WAIT_MS = 10_000;
 /** The only thing we know at the limit. WHY no cause: agy said nothing. */
 const COMPACT_UNFINISHED = 'Compacting did not finish.';
-const laterWithTimer = (fn: () => void, ms: number): (() => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); };
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
 type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
@@ -623,8 +623,8 @@ export class AgyHost {
       this.options.onCompaction?.({ phase: 'end', id: operation.id, outcome });
       return { ok: false, reason, ...(detail ? { detail } : {}) };
     };
-    const later = this.options.later ?? laterWithTimer;
-    const cancelTimers = [later(() => halt('limit'), COMPACT_LIMIT_MS)];
+    const after = this.options.later ?? later;
+    const cancelTimers = [after(() => halt('limit'), COMPACT_LIMIT_MS)];
     try {
       if (this.state === 'dead') {
         const revived = await Promise.race([this.revive(), halted]);
@@ -650,7 +650,7 @@ export class AgyHost {
         // The limit. Ask agy to stop, like the Stop button; its answer normally follows at once and the same agy goes on.
         this.cancelAsks();
         client.cancel(sessionId);
-        reply = await Promise.race([answer, new Promise<'limit'>((resolve) => { cancelTimers.push(later(() => resolve('limit'), COMPACT_CANCEL_WAIT_MS)); })]);
+        reply = await Promise.race([answer, new Promise<'limit'>((resolve) => { cancelTimers.push(after(() => resolve('limit'), COMPACT_CANCEL_WAIT_MS)); })]);
       }
       if (typeof reply === 'string') {
         // WHY the process is replaced: agy still holds the unanswered /compact, so a next message would be folded into it and wait too.

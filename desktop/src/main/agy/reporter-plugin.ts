@@ -1,4 +1,4 @@
-// The small plugin YouCoded adds to Antigravity (Task 11), and keeping it installed. Antigravity runs its hooks after every tool call
+// The small plugin YouCoded adds to Antigravity, and keeping it installed. Antigravity runs its hooks after every tool call
 // and tells YouCoded what ACP does not: which sub-agent belongs to which call, what each has done, and what a web search found.
 // WHY nothing runs BEFORE a tool (no PreToolUse hook): such a hook decides whether the tool may run, and older versions took our
 // "no decision" answer as a refusal. One that only runs afterwards cannot refuse, change or hold back a call on any version.
@@ -10,7 +10,8 @@ import type { AgyNotice, AgyReporterResult, AgyReporterStatus } from '../../shar
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
-import { runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
+import { atMost } from './helpers';
+import { firstLine, runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { createStage, removeStage } from './skills-staging';
 
 export const REPORTER_PLUGIN = 'youcoded-reporter';
@@ -204,9 +205,7 @@ export class AgyReporterPlugin {
       this.checked = null; // the next chat tries again
       this.opts.log?.('antigravity reporter plugin could not be installed', { error: String(error) });
     });
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([this.checked, new Promise<void>((resolve) => { timer = setTimeout(resolve, waitMs); timer.unref?.(); })]);
-    if (timer) clearTimeout(timer);
+    await atMost(this.checked, waitMs);
   }
 
   private async ensure(): Promise<void> {
@@ -325,5 +324,3 @@ export class AgyReporterPlugin {
     return saved;
   }
 }
-
-const firstLine = (r: RunOutcome): string => (r.stderr || r.stdout).trim().split('\n')[0] || 'failed';
