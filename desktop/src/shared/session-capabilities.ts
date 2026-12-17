@@ -20,15 +20,20 @@ export interface ProviderCaps {
    * to the Claude PTY arm.
    */
   launchable: boolean;
+  /**
+   * Is the conversation's text copied through the synced Personal folder, so another computer can open it? WHY false for Antigravity:
+   * its chats are left out of that in the first version; only the record (name, tags, note) is written there, for its own computer.
+   */
+  syncsTranscript: boolean;
 }
 
 // WHY: provider behavior is orthogonal (a future agent may own its loop without a PTY);
 // a complete Record makes adding a provider a compile-time obligation.
 export const PROVIDER_CAPS = {
-  claude: { usesPty: true, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: false, stopVia: 'escape-byte', transcriptFormat: 'claude', launchable: true },
-  native: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: true, stopVia: 'native-interrupt', transcriptFormat: 'native', launchable: true },
-  shell: { usesPty: true, hasTranscriptFile: false, supportsPermissionCards: false, supportsQueue: false, supportsResume: false, ownsStore: false, stopVia: 'none', transcriptFormat: null, launchable: true },
-  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true, stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true },
+  claude: { usesPty: true, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: false, stopVia: 'escape-byte', transcriptFormat: 'claude', launchable: true, syncsTranscript: true },
+  native: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: true, supportsResume: true, ownsStore: true, stopVia: 'native-interrupt', transcriptFormat: 'native', launchable: true, syncsTranscript: true },
+  shell: { usesPty: true, hasTranscriptFile: false, supportsPermissionCards: false, supportsQueue: false, supportsResume: false, ownsStore: false, stopVia: 'none', transcriptFormat: null, launchable: true, syncsTranscript: false },
+  antigravity: { usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true, supportsQueue: false, supportsResume: true, ownsStore: true, stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true, syncsTranscript: false },
 } satisfies Record<SessionProvider, ProviderCaps>;
 
 export function isSessionProvider(value: unknown): value is SessionProvider {

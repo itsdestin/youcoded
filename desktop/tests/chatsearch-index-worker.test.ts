@@ -101,7 +101,9 @@ describe('chatsearch worker output', () => {
     };
     const parity = async (root: string | null = tagsRoot) => {
       const lanes = await Promise.all((['claude', 'native', 'antigravity'] as const).map(async provider => ({
-        provider, lane: provider, records: await store.list(provider),
+        provider, lane: provider,
+        // An Antigravity chat is searchable only where its own file is: its text is never copied between computers.
+        records: (await store.list(provider)).filter(rec => provider !== 'antigravity' || fs.existsSync(localPath(coreHome, provider, rec))),
         resolveTranscriptPath: (rec: ConversationRecord) => resolveTranscriptPathTwoStep(rec, localPath(coreHome, provider, rec), storeRoot),
       })));
       const tags = root === null ? [] : await createTagRegistry(root).list().catch(() => []);
@@ -110,7 +112,8 @@ describe('chatsearch worker output', () => {
       expect(snapshot(workerHome)).toEqual(snapshot(coreHome));
     };
     await parity();
-    for (const provider of ['claude', 'native', 'antigravity']) {
+    expect(Object.keys(snapshot(workerHome)['antigravity-meta.json'].conversations)).toEqual(['local-first']);
+    for (const provider of ['claude', 'native']) {
       const data = snapshot(workerHome)[`${provider}-meta.json`];
       expect(data.conversations.synced.turnCount).toBe(1);
       expect(data.conversations.synced.tags).toEqual(['Folded label']);

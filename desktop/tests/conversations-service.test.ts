@@ -236,6 +236,17 @@ describe('conversations service composition root', () => {
     await vi.waitFor(() => expect(h.syncSpacesSyncNow).toHaveBeenCalledWith('personal'));
   });
 
+  // Antigravity chats stay on their own computer: the record (title, tags) is written, the conversation text is never copied.
+  it('an Antigravity turn writes its record but copies nothing to the synced folder, at turn end or on a flush', async () => {
+    const svc = await freshService(startOpts());
+    svc.noteSessionStarted('agy-1', path.join(tmpRoot, 'proj-agy'), 'antigravity');
+    svc.noteTranscriptEvent('agy-1', ev({ type: 'turn-complete' }), 'antigravity');
+    expect(h.store.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'agy-1', provider: 'antigravity' }));
+    await svc.flushSessionToSpace('agy-1');
+    expect(h.mirrorIn).not.toHaveBeenCalled();
+    expect(h.syncSpacesSyncNowAwaited).not.toHaveBeenCalled();
+  });
+
   // 4 — a personal 'synced'/updated event materializes records that resolve
   // locally; records with no local match are skipped.
   it('synced(updated) event materializes only records whose project resolves locally', async () => {
@@ -594,10 +605,8 @@ describe('conversations service composition root', () => {
     h.store.list.mockClear();
     fireSync({ type: 'synced', spaceId: 'personal', updated: true, pushed: false });
     await vi.waitFor(() => expect(h.store.list).toHaveBeenCalled());
-    expect(h.store.list).toHaveBeenCalledTimes(3);
-    expect(h.store.list).toHaveBeenCalledWith('claude');
-    expect(h.store.list).toHaveBeenCalledWith('native');
-    expect(h.store.list).toHaveBeenCalledWith('antigravity');
+    // Antigravity is not one of them: its chats are not copied between computers.
+    expect(h.store.list.mock.calls.map(([p]) => p).sort()).toEqual(['claude', 'native']);
     // Exactly one periodic interval ⇒ one reconcile per 30-min tick.
     h.reconcile.mockClear();
     await vi.advanceTimersByTimeAsync(30 * 60_000);

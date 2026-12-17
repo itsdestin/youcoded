@@ -798,6 +798,10 @@ export async function listPastSessions(
             legacy.projectPath = storeLocal;
             legacy.projectSlug = ccProjectSlug(storeLocal);
           }
+        } else if (isAgy && !await laneExists(rec.originalPath)) {
+          // WHY no row: an Antigravity chat is never copied between computers, so without its file here it belongs to another one and could
+          // never be opened. WHY asked of the file, not of the list of local chats: Project View calls this without that list.
+          continue;
         } else {
           // Store-only conversation: resolve its project locally. Resume needs
           // BOTH the project folder AND a materialized transcript on this

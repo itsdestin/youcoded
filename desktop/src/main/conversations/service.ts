@@ -31,7 +31,7 @@ import { resolveLocalProject } from './resolve-local-project';
 import { mapLimit } from '../map-limit';
 import { perfMark } from '../perf-marks';
 import type { TranscriptEvent, SessionProvider } from '../../shared/types';
-import { isSessionProvider } from '../../shared/session-capabilities';
+import { PROVIDER_CAPS, isSessionProvider } from '../../shared/session-capabilities';
 import type { SpaceSyncEvent } from '../sync-spaces/types';
 
 const ACTIVITY_DEBOUNCE_MS = 5_000;
@@ -448,7 +448,7 @@ export function noteTranscriptEvent(claudeSessionId: string, ev: TranscriptEvent
 
   if (ev.type === 'turn-complete') {
     upsertNow();
-    if (ctx) {
+    if (ctx && PROVIDER_CAPS[sessionProvider].syncsTranscript) {
       const key = path.basename(ctx.cwd);
       // Mirror the fresh local transcript into the durable space copy so it
       // rides the personal-space sync, THEN nudge the sync — chained (not
@@ -674,14 +674,14 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
 }
 
 // Task 8: list BOTH provider buckets so the sweep covers native/ records too.
-// WHY 'antigravity' is listed: its lane has a local transcript location now (localJsonlPath), so its records are mirrored and materialized like native's.
+// WHY not 'antigravity': its conversations are not copied between computers (PROVIDER_CAPS.syncsTranscript), so there is nothing to bring here.
 // Per-provider try/catch (not one try around both calls) so a hiccup listing
 // one bucket (e.g. a corrupt file in claude/) can't starve the other — same
 // per-record isolation philosophy as the materializeOut try/catch below, one
 // level up.
 async function listAllProviders(s: ConversationStore): Promise<ConversationRecord[]> {
   const out: ConversationRecord[] = [];
-  for (const p of ['claude', 'native', 'antigravity'] as const) {
+  for (const p of ['claude', 'native'] as const) {
     try { out.push(...(await s.list(p))); } catch { /* isolated per bucket */ }
   }
   return out;
@@ -989,6 +989,7 @@ export async function flushSessionToSpace(claudeSessionId: string): Promise<void
   const s = store; if (!s) return;
   const ctx = sessions.get(claudeSessionId);
   if (!ctx) return; // no cwd known — can't locate the transcript
+  if (!PROVIDER_CAPS[ctx.provider].syncsTranscript) return; // this kind of chat stays on its own computer
   const key = path.basename(ctx.cwd);
   const localPath = localJsonlPath(ctx.cwd, claudeSessionId, ctx.provider);
   await waitForQuiescence(localPath); // best-effort wait; push regardless of the result

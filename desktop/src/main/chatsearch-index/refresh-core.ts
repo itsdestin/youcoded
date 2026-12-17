@@ -20,7 +20,7 @@ interface RefreshInput {
 }
 
 // WHY lstat, never stat: agree with index-store's never-follow-symlinks gate.
-function fileExistsOnDisk(p: string): boolean {
+export function fileExistsOnDisk(p: string): boolean {
   try { return fs.lstatSync(p).size >= 0; } catch { return false; }
 }
 

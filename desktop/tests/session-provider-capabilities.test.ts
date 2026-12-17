@@ -17,8 +17,12 @@ describe('provider capabilities', () => {
     expect(PROVIDER_CAPS[provider]).toEqual({
       usesPty: false, hasTranscriptFile: true, supportsPermissionCards: true,
       supportsQueue: false, supportsResume: true, ownsStore: true,
-      stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true,
+      stopVia: 'acp-cancel', transcriptFormat: 'native', launchable: true, syncsTranscript: false,
     });
+  });
+
+  it('copies conversation text between computers for Claude Code and built-in chats only', () => {
+    expect(Object.entries(PROVIDER_CAPS).filter(([, c]) => c.syncsTranscript).map(([p]) => p).sort()).toEqual(['claude', 'native']);
   });
 
   it('only Claude Code is the Claude Code provider', () => {
