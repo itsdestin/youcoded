@@ -27,7 +27,7 @@
 // turns the single-match getByRole queries below into ambiguous-match failures.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
 import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
@@ -302,20 +302,30 @@ describe('PermissionsSection — the modes block is reference content', () => {
   });
 
   // Antigravity's Auto is its own mode: in agy 1.6.0 it deleted a folder and pushed without a card (second real test).
-  it('says under Full auto that an Antigravity chat\'s Auto asks about none of these', async () => {
+  // Antigravity decides itself whether a look-only command asks (it asked for `git status -b`); YouCoded's list is not applied there.
+  // Both are said only where Antigravity is set up: for everyone else they are about chats they cannot have.
+  const AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+  const LOOK_NOTE = 'Antigravity chats ask by Antigravity\'s own rules.';
+  it('with Antigravity set up, says under Full auto that its Auto asks about none of these, and that look-only commands follow its rules', async () => {
+    (window as any).claude.antigravity = { status: vi.fn(async () => ({ state: 'signed-in' })) };
     list.mockResolvedValue([]);
     render(<PermissionsSection />);
     const fullAuto = await screen.findByText('Full auto');
     const modeBlock = fullAuto.closest('p')!.parentElement as HTMLElement;
-    expect(modeBlock.textContent).toContain('In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.');
+    await vi.waitFor(() => expect(modeBlock.textContent).toContain(AUTO_NOTE));
+    expect(document.body.textContent).toContain(LOOK_NOTE);
   });
 
-  // Antigravity decides itself whether a look-only command asks (it asked for `git status -b`); YouCoded's list is not applied there.
-  it('does not promise that look-only commands never interrupt an Antigravity chat', async () => {
-    list.mockResolvedValue([]);
-    render(<PermissionsSection />);
-    await screen.findByRole('heading', { name: 'Permission modes' });
-    expect(document.body.textContent).toContain('Antigravity chats ask by Antigravity\'s own rules.');
+  it('says nothing about Antigravity where it is not set up', async () => {
+    for (const antigravity of [undefined, { status: vi.fn(async () => ({ state: 'not-installed' })) }, { status: vi.fn(async () => ({ state: 'signed-out' })) }]) {
+      (window as any).claude.antigravity = antigravity;
+      list.mockResolvedValue([]);
+      const view = render(<PermissionsSection />);
+      await screen.findByText('Full auto');
+      await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+      expect(document.body.textContent).not.toContain('Antigravity');
+      view.unmount();
+    }
   });
 });
 

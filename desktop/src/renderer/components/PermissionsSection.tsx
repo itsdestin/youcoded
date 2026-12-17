@@ -29,6 +29,7 @@ import { agyScopeFolder } from '../../shared/agy-rule-scope';
 import { CROSS_PROJECT_SLUG } from '../../shared/permission-types';
 import { BACKUP_WARNING } from './backup-warning-copy';
 import { NeverAskCommands } from './permissions/NeverAskCommands';
+import { useAgySetUp } from '../hooks/useAgySetUp';
 import type {
   NativePermissionMode,
   PermissionRule,
@@ -224,6 +225,9 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
   },
 ];
 
+/** Said under Full auto: an Antigravity chat's Auto is not this mode, and its list does not apply there. */
+const AGY_AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+
 /** The hardcoded always-ask list (DESTRUCTIVE_DENY_LIST), in the user's words.
  *  Named by consequence rather than by command, because the deny-list entries
  *  are shell patterns and this screen never shows rule syntax.
@@ -233,9 +237,6 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
  *  them anywhere else. Only the prose around them moved to the explainer. */
 // Exported for the first-time Full auto warning (first-time-warnings.ts), which
 // repeats this list verbatim so the two never disagree.
-/** Said under Full auto: an Antigravity chat's Auto is not this mode, and its list does not apply there. */
-const AGY_AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
-
 export const ALWAYS_ASKS: readonly string[] = [
   'Deleting files or folders',
   'Sending your work to a shared code repository',
@@ -359,6 +360,8 @@ function groupByKind(rules: StoredRule[]): Record<RuleKind, StoredRule[]> {
 // ── The screen ───────────────────────────────────────────────────────────────
 
 export default function PermissionsSection() {
+  // WHY: the Antigravity sentences are only for people who can have Antigravity chats (useAgySetUp).
+  const agySetUp = useAgySetUp();
   const [projects, setProjects] = useState<StoredProject[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Both of the general ErrorState's actions land on the app's existing
@@ -492,7 +495,7 @@ export default function PermissionsSection() {
                     </ul>
                     {/* WHY (Antigravity round-2 fault 2): Antigravity's Auto is its own mode and asked about none of the list above (agy 1.6.0
                         deleted a folder and pushed without a card). Words from the in-chat Auto warning (first-time-warnings.ts). */}
-                    <p className="mt-1.5 text-2xs text-fg-2 leading-relaxed">{AGY_AUTO_NOTE}</p>
+                    {agySetUp && <p className="mt-1.5 text-2xs text-fg-2 leading-relaxed">{AGY_AUTO_NOTE}</p>}
                   </>
                 )}
               </div>
@@ -504,7 +507,7 @@ export default function PermissionsSection() {
       </div>
 
       {/* ── 1b. Commands that never ask (reference fold, no control) ─────────── */}
-      <NeverAskCommands />
+      <NeverAskCommands agySetUp={agySetUp} />
 
       {/* ── 2. What you already waved through ─────────────────────────────── */}
       <div>
