@@ -252,7 +252,12 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
       if (!namePiecesMatch(pieces, byName ? sample : `./${sample}`)) continue;
       if (secret(under(sample))) return value === sample ? sure(under(sample)) : maybe(under(sample));
     }
-    if (!byName) return null;
+    if (!byName) {
+      // `-path '*/server.pem'`: its last part is a file name like any other.
+      const name = wordTail(word, word.value.lastIndexOf('/') + 1);
+      const flags = flag.startsWith('-i') ? '-iname' : '-name';
+      return name.value === '' || !/[\p{L}\p{N}]/u.test(name.value) ? null : findPatternSecret(flags, name.value, start);
+    }
     // The samples hold one name of each kind; `server.pem`, `serve?.pem` and `id_rsa_*` are read like any other word.
     if (!word.glob.includes(true)) return secret(under(word.value)) ? sure(under(word.value)) : null;
     const spelled = wildcardPaths(word, null, home, { endings: places.endings, beginnings: places.beginnings }).find((name) => secret(under(name)));

@@ -246,11 +246,14 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
         } else bases = foldersAfter(dest, bases, ctx.home, onTheWay, dotglob, P);
         return null;
       }
-      if (!REMOVERS.has(name)) return null;
-      let recursive = false;
+      // `find ~ -type f -delete` removes what it starts in. Once it names or picks what goes (`-name '*.log'`), that is what it removes.
+      const search = name === 'find' && args.some((a) => a.value === '-delete') && !args.some((a) => /^-(?!delete$|type$|maxdepth$|mindepth$|depth$|xdev$|mount$|print0?$|[HLPdf]$)[a-z]/i.test(a.value));
+      if (!REMOVERS.has(name) && !search) return null;
+      let recursive = search;
       let endOfFlags = false;
       const targets: Word[] = [];
-      for (const a of args) {
+      const firstFlag = args.findIndex((a) => /^-[^HLP]/.test(a.value));
+      for (const a of search ? args.slice(0, firstFlag) : args) {
         if (!endOfFlags && a.value === '--') { endOfFlags = true; continue; }
         if (!endOfFlags && (a.value.startsWith('-') || (win && /^\/[a-z]$/i.test(a.value)))) {
           if (isRecursiveFlag(a.value)) recursive = true;

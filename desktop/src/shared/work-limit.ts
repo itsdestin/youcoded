@@ -5,7 +5,7 @@
 // command has used up its share the whole judgement stops: the person is asked with the "can't be confirmed" card, and nothing is offered
 // for remembering. Counted in steps and not in time, so the same command always gets the same answer, on every computer.
 
-/** One step is about one character looked at. Reading the longest command a computer can start takes well under half of this. */
+/** One step is about one character looked at. Storing one file of 125,000 characters takes nearly all of it, an ordinary command a few thousand. */
 export const WORK_LIMIT = 4_000_000;
 
 /** Steps counted since the app started. Tests compare counts, never time; the Glob tool pauses by it. */
@@ -19,6 +19,14 @@ export interface Allowance { used: number }
 let stopAt = Infinity;
 /** What this judgement already worked out, so four checks do not each cut the same command into words. Emptied when it ends. */
 const known = new Map<string, unknown>();
+
+const forgetters: Array<() => void> = [];
+/**
+ * A memory of one's own, emptied when a judgement ends. WHY emptied: one kept for the next judgement makes the same command cheaper the
+ * second time, and a long command that asked then ran unasked when it was tried again.
+ */
+export const forgetAfterwards = (empty: () => void): void => { forgetters.push(empty); };
+const forget = (): void => { known.clear(); for (const empty of forgetters) empty(); };
 
 /** Count `steps` of work. Ends the judgement when its limit is reached. */
 export function spend(steps: number): void {
@@ -34,6 +42,7 @@ export function withinLimit<T>(run: () => T, whenOut: () => T, allowance: Allowa
   if (stopAt !== Infinity) return run();
   if (allowance.used >= WORK_LIMIT) return whenOut();
   const from = cost.steps;
+  forget(); // what was read outside a judgement
   stopAt = from + WORK_LIMIT - allowance.used;
   try {
     return run();
@@ -44,7 +53,7 @@ export function withinLimit<T>(run: () => T, whenOut: () => T, allowance: Allowa
   } finally {
     stopAt = Infinity;
     allowance.used += cost.steps - from;
-    known.clear();
+    forget();
   }
 }
 

@@ -11,7 +11,7 @@
 // floor can decide to fail toward asking with a reason that is true.
 
 import { namePiecesMatch, readPieces } from './wildcard-match';
-import { once, spend, withinLimit } from './work-limit';
+import { forgetAfterwards, once, spend, withinLimit } from './work-limit';
 
 /** One `$NAME` / `${…}` expansion inside a word's value. */
 interface VarSpan {
@@ -239,6 +239,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (next === '{') {
       const close = command.indexOf('}', i + 2);
       stop = close === -1 ? command.length : close + 1;
+      nested.push(...substitutionsIn(command.slice(i + 2, stop))); // `${x:-$(rm y)}`
       guarded = /^\$\{[A-Za-z_0-9]+:?\?/.test(command.slice(i, stop));
     } else if (next !== undefined && /[A-Za-z_]/.test(next)) {
       stop = i + 1;
@@ -377,34 +378,70 @@ function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
   const lines = text.split('\n');
   const out: string[] = [];
   const bodies: HeredocBody[] = [];
-  let open: { delimiter: string; feeder: string; lines: string[] } | null = null;
+  let open: { delimiter: string; feeder: string; lines: string[]; quoted: boolean; unsure: boolean } | null = null;
+  const close = (done: NonNullable<typeof open>, ended: boolean) => {
+    const body = done.lines.join('\n');
+    bodies.push({ body, feeder: done.feeder });
+    if (SHELL_FEEDERS.has(done.feeder)) return;
+    // No heredoc after all (`echo "a << b"`, or its end never comes)? Then these lines are commands, so they are read as such too.
+    if (done.unsure || !ended) bodies.push({ body, feeder: 'bash' });
+    // After a plain `<<EOF` the shell runs the `$(…)` in the text; after `<<'EOF'` it does not.
+    else if (!done.quoted) for (const inner of substitutionsIn(body)) bodies.push({ body: inner, feeder: 'bash' });
+  };
   for (const line of lines) {
     if (open) {
-      if (line.trim() === open.delimiter) { bodies.push({ body: open.lines.join('\n'), feeder: open.feeder }); open = null; }
+      if (line.trim() === open.delimiter) { close(open, true); open = null; }
       else open.lines.push(line);
       continue;
     }
     out.push(line);
-    const m = line.match(/<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
-    if (m && m.index !== undefined && !line.includes('<<<')) {
+    const m = line.match(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+    if (m && m.index !== undefined) {
+      const more = /^[^\s;&|<>()`]*/.exec(line.slice(m.index + m[0].length))![0]; // `<<E"O"F` ends at `EOF`
       // The feeder is the last simple command before `<<` on this line.
       const before = line.slice(0, m.index).split(/[;&|(`]|\$\(/).pop() ?? '';
       const words = tokenize(before, true).tokens.filter((t): t is Word => !(t as Op).op);
       const w = commandIndex(words);
       const name = w < words.length ? baseName(words[w].value) : '';
       // `cat <<EOF | bash`: the shell is what runs the text.
-      open = { delimiter: m[2], feeder: name === 'cat' && pipedIntoShell(line.slice(m.index + m[0].length)) ? 'bash' : name, lines: [] };
+      open = {
+        delimiter: (m[2] + more).replace(/['"\\]/g, ''), quoted: m[1] !== '' || /['"\\]/.test(more), unsure: line.includes('<<<') || insideQuotes(line.slice(0, m.index)), lines: [],
+        feeder: name === 'cat' && pipedIntoShell(line.slice(m.index + m[0].length)) ? 'bash' : name,
+      };
     }
   }
-  if (open) bodies.push({ body: open.lines.join('\n'), feeder: open.feeder });
+  if (open) close(open, false);
   return { text: out.join('\n'), bodies };
+}
+
+/** The commands of every `$(…)` and backtick in plain text. */
+function substitutionsIn(text: string): string[] {
+  const found: string[] = [];
+  spend(text.length / 2);
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\') { i++; continue; }
+    const open = text[i] === '`' ? i : text[i] === '$' && text[i + 1] === '(' ? i + 1 : -1;
+    if (open === -1) continue;
+    const tick = text.indexOf('`', open + 1);
+    const stop = text[i] !== '`' ? closeParen(text, open) : tick === -1 ? text.length : tick + 1;
+    found.push(text.slice(open + 1, Math.max(open + 1, stop - 1)));
+    i = stop - 1;
+  }
+  return found;
+}
+
+/** Is the end of this piece of a line inside quotes or `$((…`, so that a `<<` there starts no heredoc? A `$(` inside the quotes is a command again. */
+function insideQuotes(before: string): boolean {
+  const open = before.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, '');
+  const from = Math.max(open.lastIndexOf('"'), open.lastIndexOf("'"), open.lastIndexOf('(('));
+  return from !== -1 && !/\$\((?!\()|`/.test(open.slice(from));
 }
 
 /** The rest of a word from character `from` on, as a word of its own (`<.env` → `.env`). */
 export function wordTail(word: Word, from: number): Word {
   const moved = <T extends { start: number; end: number }>(spans: T[]): T[] => spans.filter((s) => s.start >= from).map((s) => ({ ...s, start: s.start - from, end: s.end - from }));
   spend(word.value.length);
-  return { ...word, value: word.value.slice(from), glob: word.glob.slice(from), bare: word.bare?.slice(from), vars: moved(word.vars), subs: moved(word.subs), tilde: word.value[from] === '~' };
+  return { ...word, slashes: word.slashes?.filter((i) => i >= from).map((i) => i - from), value: word.value.slice(from), glob: word.glob.slice(from), bare: word.bare?.slice(from), vars: moved(word.vars), subs: moved(word.subs), tilde: word.value[from] === '~' };
 }
 
 /** find's actions that run a command, ended by `;` or `+`. */
@@ -617,6 +654,7 @@ export const runsWhatComesIn = (command: string): boolean => withinLimit(() => {
   return runs;
 }, () => true);
 let incoming: { command: string; runs: boolean } | null = null;
+forgetAfterwards(() => { judged = null; incoming = null; });
 
 const isKnown = (word: Word, span: { start: number; end: number }): boolean => /^\$\{?(?:HOME|PWD)\}?$/.test(word.value.slice(span.start, span.end));
 const isPlainText = (word: Word): boolean => word.subs.length === 0 && !word.glob.includes(true) && word.vars.every((v) => isKnown(word, v));
@@ -761,6 +799,7 @@ export function singleCommands(command: string): string[] {
       while (k < args.length && args[k].value.startsWith('-')) k += GIT_VALUE_OPTIONS.has(args[k].value) ? 2 : 1;
       args = args.slice(k);
     }
+    if (name === 'git' && args[0]?.value === 'reset' && args.some((a) => a.value === '--hard')) found.add('git reset --hard'); // also `git reset HEAD~1 --hard`
     // WHY only these lose their folder: `./scripts/format` is the person's own script, not the Windows program.
     const line = [PLAIN_NAMES.has(name) ? name : words[w].value, ...args.map((a) => a.value)].join(' ');
     spend(line.length / 4);
@@ -849,7 +888,7 @@ export const fromHere = (value: string, tilde: boolean): string => value.replace
  *  `if x; then rm …`, `for …; do rm …`, `{ rm …; }`, `! rm …`.
  *  WHY not exported: only commandIndex below reads it; the export tipped the
  *  combined branches over the knip ratchet (combined-branch fix). */
-const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '{', '!', 'time']);
+const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '{', '!', 'time', 'coproc']);
 
 /** Commands that run another command given as their arguments, with the flags
  *  of each that take a separate value, and how many plain arguments come
@@ -904,7 +943,7 @@ export function commandIndex(words: Word[], stopBefore?: Set<string>): number {
     const before = w;
     spend(20);
     while (w < words.length && ASSIGNMENT.test(words[w].value)) w++;
-    while (w < words.length && SHELL_KEYWORDS.has(words[w].value)) w++;
+    while (w < words.length && (SHELL_KEYWORDS.has(words[w].value) || words[w].value === 'function')) w += words[w].value === 'function' ? 2 : 1; // `function f {`
     const key = w < words.length ? baseName(words[w].value) : '';
     if (stopBefore?.has(key)) return w;
     // Own-property lookup: a command named `constructor` must not find Object's.

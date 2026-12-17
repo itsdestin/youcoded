@@ -8,6 +8,7 @@
 // own family grouping is safe to walk front-to-back.
 import { DESTRUCTIVE_DENY_LIST } from '../../../shared/permission-types';
 import { ruleMatches } from '../../../shared/subject-glob';
+import { withinLimit } from '../../../shared/work-limit';
 import type { FloorStop } from '../../../shared/types';
 
 type DenyFamily = 'deleting' | 'pushing' | 'undoing' | 'admin' | 'formatting';
@@ -96,7 +97,11 @@ export function adminStopCopy(): { header: string; subline: string } {
   return { header: HEADERS.admin, subline: `This always asks — ${CLAUSES.admin}` };
 }
 
-export function fullAutoStopCopy(command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } {
+// WHY one limit for the whole list: its rules then share one reading of the command, instead of each reading it again.
+export const fullAutoStopCopy = (command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } =>
+  withinLimit(() => stopCopy(command, floorStop), () => stopCopy(undefined, floorStop));
+
+function stopCopy(command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } {
   if (command) {
     for (const rule of DESTRUCTIVE_DENY_LIST) {
       // ruleMatches, not subjectMatches: the engine decides through it, and its

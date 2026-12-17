@@ -126,7 +126,7 @@ export function wildcardPaths(word: Word, base: string | null, home: string, pla
     for (const ending of places.endings ?? []) {
       // From the last typed dot (`*.p?m`), or the last few characters when the dot itself is a wildcard (`server?pem`).
       const tail = end.pieces.slice(dot === -1 ? -ending.length : dot);
-      if (tail.some((p) => 'lit' in p && p.lit !== '.') && (dot !== -1 || !tail.some((p) => 'star' in p)) && namePiecesMatch(tail, ending)) spell(segs, segs.length - 1, [`x${ending}`]);
+      if (tail.some((p) => 'lit' in p && p.lit !== '.') && (dot !== -1 || !tail.some((p) => 'star' in p && !('set' in p))) && namePiecesMatch(tail, ending)) spell(segs, segs.length - 1, [`x${ending}`]);
     }
     for (const start of places.beginnings ?? []) if ((start[0] !== '.' || end.dot || dots !== 'no') && beginsLike(end, start)) spell(segs, segs.length - 1, [`${start}x`]);
   }

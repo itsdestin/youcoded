@@ -9,6 +9,7 @@ import { destructiveRmVerdict } from '../src/main/harness/tools/rm-target';
 import { secretPathVerdict } from '../src/main/harness/tools/bash-secret-paths';
 import { protectedConfigStop } from '../src/main/harness/tools/protected-config-bash';
 import { judgeCommand } from '../src/main/harness/tools/command-judgement';
+import { decidePermission } from '../src/main/harness/permission-engine';
 import { ruleMatches } from '../src/shared/subject-glob';
 import { DESTRUCTIVE_DENY_LIST } from '../src/shared/permission-types';
 
@@ -78,6 +79,22 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
     'find src ~/.ss? -type f -exec cat {} +',
   ])('a search in a secret folder: %s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
 
+  // `[^Q]` and `[[:punct:]]` are sets this reader does not work out. They are one character all the same.
+  it.each(['cat server[^Q]pem', 'cat server[[:punct:]]pem', 'cat server[!Q]pem', "find . -path '*/server.pem' -exec cat {} +", "find . -path './certs/serve?.pem' -exec cat {} +", "find . -path '*/id_rsa_work' -exec cat {} +"])('keys: %s', (command) => { expect(stop(command)).toMatch(/^secret-/); });
+  it('and `server*pem` still names no key', () => { for (const command of ['cat server*pem', 'ls [^Q]*', "find . -path './src/*' -exec cat {} +", "find . -path '*/package.json' -exec cat {} +"]) expect(stop(command), command).toBeUndefined(); });
+
+  // Text between `<<EOF` and `EOF` is only text, but with a plain EOF the shell still runs the `$(…)` in it.
+  it.each([
+    ['cat <<EOF\n$(rm -rf ~)\nEOF', /^removal/], ['cat > a.md <<EOF\nx `cat .env` y\nEOF', /^secret-/], ['echo ${x:-$(cat .env)}', /^secret-/], ['echo "${x:-`cat .env`}"', /^secret-/], ['cat <<E"O"F\nx\nEOF\nrm -rf ~', /^removal/], ["cat <<E <<< x\nit's\nE\nrm -rf ~", /^removal/],
+    ['echo "<<EOF"\nrm -rf ~\nEOF', /^removal/], ['echo "a << b"\nrm -rf ~', /^removal/], ['echo $((1<<n))\nrm -rf ~', /^removal/],
+  ])('what a heredoc hides: %j', (command, expected) => { expect(stop(command)).toMatch(expected); });
+  it.each([
+    "cat > a.md <<'EOF'\n$(rm -rf ~)\nEOF", 'cat > a.md <<EOF\nrm -rf ~\ncat .env\nEOF', 'cat > a.md <<"EOF"\n`rm -rf ~`\nEOF', 'git commit -m "$(cat <<\'EOF\'\nnever rm -rf ~\nEOF\n)"', 'cat > a.md <<EOF\ncosts \\$(5) and \\`rm -rf ~\\`\nEOF',
+  ])('what is only text in one: %j', (command) => { expect(stop(command)).toBeUndefined(); });
+
+  it.each(['find ~ -delete', 'find ~/ -type f -delete', 'find / -xdev -delete', 'find . -type f -delete'])('a search that deletes a protected folder: %s', (command) => { expect(stop(command)).toMatch(/^removal/); });
+  it('but not one that names what goes, or an ordinary folder', () => { for (const command of ["find ~ -name '*.pyc' -delete", 'find dist -delete', 'find . -type d -empty -delete', 'find . -mtime +30 -delete', 'find . -name "*.log" -delete', 'find /tmp/x -type f -delete']) expect(stop(command), command).toBeUndefined(); });
+
   it('the card never claims more than is known', () => {
     expect(stop('cd ~/.ss? && cat mykey')).toBe('secret-maybe');
     expect(stop('rm ~/.youcoded/permissions.json')).toBe('protected-config');
@@ -125,11 +142,22 @@ describe('the always-asks list reads a line the way a shell does', () => {
   it.each([
     'git   push', 'git\tpush', 'git \\\n push', 'cd a\nrm -rf b', 'cd a\r\nrm -rf b', 'git add .\ngit commit -m x\ngit push', 'cd a&&rm -rf b', 'cd a;rm -rf b', 'true||rm b', 'ls|rm b', 'ls;git push', '(rm -rf b)', '{ ls;rm b; }', 'bash -c "rm -rf b"', "eval 'git push'",
     'A=1   git   push', 'A=1;git push', 'echo $(rm b)', 'echo `rm b`', 'bash <<EOF\ngit push\nEOF', 'ls | xargs rm', 'x&git push', 'git\t-C y\treset  --hard', "'rm' b", 'r\\m b', '>log git push', '/bin/r? b', 'env  A=1  rm  b', 'if true;then rm b;fi', 'sudo\tid',
+    'git 2>/dev/null push origin main', 'git >x push', 'git 2> x push', 'git push >x', 'function f { git\tpush; }; f', 'function f { rm b; }', 'git reset HEAD~1 --hard', 'git reset -q --hard', 'cat <<EOF\n$(rm b)\nEOF', 'cat <<EOF\n`git push`\nEOF', 'echo ${x:-$(rm b)}',
   ])('%j', (command) => { expect(listed(command)).toBe(true); });
   it.each([
     'git commit -m "git push fix"', 'git commit -m "x\ngit push"', 'git commit -m "a;git push"', 'echo "rm x"', 'echo "a&&rm x"', 'grep "git push" docs', 'git stash push -m x', 'git log --oneline', './scripts/format src', 'npm run format', 'npm run rm', 'git status', 'git pull',
-    "cat > a.sh <<'EOF'\ngit push\nEOF", 'git reset HEAD~1', 'cargo fmt', 'ls rm', 'man rm', 'git help push', "rg 'rm -rf'", 'cat docs/rm.md', 'node format.js',
+    "cat > a.sh <<'EOF'\ngit push\nEOF", 'git reset HEAD~1', 'cargo fmt', 'ls rm', 'man rm', 'git help push', "rg 'rm -rf'", 'cat docs/rm.md', 'node format.js', 'git log > push', 'git 2>push status', "cat <<'EOF'\n$(rm b)\nEOF", 'cat <<EOF\ngit push\nEOF', 'git reset HEAD~1 -- hard', 'git commit -m "git reset HEAD --hard"',
   ])('does not mistake %j', (command) => { expect(listed(command)).toBe(false); });
+});
+
+it('the same command gets the same answer the second time', () => {
+  // WHY these sizes: near the limit, a memory kept from the first look used to make the second one cheap enough to pass.
+  const outcome = (command: string) => { const judged = judgeCommand(command, { cwd, home }); return [decidePermission('Bash', command, layers, {}, judged.work).denyListed, judged.floor, judged.work.used]; };
+  const layers = { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] };
+  for (const lines of [10, 400, 1000, 1200]) {
+    const command = Array.from({ length: lines }, (_, i) => `cp src/file${i}.ts out/file${i}.ts`).join('\n');
+    expect(outcome(command), String(lines)).toEqual(outcome(command));
+  }
 });
 
 it('one command is judged as a whole: the first check that stops it, and nothing for an ordinary one', () => {

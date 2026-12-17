@@ -12,7 +12,7 @@ import { readOnlyVerdict } from './safe-readonly-commands';
 import { downloadHostRuleCovers } from './download-host';
 import { folderRuleCovers } from './edit-grants';
 import { runsWhatComesIn, singleCommands } from './shell-words';
-import { spend, withinLimit } from './work-limit';
+import { forgetAfterwards, spend, withinLimit } from './work-limit';
 import { wildcardMatches, wildcardParts } from './wildcard-match';
 
 export function subjectMatches(subject: string, pattern?: string): boolean {
@@ -85,6 +85,7 @@ let normalized: { command: string; text: string } | null = null;
 
 let single: { command: string; lines: string[] } | null = null;
 /** The last one read is kept, for the same reason. */
+forgetAfterwards(() => { normalized = null; single = null; });
 function commandsOf(command: string): string[] {
   if (single?.command !== command) single = { command, lines: singleCommands(command) };
   return single.lines;

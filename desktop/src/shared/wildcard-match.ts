@@ -63,7 +63,7 @@ export function wildcardParts(pattern: string, subject: string): string[] | null
 export const wildcardMatches = (pattern: string, subject: string): boolean => wildcardParts(pattern, subject) !== null;
 
 /** One character of a file name pattern: itself, any character, any text, or one of a set (one place per ASCII character). */
-export type NamePiece = { lit: string } | { any: true } | { star: true } | { set: Uint8Array };
+export type NamePiece = { lit: string } | { any: true } | { star: true; /** Stands for a `[…]` that was not worked out, most likely one character. */ set?: true } | { set: Uint8Array };
 
 /**
  * The `[…]` that starts at `at`, or null when nothing closes it (then its characters are plain ones). `isQuoted` says which characters were
@@ -83,13 +83,13 @@ function readSet(text: string, at: number, isQuoted: (i: number) => boolean, las
     if (isQuoted(end)) sure = false;
     if (text[end] !== '[' || !':=.'.includes(text[end + 1] ?? ' ')) continue;
     const close = text.indexOf(`${text[end + 1]}]`, end + 2);
-    if (close === -1 || close + 1 >= lastClose) return { piece: { star: true }, next: lastClose + 1 }; // no telling where the set ends
+    if (close === -1 || close + 1 >= lastClose) return { piece: { star: true, set: true }, next: lastClose + 1 }; // no telling where the set ends
     sure = false;
     end = close + 1;
   }
   if (end > lastClose) return null;
   // WHY any text and not any one character: a shell that does not know `[:lower:]` ends the set at its first `]`.
-  if (!sure) return { piece: { star: true }, next: end + 1 };
+  if (!sure) return { piece: { star: true, set: true }, next: end + 1 };
   const listed = new Uint8Array(128);
   const ranges = new Set<string>();
   const add = (c: string) => {
