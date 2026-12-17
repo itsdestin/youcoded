@@ -10,7 +10,7 @@ import os from 'node:os';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import type { AgyAcpClient } from './acp-client';
 import type { AgyStatusState } from './manager';
-import { AcpRpcError, AgyProcessError, isRecord, isSignedOut } from './acp-types';
+import { AcpRpcError, AgyProcessError, isRecord, isSignedOut, UNSHOWABLE } from './acp-types';
 
 /** How long the browser page may stay open. agy 1.5.32 ends it itself after 5 min; this is only the backstop for one that never answers,
  *  and the same 10 min as Claude Code's and ChatGPT's sign-ins (provider-sign-in-store.ts). */
@@ -39,9 +39,6 @@ const CANCELLED = -32800;
 export function agyAccountLocked(packaged: boolean, env: Record<string, string | undefined>): boolean {
   return (!packaged || !!env.YOUCODED_PROFILE) && env.YOUCODED_ALLOW_AGY_ACCOUNT !== '1';
 }
-
-/** Words that could be a link, a code or a command. WHY hosts without a scheme too: "accounts.google.com/…?code=" is as much a link. */
-const UNSHOWABLE = /:\/\/|terminal|`|\b(?:code|token)=|\b[\w-]+(?:\.[\w-]+)+(?::\d+)?[/?]|\b(?:localhost|\d+\.\d+\.\d+\.\d+)\b/i;
 
 /**
  * The sentence for a sign-in (or sign-out) that did not finish. WHY not always agy's own words: its "no browser" answer tells people to run

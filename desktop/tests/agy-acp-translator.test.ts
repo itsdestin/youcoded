@@ -91,6 +91,22 @@ describe('AcpTranslator', () => {
     tr.beginPrompt();
     expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.at(-1)).toMatchObject({ type: 'session-error', data: { text: expect.stringContaining('internal') } });
   });
+
+  it('a -32000 answer: the longer sign-in wording offers the sign-in too, and no link, code or command reaches the chat', () => {
+    const failed = (message: string) => { const tr = make(); tr.beginPrompt(); return tr.promptFailed(new AcpRpcError(-32000, message)).events.at(-1)!.data as { text: string; errorCode?: string }; };
+    const long = failed('Authentication required. Please visit the URL to log in: https://accounts.google.com/o/oauth2?code=abc');
+    expect(long.errorCode).toBe('antigravity-signin-required');
+    expect(long.text).toBe('Antigravity says you are not signed in.');
+    for (const held of ['Go to https://example.com/x to continue', 'Run `agy login` in a terminal', 'Open accounts.google.com/o/oauth2?code=abc']) {
+      const card = failed(held);
+      expect(card.errorCode).toBeUndefined();
+      expect(card.text).toBe('Antigravity reported an error: Its answer is not shown here because it has a link, a code or a command in it.');
+    }
+    const other = failed('This account is not eligible for Antigravity.');
+    expect(other.errorCode).toBeUndefined();
+    expect(other.text).toContain('This account is not eligible for Antigravity.');
+    expect(failed('Authentication requirements changed').errorCode).toBeUndefined();
+  });
 });
 
 describe('AcpTranslator endings the host must tell apart', () => {

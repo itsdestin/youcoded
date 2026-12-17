@@ -15,7 +15,7 @@ import type { AgyReportChannel } from './report-channel';
 import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
-import { AgyProcessError, isSignedOut } from './acp-types';
+import { AgyProcessError, agentWords, isSignedOut } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
@@ -489,9 +489,9 @@ export class AgyManager {
     if (error instanceof AgyCreateError) return error;
     if (isSignedOut(error)) {
       this.observe('signed-out'); // agy's own answer; the ONLY thing that ever sets this state
-      return new AgyCreateError('auth-required', 'Antigravity says you need to sign in.', error.message);
+      return new AgyCreateError('auth-required', 'Antigravity says you need to sign in.', agentWords(error));
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = agentWords(error);
     // WHY by the process error's own kind: `spawn-failed` = the OS refused to start it; `exited` = it ran and left. Anything else agy ANSWERED, in its own words.
     if (error instanceof AgyProcessError) {
       return new AgyCreateError(error.kind === 'spawn-failed' ? 'spawn-failed' : error.kind === 'exited' ? 'crashed-on-start' : 'start-failed', message, error.stderrTail);

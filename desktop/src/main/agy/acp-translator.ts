@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import type { StructuredPatchHunk, TranscriptEvent, TranscriptUsage } from '../../shared/types';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 import {
-  AgyProcessError, isRecord, isSignedOut,
+  AgyProcessError, agentWords, isRecord, isSignedOut,
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
@@ -283,7 +283,7 @@ export class AcpTranslator {
   /** agy refused something. WHY a code for signed out: the chat's card then offers the sign-in itself. Anything else is agy's own words. */
   refusal(error: unknown): AcpTranslation {
     const data = isSignedOut(error) ? { text: 'Antigravity says you are not signed in.', errorCode: AGY_SIGN_IN_REQUIRED }
-      : { text: `Antigravity reported an error: ${error instanceof Error ? error.message : String(error)}` };
+      : { text: `Antigravity reported an error: ${agentWords(error)}` };
     return { events: [this.event('session-error', data)], side: [] };
   }
 

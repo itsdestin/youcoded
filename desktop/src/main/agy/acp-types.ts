@@ -127,9 +127,22 @@ export const isServerRefusal = (error: unknown): error is AcpRpcError => error i
 /**
  * agy says nobody is signed in. WHY the message too: -32000 is JSON-RPC's generic server-error code, so agy may use it for other refusals
  * ("This account is not eligible…"), and those people would be sent round a sign-in that cannot help. "Authentication required" is the
- * answer agy 1.5.32 really gives (tests/fixtures/agy/auth-nokeyring.jsonl). If a later agy rewords it, its own words are shown instead.
+ * answer agy 1.5.32 really gives (tests/fixtures/agy/auth-nokeyring.jsonl). WHY only its start: the program also holds a longer form,
+ * "Authentication required. Please visit the URL to log in:", which means the same. Reworded altogether, its own words are shown instead.
  */
-export const isSignedOut = (error: unknown): error is AcpRpcError => isServerRefusal(error) && error.message === 'ACP -32000: Authentication required';
+export const isSignedOut = (error: unknown): error is AcpRpcError => isServerRefusal(error) && /^ACP -32000: Authentication required(?:[.:]|$)/.test(error.message);
+
+/** Words that could be a link, a code or a command. WHY hosts without a scheme too: "accounts.google.com/…?code=" is as much a link. */
+export const UNSHOWABLE = /:\/\/|terminal|`|\b(?:code|token)=|\b[\w-]+(?:\.[\w-]+)+(?::\d+)?[/?]|\b(?:localhost|\d+\.\d+\.\d+\.\d+)\b/i;
+
+/**
+ * What agy answered, for a chat, its saved copy or a notice (connected phones get all three). WHY a refusal can be held back: its words are
+ * not a fixed list, and one could carry a sign-in link or a terminal command; saying so is better than showing it or inventing a reason.
+ */
+export const agentWords = (error: unknown): string => {
+  const said = error instanceof Error ? error.message : String(error);
+  return isServerRefusal(error) && UNSHOWABLE.test(said) ? 'Its answer is not shown here because it has a link, a code or a command in it.' : said;
+};
 
 /**
  * The process is gone or never started — distinct from a JSON-RPC error the agent answered with.

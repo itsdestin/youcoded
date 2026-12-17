@@ -135,6 +135,16 @@ describe('AgyManager lifecycle', () => {
     await expect(b.manager.create('yc-1', { cwd: tmp })).rejects.toMatchObject({ code: 'start-failed' });
   });
 
+  it('a start refused with a link in the answer: the longer sign-in wording is still signed out, and the link reaches no screen', async () => {
+    const refuse = (message: string) => script(out('initialize', 1), res(1), out('session/new', 2), { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message } } });
+    const failure = async (message: string) => rig([refuse(message)]).manager.create('yc-1', { cwd: tmp }).catch((e) => e);
+    const long = await failure('Authentication required. Please visit the URL to log in: https://accounts.google.com/x');
+    expect(long).toMatchObject({ code: 'auth-required' });
+    const other = await failure('Not allowed. See https://example.com/why');
+    expect(other).toMatchObject({ code: 'start-failed' });
+    for (const e of [long, other]) expect(`${e.message} ${e.detail ?? ''}`).not.toContain('://');
+  });
+
   it('a duplicate create or resume is refused as already-open, leaves the live chat running, and is not a reason to tear anything down', async () => {
     const r = rig([S1]);
     await r.manager.create('yc-1', { cwd: tmp, modelId: MODEL });

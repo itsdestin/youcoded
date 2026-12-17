@@ -7,7 +7,7 @@ import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit
 import { AcpTranslator, permissionResult } from './acp-translator';
 import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from './mcp-calls';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
-import { AcpRpcError, AgyProcessError, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
+import { AcpRpcError, AgyProcessError, agentWords, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
 import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
@@ -274,7 +274,7 @@ export class AgyHost {
       this.acpSessionId = null;
       this.needsSeed = true;
       this.setState('dead');
-      return { ok: false, needsReseed: true, reason: error instanceof Error ? error.message : String(error) };
+      return { ok: false, needsReseed: true, reason: agentWords(error) };
     }
     this.acpSessionId = acpSessionId;
     this.hasContent ||= this.options.hadMessages !== false;
@@ -284,7 +284,7 @@ export class AgyHost {
     // WHY the family, then the level, again: a resumed session keeps agy's last choice; what the person chose for this chat wins.
     // WHY reported, not swallowed: the person chose it; silently answering from another model is a wrong answer they cannot see.
     await this.applyChoice(client, acpSessionId).catch((error) => {
-      this.emit(this.translator.modelRefused(error instanceof Error ? error.message : String(error)));
+      this.emit(this.translator.modelRefused(agentWords(error)));
     });
     this.setState('idle');
     return { ok: true, via };
@@ -310,7 +310,7 @@ export class AgyHost {
         await this.start();
         return { ok: true as const };
       } catch (error) {
-        return { ok: false as const, reason: error instanceof Error ? error.message : String(error), ...(isServerRefusal(error) ? { refused: error } : {}) };
+        return { ok: false as const, reason: agentWords(error), ...(isServerRefusal(error) ? { refused: error } : {}) };
       } finally { this.reviving = null; }
     })();
     return this.reviving;
@@ -386,7 +386,7 @@ export class AgyHost {
     try {
       await send(client, sessionId);
     } catch (error) {
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      return { ok: false, reason: agentWords(error) };
     }
     // WHY checked after the answer: the process may have been replaced while we waited; the new one starts on the host's choice instead.
     if (!adoptedBySend) adopt();
@@ -521,7 +521,7 @@ export class AgyHost {
           if (isSignedOut(error) && !this.stale) { this.stale = true; this.options.onSignedOut?.(); }
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
-          pending.settle({ status: 'not-sent', reason: error instanceof Error ? error.message : String(error), refused: true });
+          pending.settle({ status: 'not-sent', reason: agentWords(error), refused: true });
           if (steer) {
             // WHY not promptFailed: the turn this steer tried to join is still running and will finish normally. promptFailed would close
             // the running tool as unfinished and add a session-error for a turn that did not fail (seen with the real agy).
