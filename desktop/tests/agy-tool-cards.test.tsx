@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';
 import { changedLines } from '../src/main/agy/changed-lines';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
@@ -346,5 +346,48 @@ describe('a finished edit', () => {
     expect(patch[0].lines.slice(0, 2)).toEqual([' top', '-line 1']);
     expect(patch[0].lines.at(-1)).toBe(' end');
     expect(patch[0]).toMatchObject({ oldStart: 1, oldLines: 60_002, newStart: 1, newLines: 60_002 });
+  });
+});
+
+describe('one edit call with several changes in a file', () => {
+  const Edits = [{ Target: 'first old', Replacement: 'first new' }, { Target: 'second old', Replacement: '' }];
+  const ask = (rawInput: Record<string, unknown>) => new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'edit_file', kind: 'edit', rawInput }), options: [] });
+
+  it('asks as an edit of the named file, with every change on the card', async () => {
+    const card = await ask({ Path: '/w/a.ts', Edits });
+    expect(card).toMatchObject({ toolName: 'Edit', input: { file_path: '/w/a.ts', edits: [{ old_string: 'first old', new_string: 'first new' }, { old_string: 'second old', new_string: '' }] } });
+    const text = draw(card);
+    for (const part of ['Editing a file', 'a.ts', 'first old', 'first new', 'second old']) expect(text).toContain(part);
+    expect(text).not.toMatch(/Target|Replacement|Also sent|No change content/);
+  });
+
+  it('lists what the card has no place for, also inside one change', async () => {
+    expect(draw(await ask({ Path: '/w/a.ts', Edits, Force: true }))).toContain('"Force": true');
+    cleanup();
+    const text = draw(await ask({ Path: '/w/a.ts', Edits: [{ ...Edits[0], AllowMultiple: true }] }));
+    for (const part of ['first new', '"AllowMultiple": true']) expect(text).toContain(part);
+  });
+
+  it.each([
+    ['no changes', []], ['a change without its new text', [Edits[0], { Target: 'x' }]], ['a change that is not one', ['rm x']], ['no list', 'rm x'],
+  ])('%s: the raw arguments', async (_what, odd) => {
+    expect(await ask({ Path: '/w/a.ts', Edits: odd })).toMatchObject({ toolName: 'edit_file', input: { Path: '/w/a.ts', Edits: odd } });
+  });
+
+  it('as recorded: closed it names the file, opened it shows each change at its place', async () => {
+    const card = (await played('many-tools')).named('Edit').find((c) => 'edits' in c.input)!;
+    const { container } = render(<ChatProvider><ToolCard tool={card} sessionId={S} /></ChatProvider>);
+    expect(container.textContent).toContain('README.md');
+    expect(container.textContent).not.toMatch(/Edits|Sums Project/);
+    fireEvent.click(container.querySelector('button')!);
+    for (const part of ['# Sums Project', 'A tiny project.', 'A small project.']) expect(container.textContent).toContain(part);
+  });
+
+  it('failed, it still shows what it tried to change', () => {
+    const chat = new Chat();
+    chat.tell({ name: 'edit_file', kind: 'edit', status: 'failed', rawInput: { Path: '/w/a.ts', Edits }, content: [{ type: 'content', content: { type: 'text', text: 'not found' } }] as never });
+    const { container } = render(<ChatProvider><ToolCard tool={chat.cards()[0]} sessionId={S} /></ChatProvider>);
+    if (!screen.queryByTestId('tool-card-body')) fireEvent.click(container.querySelector('button')!);
+    for (const part of ['first old', 'second old', 'not found']) expect(container.textContent).toContain(part);
   });
 });

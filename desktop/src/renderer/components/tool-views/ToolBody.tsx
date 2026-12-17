@@ -294,6 +294,8 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const oldStr = asString(tool.input.old_string);
   const newStr = asString(tool.input.new_string);
   const replaceAll = tool.input.replace_all as boolean | undefined;
+  // One call with several changes to the file, in the shape of Claude Code's MultiEdit (Antigravity: agy/acp-translator.ts severalEdits).
+  const changes = Array.isArray(tool.input.edits) ? tool.input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];
 
   return (
     <div className="space-y-2">
@@ -304,6 +306,11 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
       />
       {(oldStr || newStr) ? (
         <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={tool.structuredPatch} />
+      ) : changes.length && tool.structuredPatch?.length ? (
+        <UnifiedDiff oldStr="" newStr="" structuredPatch={tool.structuredPatch} />
+      ) : changes.length ? (
+        // WHY one box each: where each change sits in the file is known only once the edit is done.
+        changes.map((c, i) => <UnifiedDiff key={i} oldStr={asString(c?.old_string)} newStr={asString(c?.new_string)} />)
       ) : (
         <div className="text-xs text-fg-muted italic">No change content.</div>
       )}

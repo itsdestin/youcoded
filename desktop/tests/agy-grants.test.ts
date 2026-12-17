@@ -96,6 +96,16 @@ describe('an exact command', () => {
     }
   });
 
+  // Every change of such a call would have to be judged; until that is written it is asked about each time.
+  it('an edit with several changes is never remembered, and "Always allow" on a single edit of the file does not cover it', async () => {
+    const cwd = folder(); const c = chat(cwd); const Path = path.join(cwd, 'a.txt');
+    const several = { name: 'edit_file', kind: 'edit', rawInput: { Path, Edits: [{ Target: 'a', Replacement: 'b' }] } };
+    expect(await c.always(several)).toBe('card');
+    expect(await c.store.list()).toEqual([]);
+    await c.always({ name: 'edit_file', kind: 'edit', rawInput: { Path, Target: 'a', Replacement: 'b' } });
+    expect(await c.ask(several)).toBe('card');
+  });
+
   it('a step of YouCoded\'s own tools is judged by their rules alone, whatever its server is called', async () => {
     const own = { judge: () => ({ action: 'ask' as const, external: false }), answered: () => undefined, expired: () => undefined };
     const cwd = folder(); const c = chat(cwd, undefined, own);

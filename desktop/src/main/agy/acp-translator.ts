@@ -83,6 +83,17 @@ function diffOf(call: AcpToolCallFields): Extract<AcpToolContent, { type: 'diff'
 }
 
 /**
+ * `Edits`, the several-changes form of `edit_file` (recorded: many-tools), as Claude Code writes the same thing. Null when any entry is
+ * not a plain change: the card then stays raw. `whole` = the changes say all of it; if not, the list itself is shown as well.
+ */
+function severalEdits(list: unknown): { edits: Array<{ old_string: string; new_string: string }>; whole: boolean } | null {
+  if (!Array.isArray(list) || !list.length) return null;
+  const edits = list.map((e) => (isRecord(e) && typeof e.Target === 'string' && typeof e.Replacement === 'string' ? { old_string: e.Target, new_string: e.Replacement } : null));
+  if (!edits.every((e) => e !== null)) return null;
+  return { edits, whole: list.every((e) => Object.keys(e as object).every((key) => key === 'Target' || key === 'Replacement')) };
+}
+
+/**
  * Name and input in the vocabulary our tool cards already draw: tools known by name first (tool-shapes.ts), then by ACP `kind`.
  * Anything else, and any call whose one telling argument is missing, keeps agy's tool name and raw arguments: an approval must
  * never show an empty command, page or file.
@@ -116,6 +127,10 @@ export function toolShape(call: AcpToolCallFields): { toolName: string; toolInpu
       const file = pick('Path', 'path', 'AbsolutePath', 'TargetFile');
       if (call.name === 'edit_file' && file && typeof raw.Target === 'string' && typeof raw.Replacement === 'string') {
         return { toolName: 'Edit', toolInput: withOthers(call, [file.key, 'Target', 'Replacement'], { file_path: file.value, old_string: raw.Target, new_string: raw.Replacement }) };
+      }
+      const several = call.name === 'edit_file' && file && raw.Target === undefined && raw.Replacement === undefined ? severalEdits(raw.Edits) : null;
+      if (several && file) {
+        return { toolName: 'Edit', toolInput: withOthers(call, [file.key, ...(several.whole ? ['Edits'] : [])], { file_path: file.value, edits: several.edits }) };
       }
       if (call.name === 'write_file' && file && typeof raw.Content === 'string') {
         return { toolName: 'Write', toolInput: withOthers(call, [file.key, 'Content'], { file_path: file.value, content: raw.Content }) };
