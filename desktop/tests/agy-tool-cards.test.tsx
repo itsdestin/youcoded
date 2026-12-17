@@ -314,7 +314,7 @@ describe('a finished edit', () => {
 
   it('shows the changed lines with a few around them, at their real place in the file, and counts only those', () => {
     const before = numbered(100);
-    const after = before.with(49, 'changed');
+    const after = before.map((l, i) => (i === 49 ? 'changed' : l));
     const { patch, counted } = edit(`${before.join('\n')}\n`, `${after.join('\n')}\n`);
     expect(patch).toHaveLength(1);
     expect(patch[0]).toMatchObject({ oldStart: 46, newStart: 46 });
