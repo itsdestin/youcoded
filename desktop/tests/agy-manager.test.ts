@@ -444,6 +444,16 @@ describe('AgyManager persistence and resume', () => {
     expect(saved.map((e) => e.sessionId)).toEqual(['yc-1', 'yc-1', 'yc-1']);
   });
 
+  it('knows a saved chat by its opening words, and by the name Antigravity gave it once there is one', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    const { manager } = rig([resumedChat()], { store });
+    expect(await manager.savedName('yc-1')).toEqual({ opening: 'hi there' });
+    await store.updateHeader(tmp, 'yc-1', { title: 'A greeting' });
+    expect(await manager.savedName('yc-1')).toMatchObject({ title: 'A greeting' });
+    expect(await manager.savedName('no-such-chat')).toEqual({});
+  });
+
   it('resumes through session/resume under the same chat id, then keeps appending to the same file', async () => {
     const { store } = newStore();
     await chatOnce(store);

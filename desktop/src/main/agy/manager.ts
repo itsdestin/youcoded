@@ -24,6 +24,7 @@ import { AgyQuestions } from './questions';
 import { atMost } from './helpers';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
+import { AUTO_NAME_MAX, shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
 import { AgyModelCache, parseAgyModels, type AgyModelCacheData } from './model-cache';
 import type { AcpContentBlock, AcpSessionSetup } from './acp-types';
 import type { AgyStore, AgyStoreEntry } from './store';
@@ -202,6 +203,17 @@ export class AgyManager {
 
   /** Every saved chat in our lane (the Resume list's Antigravity rows). Empty when no store is wired. */
   listSaved(): Promise<AgyStoreEntry[]> { return this.deps.store ? this.deps.store.list() : Promise.resolve([]); }
+
+  /** What our own saved copy can call a chat: the name Antigravity gave it, else its opening words (what a resumed built-in chat shows too). */
+  async savedName(sessionId: string): Promise<{ title?: string; opening?: string }> {
+    const store = this.deps.store;
+    const saved = store ? await store.locate(sessionId) : null;
+    if (!store || !saved) return {};
+    if (saved.title) return { title: saved.title };
+    const first = (await store.readEvents(saved.cwd, sessionId)).find((e) => e.type === 'user-message');
+    const opening = shortenPathTokens(stripLeadingAttachmentPaths(String((first?.data as { text?: unknown } | undefined)?.text ?? ''))).trim().slice(0, AUTO_NAME_MAX);
+    return opening ? { opening } : {};
+  }
 
   /**
    * The lane file for one chat (the history pager reads it), or null when we hold no saved copy. The still-merging streamed part

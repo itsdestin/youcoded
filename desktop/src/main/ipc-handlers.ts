@@ -68,6 +68,7 @@ import type { WelcomeBackStore, WelcomeBackProvider } from './welcome-back-store
 // HarnessSession.send(), which hard-throws on re-entrancy).
 import type { ModelBinding } from '../shared/provider-types';
 import { reapplyStoredTitle, type ResumeTitleDeps } from './native-resume-title';
+import { isRealSessionName, NEW_SESSION } from '../shared/session-title';
 import { EngineManager } from './engine/engine-manager';
 // Faster-engine prerequisites (2026-09-05 §A5) — a pure-ish read of this
 // machine, so it needs no manager instance.
@@ -716,6 +717,21 @@ export function registerIpcHandlers(
         noteSessionStarted(info.id, info.cwd, 'antigravity');
         sessionIdMap.set(info.id, info.id);
         checkWindow();
+        // The screen opened this chat as "Resuming…" and Antigravity names a conversation only once, so the saved name is put back here, as for the
+        // other providers: the list's own name first (it holds one the person typed), then our saved copy's, then the opening words.
+        // WHY the last resort: a chat nobody has named or written in would otherwise say "Resuming…" for good.
+        if (opts.resumeSessionId) void (async () => {
+          const saved = await runtime.agy.savedName(info.id).catch((): { title?: string; opening?: string } => ({}));
+          const listed = (await getConversationStore()?.get('antigravity', info.id).catch(() => null /* benign: our own saved copy answers instead */))?.title;
+          // WHY the live name is asked again: Antigravity may have named the chat while the saved names were being read.
+          const unnamed = () => !isRealSessionName(sessionManager.getSession(info.id)?.name);
+          const applied = await reapplyStoredTitle({
+            getStoredTitle: async () => (isRealSessionName(listed) ? listed : saved.title),
+            onTitle: resumeTitleDeps.onTitle,
+            getOpeningTitle: async () => (unnamed() ? saved.opening : undefined),
+          }, info.id);
+          if (!applied && unnamed()) resumeTitleDeps.onTitle(info.id, NEW_SESSION, { provisional: true });
+        })();
       } catch (e) {
         // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
         // WHY not for "already open": a duplicate create/resume reuses the live chat's id, so this teardown would kill the healthy chat.

@@ -28,7 +28,7 @@ import { registerWithRuntime } from './helpers/register-ipc';
 import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
 import { getConversationStore, startConversationStore, stopConversationStore } from '../src/main/conversations/service';
 import { IPC } from '../src/shared/types';
-import { RESUMING_NATIVE } from '../src/shared/session-title';
+import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
 
 const CHAT = 'chat-under-test';
 let dir: string;
@@ -68,5 +68,35 @@ describe('an Antigravity chat in the conversation list', () => {
       const records = await getConversationStore()!.list('antigravity');
       expect(records.map((r) => [r.id, r.title, r.originalPath])).toEqual([[CHAT, 'Fix the calculator', dir]]);
     });
+  });
+});
+
+describe('the name of a resumed Antigravity chat', () => {
+  const resumed = { agySessionId: null, via: 'resume' as const, cwd: '/tmp' };
+
+  it('is the name the conversation list shows, also one the person typed', async () => {
+    await getConversationStore()!.upsert({ id: CHAT, provider: 'antigravity', lastActive: new Date().toISOString() });
+    await getConversationStore()!.setTitle('antigravity', CHAT, 'My tax questions');
+    vi.spyOn(AgyManager.prototype, 'savedName').mockResolvedValue({ title: 'A name from Antigravity' });
+    const { renames } = await openChat({ resume: resumed });
+    await vi.waitFor(() => expect(renames).toEqual(['My tax questions']));
+  });
+
+  it('comes from the chat\'s own saved copy when the list has none', async () => {
+    vi.spyOn(AgyManager.prototype, 'savedName').mockResolvedValue({ title: 'Fix the calculator', opening: 'the test fails' });
+    const { renames } = await openChat({ resume: resumed });
+    await vi.waitFor(() => expect(renames).toEqual(['Fix the calculator']));
+  });
+
+  it('is its opening words when nothing has named it', async () => {
+    vi.spyOn(AgyManager.prototype, 'savedName').mockResolvedValue({ opening: 'the test fails' });
+    const { renames } = await openChat({ resume: resumed });
+    await vi.waitFor(() => expect(renames).toEqual(['the test fails']));
+  });
+
+  it('is never left on the Resuming placeholder, even for a chat nobody has named or written in', async () => {
+    vi.spyOn(AgyManager.prototype, 'savedName').mockResolvedValue({});
+    const { renames } = await openChat({ resume: resumed });
+    await vi.waitFor(() => expect(renames).toEqual([NEW_SESSION]));
   });
 });
