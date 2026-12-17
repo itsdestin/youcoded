@@ -99,6 +99,11 @@ export function persistLastBinding(binding: Binding): void {
   try { localStorage.setItem('youcoded-last-binding', JSON.stringify(binding)); } catch { /* storage full/blocked — non-fatal */ }
 }
 
+/** The remembered model can no longer start. */
+export function forgetLastBinding(): void {
+  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* benign: storage blocked, so nothing was remembered either */ }
+}
+
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
 // runtime there's nothing to select, so the whole selector hides.
 // WHY a capability read (one-core R4-1): this was `!isAndroid() && !isRemoteMode() && native.supported`, three

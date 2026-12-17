@@ -297,7 +297,8 @@ describe('a chat that loses its sign-in', () => {
     const first = r.m.send('a', 'one'); // in flight on the old process
     await vi.waitFor(() => expect(methods(r.sent(0))).toContain('session/prompt'));
     await r.m.account.signIn();
-    await vi.waitFor(async () => expect((await r.m.account.status()).state).toBe('signed-in'));
+    // WHY the whole answer: the chat's own start already made the state "signed in", so only `signingIn` going away says this one has finished.
+    await vi.waitFor(async () => expect(await r.m.account.status()).toEqual({ state: 'signed-in' }));
     void r.m.send('a', 'two'); // lets the script go on to the refusal
     expect(await first).toMatchObject({ status: 'not-sent' });
     expect((await r.m.account.status()).state).toBe('signed-in');
