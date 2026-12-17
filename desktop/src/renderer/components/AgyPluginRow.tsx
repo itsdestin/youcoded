@@ -27,7 +27,7 @@ export function AgyPluginRow() {
   const [working, setWorking] = useState<'add' | 'remove' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const refresh = useCallback(async () => {
-    const said = await api()?.pluginStatus().catch(() => null) ?? null;
+    const said = await api()?.pluginStatus().catch(() => null /* benign: the row then says it couldn't check */) ?? null;
     setPlugin(said);
     if (said) noteAgyPluginHere(!said.notHere); // the words beside this row then match it
   }, []);
@@ -36,7 +36,7 @@ export function AgyPluginRow() {
   const run = async (verb: 'add' | 'remove') => {
     setWorking(verb);
     setError(null);
-    const result = await (verb === 'add' ? api()?.installPlugin() : api()?.removePlugin())?.catch(() => null) ?? null;
+    const result = await (verb === 'add' ? api()?.installPlugin() : api()?.removePlugin())?.catch(() => null /* benign: told on the row, by failed() */) ?? null;
     setError(failed(result, verb));
     await refresh();
     setWorking(null);

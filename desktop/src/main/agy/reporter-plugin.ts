@@ -299,7 +299,7 @@ export class AgyReporterPlugin {
   }
 
   /** A file that cannot be read for now reads as "not accepted": nothing is installed, and the notice is asked. */
-  private readState(): Promise<ReporterState> { return this.readForSaving().catch(() => ({})); }
+  private readState(): Promise<ReporterState> { return this.readForSaving().catch(() => ({}) /* benign: reads as "not accepted", and the person is asked */); }
 
   /**
    * WHY only a missing or garbled file counts as empty: a save writes the whole file, so taking any other read error for "empty" would
