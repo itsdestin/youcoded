@@ -26,7 +26,7 @@ vi.mock('../src/main/providers/provider-registry', async (importOriginal) => {
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
-import { getConversationStore, startConversationStore, stopConversationStore } from '../src/main/conversations/service';
+import { flushSessionToSpace, getConversationStore, localJsonlPath, startConversationStore, stopConversationStore } from '../src/main/conversations/service';
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
 
@@ -90,6 +90,34 @@ describe('an Antigravity chat in the conversation list', () => {
       const records = await getConversationStore()!.list('antigravity');
       expect(records.map((r) => [r.id, r.title, r.originalPath])).toEqual([[CHAT, 'Fix the calculator', dir]]);
     });
+  });
+});
+
+// WHY (2026-12-17): Antigravity chats are no longer copied between computers; only their record is kept, on this one.
+describe('an Antigravity chat that stays on its own computer', () => {
+  it('started through the first-use notice and cleared, keeps one named record and copies no conversation into the synced folder', async () => {
+    vi.spyOn(AgyManager.prototype, 'notice').mockResolvedValue({ needed: true, plugin: true });
+    const accept = vi.spyOn(AgyManager.prototype, 'requireNotice').mockResolvedValue(undefined);
+    const { publishers } = await openChat({ agyNoticeAccepted: true });
+    expect(accept).toHaveBeenCalled();
+    const local = localJsonlPath(dir, CHAT, 'antigravity');
+    fs.mkdirSync(path.dirname(local), { recursive: true });
+    fs.writeFileSync(local, '{"type":"user"}\n'); // what the chat's own store would have written
+    const say = (type: string, uuid: string, data: unknown = {}) => publishers.transcript(CHAT, { type, sessionId: CHAT, uuid, timestamp: Date.now(), data } as never);
+    say('user-message', 'u1', { text: 'hi' });
+    publishers.side(CHAT, { kind: 'title', title: 'Fix the calculator' } as never);
+    say('turn-complete', 't1');
+    say('context-clear', 'k1');
+    say('user-message', 'u2', { text: 'something new' });
+    say('turn-complete', 't2');
+    await flushSessionToSpace(CHAT);
+    await vi.waitFor(async () => {
+      const records = await getConversationStore()!.list('antigravity');
+      expect(records.map((r) => [r.id, r.title, r.originalPath])).toEqual([[CHAT, 'Fix the calculator', dir]]);
+    });
+    const copies = path.join(getConversationStore()!.root(), 'antigravity', 'transcripts');
+    expect(fs.existsSync(copies) ? fs.readdirSync(copies, { recursive: true }) : []).toEqual([]);
+    expect(fs.readFileSync(local, 'utf8')).toBe('{"type":"user"}\n'); // the chat's own file is left as it was
   });
 });
 
