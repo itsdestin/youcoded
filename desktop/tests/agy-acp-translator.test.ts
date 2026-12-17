@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
+import fs from 'node:fs';
+import path from 'node:path';
+import { selectCacheReuse } from '../src/renderer/state/cache-reuse';
 import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
 import type { AcpSessionNotification } from '../src/main/agy/acp-types';
 import { recordedUpdates } from './helpers/agy-acp-harness';
@@ -136,5 +139,23 @@ describe('AcpTranslator endings the host must tell apart', () => {
     const told = (info: { code: number | null; signal: NodeJS.Signals | null }) => make().processExited(info).events.map((e) => (e.data as { text: string }).text);
     expect(told({ code: null, signal: 'SIGKILL' })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
     expect(told({ code: 137, signal: null })).toEqual(['Antigravity stopped unexpectedly (exit code 137). Send again to continue this chat.']);
+  });
+});
+
+describe('token counts', () => {
+  // Recorded turns: agy's total is always input + output + cached reads, so its input leaves the cached part out. The app's `inputTokens`
+  // is the whole prompt; without adding the two, the usage card read "100% reused" after every turn.
+  it.each(['web.jsonl', 'code.jsonl', 'daemon.jsonl'])('%s: the share reused is of the whole prompt', (name) => {
+    const answers = fs.readFileSync(path.join(__dirname, 'fixtures/agy', name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).msg)
+      .filter((m) => m?.result?.usage?.cachedReadTokens > 0).map((m) => m.result);
+    expect(answers.length).toBeGreaterThan(0);
+    for (const answer of answers) {
+      const { totalTokens, outputTokens, cachedReadTokens } = answer.usage;
+      const tr = make();
+      tr.beginPrompt();
+      const usage = tr.endPrompt(answer).events[0].data.usage!;
+      expect(usage).toEqual({ inputTokens: totalTokens - outputTokens, outputTokens, cacheReadTokens: cachedReadTokens, cacheCreationTokens: 0 });
+      expect(selectCacheReuse(usage, null).ratio).toBeLessThan(0.9);
+    }
   });
 });

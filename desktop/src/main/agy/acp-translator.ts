@@ -178,8 +178,10 @@ function resultText(call: AcpToolCallFields): string {
 
 function toUsage(usage: AcpTurnUsage | undefined): TranscriptUsage | undefined {
   if (!usage) return undefined;
+  // WHY added up: agy's input leaves the cached part out (in 117 of 117 recorded turns its total is input + output + cached reads), while
+  // `inputTokens` means the WHOLE prompt everywhere in the app (transcript-watcher.ts does the same for Claude Code).
   return {
-    inputTokens: usage.inputTokens ?? 0,
+    inputTokens: (usage.inputTokens ?? 0) + (usage.cachedReadTokens ?? 0) + (usage.cachedWriteTokens ?? 0),
     outputTokens: usage.outputTokens ?? 0,
     cacheReadTokens: usage.cachedReadTokens ?? 0,
     cacheCreationTokens: usage.cachedWriteTokens ?? 0,
