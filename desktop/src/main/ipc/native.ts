@@ -42,7 +42,7 @@ const NOT_LIVE_SEND = { status: 'failed', reason: 'not-live' } as const;
 const sendChains = new Map<string, Promise<unknown>>();
 /** Make `turn` the thing the chat's next send waits for. */
 function chainSend<T>(sessionId: string, turn: Promise<T>): Promise<T> {
-  const tail = turn.catch(() => undefined);
+  const tail = turn.catch(() => undefined); // benign: only the queue's own copy; the sender gets the failure from `turn`
   sendChains.set(sessionId, tail);
   // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
   void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });

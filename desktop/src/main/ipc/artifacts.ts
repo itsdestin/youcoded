@@ -314,7 +314,7 @@ export const artifactsChannels: MainChannelDef[] = [
       // WHY only a path the person tapped: it can name anything (`/dev/zero`), and a row that can never open would stay in the list.
       // The assistant's own writes and reads were files when it made them. One that is gone is still recorded: the viewer says so.
       if (args.type === 'read' && args.author === 'user') {
-        const st = await fs.promises.stat(args.absolutePath ?? path.join(projectRoot, args.path)).catch(() => null);
+        const st = await fs.promises.stat(args.absolutePath ?? path.join(projectRoot, args.path)).catch(() => null); // benign: a file that is gone is still recorded (above)
         if (st && !st.isFile()) return { ok: false as const, error: 'not-a-file' as const };
       }
       const { project } = await ensureProjectCoalesced(CLAUDE_DIR, projectRoot, sessionId);

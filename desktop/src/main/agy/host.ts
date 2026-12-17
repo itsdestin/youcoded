@@ -221,7 +221,7 @@ export class AgyHost {
     if (this.destroyed) throw new AgyProcessError('This Antigravity chat was closed.', 'not-running');
     // WHY the conversation check: somebody's own `agy`, started from a command in this chat, inherits the line but is not this chat.
     // Without a line the chat works, with less detail, so a failure here must not stop it from starting (the channel logs why).
-    const reports = await this.options.openReports?.((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }).catch(() => null) ?? null;
+    const reports = await this.options.openReports?.((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }).catch(() => null /* benign: the chat runs without the extra reports */) ?? null;
     if (this.destroyed) { reports?.close(); throw new AgyProcessError('This Antigravity chat was closed.', 'not-running'); }
     this.reports = reports;
     const clientOptions: AgyClientOptions = {

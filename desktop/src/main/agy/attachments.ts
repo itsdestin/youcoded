@@ -45,7 +45,7 @@ async function check(file: string, preparer: Pick<ImagePreparerLike, 'prepare'> 
     // WHY first, before anything opens it: a pipe or a device named like a picture never ends, and would hold this chat's sends for good.
     if (!(await fs.promises.stat(file)).isFile()) return unreadable;
     // WHY the default limits: they are what a native chat on a Google model uses, so a picture is shrunk the same in both.
-    // WHY a failed preparer is ignored: the checks below still judge the original file.
+    // benign: a failed preparer is ignored, the checks below still judge the original file.
     const prepared = await preparer?.prepare(file, IMAGE_LIMITS_DEFAULT).catch(() => undefined);
     // WHY the size decides the reason: the preparer only knows a picture's size once it could read it.
     if (prepared?.kind === 'refused') return prepared.width === undefined ? unreadable : tooLarge;
