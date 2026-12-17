@@ -1,0 +1,292 @@
+[
+ [
+  "git commit -m \"Fix login\n\nHandles the case where it fails.\nAlso tidies up.\"\ncat > notes.md <<'EOF'\nit's done\nEOF\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "echo \"in case of $(date)\"\ncat > notes.md <<'EOF'\nit's done\nEOF\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "x=$(case a in a) echo 1;; esac)\ncat > notes.md <<'EOF'\nit's done\nEOF\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "echo a[;\ncat > notes.md <<'EOF'\nit's done\nEOF\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<A <<B\nit's\nA\nx\nB\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<A; cat <<B\nit's\nA\nx\nB\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "echo \"a << b\"; cat > a <<E\nit's\nE\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "x=$((1<<n)); cat > a <<E\nit's\nE\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat > a <<EOF\nit's\nEO\\\nF\necho MARK_0\necho 'ok'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\n'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ax\nit's\nA\\\nx\necho MARK_0; echo \"it's fine\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\nx=$(cat <<'n'\n\"\nn\n)",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<ENDx\nit's\nEND\\\nx\necho MARK_0\necho \"it's a << b\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0 && x=\"$(echo a # it's\n)\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\necho MARK_1 # it's a note",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0 && : '\"quoted\"\ncase x in'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ax\nit's\nA\\\nx\necho MARK_0\necho \"it's the case where\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ax\nit's\nA\\\nx\necho MARK_0; : 'echo TEXT\n$(echo TEXT)'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<ENDx\nit's\nEND\\\nx\necho MARK_0; echo MARK_1 # it's a note",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<Ex\nit's\nE\\\nx\necho MARK_0; cat <<nx\nit's\nn\\\nx\necho MARK_1",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<EOFx\nit's\nEOF\\\nx\necho MARK_0 && echo MARK_1 # it's a note",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<EOFx\nit's\nEOF\\\nx\necho MARK_0\ncat <<Ex\nit's\nE\\\nx\necho MARK_1",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<B <<A\nx)\nB\n'\nA\nlet x=1<<2 && echo MARK_0\necho \"it's a << b\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<EOFx\nit's\nEOF\\\nx\necho MARK_0; cat <<'A' | bash\necho MARK_1\nA",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\n# it's <<E\n: 'case x in\n`echo TEXT`'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<nx\nit's\nn\\\nx\necho MARK_0\nx=\"$(echo a # it's\n)\"; cat <<-B\n\t'\n\tB",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\ncat > /dev/null <<END\nplain text\n'\nEND",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ax\nit's\nA\\\nx\necho MARK_0\ncat <<B; cat <<'A'\na << b\nB\ncase x in\nA",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<EOFx\nit's\nEOF\\\nx\necho MARK_0; f() { echo MARK_1; }; f\n# it's <<E",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<-END\n\t'\n\tEND\ncat <<Ex\nit's\nE\\\nx\necho MARK_0; x=\"$(cat <<'A'\n\"\nA\n)\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ex\nit's\nE\\\nx\necho MARK_0\nx=\"$(cat <<'A'\nx)\nA\n)\"\necho \"${x:-a <<B}\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<nx\nit's\nn\\\nx\necho MARK_0\necho 'one << two'; # it's case\necho MARK_1",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "echo \"don't\ncase x in\" && cat <<Ex\nit's\nE\\\nx\necho MARK_0\n: '`echo TEXT`\n\"'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<nx\nit's\nn\\\nx\necho MARK_0\nfor i in 1; do echo MARK_1; done\n# it's <<E",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<E <<B\n\"\nE\n'\nB\ncat <<< 'it'; echo MARK_0; bash <<'END'\necho MARK_1\nEND",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<B <<A\n'\nB\n'\nA\nfor i in 1; do echo MARK_0; done && cat <<A <<B\n\"\nA\nx)\nB",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Ex\nit's\nE\\\nx\necho MARK_0; f() { echo MARK_1; }; f\necho \"don't\n\"quoted\"\"",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<nx\nit's\nn\\\nx\necho MARK_0\necho a \\\n&& echo MARK_1\necho \"don't\ndon't stop\"",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<Ex\nit's\nE\\\nx\necho MARK_0\n[ -n a ] && echo MARK_1\nbash <<'B'\necho MARK_2\nB",
+  [
+   0,
+   1,
+   2
+  ]
+ ],
+ [
+  "echo a[ && echo MARK_0\ncat <<EOFx\nit's\nEOF\\\nx\necho MARK_1\nx=\"$(echo a # it's\n)\"",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "echo MARK_0\ncat <<ENDx\nit's\nEND\\\nx\necho MARK_1\nx=\"$(cat <<'E'\n$(echo TEXT)\nE\n)\"",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<EOFx\nit's\nEOF\\\nx\necho MARK_0\ncase a in a) echo MARK_1;; esac\necho MARK_2\n'",
+  [
+   0,
+   1,
+   2
+  ]
+ ],
+ [
+  "echo \"it's fine\" && cat <<Ax\nit's\nA\\\nx\necho MARK_0\ncat <<'A' | bash\necho MARK_1\nA",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "cat <<Ax\nit's\nA\\\nx\necho MARK_0\n`echo MARK_1 > /dev/null` && x=\"$(cat <<'B'\n\\\nB\n)\"",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <<Bx\nit's\nB\\\nx\necho MARK_0\n((x=1<<2))\necho 'one ` two'\necho a \\\n&& echo MARK_1",
+  [
+   0,
+   1
+  ]
+ ]
+]

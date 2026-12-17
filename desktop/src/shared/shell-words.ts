@@ -12,6 +12,7 @@
 
 import { namePiecesMatch, readPieces } from './wildcard-match';
 import { forgetAfterwards, once, spend, withinLimit } from './work-limit';
+import { asBashCuts } from './shell-heredocs';
 
 /** One `$NAME` / `${…}` expansion inside a word's value. */
 interface VarSpan {
@@ -384,8 +385,39 @@ export const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'ru
  *  script, which the caller decides from `feeder`. Works on raw lines, so a
  *  heredoc inside `$(…)` is removed before the tokenizer ever sees it. */
 export function splitHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
-  return once(`heredocs ${text}`, () => cutHeredocs(text));
+  return once(`heredocs ${text}`, () => {
+    // WHY two readings: where a here-document, a quote or a `$( )` ends decides which lines are commands, and a wrong guess left lines
+    // bash runs unjudged. `cutHeredocs` errs toward "these are commands"; `asBashCuts` reads it the way bash does. When they differ,
+    // both are judged: the whole command as bash cuts it is one more script, so whatever either reading asks about is asked.
+    const careful = cutHeredocs(text);
+    const exact = asBashCuts(text, {
+      feeder: feederOf,
+      // After a plain `<<EOF` the shell runs the `$(…)` in the text, also when the text goes to `cat`.
+      bodies: (body, feeder, quoted) => {
+        const shell = SHELL_FEEDERS.has(feeder);
+        const own: HeredocBody = { body, feeder, ...(!quoted && shell ? { filled: true } : {}) };
+        return [own, ...(!quoted && !shell ? substitutionsIn(body).map((inner) => ({ body: inner, feeder: 'bash' })) : [])];
+      },
+    });
+    const bodies = JSON.stringify(exact.bodies) === JSON.stringify(careful.bodies) ? careful.bodies : [...careful.bodies, ...exact.bodies];
+    if (exact.text.replace(/\n+$/, '') === careful.text.replace(/\n+$/, '')) return bodies === careful.bodies ? careful : { text: careful.text, bodies };
+    // WHY `< <` for the `<<` that start nothing: read again, this script must not be cut once more, or it would be judged without end.
+    return { text: careful.text, bodies: [...bodies, { body: exact.script.replace(/(?<!<)<<(?!<)/g, '< <'), feeder: 'bash' }] };
+  });
 }
+
+/** The command a here-document is fed to: the last simple command before `<<` on its line, or the one behind it (`<<EOF bash`). */
+function feederOf(front: string, behind: string): string {
+  const before = front.split(/[;&|(`\n]|\$\(/).pop() ?? '';
+  const simple = (part: string): Word[] => { const all = tokenize(part, true).tokens; const end = all.findIndex((t) => t.op !== undefined); return all.slice(0, end === -1 ? undefined : end) as Word[]; };
+  const typed = tokenize(before, true).tokens.filter((t): t is Word => !(t as Op).op);
+  const words = commandIndex(typed) < typed.length ? typed : [...typed, ...simple(behind)];
+  const names = readAs(words).map((form) => { const w = commandIndex(form); return w < form.length ? baseName(form[w].value) : ''; });
+  const name = names.find((n) => SHELL_FEEDERS.has(n)) ?? names[0] ?? '';
+  // `cat <<EOF | bash`: the shell is what runs the text.
+  return name === 'cat' && pipedIntoShell(behind) ? 'bash' : name;
+}
+
 
 /** The commands of every `$(…)` and backtick in plain text. */
 function substitutionsIn(text: string): string[] {
