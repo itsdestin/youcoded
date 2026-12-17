@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { agyRigs, opened, out, res, type Step } from './helpers/agy-manager-rig';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -85,6 +86,7 @@ describe('the first-use notice', () => {
     };
     return p;
   };
+  const { rig: beside } = agyRigs();
   const channel = { open: async () => null } as unknown as NonNullable<AgyManagerDeps['reporter']>['channel'];
 
   it('until it is accepted no chat starts or reopens, no agy runs and nothing is installed; accepting counts for every later chat', async () => {
@@ -98,6 +100,39 @@ describe('the first-use notice', () => {
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.create('yc-2', { cwd: tmp });
     expect(p.accept).toHaveBeenCalledOnce();
+  });
+
+  // WHY it can happen: the acceptance is one small file, and a read error counts as "not accepted".
+  it('never cuts off a chat that is open: Clear, a Compact that never ended, a new sign-in and a crash all go on; only another chat is refused', async () => {
+    const timers: Array<() => void> = [];
+    const p = plugin(true);
+    const reopened = (...rest: Step[]): Step[] => [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...rest];
+    const turn = [out('session/prompt', 3), res(3, { stopReason: 'end_turn' })];
+    const r = beside([[...opened('OLD'), ...turn], [...opened('NEW'), ...turn, out('session/prompt', 4), out('session/cancel')], reopened(...turn), reopened(...turn), reopened(...turn)],
+      { reporter: { plugin: p, channel } }, {}, { later: (fn) => { timers.push(fn); return () => undefined; } });
+    const talk = async (n: number) => {
+      expect(await r.manager.send('c', 'go on')).toMatchObject({ status: 'delivered' });
+      await vi.waitFor(() => expect(r.types().filter((t) => t === 'turn-complete')).toHaveLength(n));
+    };
+    await r.manager.create('c', { cwd: tmp });
+    await talk(1);
+    p.accepted = false;
+    expect(await r.manager.clear('c')).toEqual({ ok: true });
+    await talk(2);
+    const compacting = r.manager.compact('c');
+    await vi.waitFor(() => expect(r.sent(1).filter((m) => m.method === 'session/prompt')).toHaveLength(2));
+    timers[0]();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    timers[1]();
+    expect(await compacting).toMatchObject({ ok: false });
+    await talk(3);
+    (r.manager as unknown as { accountChanged(): void }).accountChanged(); // what a new sign-in does to every open chat
+    await talk(4);
+    await r.clients[3].close();
+    await talk(5);
+    expect(r.clients).toHaveLength(5);
+    await expect(r.manager.create('d', { cwd: tmp })).rejects.toMatchObject({ code: 'notice-required' });
+    expect(r.clients).toHaveLength(5);
   });
 });
 

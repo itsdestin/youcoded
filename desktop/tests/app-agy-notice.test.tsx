@@ -32,8 +32,9 @@ budgetCpuPerTest();
 let calls: any[];
 let needed: boolean;
 let pushed: boolean | null;
+let signedIn: boolean;
 beforeEach(() => {
-  calls = []; needed = true; pushed = null; resetAgyNotice(); seam.create = null;
+  calls = []; needed = true; pushed = null; signedIn = true; resetAgyNotice(); seam.create = null;
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
 });
 afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia; });
@@ -47,6 +48,7 @@ const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Op
       calls.push(args);
       if (args.agyNoticeAccepted) needed = false;
       if (needed) throw new Error(formatAgyError('notice-required', 'not accepted', 'plugin'));
+      if (!signedIn) throw new Error(formatAgyError('auth-required', 'Authentication required', ''));
       return agySession({ id: args.resumeSessionId ?? `new-${calls.length}`, cwd: args.cwd });
     } });
     c.on = proxied(c.on, { statusData: (cb: any) => { if (pushed !== null) cb({ agyNotice: { needed: pushed, plugin: true } }); return () => {}; } });
@@ -107,6 +109,25 @@ it.each([['told beforehand', true], ['not told yet', null]])('the welcome form (
   fireEvent.click(go());
   await answer('Continue');
   await waitFor(() => expect(calls.at(-1)).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true }));
+});
+
+// No chat is open yet, so the failed start is drawn on the empty screen itself.
+it('the very first chat, signed out: the notice, then the sign-in, then the chat as it was filled in, each asked once', async () => {
+  signedIn = false;
+  await mount([]);
+  const c = window.claude as any;
+  c.antigravity = proxied(c.antigravity, { status: async () => ({ state: signedIn ? 'signed-in' : 'signed-out' }), signIn: async () => { signedIn = true; return true; } });
+  fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+  const go = await fillIn();
+  fireEvent.click(go());
+  await notice();
+  expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
+  await answer('Continue');
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Google' }));
+  await waitFor(() => expect(calls).toHaveLength(3), { timeout: 10_000 });
+  expect(calls.map((a) => !!a.agyNoticeAccepted)).toEqual([false, true, false]);
+  expect(calls[2]).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity' });
+  nothingOpened();
 });
 
 // The buddy's window never hears beforehand: only the main one listens to the status push.

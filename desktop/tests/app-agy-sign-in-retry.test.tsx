@@ -2,7 +2,7 @@
 // The REAL App: an Antigravity chat that could not start or reopen because nobody is signed in, and what runs again after the sign-in.
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -27,6 +27,8 @@ vi.mock('../src/renderer/state/provider-sign-in-store', async (importOriginal) =
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { agySession, mountAgyApp } from './helpers/mount-agy-app';
 import { formatAgyError } from '../src/shared/agy-errors';
+import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
+import { resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { openPastChat } from '../src/renderer/state/past-chat-reader';
 
@@ -44,7 +46,7 @@ beforeEach(() => {
   calls = []; sends = []; push = { created: () => {}, destroyed: () => {} }; seam.endSignIn = []; narrow = false;
   window.matchMedia = ((q: string) => ({ matches: narrow && /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
 });
-afterEach(() => { cleanup(); resetFloatingNotices(); delete (window as any).matchMedia; });
+afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia; });
 
 const proxied = (target: any, over: Record<string, unknown>) => new Proxy(target, { get: (t, k) => (k in over ? over[k as string] : Reflect.get(t, k)) });
 const mount = async () => {
@@ -130,6 +132,66 @@ describe('a start that failed while another chat is open', () => {
     await end(0, { phase: 'signed-in' });
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls[2].args.cwd).toBe('/two');
+  });
+});
+
+// The computer refuses in this order: no acceptance, then no sign-in (ipc-handlers.ts startSession).
+describe('the very first chat: the notice, then the sign-in, then the chat', () => {
+  const unaccepted = () => new Error(formatAgyError('notice-required', 'not accepted', 'plugin'));
+  const notice = () => screen.findByRole('dialog', { name: AGY_NOTICE_TITLE });
+  const goOn = async () => { fireEvent.click(within(await notice()).getByRole('button', { name: 'Continue' })); await act(async () => {}); };
+  const noSignInYet = () => expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
+
+  it('a new chat: each is asked once, and the same chat starts', async () => {
+    await mount();
+    await start('/agy', 'antigravity');
+    await act(async () => { calls[0].reject(unaccepted()); });
+    await notice();
+    noSignInYet();
+    await goOn();
+    expect(calls[1].args).toMatchObject({ cwd: '/agy', agyNoticeAccepted: true });
+    await fail(1);
+    await pressSignIn();
+    await end(0, { phase: 'signed-in' });
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls[2].args).toMatchObject({ cwd: '/agy', provider: 'antigravity' });
+    expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull();
+  });
+
+  it('starting again after the sign-in still meets the notice when nobody has accepted it', async () => {
+    await mount();
+    await start('/agy', 'antigravity');
+    await fail(0);
+    await pressSignIn();
+    await end(0, { phase: 'signed-in' });
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await act(async () => { calls[1].reject(unaccepted()); });
+    fireEvent.click(within(await notice()).getByRole('button', { name: 'Cancel' }));
+    await act(async () => {});
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a past chat: the typed words are kept through both', async () => {
+    const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
+    await mount();
+    act(() => openPastChat({ sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' }));
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past:past-1"]:not([aria-hidden="true"])')).not.toBeNull());
+    fireEvent.change(box(), { target: { value: 'FIRST words' } });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => { calls[0].reject(unaccepted()); });
+    await goOn();
+    expect(calls[1].args).toMatchObject({ resumeSessionId: 'past-1', agyNoticeAccepted: true });
+    await fail(1);
+    await waitFor(() => expect(box().value).toBe('FIRST words'));
+    await pressSignIn();
+    await end(0, { phase: 'signed-in' });
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await act(async () => { push.created(agySession({ id: 'past-1', name: 'Old chat', cwd: '/past' })); });
+    await act(async () => { calls[2].resolve(agySession({ id: 'past-1', name: 'Old chat', cwd: '/past' })); });
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past-1"]:not([aria-hidden="true"])')).not.toBeNull());
+    expect(box().value).toBe('FIRST words');
+    expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull();
   });
 });
 

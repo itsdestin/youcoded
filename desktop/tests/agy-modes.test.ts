@@ -9,7 +9,7 @@ import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
 import type { AgyHostOptions } from '../src/main/agy/host';
 import { parseConfigOptions } from '../src/main/agy/config-options';
-import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyStore } from '../src/main/agy/store';
 import { claimOutsideApproval, resetOutsideCommentsForTests, setOutsideCommentsModeLookup, trackOutsideComments } from '../src/main/cc-outside-comments';
 import { createPublish } from '../src/main/publish';
@@ -41,7 +41,7 @@ function script(method: 'session/new' | 'session/resume', offered = MODES, push?
   fs.writeFileSync(file, lines.join('\n') + '\n');
   return file;
 }
-function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-'))), host: Partial<AgyHostOptions> = {}) {
+function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-'))), host: Partial<AgyHostOptions> = {}, deps: Partial<AgyManagerDeps> = {}) {
   const sides: Side[] = []; const hooks: HookEvent[] = []; const logs: string[] = []; const clients: AgyAcpClient[] = [];
   const manager = new AgyManager({
     store, resolveCommand: () => process.execPath, publish: { transcript: () => undefined, hook: (h) => hooks.push(h), side: (_id, u) => sides.push(u) },
@@ -52,6 +52,7 @@ function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tm
       rigged.beforeUse?.(client);
       return client;
     } }),
+    ...deps,
   });
   managers.push(manager);
   const configs = () => sides.flatMap((s) => (s.kind === 'config' ? [s as unknown as AgyConfigState] : []));
@@ -221,6 +222,26 @@ describe('a mode beside what else the chat can be doing', () => {
     b.beforeUse = (client) => { vi.spyOn(client, 'setConfigOption').mockRejectedValue(new AcpRpcError(-32000, 'Authentication required')); };
     await expect(b.manager.resume('yc-1')).rejects.toThrow('sign in');
     expect(await saved(store)).toBe('plan');
+  });
+
+  it('a saved chat waits for the first-use notice with its mode and saved answers untouched, and opens with both', async () => {
+    const { store, manager } = await chosen('auto');
+    await manager.destroy('yc-1');
+    let accepted = false;
+    const plugin = { beforeChat: async () => undefined, accept: async () => { accepted = true; }, notice: async () => ({ needed: !accepted, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const call = { toolCallId: 'c1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'npm test' } };
+    const b = rig([steps(out('initialize', 1), res(1), out('session/resume', 2), res(2, { configOptions: reported('default') }), out('session/prompt', 3),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 'q', method: 'session/request_permission', params: { sessionId: 'S', toolCall: call, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] } } },
+      { dir: 'out', msg: { jsonrpc: '2.0', id: 'q' } }, res(3, { stopReason: 'end_turn' }))], store, {}, {
+      reporter: { plugin, channel: { open: async () => null } }, rules: { rulesFor: async () => [{ tool: 'Bash', pattern: 'npm test', action: 'allow', match: 'exact' }], remember: async () => undefined } });
+    await expect(b.manager.resume('yc-1')).rejects.toMatchObject({ code: 'notice-required' });
+    expect([b.clients.length, await saved(store)]).toEqual([0, 'auto']);
+    await b.manager.requireNotice(true);
+    await b.manager.resume('yc-1');
+    expect([b.asked(), b.shown()]).toEqual([['auto'], 'auto']);
+    await b.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(b.sent().find((m) => m.id === 'q')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } }));
+    expect(b.hooks).toEqual([]);
   });
 
   it('chosen during a Compact that never ends: it counts at once, and the process that replaces this one is put in it', async () => {

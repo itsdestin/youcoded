@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgyAcpClient, type AgyClientOptions } from '../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
+import { AgyReporterPlugin, REPORTER_PLUGIN } from '../src/main/agy/reporter-plugin';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 import { channelDrained, channelIn, removeDir, runWith, tempDir, writePlugin } from './helpers/agy-reports';
@@ -12,7 +13,7 @@ const CHILD = 'd70784cc-0000-4000-8000-000000000001';
 const undo: Array<() => unknown> = [];
 afterEach(async () => { for (const f of undo.splice(0).reverse()) await f(); });
 
-async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps['skills']; beforeChat?: () => Promise<void> } = {}) {
+async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps['skills']; beforeChat?: () => Promise<void>; plugin?: (dir: string) => AgyReporterPlugin; /** the plugin's files, once installed */ files?: string } = {}) {
   const dir = writePlugin(tempDir());
   const channel = channelIn(dir);
   const events: TranscriptEvent[] = []; const hooks: HookEvent[] = [];
@@ -32,7 +33,7 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
     { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } },
   ].map((l) => JSON.stringify(l)).join('\n') + '\n');
   const beforeChat = vi.fn(over.beforeChat ?? (async () => undefined));
-  const plugin = { beforeChat, accept: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+  const plugin = over.plugin?.(dir) ?? { beforeChat, accept: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
   const manager = new AgyManager({
     publish: { transcript: (_id, e) => events.push(e), hook: (h) => hooks.push(h), side: () => undefined },
     resolveCommand: () => process.execPath, reporter: { plugin, channel: over.open ? { open: over.open } : channel }, ...(over.skills ? { skills: over.skills } : {}),
@@ -44,10 +45,14 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
     } }),
   });
   undo.push(() => removeDir(dir), () => channel.stop(), () => manager.destroyAll());
+  if (over.plugin) {
+    await expect(manager.create('A', { cwd: dir })).rejects.toMatchObject({ code: 'notice-required' });
+    await manager.requireNotice(true); // Continue on the notice
+  }
   await manager.create('A', { cwd: dir });
   /** A hook run of this chat's agy. */
   const hook = async (payload: Record<string, unknown>) => {
-    await runWith(process.execPath, ['report.js'], dir, envs[0] as Record<string, string>, JSON.stringify({ rootConversationId: 'S', ...payload }));
+    await runWith(process.execPath, ['report.js'], over.files ? path.join(dir, over.files) : dir, envs[0] as Record<string, string>, JSON.stringify({ rootConversationId: 'S', ...payload }));
     await channelDrained(channel);
   };
   await manager.send('A', 'go');
@@ -55,7 +60,7 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
   const started = { hookEventName: 'PostToolUse', conversationId: 'S', toolCall: { id: 'c1', name: 'invoke_subagent', args: {} }, result: `"conversationId":  "${CHILD}"` };
   const ends = () => events.flatMap((e) => (e.type === 'background-task' ? [e.data.backgroundTask.status] : []));
   expect(manager.reporterPlugin).toBe(plugin);
-  return { manager, events, hooks, envs, clients, hook, started, ends, beforeChat };
+  return { dir, manager, events, hooks, envs, clients, hook, started, ends, beforeChat };
 }
 
 it('gives the chat its own line, and nests a sub-agent\'s ask under the call that started it', async () => {
@@ -66,6 +71,28 @@ it('gives the chat its own line, and nests a sub-agent\'s ask under the call tha
   await vi.waitFor(() => expect(c.hooks).toHaveLength(1));
   expect(c.hooks[0].payload.specialist).toEqual({ childId: CHILD, agentType: 'research', title: 'Line counter', parentToolCallId: 'c1' });
   expect(c.events.at(-1)).toMatchObject({ type: 'tool-use', data: { toolName: 'Bash', parentAgentToolUseId: 'c1', agentId: CHILD } });
+});
+
+it('accepting the first-use notice adds the plugin once, before that chat starts, and its sub-agent\'s steps show while they happen', async () => {
+  const commands: string[] = [];
+  const c = await chat({ files: 'installed', plugin: (dir) => {
+    let listed: unknown[] = [];
+    return new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: path.join(dir, 'yc'), homeDir: dir, platform: 'linux', run: async (_agy, args) => {
+      commands.push(args[0] === 'plugin' ? args[1] : args[0]);
+      if (args[1] === 'install') {
+        fs.cpSync(args[2], path.join(dir, 'installed'), { recursive: true });
+        const { version } = JSON.parse(fs.readFileSync(path.join(args[2], 'plugin.json'), 'utf8'));
+        listed = [{ name: REPORTER_PLUGIN, enabled: true, version }];
+      }
+      return { code: 0, stdout: args[0] === '--version' ? '1.5.32' : JSON.stringify(listed), stderr: '' };
+    } });
+  } });
+  expect(commands).toEqual(['--version', 'list', 'install']);
+  await c.hook(c.started);
+  await c.hook({ hookEventName: 'PostToolUse', conversationId: CHILD, toolCall: { id: 's1', name: 'read_file', args: { Path: '/a' } }, result: 'x' });
+  expect(c.events.filter((e) => (e.data as { parentAgentToolUseId?: string }).parentAgentToolUseId === 'c1').map((e) => e.type)).toEqual(['tool-use', 'tool-result']);
+  await c.manager.create('B', { cwd: c.dir });
+  expect(commands.filter((name) => name === 'install')).toHaveLength(1);
 });
 
 it('ignores an agy that somebody started from inside this chat', async () => {
