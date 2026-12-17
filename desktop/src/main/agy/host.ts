@@ -164,7 +164,7 @@ export class AgyHost {
   get outdated(): boolean { return this.stale; }
 
   /** Antigravity's data folder is in the home its process gets: the app's own, unless the options name another. */
-  private ownFile(): (file: string) => boolean { return ownFilesOf(this.options.clientOptions?.env?.HOME); }
+  private ownFile(): (file: string) => boolean { return ownFilesOf(this.options.cwd, this.options.clientOptions?.env?.HOME); }
 
   private newTranslator(): AcpTranslator {
     return new AcpTranslator({ sessionId: this.options.sessionId, ownFile: this.ownFile(), ...(this.options.modelId ? { model: this.options.modelId } : {}) });

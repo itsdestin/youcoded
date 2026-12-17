@@ -17,7 +17,7 @@ describe('which files are its own', () => {
   const home = path.join(tmp, 'home'); const own = path.join(home, '.gemini', 'antigravity-cli'); const project = path.join(tmp, 'project');
   for (const dir of [path.join(own, 'mcp'), project]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(own, 'mcp', 'a.json'), '{}'); fs.writeFileSync(path.join(project, 'notes.md'), 'mine');
-  const isOwn = ownFilesOf(home);
+  const isOwn = ownFilesOf(project, home);
 
   it('those in its data folder, there or already gone', () => {
     expect(isOwn(path.join(own, 'mcp', 'a.json'))).toBe(true);
@@ -29,6 +29,7 @@ describe('which files are its own', () => {
     ['a folder whose name only begins the same', () => path.join(home, '.gemini', 'antigravity-cli-notes', 'a.md')],
     ['a way out of it', () => `${own}/mcp/../../../../project/notes.md`],
     ['a project folder called the same', () => path.join(project, '.gemini', 'antigravity-cli', 'a.json')],
+    ['one named through a `..`, even when it stays inside', () => `${own}/mcp/../mcp/a.json`],
     ['the folder itself', () => own],
     ['a path that is not whole', () => '.gemini/antigravity-cli/mcp/a.json'],
   ])('not %s', (_what, file) => { expect(isOwn(file())).toBe(false); });
@@ -38,6 +39,23 @@ describe('which files are its own', () => {
     fs.symlinkSync(own, path.join(tmp, 'antigravity-cli-link'));
     expect(isOwn(path.join(own, 'brain-link', 'notes.md'))).toBe(false);
     expect(isOwn(path.join(tmp, 'antigravity-cli-link', 'mcp', 'a.json'))).toBe(true);
+    // `link/../x` opens the file beside what the link leads to, not the one beside the link.
+    expect(isOwn(`${own}/brain-link/../notes.md`)).toBe(false);
+  });
+
+  it('none, in a chat opened on a folder in there: those are the person\'s', () => {
+    const mine = path.join(own, 'myproj');
+    for (const folder of [mine, own]) {
+      expect(ownFilesOf(folder, home)(path.join(mine, 'a.md'))).toBe(false);
+      expect(ownFilesOf(folder, home)(path.join(own, 'mcp', 'a.json'))).toBe(false);
+    }
+    expect(ownFilesOf(home, home)(path.join(own, 'mcp', 'a.json'))).toBe(true); // opened on the home folder, they still are its own
+  });
+
+  it.skipIf(process.platform === 'win32')('the same when the chat\'s folder is a link into it', () => {
+    fs.mkdirSync(path.join(own, 'linked'), { recursive: true });
+    fs.symlinkSync(path.join(own, 'linked'), path.join(tmp, 'antigravity-cli-work'));
+    expect(ownFilesOf(path.join(tmp, 'antigravity-cli-work'), home)(path.join(tmp, 'antigravity-cli-work', 'a.md'))).toBe(false);
   });
 });
 

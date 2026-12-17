@@ -29,7 +29,7 @@ export class Chat {
   events: TranscriptEvent[] = [];
   private n = 0;
   private readonly asked = new Map<unknown, string>();
-  readonly translator = new AcpTranslator({ sessionId: S, now: () => 5, newUuid: () => `u${++this.n}`, model: 'm', ownFile: ownFilesOf('/home/user') }); // the recordings' home
+  readonly translator = new AcpTranslator({ sessionId: S, now: () => 5, newUuid: () => `u${++this.n}`, model: 'm', ownFile: ownFilesOf('/home/user/agy/work', '/home/user') }); // the recordings' home
   /** How an ask for one of YouCoded's own tools is judged (agy/app-tools.ts). Default: none of them is ours. */
   judge: NonNullable<AgyPermissionDeps['appTools']>['judge'] = () => null;
   private readonly published: HookEvent[] = [];
@@ -42,7 +42,7 @@ export class Chat {
   readonly subagents = new AgySubagents(S, (e) => {
     this.events.push(e);
     for (const a of eventToAction(e, { live: true })) this.state = chatReducer(this.state, a);
-  }, undefined, ownFilesOf('/home/user'));
+  }, undefined, ownFilesOf('/home/user/agy/work', '/home/user'));
   apply(events: TranscriptEvent[]): void { for (const e of events) this.subagents.fromAcp(e); }
 
   async ask(id: string | number, params: unknown): Promise<ToolCallState> {
