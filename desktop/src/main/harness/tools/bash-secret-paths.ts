@@ -218,7 +218,8 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     const starts: string[] = [];
     let i = 0;
     for (; i < args.length && !/^[-(!]/.test(args[i].value); i++) {
-      if (globCouldMatch(args[i])) return maybe(args[i].value);
+      // WHY a name below it: this path is put in place of `{}` as plain text, and there a typed wildcard (`~/.ss?`) names nothing.
+      if (globCouldMatch(args[i])) return maybe(path.join(args[i].value, '.env'));
       starts.push(args[i].value);
     }
     if (starts.length === 0) starts.push('.');

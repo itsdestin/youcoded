@@ -71,6 +71,13 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
     ['cat $PWD/../.config/gcloud/x.db', /^secret-/], ['cat ~+/../.config/gcloud/x.db', /^secret-/], ['tee $PWD/../.youcoded/permissions.json', /^protected-config/],
   ])('less common spellings: %s', (command, expected) => { expect(stop(command)).toMatch(expected); });
 
+  // The folder the search starts in holds the wildcard: the files it finds are handed on as secrets, as they are for the plain folder.
+  it.each([
+    'find ~/.ss? -type f -exec cat {} +', 'find ~/.ss* -type f -exec cat {} +', 'find ~/.s* -type f -exec cat {} +', 'find ~/.ss[h] -type f -exec cat {} +', 'find ~/.aw? -type f -exec cat {} +',
+    'find ~/.aw?/credentials -exec cat {} +', 'find ~/.net*rc -exec cat {} +', 'find ~/.ss? -type f -execdir cat {} +', 'find ~/.ss? -exec sh -c "cat {}" \\;', 'find ~/.ss? -type f | xargs cat',
+    'find src ~/.ss? -type f -exec cat {} +',
+  ])('a search in a secret folder: %s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
+
   it('the card never claims more than is known', () => {
     expect(stop('cd ~/.ss? && cat mykey')).toBe('secret-maybe');
     expect(stop('rm ~/.youcoded/permissions.json')).toBe('protected-config');
