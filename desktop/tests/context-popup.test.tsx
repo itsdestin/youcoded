@@ -278,9 +278,10 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
     renderPopup({ provider: 'claude', contextSize: null, usedTokens: 192_736, windowTokens: 400_000, contextPercent: 52, autoCompact: AUTO, ...over });
   const tabs = () => screen.queryByRole('tablist', { name: 'Auto-compact at' })?.querySelectorAll('[role="tab"]');
   const names = () => Array.from(tabs() ?? []).map((t) => t.textContent);
+  const sendInput = vi.fn();
   function stubControl(answer: object) {
     const control = vi.fn(async () => answer);
-    (window as any).claude = { ...(window as any).claude, session: { control } };
+    (window as any).claude = { ...(window as any).claude, session: { control, sendInput } };
     return control;
   }
 
@@ -328,7 +329,6 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
   it.each([
     [{ status: 'rejected', message: 'turn-in-flight' }, /Try again when it finishes/],
     [{ status: 'rejected', message: 'x' }, /did not change/],
-    [{ status: 'unavailable' }, /did not change/],
     [{ status: 'unknown', message: 'x' }, /Couldn’t tell/],
   ])('a refusal goes back to the real size and says so', async (answer, words) => {
     stubControl(answer);
@@ -336,5 +336,11 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
     fireEvent.click(screen.getByRole('tab', { name: '1M' }));
     expect(await screen.findByText(words)).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('types the command when this chat has no direct channel', async () => {
+    stubControl({ status: 'unavailable' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith('sess-1', '/autocompact 1000000\r'));
   });
 });

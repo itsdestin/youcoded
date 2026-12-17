@@ -78,5 +78,10 @@ export async function setAutoCompactSize(sessionId: string, size: number): Promi
   const result = await requestClaudeControl(sessionId, { kind: 'command', command: 'autocompact', args: String(size) });
   if (result.status === 'accepted') return 'done';
   if (result.status === 'unknown') return 'unsure';
+  // The direct channel never reached this chat (Claude Code started without it): type the command, as every other control does.
+  if (result.status === 'unavailable' && !screenInputBlock(sessionId)) {
+    window.claude.session.sendInput(sessionId, `/autocompact ${size}\r`);
+    return 'done';
+  }
   return result.status === 'rejected' && result.message === AUTO_COMPACT_BUSY ? 'busy' : 'failed';
 }

@@ -277,7 +277,7 @@ const sessionEntries: MainChannelDef[] = [
       const o = ops(); const records = ctx.runtime?.records;
       const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
       // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
-      if (newSize !== null && records?.facts(sessionId)?.working) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
+      if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);

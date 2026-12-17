@@ -1,8 +1,12 @@
 // Claude Code's own compactions leave a divider: typed or automatic, as they happen and after the chat is reopened.
 // WHY the real line shapes: both faults were about what Claude Code WRITES. An automatic compaction has no /compact beside it,
 // and since 2026-12 a typed one records the command after its summary; the app looked only for a command before it.
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { emptyTurnUsageTally, parseTranscriptLine } from '../src/main/transcript-watcher';
+import { PAGE_TURNS, readTranscriptPage } from '../src/main/transcript-page';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { createSessionChatState } from '../src/renderer/state/chat-types';
@@ -70,5 +74,17 @@ describe('a Claude Code compaction leaves a divider', () => {
   });
   it('an automatic one never ends a /compact the user is still waiting on', () => {
     expect(live(parse([boundary('auto', 5), summary(4)]), pending({ hostOwned: true })).get(S)!.compactionPending?.id).toBe('c');
+  });
+  it('a phone whose clock runs a little ahead still sees its spinner end', () => {
+    const state = live(parse([boundary('manual', 5), summary(4)]), pending({ timestamp: Date.parse(at(50)) }));
+    expect(state.get(S)!.compactionPending).toBeNull();
+  });
+  it('a page that starts on a message queued during the compaction still draws the divider', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cc-divider-')), 't.jsonl');
+    const turns = (from: number) => Array.from({ length: PAGE_TURNS - 1 }, (_, i) => ask(from + i, `m${i}`));
+    fs.writeFileSync(file, [ask(1, 'old'), boundary('auto', 5), ask(6, 'queued meanwhile'), summary(4), ...turns(10)].map((l) => JSON.stringify(l)).join('\n') + '\n');
+    const page = await readTranscriptPage({ jsonlPath: file, sessionId: S } as any);
+    expect(page.events[0]).toMatchObject({ type: 'user-message', data: { text: 'queued meanwhile' } });
+    expect(dividers(reopened(page.events))).toHaveLength(1);
   });
 });

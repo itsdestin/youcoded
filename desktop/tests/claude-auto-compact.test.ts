@@ -59,6 +59,11 @@ describe('withAutoCompact', () => {
     expect(run(stats(), perModel(1_000_000), {}, sizes)).toMatchObject({ size: 1_000_000, left: 81 });
     expect(run(stats({ contextUsedPercent: 19 }), perModel(1_000_000), {}, sizes).size).toBe(1_000_000);
   });
+  it('follows a real reopened chat through a size typed in its terminal (readings from Claude Code 2.1.350)', () => {
+    const sizes = new AutoCompactSizes();
+    expect(run(stats({ contextUsedPercent: 19 }), {}, {}, sizes, 81)).toMatchObject({ size: 400_000, left: 52 });
+    expect(run(stats({ contextUsedPercent: 32 }), perModel(600_000), {}, sizes, 68)).toMatchObject({ size: 600_000, left: 68 });
+  });
   it('figures it cannot use are left as Claude Code gave them', () => {
     expect(withAutoCompact('a', { contextTokens: null }, 40, {}, {}, new AutoCompactSizes())).toEqual({ stats: { contextTokens: null }, percentLeft: 40 });
     expect(run(stats({ inputTokens: 4_000_000 }))).toMatchObject({ left: 52, used: undefined });

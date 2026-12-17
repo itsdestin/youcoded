@@ -69,6 +69,9 @@ function isCompactCommandEcho(text: string): boolean {
   return /^\/compact(\s|$)/.test(text.trim());
 }
 
+/** The computer's time and a phone's own clock are compared in one place (COMPACTION_COMPLETE); a phone running slightly ahead must not strand its spinner. */
+const CLOCK_SLACK_MS = 120_000;
+
 /** A message's text minus every space, tab and line break (see sameUserMessage). */
 function visibleText(s: string): string {
   return s.replace(/\s+/g, '');
@@ -3411,7 +3414,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // that three minutes later claims it failed. A host-owned spinner still ends only by its own operation.
       const matchesPending = matchingCompaction(session, action.operationId, action.recorded === true)
         || (action.ccTrigger === 'manual' && action.operationId === undefined && !!session.compactionPending
-          && !session.compactionPending.hostOwned && (action.timestamp ?? 0) >= session.compactionPending.startedAt);
+          && !session.compactionPending.hostOwned && (action.timestamp ?? 0) + CLOCK_SLACK_MS >= session.compactionPending.startedAt);
       // WHY: a terminal failure belongs only to its operation; recorded success
       // is durable and may restore a boundary without owning this screen's spinner.
       if (action.aborted ? !matchesPending : !session.compactionPending && !action.auto && !action.recorded) return state;
