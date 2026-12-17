@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { selectCacheReuse } from '../src/renderer/state/cache-reuse';
 import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
+import type { TranscriptUsage } from '../src/shared/transcript-event-types';
 import type { AcpSessionNotification } from '../src/main/agy/acp-types';
 import { recordedUpdates } from './helpers/agy-acp-harness';
 
@@ -153,7 +154,7 @@ describe('token counts', () => {
       const { totalTokens, outputTokens, cachedReadTokens } = answer.usage;
       const tr = make();
       tr.beginPrompt();
-      const usage = tr.endPrompt(answer).events[0].data.usage!;
+      const usage = (tr.endPrompt(answer).events[0].data as { usage: TranscriptUsage }).usage;
       expect(usage).toEqual({ inputTokens: totalTokens - outputTokens, outputTokens, cacheReadTokens: cachedReadTokens, cacheCreationTokens: 0 });
       expect(selectCacheReuse(usage, null).ratio).toBeLessThan(0.9);
     }
