@@ -1324,6 +1324,7 @@ export function registerIpcHandlers(
     build: buildStatusDataShared,
     // Feed full status data to remote server for browser clients (single polling source)
     deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
+    deliverTo: (windowId, data) => { const wc = webContents.fromId(windowId); if (wc && !wc.isDestroyed()) wc.send(IPC.STATUS_DATA, data); },
     mainWindow, windowRegistry, remoteServer,
   });
   setSyncHealthGate(statusPush.hasAudience); const offUpdateStatus = updateService.onStatusChange(() => statusPush.push()); /* WHY kept (review F8): the update service is one shared object, so a listener never removed kept pushing for a registration that was over */ // 2nd: WHY (#183 T2, E13) "ready to restart" shows the moment a background download lands, not up to 10 s later // the sync health check asks the same question (audit W12)
@@ -2609,7 +2610,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusPush.handTo,
     naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
   });
   // WHY (2026-09-29 one-core R2, filled by R3): the channel table's desktop half. Every family moved

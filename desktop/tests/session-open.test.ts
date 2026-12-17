@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession, type NativeLive, type OpenDeps } from '../src/main/session-open';
+import { reduceAgySide, type AgySideState } from '../src/renderer/state/agy-side-store';
 import type { TranscriptPageResult } from '../src/shared/types';
 
 const S = 's1';
@@ -64,6 +65,22 @@ describe('openSession: a first open (page)', () => {
     const reply = ok(await pending);
     expect(reply.headSeq).toBe(1);                                  // the event during the read is NOT counted as included
     expect(reply.before.map((p: any) => p.payload.uuid)).toEqual(['m1']);
+  });
+
+  it('an Antigravity chat tells a late screen its model, level, mode, context size and commands, each as last said', async () => {
+    const r = new SessionRecords();
+    r.begin(S);
+    const say = (update: Record<string, unknown>) => r.note(S, 'agy:side-update', { sessionId: S, update });
+    const config = (level: string) => ({ kind: 'config', family: { id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, levels: [], level, mode: 'plan', modes: [] });
+    say(config('low')); say({ kind: 'mode', currentModeId: 'default' }); say({ kind: 'commands', commands: [{ name: 'goal' }] });
+    say({ kind: 'usage', used: 0, size: 1000 }); say({ kind: 'usage', used: 400 }); say(config('high'));
+    say({ kind: 'plan', entries: [] }); say({ kind: 'unknown', updateKind: 'x' });
+    const reply = ok(await openSession(deps(r), { sessionId: S }));
+    const sides = reply.after.filter((p: any) => p.type === 'agy:side-update').map((p: any) => p.payload);
+    expect(sides.every((p: any) => p.sessionId === S)).toBe(true);
+    const drawn = sides.reduce((side: AgySideState, p: any) => reduceAgySide(side, p.update), { commands: [], plan: [] });
+    expect(drawn).toMatchObject({ modeId: 'plan', config: { family: { name: 'Gemini 4 Neon' }, level: 'high' }, usage: { used: 400, size: 1000 }, commands: [{ name: 'goal' }] });
+    expect(sides.map((p: any) => p.update.kind).sort()).toEqual(['commands', 'config', 'mode', 'usage']);
   });
 
   it('an idle Claude Code session reports false for idleness (it can never be affirmed), a native one reports what its host says', async () => {

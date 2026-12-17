@@ -54,6 +54,9 @@ const SEEN_UUIDS_MAX = 512;
 const SENDS_MAX = 500;
 /** Workflows whose latest progress a session's record keeps for a late screen (deck C-6: two at once is rare). */
 const WORKFLOWS_KEPT = 8;
+/** The `agy:side-update` kinds that stay true until the next one: a screen that opens later is handed the last of each (a command list, a context size,
+ *  the model). The others are one moment's news (a note in the chat). `config` first: once it names a mode, the older `mode` message says nothing. */
+const AGY_LASTING = ['config', 'mode', 'usage', 'commands'] as const;
 /** Ids of sessions that ended, so a late event cannot resurrect a dead session's record. */
 const TOMBSTONES_MAX = 256;
 
@@ -211,8 +214,8 @@ interface Rec {
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
   sessionContext?: unknown;
-  /** An Antigravity chat's latest model, level and mode (its `config` side update). */
-  agyConfig?: Record<string, unknown>;
+  /** The last word of each lasting fact an Antigravity chat reports (its side updates), by kind: see AGY_LASTING. */
+  agySide: Map<string, Record<string, unknown>>;
   /** A native model reached 'loaded' at some point. WHY (sync-fix3 review): the screen's Reload button needs it, and a screen that opens late never saw that state. */
   modelEverLoaded: boolean;
   facts: Omit<SessionFacts, 'awaitingCount' | 'queued'>;
@@ -363,7 +366,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Set(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, modelEverLoaded: false,
+      runningTools: new Set(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -716,9 +719,9 @@ export class SessionRecords {
     const out: Array<{ type: string; payload: unknown }> = [];
     if (rec.sessionContext) out.push({ type: 'native:session-context', payload: { sessionId, context: rec.sessionContext } });
     if (rec.facts.model) out.push({ type: 'session:live', payload: { sessionId, kind: 'model', model: rec.facts.model } });
-    // Antigravity says its model, level and mode only when they change; a window or phone that opens later needs the last word (WHY the mode
+    // Antigravity says its model, level, mode, context size and commands only when they change; a window or phone that opens later needs the last word (WHY the mode
     // matters most: without it the screen could not show that this chat is in Auto). It never becomes `permissionMode`: see agy-model-types.ts.
-    if (rec.agyConfig) out.push({ type: 'agy:side-update', payload: { sessionId, update: rec.agyConfig } });
+    for (const kind of AGY_LASTING) { const update = rec.agySide.get(kind); if (update) out.push({ type: 'agy:side-update', payload: { sessionId, update } }); }
     if (rec.nativeStartup) out.push({ type: 'session:live', payload: { sessionId, kind: 'native-startup', state: rec.nativeStartup } });
     if (rec.terminalMode) out.push({ type: 'session:permission-mode', payload: { sessionId, mode: rec.terminalMode } });
     // A native session's local-model state (sync-fix3): the host pushes it only when it CHANGES, so a screen that opens later (a phone, a second
@@ -820,7 +823,7 @@ export class SessionRecords {
 
   private fold(rec: Rec, type: string, payload: unknown): void {
     const f = rec.facts;
-    if (type === 'agy:side-update') { const update = asObject(asObject(payload).update); if (update.kind === 'config') rec.agyConfig = update; return; }
+    if (type === 'agy:side-update') { this.foldAgySide(rec, asObject(asObject(payload).update)); return; }
     if (type === 'native:session-context') { rec.sessionContext = asObject(payload).context ?? null; return; }
     if (type === 'native:permission-mode') {
       const mode = asObject(payload).mode;
@@ -926,6 +929,13 @@ export class SessionRecords {
       default:
         return;
     }
+  }
+
+  private foldAgySide(rec: Rec, update: Record<string, any>): void {
+    if (!(AGY_LASTING as readonly string[]).includes(update.kind)) return;
+    // WHY merged for `usage`: agy may send only one of its two numbers, and the screen keeps the other (agy-side-store.ts).
+    const known = Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined));
+    rec.agySide.set(update.kind, update.kind === 'usage' ? { ...rec.agySide.get('usage'), ...known } : update);
   }
 
   /** The shared lines and live facts (R5-4a). Only what a screen that opens LATER still needs is kept; a divider is just a numbered event. */

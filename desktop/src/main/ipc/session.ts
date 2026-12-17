@@ -84,6 +84,8 @@ export interface SessionOps {
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal (one-core R5-4b): told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
+  handStatusTo?(windowId: number): void;
   naming: {
     get(): Promise<unknown>;
     set(value: unknown): Promise<unknown>;
@@ -245,6 +247,8 @@ const sessionEntries: MainChannelDef[] = [
     handler: async (_p, ctx) => {
       const all = await ops().stampProviderTypes(ops().sessionManager.listSessions());
       const registry = ops().windowRegistry;
+      // WHY here: a page asks for the list once it listens, so this is a window's "I have just loaded" (a phone says client:ready and is handed the same).
+      if (ctx.door === 'desktop' && ctx.windowId !== undefined) ops().handStatusTo?.(ctx.windowId);
       // A phone has no window: it sees every session. A window sees its own; a session with no owner yet
       // (started from a phone) belongs to the primary window.
       if (ctx.door === 'remote' || !registry) return all;
