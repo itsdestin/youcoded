@@ -35,7 +35,7 @@ export interface AgyPermissionDeps {
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
-interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" on this card would cover; null = not offered. */ grant: GrantTarget | null }
+interface OpenAsk { sessionId: string; /** The card is on screen. False while a saved answer may still settle it unseen. */ shown: boolean; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" on this card would cover; null = not offered. */ grant: GrantTarget | null }
 
 /** A longer command is not given to native's checks: some of them take seconds on one. */
 export const MAX_FLOOR_READ = 10_000;
@@ -134,7 +134,7 @@ export class AgyPermissions {
     const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, ask.toolName === 'Bash' ? forDenyList(subject) : subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
     // WHY never when `own`: YouCoded's own tools keep their own rules, and a saved answer must not stand in for them.
     const grant = own || floorStop || external || unread || singledOut(ask.meta) ? null : this.grantFor(ask, known);
-    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed, grant: fromSubAgent(ask.call) ? null : grant };
+    const open: OpenAsk = { sessionId, shown: false, ask, cwd, floorStop, external, denyListed, grant: fromSubAgent(ask.call) ? null : grant };
     this.open.set(ask.requestId, open);
     if (grant) {
       let rules: PermissionRule[] = [];
@@ -150,6 +150,7 @@ export class AgyPermissions {
       }
     }
     if (!this.open.has(ask.requestId)) return; // the chat ended while the rules were being read
+    open.shown = true;
     this.deps.hook(this.requestEvent(open));
   }
 
@@ -226,6 +227,9 @@ export class AgyPermissions {
   cancelSession(sessionId: string): void {
     for (const [id, open] of [...this.open]) if (open.sessionId === sessionId) this.close(id, 'cancelled', 'PermissionExpired');
   }
+
+  /** Is a card of this chat on screen, waiting for the person? */
+  cardShown(sessionId: string): boolean { return [...this.open.values()].some((o) => o.sessionId === sessionId && o.shown); }
 
   /** Cards still waiting, for a screen that opens later. */
   pendingEventsFor(sessionId: string): HookEvent[] {

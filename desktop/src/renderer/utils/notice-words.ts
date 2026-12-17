@@ -97,6 +97,7 @@ export const SEND_HELD_BACK = {
   'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
   'pictures-too-large': `These pictures are too large to send together. ${MESSAGE_NOT_SENT}`,
   refused: CHAT_COULDNT_TAKE_MESSAGE,
+  'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
   'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;
 /** The same sentence with the picture's own name, so you know which of several to remove. WHY a function as the replacement: a `$` in a file name is not a pattern. */

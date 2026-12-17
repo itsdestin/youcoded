@@ -110,6 +110,8 @@ describe('native:send for an Antigravity chat', () => {
   it('a message agy itself turns down is not reported as a chat that stopped running', async () => {
     const refused = vi.fn(async () => ({ status: 'not-sent', reason: 'bad image', refused: true }));
     expect(await send(runtime(refused), { text: 'x' })).toEqual({ status: 'failed', reason: 'refused' });
+    const waiting = vi.fn(async () => ({ status: 'not-sent', reason: 'a card waits', refused: true, cardWaiting: true }));
+    expect(await send(runtime(waiting), { text: 'x' })).toEqual({ status: 'failed', reason: 'card-waiting' });
     expect(await send(runtime(vi.fn(async () => ({ status: 'not-sent', reason: 'gone' }))), { text: 'x' })).toEqual({ status: 'failed', reason: 'not-live' });
   });
 
@@ -160,6 +162,7 @@ describe('what the person is told', () => {
     expect(said({ status: 'failed', reason: 'picture-too-large', file: 'a$&b.png' })).toBe("a$&b.png is too large to send. Your message wasn't sent. It's still in the box.");
     expect(said({ status: 'failed', reason: 'picture-unreadable', file: 'a.png' })).toBe("a.png couldn't be read. Your message wasn't sent. It's still in the box.");
     expect(said({ status: 'failed', reason: 'pictures-too-large', file: '' })).toBe("These pictures are too large to send together. Your message wasn't sent. It's still in the box.");
+    expect(said({ status: 'failed', reason: 'card-waiting' })).toBe('Antigravity is waiting for your answer on a card. Answer it first, then send your message.');
     expect(said({ status: 'failed', reason: 'refused' })).toBe("This chat couldn't take your message. Your message wasn't sent.");
     expect(said({ status: 'failed', reason: 'picture-unreadable' })).toBe("A picture couldn't be read. Your message wasn't sent. It's still in the box.");
   });

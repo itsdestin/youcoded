@@ -100,7 +100,7 @@ export interface AgyHostOptions {
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
   | { status: 'uncertain'; reason: string }
-  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy turned this message down. */ refused?: true; /** It did so because nobody is signed in. */ signedOut?: true };
+  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy turned this message down. */ refused?: true; /** It did so because nobody is signed in. */ signedOut?: true; /** A card in this chat waits for the person, and agy takes no message until it is answered. */ cardWaiting?: true };
 
 export type AgyCompactionPhase = { phase: 'start'; id: string; startedAt: number } | { phase: 'end'; id: string; outcome: 'cancelled' | 'failed' };
 /** Compact and Clear answer in the built-in assistant's own reason words, so the screen says the same thing for both. */

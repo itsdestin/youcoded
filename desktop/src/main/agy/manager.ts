@@ -624,8 +624,15 @@ export class AgyManager {
   async send(sessionId: string, text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'not-sent', reason: 'This Antigravity chat is not running.' };
-    return host.send(text, attachments);
+    // WHY before anything is written: agy 1.5.32 refuses every message while a card of the turn waits, a sub-agent's too (measured), so
+    // sending it would only flash a bubble on every screen and take it back. Only with a turn running: agy was not seen refusing otherwise.
+    if (host.currentState === 'running' && this.cardWaits(sessionId)) return { status: 'not-sent', reason: 'A card in this chat is waiting for an answer.', refused: true, cardWaiting: true };
+    const result = await host.send(text, attachments);
+    // The card opened while the message was on its way: same reason, learned a moment later.
+    return result.status === 'not-sent' && result.refused && !result.signedOut && this.cardWaits(sessionId) ? { ...result, cardWaiting: true } : result;
   }
+
+  private cardWaits(sessionId: string): boolean { return this.permissions.cardShown(sessionId) || this.questions.pendingEventsFor(sessionId).length > 0; }
 
   /** Compact this chat (agy's own /compact), optionally with what to keep. Never throws; the reasons are the built-in assistant's. */
   compact(sessionId: string, focus?: string): Promise<AgyControlResult> {

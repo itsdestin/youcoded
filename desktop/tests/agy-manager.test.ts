@@ -233,6 +233,36 @@ describe('AgyManager lifecycle', () => {
 });
 
 describe('AgyManager permissions', () => {
+  it('a message sent while a card waits is held back, says why, and is never shown or written to agy', async () => {
+    const r = rig([askScript({ CommandLine: 'ls' })]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    void r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.hooks).toHaveLength(1));
+    expect(await r.manager.send('yc-1', 'and this')).toMatchObject({ status: 'not-sent', refused: true, cardWaiting: true });
+    expect(r.events.filter((e) => e.type === 'user-message').map((e) => e.data.text)).toEqual(['go']);
+    expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(1);
+    r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: 'allow' } });
+    await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
+    void r.manager.send('yc-1', 'now'); // answered: nothing is held back any more
+    await vi.waitFor(() => expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(2));
+  });
+
+  it('a card that opens just as a message goes out: agy turns it down, and the reason is still the card', async () => {
+    // Hand-built order (not observed): the message is written first, then agy asks, then it refuses the message.
+    const at = script(
+      out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/prompt', 3), out('session/prompt', 4),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: '1', method: 'session/request_permission', params: { sessionId: 'S',
+        toolCall: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', kind: 'execute', title: 'a tool', rawInput: { CommandLine: 'ls' } },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } } },
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 4, error: { code: -32603, message: "Can't add this prompt to session S" } } },
+      { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } }, res(3, { stopReason: 'end_turn' }));
+    const r = rig([at]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    void r.manager.send('yc-1', 'go');
+    expect(await r.manager.send('yc-1', 'and this')).toMatchObject({ status: 'not-sent', refused: true, cardWaiting: true });
+    expect(r.sides).toContainEqual(expect.objectContaining({ kind: 'message-undelivered', text: 'and this' }));
+  });
+
   const ECHO = { CommandLine: 'echo hi' };
   const cardFor = (r: Rig) => r.hooks.find((h) => h.type === 'PermissionRequest');
   const answerOf = (r: Rig) => r.sent().find((m) => m.result && m.id === '1')?.result;

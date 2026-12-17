@@ -111,6 +111,8 @@ export type NativeSendResult =
   | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
   // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
   | { status: 'failed'; reason: 'refused' }
+  // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.
+  | { status: 'failed'; reason: 'card-waiting' }
   // Antigravity said nobody is signed in. WHY its own reason: "couldn't take your message" beside the sign-in card would hide what to do.
   | { status: 'failed'; reason: 'signed-out' }
   // An Antigravity chat checks its pictures before sending; `file` names the one that cannot go ('' = all of them together). Nothing was sent.
