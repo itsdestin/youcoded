@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AcpRpcError, AgyAcpClient, AgyProcessError, buildAgyEnv, type AgyExit } from '../src/main/agy/acp-client';
 import { withoutInheritedSession } from '../src/main/inherited-session-env';
 import type { AcpPermissionRequest } from '../src/main/agy/acp-types';
-import { AcpTranslator, permissionOutcome } from '../src/main/agy/acp-translator';
-import { FAKE_AGY, fixturePath, removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
+import { AcpTranslator } from '../src/main/agy/acp-translator';
+import { FAKE_AGY, fixturePath, permissionOutcome, removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
 import { recordedLines } from './helpers/agy-replay';
 
 // The fake replays real agy 1.5.30 traffic (tests/fixtures/agy-acp/*.jsonl). Waiting is always on a promise or
@@ -94,7 +94,6 @@ describe('AgyAcpClient tool calls and permission asks', () => {
     expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     const options = [{ optionId: 'a', name: 'A', kind: 'allow_once' }];
     expect(permissionOutcome(options, 'deny')).toBeNull(); // never invent an option agy did not offer
-    expect(permissionOutcome(options, 'cancel')).toEqual({ outcome: 'cancelled' });
   });
 
   it('answers a permission ask with cancelled when nothing has decided', async () => {

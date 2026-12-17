@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
-import { AcpTranslator, permissionOutcome, permissionResult, toolShape } from '../src/main/agy/acp-translator';
+import { AcpTranslator, toolShape } from '../src/main/agy/acp-translator';
 import type { AcpSessionNotification } from '../src/main/agy/acp-types';
 import { recordedUpdates } from './helpers/agy-acp-harness';
 
@@ -110,16 +110,10 @@ describe('AcpTranslator', () => {
 });
 
 describe('AcpTranslator endings the host must tell apart', () => {
-  it('flags a refusal or max_tokens ending as abnormal beside its turn-complete, and a normal ending or cancel as nothing extra', () => {
+  it('keeps agy\'s reason on a turn that ended early (refusal, max_tokens ...): the screen words it from there', () => {
     for (const reason of ['refusal', 'max_tokens', 'max_turn_requests', 'something_new']) {
       const tr = make(); tr.beginPrompt();
-      const out = tr.endPrompt({ stopReason: reason });
-      expect(out.events[0]).toMatchObject({ type: 'turn-complete', data: { stopReason: reason } });
-      expect(out.side).toEqual([{ kind: 'abnormal-stop', stopReason: reason }]);
-    }
-    for (const reason of ['end_turn', 'cancelled']) {
-      const tr = make(); tr.beginPrompt();
-      expect(tr.endPrompt({ stopReason: reason }).side).toEqual([]);
+      expect(tr.endPrompt({ stopReason: reason })).toMatchObject({ events: [{ type: 'turn-complete', data: { stopReason: reason } }], side: [] });
     }
   });
 
@@ -142,13 +136,5 @@ describe('AcpTranslator endings the host must tell apart', () => {
     const told = (info: { code: number | null; signal: NodeJS.Signals | null }) => make().processExited(info).events.map((e) => (e.data as { text: string }).text);
     expect(told({ code: null, signal: 'SIGKILL' })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
     expect(told({ code: 137, signal: null })).toEqual(['Antigravity stopped unexpectedly (exit code 137). Send again to continue this chat.']);
-  });
-
-  it('always answers a permission ask with a protocol-valid outcome, cancelled when agy offered no matching option', () => {
-    const onlyAllow = [{ optionId: 'a', name: 'A', kind: 'allow_once' }];
-    expect(permissionOutcome(onlyAllow, 'deny')).toBeNull();
-    expect(permissionResult(onlyAllow, 'deny')).toEqual({ outcome: { outcome: 'cancelled' } });
-    expect(permissionResult(onlyAllow, 'allow')).toEqual({ outcome: { outcome: 'selected', optionId: 'a' } });
-    expect(permissionResult([], 'allow')).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });

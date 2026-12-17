@@ -32,23 +32,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); });
 
 describe('the side store', () => {
-  it('keeps live context usage (used/size) and nothing per-turn', () => {
-    applyAgySideUpdate({ sessionId: S, update: { kind: 'usage', used: 9927, size: 1048576, turnUsage: { inputTokens: 9911 } } });
+  it('keeps live context usage (used/size)', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'usage', used: 9927, size: 1048576 } });
     expect(getAgySide(S).usage).toEqual({ used: 9927, size: 1048576 });
-    expect(Object.keys(getAgySide(S))).not.toContain('turnUsage');
   });
-  it('keeps the agent\'s commands, its own mode id, the plan and an abnormal stop; ignores unknown kinds', () => {
+  it('keeps the agent\'s commands and its own mode id; ignores the updates that are only a line in the chat, and kinds it does not know', () => {
     const e = (update: any) => applyAgySideUpdate({ sessionId: S, update });
     e({ kind: 'commands', commands: [{ name: 'goal', description: 'Run until done' }] });
     e({ kind: 'mode', currentModeId: 'accept-edits' });
     e({ kind: 'plan', entries: [{ content: 'Read the file' }] });
-    e({ kind: 'abnormal-stop', stopReason: 'refusal' });
     e({ kind: 'unknown', updateKind: 'x' });
     const s = getAgySide(S);
     expect(s.commands.map((c) => c.name)).toEqual(['goal']);
     expect(s.modeId).toBe('accept-edits');
-    expect(s.plan).toHaveLength(1);
-    expect(s.abnormalStop).toBe('refusal');
+    expect(Object.keys(s).sort()).toEqual(['commands', 'modeId']);
   });
   it('keeps the family, level and level list agy reported, replacing them whole on the next report, and forgets them with the chat', () => {
     const lv = (value: string, name: string) => ({ value, name });
@@ -59,13 +56,8 @@ describe('the side store', () => {
     forgetAgySide(S);
     expect(getAgySide(S).config).toBeUndefined();
   });
-  it('refusal and max_tokens stay distinguishable (the reason is kept as sent)', () => {
-    const a = reduceAgySide({ commands: [], plan: [] }, { kind: 'abnormal-stop', stopReason: 'refusal' });
-    const b = reduceAgySide({ commands: [], plan: [] }, { kind: 'abnormal-stop', stopReason: 'max_tokens' });
-    expect(a.abnormalStop).not.toBe(b.abnormalStop);
-  });
   it('an unchanged update returns the same object (no redraw)', () => {
-    const s0 = reduceAgySide({ commands: [], plan: [] }, { kind: 'mode', currentModeId: 'plan' });
+    const s0 = reduceAgySide({ commands: [] }, { kind: 'mode', currentModeId: 'plan' });
     expect(reduceAgySide(s0, { kind: 'mode', currentModeId: 'plan' })).toBe(s0);
   });
   it('shows a mode in its own words', () => {

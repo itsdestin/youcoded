@@ -1,4 +1,4 @@
-// What Antigravity's sub-agents are doing, put on the call that started them (Task 11). Two sources describe one chat: ACP (always
+// What Antigravity's sub-agents are doing, put on the call that started them. Two sources describe one chat: ACP (always
 // there, but silent about a sub-agent's own work) and the reporter plugin's reports (report-channel.ts; may be late, doubled, out of
 // order or missing). Every event of the chat passes `fromAcp`, every report `report`, and out come the events the chat already knows
 // how to draw: the stamped child events and `background-task` ends of a Claude Code helper. With no reports, `fromAcp` only marks a sub-agent as at work, and as over when the turn ends.

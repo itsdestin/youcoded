@@ -24,7 +24,7 @@ describe.each(AGY_RECORDINGS.filter((n) => n !== 'auth-nokeyring'))('recording %
     expect(recordedEnds(name)).toHaveLength(prompts);
     expect(run.events.filter((e) => e.type === 'user-message')).toHaveLength(prompts);
     expect(run.events.filter((e) => e.type === 'session-error')).toEqual([]);
-    expect(run.side.filter((s) => s.kind === 'unknown' || s.kind === 'abnormal-stop')).toEqual([]);
+    expect(run.drift).toEqual([]);
     expect(run.states.at(-2)).toBe('idle'); // then 'dead': the helper closes the chat
     expect(titles(run)).toHaveLength(1);
   });

@@ -2,7 +2,7 @@
 // resolves the `agy` program once, and turns each host's callbacks into the publishes the rest of the app already
 // understands (transcript events, hook events for permission cards, side updates). Nothing here touches IPC, Electron
 // or the PTY worker: the publishers are injected, so the whole thing is unit-testable against the fake agy.
-// WHY a manager above AgyHost (slice 2a-ii): the host is one chat; the app needs "create / send / stop / destroy by
+// WHY a manager above AgyHost: the host is one chat; the app needs "create / send / stop / destroy by
 // session id" and "destroy everything at quit", exactly what NativeSessionHost is for the native provider.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
 import type { AgySkillsSync } from './skills-sync';
 import type { AgyReporterPlugin } from './reporter-plugin';
 import type { AgyReportChannel } from './report-channel';
-import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
+import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgyChatUpdate, type AgySendResult } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
 import type { AgyNotice } from '../../shared/agy-notice';
@@ -37,9 +37,8 @@ import type { HookEvent, TranscriptEvent } from '../../shared/types';
  * handshake failure is `start-failed` with agy's own words, never a guessed cause. `not-installed` = no `agy` on this
  * computer's PATH (found before anything is spawned). `no-saved-chat` = resume found no saved copy of the chat in our lane.
  */
-export type AgyCreateErrorCode = AgyErrorCode;
 export class AgyCreateError extends Error {
-  constructor(readonly code: AgyCreateErrorCode, message: string, readonly detail = '') {
+  constructor(readonly code: AgyErrorCode, message: string, readonly detail = '') {
     super(message);
     this.name = 'AgyCreateError';
   }
@@ -56,19 +55,12 @@ class AgyAlreadyOpenError extends AgyCreateError {
 /** Should the caller destroy the chat's host and record after a failed create/resume? Never for already-open (the live chat is not ours to kill). */
 export function shouldTearDownAfterFailedStart(error: unknown): boolean { return !(error instanceof AgyAlreadyOpenError); }
 
-/**
- * What the manager publishes beside the host's own side updates. `context-restored`: agy no longer had the conversation, so a
- * new one was started and seeded from OUR saved copy (`included` lines were handed over, `omitted` oldest ones were cut for size).
- * The screen marks it once; the history is NOT sent again.
- */
-type AgyManagerSideUpdate = AgySideUpdate | { kind: 'context-restored'; included: number; omitted: number } | { kind: 'message-undelivered'; uuid: string; text: string };
-
 /** Where the manager's output goes. Every one is injected (the app wires them to the existing channels). */
 export interface AgyPublishers {
   transcript(sessionId: string, event: TranscriptEvent): void;
   /** A hook-shaped event: PermissionRequest / PermissionResolved / PermissionExpired (the shape native publishes). */
   hook(event: HookEvent): void;
-  side(sessionId: string, update: AgyManagerSideUpdate): void;
+  side(sessionId: string, update: AgyChatUpdate): void;
   state?(sessionId: string, state: AgyHostState): void;
   /** A compaction began, or ended without a summary line. A successful one ends with its `compact-summary` transcript event. */
   compaction?(sessionId: string, phase: AgyCompactionPhase): void;
@@ -122,10 +114,10 @@ const PROBE_RETRY_MS = 5 * 60_000;
 /** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
 const PROBE_CLOSE_WAIT_MS = 2000;
 
-/** `modelId` = the family id the person chose; `effort` = the level they chose. Neither given = agy's own defaults, nothing is set. */
 /** The answer to a live model/effort switch: `detail` is agy's own message when it refused. */
 type SetResult = { status: 'switched' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
 
+/** `modelId` = the family id the person chose; `effort` = the level they chose. Neither given = agy's own defaults, nothing is set. */
 export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: string; mode?: string }
 
 export class AgyManager {
@@ -359,7 +351,10 @@ export class AgyManager {
         const attached = await host.resume(saved.acpSessionId);
         if (attached.ok) via = attached.via;
       }
-      if (via === 'reseed') await this.reseed(host, sessionId, saved.cwd);
+      if (via === 'reseed') {
+        await host.start(said?.text);
+        if (said) this.publish.side(sessionId, { kind: 'context-restored', included: said.included, omitted: said.omitted });
+      }
       if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
       this.lastAcpId.set(sessionId, host.agySessionId);
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
@@ -371,12 +366,9 @@ export class AgyManager {
     }
   }
 
-  /** Start a new agy conversation and hand it our saved transcript (labelled, size-capped) as context. */
-  private async reseed(host: AgyHost, sessionId: string, cwd: string): Promise<void> {
-    const events = await this.deps.store!.readEvents(cwd, sessionId);
-    const seed = buildReseed(events);
-    await host.start(seed?.text);
-    if (seed) this.publish.side(sessionId, { kind: 'context-restored', included: seed.included, omitted: seed.omitted });
+  /** One save, to its end. WHY a failure is logged and never thrown: the chat must keep working. */
+  private async saving(what: string, work: Promise<unknown> | undefined, sessionId?: string): Promise<void> {
+    try { await work; } catch (e) { this.deps.log?.(`antigravity ${what} could not be saved`, { ...(sessionId ? { sessionId } : {}), error: String(e) }); }
   }
 
   /**
@@ -387,11 +379,14 @@ export class AgyManager {
   private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, tools: AgyChatTools, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
       sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
-      onModeChange: (mode) => { void this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }).catch((e) => this.deps.log?.('antigravity mode could not be saved', { sessionId, error: String(e) })); },
+      onModeChange: (mode) => { void this.saving('mode', this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }), sessionId); },
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
-        if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
-        this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update);
+        if (update.kind === 'title') {
+          if (!this.takesTitle(sessionId, host.agySessionId)) return;
+          void this.saving('title', this.deps.store?.updateHeader(opts.cwd, sessionId, { title: update.title }), sessionId);
+        }
+        this.publish.side(sessionId, update);
       },
       onCompaction: (phase) => this.publish.compaction?.(sessionId, phase),
       // WHY: the user's line is shown and saved when the message is sent; if agy then refuses it, take it back out of our copy and tell the screen.
@@ -476,9 +471,7 @@ export class AgyManager {
   private persistHeader(sessionId: string, opts: AgyCreateOptions, acpSessionId: string | null): Promise<void> {
     this.lastAcpId.set(sessionId, acpSessionId);
     const store = this.deps.store;
-    if (!store) return Promise.resolve();
-    return store.create({ v: 1, provider: 'antigravity', sessionId, acpSessionId, cwd: opts.cwd, ...(opts.modelId ? { model: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), createdAt: Date.now() })
-      .catch((e) => this.deps.log?.('antigravity chat header could not be saved', { sessionId, error: String(e) }));
+    return this.saving('chat header', store?.create({ v: 1, provider: 'antigravity', sessionId, acpSessionId, cwd: opts.cwd, ...(opts.modelId ? { model: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), createdAt: Date.now() }), sessionId);
   }
 
   private persistEvent(sessionId: string, cwd: string, event: TranscriptEvent, host: AgyHost): void {
@@ -489,23 +482,17 @@ export class AgyManager {
     if (event.type === 'context-clear') {
       const id = host.agySessionId;
       this.lastAcpId.set(sessionId, id);
-      void store.updateHeader(cwd, sessionId, { acpSessionId: id }, event)
-        .then(async (saved) => { if (!saved) await store.append(cwd, event); }) // no readable header to change: keep at least the line
-        .catch((e) => this.deps.log?.('antigravity clear could not be saved', { sessionId, error: String(e) }));
+      void this.saving('clear', store.updateHeader(cwd, sessionId, { acpSessionId: id }, event)
+        .then(async (saved) => { if (!saved) await store.append(cwd, event); }), sessionId); // no readable header to change: keep at least the line
       return;
     }
     // WHY the id check on every event: a crash restart that had to start a NEW agy conversation changes the id; the header must follow or resume would look for the old one.
     const acp = host.agySessionId;
     if (acp && this.lastAcpId.has(sessionId) && this.lastAcpId.get(sessionId) !== acp) {
       this.lastAcpId.set(sessionId, acp);
-      void store.updateHeader(cwd, sessionId, { acpSessionId: acp }).catch((e) => this.deps.log?.('antigravity session id could not be saved', { sessionId, error: String(e) }));
+      void this.saving('session id', store.updateHeader(cwd, sessionId, { acpSessionId: acp }), sessionId);
     }
-    void store.append(cwd, event).catch((e) => this.deps.log?.('antigravity transcript line could not be saved', { sessionId, error: String(e) }));
-  }
-
-  private persistSide(sessionId: string, cwd: string, update: AgySideUpdate): void {
-    if (update.kind !== 'title' || !this.deps.store) return;
-    void this.deps.store.updateHeader(cwd, sessionId, { title: update.title }).catch((e) => this.deps.log?.('antigravity title could not be saved', { sessionId, error: String(e) }));
+    void this.saving('transcript line', store.append(cwd, event), sessionId);
   }
 
   /** Name the failure from what agy or the spawn actually said. Only its recorded "Authentication required" answer is "signed out". */
@@ -537,7 +524,7 @@ export class AgyManager {
     this.observe('ready');
     this.listSignIn = this.signIn;
     // WHY keepCurrent on a resume: a resumed chat reports ITS last choice, which is not agy's default (the cache's `current`).
-    void this.deps.modelCache?.record(setup, { keepCurrent: via === 'resume' }).catch((e) => this.deps.log?.('antigravity model list could not be saved', { error: String(e) }));
+    void this.saving('model list', this.deps.modelCache?.record(setup, { keepCurrent: via === 'resume' }));
   }
 
   /**
@@ -551,6 +538,7 @@ export class AgyManager {
     if (!cache) return { data: null, probing: false };
     const now = (this.deps.now ?? Date.now)();
     const saved = await cache.read();
+    const failedRecently = !!this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;
     if (saved) {
       // WHY a saved list no longer ends the story: signed-out / not-installed were only ever re-checked at app restart, so a person
       // who signed in (or installed agy) kept seeing the old status. A read while the status is one of those asks again, at most
@@ -558,13 +546,17 @@ export class AgyManager {
       const s = this.observed;
       const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
       // A list from before the sign-in changed is asked for again by the first read after it (or by the first chat to reconnect).
-      const otherAccount = s.state === 'ready' && this.listSignIn !== this.signIn && !(this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS);
-      if ((stale || otherAccount) && !this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+      const otherAccount = s.state === 'ready' && this.listSignIn !== this.signIn && !failedRecently;
+      if (stale || otherAccount) this.startProbe(cache);
       return { data: saved, probing: false };
     }
-    const failedRecently = this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;
-    if (!this.probing && !failedRecently && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+    if (!failedRecently) this.startProbe(cache);
     return { data: null, probing: this.probing !== null };
+  }
+
+  /** One probe at a time, and never beside a chat that is starting (its own answer brings the list). */
+  private startProbe(cache: AgyModelCache): void {
+    if (!this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
   }
 
   /** Like modelsNow, but waits for a probe it started (or one already running). Null = unknown. */
@@ -675,8 +667,7 @@ export class AgyManager {
     if (!cwd || !this.deps.store) return;
     // WHY the effort rewritten on a family switch: agy may have reset it (carbon has no 'xhigh'); the saved level must be one that chat really has.
     const effort = patch.effort ?? host.chosenEffort;
-    await this.deps.store.updateHeader(cwd, sessionId, { ...patch, ...(effort ? { effort } : {}) })
-      .catch((e) => this.deps.log?.('antigravity model choice could not be saved', { sessionId, error: String(e) }));
+    await this.saving('model choice', this.deps.store.updateHeader(cwd, sessionId, { ...patch, ...(effort ? { effort } : {}) }), sessionId);
   }
 
   /** permission:respond for an Antigravity card, permission or question (one id never names both). False when the id is not an open Antigravity ask (the caller tries the next router). */
@@ -704,7 +695,7 @@ export class AgyManager {
     if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
     // WHY started now and awaited below: the secrets stop working at once; only removing the file takes time.
     const toolsGone = this.appTools.forget(sessionId);
-    const storeCwd = this.cwds.get(sessionId);
+    const cwd = this.cwds.get(sessionId);
     this.cwds.delete(sessionId);
     // WHY host first: its destroy answers agy's open asks `cancelled` (and writes those answers) before closing the pipe;
     // the cards are then expired for the renderer (the dead-state hook already did it; this is the idempotent backstop).
@@ -712,7 +703,6 @@ export class AgyManager {
     await toolsGone;
     this.closeCards(sessionId);
     // WHY after the host closed: its last streamed part is still merging in the store; write it before the chat is gone.
-    const cwd = storeCwd;
     this.lastAcpId.delete(sessionId);
     this.namedBy.delete(sessionId);
     if (cwd && this.deps.store) await this.deps.store.flush(cwd, sessionId).catch(() => { /* benign: logged by the write itself on the next read; nothing more to do at close */ });

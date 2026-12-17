@@ -1,4 +1,4 @@
-// Stable error codes for an Antigravity chat that could not start or resume. The renderer (slice 2b) switches on the CODE, never on wording.
+// Stable error codes for an Antigravity chat that could not start or resume. The renderer switches on the CODE, never on wording.
 // WHY the code rides in the message: a failed session:create reaches the screen (and a phone) as an Error message only; a prefix survives every transport.
 // Every code names only what the spawn or agy's own ACP answer actually said (docs/error-message-standards.md): none is a guessed cause.
 const AGY_ERROR_CODES = [

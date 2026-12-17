@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgyAcpClient, type AgyNotification } from '../../src/main/agy/acp-client';
-import type { AcpSessionNotification } from '../../src/main/agy/acp-types';
+import type { AcpPermissionOption, AcpPermissionOutcome, AcpSessionNotification } from '../../src/main/agy/acp-types';
 
 export const FAKE_AGY = fileURLToPath(new URL('./fake-agy-acp.mjs', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy-acp/', import.meta.url));
@@ -25,6 +25,12 @@ export interface FakeRun {
   /** Every line the client wrote, parsed — read from the fake's own log, so it is what really crossed the pipe. */
   sent(): Array<Record<string, any>>;
   dispose(): Promise<void>;
+}
+
+/** The answer for a plain Allow or Deny: one of the options agy offered, or null when it offered none of that kind. */
+export function permissionOutcome(options: AcpPermissionOption[], decision: 'allow' | 'deny'): AcpPermissionOutcome | null {
+  const picked = options.find((o) => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
+  return picked ? { outcome: 'selected', optionId: picked.optionId } : null;
 }
 
 const dirs: string[] = [];

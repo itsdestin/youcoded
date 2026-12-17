@@ -14,7 +14,7 @@ import {
 
 export { AcpRpcError, AgyProcessError } from './acp-types';
 
-// WHY the whole environment, less a short list (it used to be an allow-list): agy runs the person's own commands, and with only a few
+// WHY the whole environment, less a short list: agy runs the person's own commands, and with only a few
 // names let through, git over SSH (SSH_AUTH_SOCK) and Android or Java builds (ANDROID_HOME, JAVA_HOME) failed in an Antigravity chat
 // but worked in a Claude one. Same rule as Claude Code sessions (inherited-session-env.ts), plus the two lists below.
 // The sign-in needs it too: agy opens its page with `xdg-open`, which picks the browser from the desktop's variables. Without

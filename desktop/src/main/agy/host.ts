@@ -1,10 +1,10 @@
 // AgyHost: one Antigravity chat = one `agy acp` process, driven through AgyAcpClient and translated by AcpTranslator.
-// Standalone by design (slice 2a-i): it knows nothing of IPC, the renderer or persistence; callers hand it callbacks.
+// Standalone by design: it knows nothing of IPC, the renderer or persistence; callers hand it callbacks.
 // WHY a host class above the client: the client is a protocol pipe; the chat needs lifecycle (start/resume/restart),
 // a send contract the renderer's "uncertain -> restore text, never resend" rule can use, and permission bookkeeping.
 import { randomUUID } from 'node:crypto';
 import { AgyAcpClient, type AgyAgentRequest, type AgyClientOptions, type AgyExit, type AgyNotification } from './acp-client';
-import { AcpTranslator, permissionResult } from './acp-translator';
+import { AcpTranslator } from './acp-translator';
 import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from './mcp-calls';
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, agentWords, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
@@ -13,9 +13,12 @@ import { later } from './helpers';
 import { ownFilesOf } from './own-files';
 import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
+import type { AgySideUpdate } from '../../shared/agy-side-update';
 import type { TranscriptEvent } from '../../shared/types';
 
 type Client = AgyAcpClient;
+/** The one answer to a permission ask that is always valid and allows nothing. */
+const ASK_CANCELLED = { outcome: { outcome: 'cancelled' } };
 /** How long one Compact may take before YouCoded gives up on it (agy reports no progress and sets no limit of its own). */
 export const COMPACT_LIMIT_MS = 10 * 60_000;
 /** After giving up and asking agy to cancel: how long it gets to answer before its process is replaced. */
@@ -24,15 +27,13 @@ const COMPACT_CANCEL_WAIT_MS = 10_000;
 const COMPACT_UNFINISHED = 'Compacting did not finish.';
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
 
-type SideUpdate = ReturnType<AcpTranslator['update']>['side'][number];
 /**
  * A permission side update, as the card needs it (the translator's own ask shape). `mcpCall` = the tool-server call behind the ask,
  * with the server's REAL name (what is judged; the card shows the plain name). `specialist` = set when a sub-agent asks (subagents.ts).
  */
-export type AgyPermissionAsk = Extract<SideUpdate, { kind: 'permission' }>['ask'] & { mcpCall?: McpCall; specialist?: AgyAskOwner };
-/** Every non-permission side update (title, usage, commands, mode, plan, abnormal-stop, unknown). */
-// WHY `config` is added here: the host (not the translator) reads config options, because it must keep them to validate choices.
-export type AgySideUpdate = Exclude<SideUpdate, { kind: 'permission' }> | ({ kind: 'config' } & import('../../shared/agy-model-types').AgyConfigState) | { kind: 'question-skipped' };
+export type AgyPermissionAsk = Extract<ReturnType<AcpTranslator['update']>['side'][number], { kind: 'permission' }>['ask'] & { mcpCall?: McpCall; specialist?: AgyAskOwner };
+/** Everything a chat tells the app beside its transcript and its cards: what the screens are sent, and the title (named through the app's own path). */
+export type AgyChatUpdate = AgySideUpdate | { kind: 'title'; title: string };
 
 export interface AgyHostOptions {
   /** The YouCoded session id every emitted TranscriptEvent carries. */
@@ -58,18 +59,13 @@ export interface AgyHostOptions {
   /** Injectable so tests can count or fail spawns. Default: `new AgyAcpClient(options)`. */
   clientFactory?: (options: AgyClientOptions) => Client;
   onTranscriptEvent: (event: TranscriptEvent) => void;
-  onSideUpdate?: (update: AgySideUpdate) => void;
+  onSideUpdate?: (update: AgyChatUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
   /** agy asked a multiple-choice question; answer it with `respondQuestion`. */
   onQuestion?: (ask: AgyQuestionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
   /** Every successful start / resume hands over agy's own answer (it names the models agy offers). Never thrown into: a failing callback is ignored. */
   onSetup?: (setup: AcpSessionSetup, via: 'new' | 'resume') => void;
-  /**
-   * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
-   * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
-   * WHY here: without it the new conversation began empty while the saved header was rewritten to its id - silent loss of context.
-   */
   /** The user's line was shown/saved when sent, but agy then refused the message: the caller removes that line (its uuid) again. */
   onUndelivered?: (info: { uuid: string; text: string }) => void;
   /** agy answered a turn with an error, or ended it abnormally (not a crash, not signed out). The manager then checks whether a plan limit explains it. */
@@ -80,6 +76,11 @@ export interface AgyHostOptions {
   later?: (fn: () => void, ms: number) => () => void;
   /** A compaction began, or ended without a summary line (stopped, failed). A successful one ends with its `compact-summary` event. */
   onCompaction?: (phase: AgyCompactionPhase) => void;
+  /**
+   * After a crash, when agy no longer has the conversation, the next send starts a NEW agy conversation. This hands the host the
+   * seed built from the caller's saved copy (the same one a resume-after-restart uses). Absent: the send answers not-sent + needsReseed.
+   * WHY needed: without it the new conversation would begin empty, and the saved chat's context would be lost without a word.
+   */
   reseed?: () => Promise<{ text: string; included: number; omitted: number } | null>;
   onContextRestored?: (info: { included: number; omitted: number }) => void;
   /** Something agy sent that this build does not understand (it updates weekly). Type and tool name ONLY, never content. */
@@ -542,7 +543,7 @@ export class AgyHost {
       this.translator.beginPrompt();
       this.setState('running');
       // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
-      // stamping the line at the answer (as before) put it AFTER the reply it influenced, in the chat and in the saved transcript.
+      // stamping the line at the answer would put it AFTER the reply it influenced, in the chat and in the saved transcript.
       // If agy then refuses the message the line is taken back (onUndelivered).
       this.subagents.fromAcp(line);
       client.prompt(sessionId, [{ type: 'text', text }, ...attachments]).then(
@@ -716,7 +717,6 @@ export class AgyHost {
 
   /** Delivered: settle the send (the user's line was already emitted when the prompt was written). */
   private markDelivered(pending: PendingSend): void {
-    if (pending.done) return;
     pending.settle({ status: 'delivered', steered: pending.steer });
   }
 
@@ -753,8 +753,7 @@ export class AgyHost {
     if (this.replaying) return;
     if (n.method !== 'session/update') { this.drift('unknown notification', n.method); return; }
     if (!isRecord(n.params)) { this.drift('unusable update', n.method); return; }
-    // A streamed update proves a FIRST prompt (not a steer) was accepted.
-    for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending);
+    this.firstPromptAccepted();
     const u = isRecord(n.params.update) ? n.params.update : null;
     if (u?.sessionUpdate === 'config_option_update') this.noteConfig(u.configOptions);
     if (u?.sessionUpdate === 'current_mode_update' && typeof u.currentModeId === 'string' && this.config) {
@@ -791,7 +790,7 @@ export class AgyHost {
         const specialist = this.subagents.ownerOf(side.ask.toolUseId);
         this.options.onPermissionRequest?.(specialist ? { ...side.ask, specialist } : side.ask);
       }
-      else this.options.onSideUpdate?.(side);
+      else if (side.kind !== 'unknown') this.options.onSideUpdate?.(side); // an unknown one was noted in the log (onNotification)
     }
   }
 
@@ -824,8 +823,8 @@ export class AgyHost {
       this.drift('unanswerable request', request.method, tool);
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
-    if (client !== this.client || this.destroyed) return Promise.resolve(permissionResult([], 'cancel'));
-    this.askProvesDelivery();
+    if (client !== this.client || this.destroyed) return Promise.resolve(ASK_CANCELLED);
+    this.firstPromptAccepted();
     const params = request.params as unknown as AcpPermissionRequest;
     let translation: ReturnType<AcpTranslator['permissionRequest']>;
     let mcpCall: McpCall | undefined;
@@ -835,11 +834,11 @@ export class AgyHost {
     } catch {
       // WHY cancelled: an ask that cannot be drawn cannot be judged, and cancelled is the valid answer that allows nothing.
       this.drift('unusable permission request', request.method, params.toolCall.name);
-      return Promise.resolve(permissionResult([], 'cancel'));
+      return Promise.resolve(ASK_CANCELLED);
     }
     return new Promise<unknown>((resolve) => {
       const ask = translation.side.find((u) => u.kind === 'permission');
-      if (!ask || ask.kind !== 'permission') { resolve(permissionResult([], 'cancel')); return; }
+      if (!ask || ask.kind !== 'permission') { resolve(ASK_CANCELLED); return; }
       // WHY from agy's own message, not the translated card: the card's server name is for reading; only the real one proves whose tool it is.
       if (mcpCall) (ask.ask as AgyPermissionAsk).mcpCall = mcpCall;
       // WHY register before emitting: a callback may answer synchronously.
@@ -848,14 +847,14 @@ export class AgyHost {
     });
   }
 
-  // WHY an ask proves a FIRST prompt was accepted (same reasoning as a streamed update in onNotification): agy can ask before it
-  // streams a single chunk, and without this send() would not resolve until the card is answered, leaving the composer waiting.
-  private askProvesDelivery(): void { for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending); }
+  // A streamed update or an ask proves a FIRST prompt (not a steer) was accepted. WHY an ask too: agy can ask before it streams a
+  // single chunk, and send() would then not resolve until the card is answered, leaving the composer waiting.
+  private firstPromptAccepted(): void { for (const pending of [...this.awaiting]) if (!pending.steer) this.markDelivered(pending); }
 
   /** agy's `elicitation/create`: a question card (onQuestion) that waits for `respondQuestion`. A form we cannot draw is declined, and said so. */
   private askQuestion(client: Client, request: AgyAgentRequest): Promise<unknown> {
     if (client !== this.client || this.destroyed) return Promise.resolve(QUESTION_CLOSED.reply);
-    this.askProvesDelivery();
+    this.firstPromptAccepted();
     const fields = parseQuestionForm(request.params);
     const callId = isRecord(request.params) && typeof request.params.toolCallId === 'string' && request.params.toolCallId !== '' ? request.params.toolCallId : undefined;
     if (!fields) {
@@ -896,7 +895,7 @@ export class AgyHost {
     const offered = ask.options.some((o) => o.optionId === optionId);
     // Only the person ever picks this option: an ask that closes by itself is answered 'cancelled'.
     if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) this.subagents.refused(ask.toolUseId);
-    ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : permissionResult(ask.options, 'cancel'));
+    ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : ASK_CANCELLED);
     return true;
   }
 

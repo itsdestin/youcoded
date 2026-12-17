@@ -1,4 +1,4 @@
-// What Claude Code has enabled, as a fingerprint, plus the importer-output parser (slice 4: skills for Antigravity).
+// What Claude Code has enabled, as a fingerprint, plus the importer-output parser (skills for Antigravity).
 // Pure async fs, every root injected so tests hand it a temp home. Reads only Claude's own files
 // (Claude's settings via claude-settings.ts, ~/.claude/plugins/installed_plugins.json, each plugin's manifest) — never anything under ~/.gemini.
 import fs from 'node:fs';

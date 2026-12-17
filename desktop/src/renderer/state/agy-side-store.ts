@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AgyConfigState } from '../../shared/agy-model-types';
 import type { AgySideUpdateEvent } from '../../shared/agy-side-update';
-import type { AcpCommand, AcpPlanEntry } from '../../main/agy/acp-types';
+import type { AcpCommand } from '../../main/agy/acp-types';
 
 export interface AgySideState {
   /** Live context size from agy (tokens used / window). ACP gives NO per-turn token totals, so nothing else is kept. */
@@ -16,14 +16,11 @@ export interface AgySideState {
   modeId?: string;
   /** A mode change was asked for and Antigravity has not answered yet. */
   modePending?: boolean;
-  plan: AcpPlanEntry[];
   /** The family and thinking level agy reports for this chat, and the levels that family offers (undefined until agy has reported). */
   config?: AgyConfigState;
-  /** The last turn that ended for a reason other than end_turn (refusal, max_tokens, ...). */
-  abnormalStop?: string;
 }
 
-const EMPTY: AgySideState = Object.freeze({ commands: [], plan: [] }) as AgySideState;
+const EMPTY: AgySideState = Object.freeze({ commands: [] }) as AgySideState;
 const states = new Map<string, AgySideState>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
@@ -51,15 +48,13 @@ export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['up
     // WHY the `config` report wins once it names a mode: the host sends one at every mode change, after a saved mode is put back too; this older
     // message can repeat what a conversation OPENED in (Default), and the chip would claim more asking than there is.
     case 'mode': return prev.modeId === update.currentModeId || prev.config?.mode ? prev : { ...prev, modeId: update.currentModeId };
-    case 'plan': return { ...prev, plan: update.entries };
     // WHY the whole state replaced: it is one fact (family + level + that family's levels) that always changes together.
     case 'config': return {
       ...prev, ...(update.mode ? { modeId: update.mode } : {}),
       config: { family: update.family, levels: update.levels, ...(update.level ? { level: update.level } : {}), ...(update.mode ? { mode: update.mode } : {}), ...(update.modes ? { modes: update.modes } : {}) },
     };
-    case 'abnormal-stop': return { ...prev, abnormalStop: update.stopReason };
-    // Not stored: context-restored becomes one note in the chat; unknown kinds have no surface yet.
-    case 'context-restored': case 'unknown': case 'message-undelivered': case 'question-skipped': return prev;
+    // The rest is not stored: each becomes (or takes back) a line in the chat (agy-side-feed.ts). A kind only a newer computer sends is skipped.
+    default: return prev;
   }
 }
 
@@ -84,8 +79,8 @@ export function getAgySide(sessionId: string | null | undefined): AgySideState {
 }
 
 /**
- * Drop one chat's side state. WHY: a resumed chat REUSES its id, so without this it would show the old chat's commands, mode,
- * usage and abnormal-stop until agy happened to resend each. Called when a chat is destroyed or removed locally.
+ * Drop one chat's side state. WHY: a resumed chat REUSES its id, so without this it would show the old chat's commands, mode
+ * and usage until agy happened to resend each. Called when a chat is destroyed or removed locally.
  */
 export function forgetAgySide(sessionId: string): void {
   if (!states.delete(sessionId)) return;

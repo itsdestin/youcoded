@@ -4,10 +4,11 @@
 // Two outputs, deliberately separate:
 //   events — what the chat timeline draws (the existing TranscriptEvent union; no new event types).
 //   side   — everything ACP says that is NOT a transcript line (title, usage, command list, mode, plan,
-//            permission asks); slice 2 routes these to the naming, status bar, drawer and permission-card paths.
+//            permission asks); the host and manager route these to the naming, status bar, drawer and card paths.
 import { randomUUID } from 'node:crypto';
 import type { TranscriptEvent, TranscriptUsage } from '../../shared/types';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
+import type { AgySideUpdate } from '../../shared/agy-side-update';
 import {
   AgyProcessError, agentWords, isRecord, isSignedOut,
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
@@ -36,19 +37,14 @@ interface AgyPermissionAsk {
   meta?: unknown;
 }
 
-type AgySideUpdate =
+type TranslatedSide =
+  | Extract<AgySideUpdate, { kind: 'usage' | 'commands' | 'mode' | 'plan' }>
   | { kind: 'title'; title: string }
-  | { kind: 'usage'; used?: number; size?: number; turnUsage?: AcpTurnUsage }
-  | { kind: 'commands'; commands: AcpCommand[] }
-  | { kind: 'mode'; currentModeId: string }
-  | { kind: 'plan'; entries: AcpPlanEntry[] }
   | { kind: 'permission'; ask: AgyPermissionAsk }
-  /** A turn ended for a reason other than `end_turn` (refusal, max_tokens, max_turn_requests, or one this build does not know). The turn-complete event carries the same `stopReason`; this is the unmissable copy for the host to surface. */
-  | { kind: 'abnormal-stop'; stopReason: string }
   /** An update kind this build does not know. Carried (never dropped silently, never crashed on) so drift is visible. */
   | { kind: 'unknown'; updateKind: string };
 
-export interface AcpTranslation { events: TranscriptEvent[]; side: AgySideUpdate[] }
+export interface AcpTranslation { events: TranscriptEvent[]; side: TranslatedSide[] }
 
 export interface TranslatorOptions {
   /** The YouCoded session id the events belong to. */
@@ -250,10 +246,7 @@ export class AcpTranslator {
         ...(usage ? { usage } : {}),
       }));
     }
-    // WHY a side update too: `refusal` and `max_tokens` end the turn without an answer, and as a plain turn-complete they
-    // looked like a normal ending. The host decides how to show them (no UI in slice 1); the kind makes them findable.
-    const normal = result.stopReason === 'end_turn' || result.stopReason === 'cancelled';
-    return { events, side: normal ? [] : [{ kind: 'abnormal-stop', stopReason: String(result.stopReason) }] };
+    return { events, side: [] };
   }
 
   /**
@@ -283,7 +276,7 @@ export class AcpTranslator {
 
   /**
    * A failed `session/prompt`. Never guesses a cause: states what agy said.
-   * WHO CALLS WHAT (the host, slice 2): call this for the prompt's rejection, and `processExited` from the client's 'exit'
+   * WHO CALLS WHAT (the host): call this for the prompt's rejection, and `processExited` from the client's 'exit'
    * event. They can both fire for one crash (the client rejects the pending prompt with an AgyProcessError AND emits
    * 'exit'); that is safe — a rejection that is an AgyProcessError returns nothing here, because `processExited` is the
    * ONE place that reports a dead process, so the user sees a single session-error line however the host wires it.
@@ -352,8 +345,8 @@ export class AcpTranslator {
         return title ? { events: [], side: [{ kind: 'title', title }] } : EMPTY;
       }
       case 'usage_update': {
-        const x = u as { used?: number; size?: number; _meta?: { antigravity?: { turnUsage?: AcpTurnUsage } } };
-        return { events: [], side: [{ kind: 'usage', used: x.used, size: x.size, turnUsage: x._meta?.antigravity?.turnUsage }] };
+        const x = u as { used?: number; size?: number };
+        return { events: [], side: [{ kind: 'usage', used: x.used, size: x.size }] };
       }
       case 'available_commands_update': return { events: [], side: [{ kind: 'commands', commands: (u as { availableCommands?: AcpCommand[] }).availableCommands ?? [] }] };
       case 'current_mode_update': {
@@ -552,21 +545,4 @@ export class AcpTranslator {
     }
     return out;
   }
-}
-
-/**
- * Which of agy's own options a plain Allow or Deny maps to; null when it offered none of that kind (never invent an id).
- * NOT a wire answer: `null` must never be sent as `{outcome: null}`. Hosts use `permissionResult`, which turns null into
- * `{outcome:'cancelled'}` — the one answer that is always protocol-valid and never allows anything.
- */
-export function permissionOutcome(options: AcpPermissionOption[], decision: 'allow' | 'deny' | 'cancel'): AcpPermissionOutcome | null {
-  if (decision === 'cancel') return { outcome: 'cancelled' };
-  const kinds = decision === 'allow' ? ['allow_once'] : ['reject_once'];
-  const picked = options.find((o) => kinds.includes(o.kind));
-  return picked ? { outcome: 'selected', optionId: picked.optionId } : null;
-}
-
-/** The `session/request_permission` RESULT for a plain decision: always protocol-valid. No matching option => cancelled (a refusal that invents nothing). */
-export function permissionResult(options: AcpPermissionOption[], decision: 'allow' | 'deny' | 'cancel'): { outcome: AcpPermissionOutcome } {
-  return { outcome: permissionOutcome(options, decision) ?? { outcome: 'cancelled' } };
 }

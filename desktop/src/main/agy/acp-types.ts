@@ -16,7 +16,7 @@ export interface JsonRpcMessage {
 
 type AcpStopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
 
-/** Per-turn token counts as `session/prompt`'s result and usage_update._meta.antigravity.turnUsage carry them. */
+/** Per-turn token counts, as `session/prompt`'s result carries them. */
 export interface AcpTurnUsage {
   inputTokens?: number;
   outputTokens?: number;
@@ -103,7 +103,7 @@ type AcpSessionUpdate =
   | ({ sessionUpdate: 'tool_call_update' } & AcpToolCallFields)
   | { sessionUpdate: 'plan'; entries?: AcpPlanEntry[] }
   | { sessionUpdate: 'session_info_update'; title?: string | null; updatedAt?: string | null }
-  | { sessionUpdate: 'usage_update'; used?: number; size?: number; cost?: unknown; _meta?: { antigravity?: { turnUsage?: AcpTurnUsage } } }
+  | { sessionUpdate: 'usage_update'; used?: number; size?: number; cost?: unknown }
   | { sessionUpdate: 'available_commands_update'; availableCommands?: AcpCommand[] }
   | { sessionUpdate: 'current_mode_update'; currentModeId?: string }
   | { sessionUpdate: 'config_option_update'; configOptions?: unknown[] }

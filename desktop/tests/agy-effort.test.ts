@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
-import { AgyHost, type AgyHostOptions, type AgySideUpdate } from '../src/main/agy/host';
+import { AgyHost, type AgyHostOptions, type AgyChatUpdate } from '../src/main/agy/host';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 
 // Family and thinking level are TWO config options (measured against the real agy, 2026-12-14). The fake runs with AGY_FAKE_CONFIG=1: it
@@ -30,7 +30,7 @@ function script(resume = false): string {
 }
 
 function rig(over: Partial<AgyHostOptions> = {}, resume = false) {
-  const sides: AgySideUpdate[] = []; const logs: string[] = []; const events: Array<{ type: string; data?: unknown }> = [];
+  const sides: AgyChatUpdate[] = []; const logs: string[] = []; const events: Array<{ type: string; data?: unknown }> = [];
   const host = new AgyHost({
     sessionId: 'yc-1', cwd: tmp, onSideUpdate: (u) => sides.push(u), onTranscriptEvent: (e) => events.push(e),
     clientFactory: (options) => {
@@ -41,7 +41,7 @@ function rig(over: Partial<AgyHostOptions> = {}, resume = false) {
   });
   hosts.push(host);
   const sent = () => logs.flatMap((l) => fs.readFileSync(l, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x) as Record<string, any>));
-  const configs = () => sides.filter((s): s is Extract<AgySideUpdate, { kind: 'config' }> => s.kind === 'config');
+  const configs = () => sides.filter((s): s is Extract<AgyChatUpdate, { kind: 'config' }> => s.kind === 'config');
   return { host, sides, sent, configs, events };
 }
 

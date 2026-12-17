@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyProcessError } from '../src/main/agy/acp-types';
-import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySideUpdate } from '../src/main/agy/host';
+import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgyChatUpdate } from '../src/main/agy/host';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
 
@@ -37,7 +37,7 @@ interface Spawn { fixture: string; env?: Record<string, string> }
 interface Rig {
   host: AgyHost;
   events: TranscriptEvent[];
-  sides: AgySideUpdate[];
+  sides: AgyChatUpdate[];
   asks: AgyPermissionAsk[];
   states: AgyHostState[];
   clients: AgyAcpClient[];
@@ -47,7 +47,7 @@ interface Rig {
 
 /** Each spawn the host makes gets the next entry of `spawns` (the last one repeats). */
 function rig(spawns: Spawn[], over: Partial<AgyHostOptions> = {}, sessionId = 'yc-1'): Rig {
-  const events: TranscriptEvent[] = []; const sides: AgySideUpdate[] = []; const asks: AgyPermissionAsk[] = []; const states: AgyHostState[] = [];
+  const events: TranscriptEvent[] = []; const sides: AgyChatUpdate[] = []; const asks: AgyPermissionAsk[] = []; const states: AgyHostState[] = [];
   const clients: AgyAcpClient[] = []; const logs: string[] = [];
   const host = new AgyHost({
     sessionId, cwd: tmp,

@@ -165,11 +165,11 @@ describe('the Antigravity side state of a chat', () => {
     } });
     await screen.findByLabelText('Settings');
     act(() => push({ sessionId: AGY_ID, update: { kind: 'mode', currentModeId: 'accept-edits' } }));
-    act(() => push({ sessionId: AGY_ID, update: { kind: 'abnormal-stop', stopReason: 'refusal' } }));
+    act(() => push({ sessionId: AGY_ID, update: { kind: 'usage', used: 1, size: 2 } }));
     expect(getAgySide(AGY_ID).modeId).toBe('accept-edits');
     await act(async () => { await window.claude.session.destroy(AGY_ID); });
     expect(getAgySide(AGY_ID).modeId).toBeUndefined();
-    expect(getAgySide(AGY_ID).abnormalStop).toBeUndefined();
+    expect(getAgySide(AGY_ID).usage).toBeUndefined();
   });
 });
 

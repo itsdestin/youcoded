@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgyAcpClient, type AgyNotification } from '../../src/main/agy/acp-client';
-import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySendResult, type AgySideUpdate } from '../../src/main/agy/host';
+import { AgyHost, type AgyHostOptions, type AgyHostState, type AgyPermissionAsk, type AgySendResult, type AgyChatUpdate } from '../../src/main/agy/host';
 import { isRecord, type AcpContentBlock, type AcpSessionSetup, type JsonRpcMessage } from '../../src/main/agy/acp-types';
 import { QUESTION_DISMISSED, type AgyQuestionAnswer, type AgyQuestionAsk, type AgyQuestionReply } from '../../src/main/agy/questions';
 import type { TranscriptEvent } from '../../src/shared/types';
@@ -53,14 +53,16 @@ export interface ReplayCard { id: string; name: string; input: Record<string, un
 export interface ReplayRequest { id: string | number; method: string; params: unknown; result?: unknown; error?: { code: number; message: string } }
 export type ReplayEntry =
   | { kind: 'event'; event: TranscriptEvent } | { kind: 'ask'; ask: AgyPermissionAsk }
-  | { kind: 'side'; update: AgySideUpdate } | { kind: 'state'; state: AgyHostState };
+  | { kind: 'side'; update: AgyChatUpdate } | { kind: 'state'; state: AgyHostState };
 
 export interface AgyReplay {
   events: TranscriptEvent[];
   asks: AgyPermissionAsk[];
   questions: AgyQuestionAsk[];
-  side: AgySideUpdate[];
+  side: AgyChatUpdate[];
   states: AgyHostState[];
+  /** What the app did not understand (it goes to the log only). */
+  drift: string[];
   /** All four of the above in the one order they happened. */
   timeline: ReplayEntry[];
   /** What `host.send` answered, one per recorded prompt. */
@@ -105,7 +107,7 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
   const chosen = (configId: string): string | undefined => steps.find((s) => s.method === 'session/set_config_option' && s.params.configId === configId)?.params.value;
 
   const run: AgyReplay = {
-    events: [], asks: [], questions: [], side: [], states: [], timeline: [], sends: [], requests: [], sent: [],
+    events: [], asks: [], questions: [], side: [], states: [], drift: [], timeline: [], sends: [], requests: [], sent: [],
     cards: () => foldCards(run.events),
     text: () => run.events.map((e) => (e.type === 'assistant-text' ? e.data.text : '')).join(''),
   };
@@ -136,6 +138,7 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
     },
     clientFactory: (o) => { client = new AgyAcpClient(o); client.on('notification', (n: AgyNotification) => { if (n.method === 'session/update') { updates += 1; wakeUpdates(); } }); return client; },
     onTranscriptEvent: (event) => { run.events.push(event); run.timeline.push({ kind: 'event', event }); extra.onTranscriptEvent?.(event); },
+    onDrift: (what, data) => { if (data.type !== 'fake/finished') run.drift.push(`${what}: ${data.type}`); },
     onSideUpdate: (update) => { run.side.push(update); run.timeline.push({ kind: 'side', update }); extra.onSideUpdate?.(update); },
     onStateChange: (state) => {
       run.states.push(state); run.timeline.push({ kind: 'state', state }); extra.onStateChange?.(state);
