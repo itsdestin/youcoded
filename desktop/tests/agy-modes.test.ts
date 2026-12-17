@@ -156,6 +156,16 @@ describe('the choice survives', () => {
     expect(await saved(r.store)).toBe('auto');
   });
 
+  it('Clear right after a reopen keeps the mode too', async () => {
+    const { store, manager } = await chosen('plan');
+    await manager.destroy('yc-1');
+    const b = rig([script('session/resume'), script('session/new')], store);
+    await b.manager.resume('yc-1');
+    expect(await b.manager.clear('yc-1')).toEqual({ ok: true });
+    expect(b.asked(1)).toEqual(['plan']);
+    expect(b.shown()).toBe('plan');
+  });
+
   it('a slow answer while reopening does not close the chat: it opens in the real mode, and a late change is followed', async () => {
     const { store, manager } = await chosen('plan');
     await manager.destroy('yc-1');

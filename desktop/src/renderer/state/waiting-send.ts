@@ -9,6 +9,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { reportSendFailure } from './native-send-copy';
+import { isAppCommandInAgyChat } from './agy-slash-commands';
 import { peekFirstMessage, takeFirstMessage, type HeldMessage } from './past-chat-reader';
 import { sendBlock } from './pty-input-gate';
 import { canDrawSendNow, retainFailedOutgoing, sendToClaudeCode, sendToNative } from './submit-outgoing';
@@ -27,8 +28,9 @@ export function sendWaitingOffScreen({ tabId, provider, session, dispatch, toast
   const held = peekFirstMessage(tabId);
   if (!held) return;
   if (nativeStartupBlocked(getNativeStartup(tabId))) return; // a built-in chat that is not ready yet (no other kind has a startup state): it goes out when it is, or when looked at
-  // WHY left waiting: a slash command acts on the screen it is typed in (menus, pickers), so it runs when the chat is opened.
-  if (provider !== 'antigravity' && held.words.trimStart().startsWith('/')) return;
+  // WHY left waiting: a slash command acts on the screen it is typed in (menus, pickers), so it runs when the chat is opened. In an Antigravity
+  // chat that is only the few YouCoded answers itself (Compact, Clear, the usage card), which agy must never get as a message; the rest are agy's.
+  if (provider === 'antigravity' ? isAppCommandInAgyChat(held.words) : held.words.trimStart().startsWith('/')) return;
   takeFirstMessage(tabId);
   const outgoing = buildOutgoingMessage(held.words, held.paths);
   if (!outgoing) return;

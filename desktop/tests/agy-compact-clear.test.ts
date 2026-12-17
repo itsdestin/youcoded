@@ -359,6 +359,28 @@ describe('Clear', () => {
     expect((await store.readHeader(tmp, 'c'))!.title).toBe('First');
   });
 
+  it('Compact, then Clear, as the first thing done in a reopened chat', async () => {
+    const store = newStore();
+    const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')]], { store });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    await r.manager.destroy('c');
+    const again = rig([[out('initialize', 1), res(1), out('session/resume', 2), res(2), out('session/prompt', 3), res(3, { stopReason: 'end_turn' })], [...opened('NEW'), ...turn(3, 'NEW', 'fresh')]], { store });
+    const reopening = again.manager.resume('c');
+    // Too early on another screen: refused, and the reopening goes on.
+    expect(await again.manager.clear('c')).toMatchObject({ ok: false });
+    expect(await again.manager.compact('c')).toMatchObject({ ok: false });
+    await reopening;
+    expect(await again.manager.compact('c')).toEqual({ ok: true });
+    expect(prompts(again)).toEqual(['/compact']);
+    expect(await again.manager.clear('c')).toEqual({ ok: true });
+    await say1(again, 'new topic');
+    expect(prompts(again, 1)).toEqual(['new topic']);
+    expect((await store.readHeader(tmp, 'c'))!.acpSessionId).toBe('NEW');
+    expect((await store.readEvents(tmp, 'c')).map((e) => e.type)).toEqual([
+      'user-message', 'assistant-text', 'turn-complete', 'compact-summary', 'context-clear', 'user-message', 'assistant-text', 'turn-complete']);
+  });
+
   it('buildReseed keeps only what follows the LAST clear', () => {
     const ev = (type: string, text = '') => ({ type, sessionId: 's', uuid: text, timestamp: 1, data: { text } }) as unknown as TranscriptEvent;
     const seed = buildReseed([ev('user-message', 'one'), ev('context-clear'), ev('user-message', 'two'), ev('context-clear'), ev('user-message', 'three')])!;

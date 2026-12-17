@@ -34,7 +34,7 @@ describe('a waiting message whose chat is not on screen', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'SEND_DISCARD', sessionId: 'tab', sendId: 's-1' });
     expect(nativeSend).not.toHaveBeenCalled();
   });
-  it('a slash command waits for its chat to be opened; for Antigravity it is ordinary text', () => {
+  it('a slash command waits for its chat to be opened; one that is Antigravity\'s own is ordinary text', () => {
     run('/clear', 'native');
     expect(nativeSend).not.toHaveBeenCalled();
     expect(peekFirstMessage('tab')?.words).toBe('/clear');

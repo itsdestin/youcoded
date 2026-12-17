@@ -1023,7 +1023,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // in the box, as any refused send keeps its draft.
     heldSendIdRef.current = held.sendId;
     const ok = sendMessage(held.words, held.paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p } as Attachment)), false);
+    const noSend = heldSendIdRef.current !== undefined; // a real send takes the id over
     heldSendIdRef.current = undefined;
+    // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
+    if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
       // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
@@ -1032,7 +1035,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       setText(back.text);
       setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, sendBlocked, sessionId, setText, setAttachments, sendMessage, dispatch]);
+  }, [firstPending, disabled, sendBlocked, sessionId, provider, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {

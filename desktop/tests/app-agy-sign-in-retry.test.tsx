@@ -34,6 +34,7 @@ import { agySession, mountAgyApp } from './helpers/mount-agy-app';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { resetAgyNotice } from '../src/renderer/state/agy-notice';
+import { addToStoredDraft } from '../src/renderer/components/composer-draft-recovery';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import SessionRefActions, { requestResume } from '../src/renderer/components/tool-views/SessionRefActions';
 import { openPastChat, resetHeldMessages } from '../src/renderer/state/past-chat-reader';
@@ -180,27 +181,112 @@ describe('the very first chat: the notice, then the sign-in, then the chat', () 
     expect(calls).toHaveLength(2);
   });
 
-  it('a past chat: the typed words are kept through both', async () => {
+  describe.each([['a wide window', false], ['a phone-width window', true]])('a past chat written to, in %s', (_width, isNarrow) => {
+    const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' as const };
+    const reopened = agySession({ id: 'past-1', name: 'Old chat', cwd: '/past' });
     const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
-    await mount();
-    act(() => openPastChat({ sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' }));
-    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past:past-1"]:not([aria-hidden="true"])')).not.toBeNull());
-    fireEvent.change(box(), { target: { value: 'FIRST words' } });
-    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
-    await waitFor(() => expect(calls).toHaveLength(1));
-    await act(async () => { calls[0].reject(unaccepted()); });
-    await goOn();
-    expect(calls[1].args).toMatchObject({ resumeSessionId: 'past-1', agyNoticeAccepted: true });
-    await fail(1);
-    await waitFor(() => expect(box().value).toBe('FIRST words'));
-    await pressSignIn();
-    await end(0, { phase: 'signed-in' });
-    await waitFor(() => expect(calls).toHaveLength(3));
-    await act(async () => { push.created(agySession({ id: 'past-1', name: 'Old chat', cwd: '/past' })); });
-    await act(async () => { calls[2].resolve(agySession({ id: 'past-1', name: 'Old chat', cwd: '/past' })); });
-    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past-1"]:not([aria-hidden="true"])')).not.toBeNull());
-    expect(box().value).toBe('FIRST words');
-    expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull();
+    const onScreen = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
+    const send = () => act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    const asked = async (i: number) => { await waitFor(() => expect(calls).toHaveLength(i + 1)); await act(async () => { calls[i].reject(unaccepted()); }); await notice(); };
+    const opens = async (i: number) => { await waitFor(() => expect(calls).toHaveLength(i + 1)); await act(async () => { push.created(reopened); }); await act(async () => { calls[i].resolve(reopened); }); };
+    const decline = async () => { fireEvent.click(within(await notice()).getByRole('button', { name: 'Cancel' })); await act(async () => {}); };
+    const written = async (words = 'FIRST words') => {
+      narrow = isNarrow;
+      await mount();
+      act(() => { addToStoredDraft('past:past-1', { text: '', attachments: ['/p/one.png'] }); openPastChat(CHAT); });
+      await onScreen('past:past-1');
+      fireEvent.input(box(), { target: { value: words } });
+      await send();
+      await asked(0);
+    };
+    const keptUnsent = () => { expect(box().value).toBe('FIRST words'); expect(screen.getAllByRole('button', { name: 'Remove one.png' })).toHaveLength(1); expect(sends).toEqual([]); };
+    const sentOnce = async () => {
+      await waitFor(() => expect(sends).toHaveLength(1));
+      expect(sends[0][0]).toBe('past-1');
+      expect(JSON.stringify(sends[0])).toMatch(/FIRST words.*one\.png|one\.png.*FIRST words/);
+      expect(box().value).toBe('');
+      expect(screen.queryByRole('button', { name: 'Remove one.png' })).toBeNull();
+    };
+
+    it('after Continue the waiting message goes out by itself, once, with its file', async () => {
+      await written();
+      expect(sends).toEqual([]);
+      await goOn();
+      await opens(1);
+      await onScreen('past-1');
+      await sentOnce();
+    });
+
+    it('the notice, then the sign-in: the message waits unsent in that chat, and one Send delivers it once', async () => {
+      await written();
+      await goOn();
+      expect(calls[1].args).toMatchObject({ resumeSessionId: 'past-1', agyNoticeAccepted: true });
+      await fail(1);
+      keptUnsent();
+      await pressSignIn();
+      await end(0, { phase: 'signed-in' });
+      await opens(2);
+      await onScreen('past-1');
+      await waitFor(keptUnsent);
+      await send();
+      await sentOnce();
+      expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull();
+    });
+
+    it('declined: the words and file are back in the past chat, and the next Send takes the screen and goes out once', async () => {
+      await written();
+      await decline();
+      await onScreen('past:past-1');
+      keptUnsent();
+      await send();
+      await goOn();
+      await opens(1);
+      await onScreen('past-1');
+      await sentOnce();
+    });
+
+    it('declined, then left for another chat: the words wait in the past chat, and Resume from there takes the screen and keeps them', async () => {
+      await written();
+      await decline();
+      await act(async () => { seam.select('open-1'); });
+      await onScreen('open-1');
+      expect(box().value).toBe('');
+      fireEvent.input(box(), { target: { value: 'typed here' } });
+      await act(async () => { requestResume({ id: 'past-1', title: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' } as any, { dangerous: false } as any); });
+      await goOn();
+      await opens(1);
+      await onScreen('past-1');
+      await waitFor(keptUnsent);
+    });
+
+    // YouCoded answers these two itself (agy-slash-commands.ts): Antigravity must never get them as a message, opened on screen or not.
+    describe.each([['/clear', 'clear'], ['/compact keep names', 'compact']] as const)('%s waiting for the chat to open', (words, name) => {
+      const run = vi.fn(async () => ({ ok: true }));
+      const waiting = async () => { run.mockClear(); await written(words); (window.claude as any).native = proxied((window.claude as any).native, { [name]: run }); await goOn(); };
+
+      it('is carried out once, on that chat, and leaves no message behind', async () => {
+        await waiting();
+        await opens(1);
+        await onScreen('past-1');
+        await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+        expect((run.mock.calls[0] as unknown[])[0]).toBe('past-1');
+        expect(sends).toEqual([]);
+        expect(screen.queryByText(words)).toBeNull();
+      });
+
+      it('with another chat on screen it waits until that chat is opened', async () => {
+        await waiting();
+        await act(async () => { seam.select('open-1'); });
+        await onScreen('open-1');
+        await opens(1);
+        await onScreen('open-1');
+        expect(run).not.toHaveBeenCalled();
+        expect(sends).toEqual([]);
+        await act(async () => { seam.select('past-1'); });
+        await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+        expect(sends).toEqual([]);
+      });
+    });
   });
 });
 
@@ -562,6 +648,12 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
       await act(async () => { calls[0].reject(new Error('Closed.')); });
     },
     ...(provider !== 'antigravity' ? {} : {
+      'the first-use notice was declined': async () => {
+        await act(async () => { calls[0].reject(new Error(formatAgyError('notice-required', 'not accepted', 'plugin'))); });
+        fireEvent.click(within(await screen.findByRole('dialog', { name: AGY_NOTICE_TITLE })).getByRole('button', { name: 'Cancel' }));
+        await act(async () => {});
+        resetAgyNotice(); // accepted on another screen since: what this click does is the point here, not a second notice
+      },
       'the sign-in was cancelled': () => signInEnds({ phase: 'idle' }),
       'the sign-in failed': () => signInEnds({ phase: 'failed', message: 'It said no.' }),
       'the sign-in timed out': () => signInEnds({ phase: 'failed', message: 'It took too long.' }),
