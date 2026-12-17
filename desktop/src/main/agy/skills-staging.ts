@@ -1,4 +1,4 @@
-// The scratch copy AgySkillsSync makes of a plugin whose layout `agy plugin import claude` cannot see .
+// The scratch copy AgySkillsSync makes of a plugin whose layout `agy plugin import claude` cannot see.
 // Everything here exists so that a hostile or odd plugin name, or a hostile plugin folder, can never make us delete or read
 // outside our own scratch folder.
 import fs from 'node:fs';

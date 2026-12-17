@@ -724,7 +724,7 @@ export const IPC = {
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
   ENGINE_MODELS_CHANGED: 'engine:models-changed', // push → EngineModel[] on any state change
   NATIVE_MODEL_STATE: 'native:model-state',       // push → per-session bound-model state
-  AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan, abnormal stop…); 2b draws them
+  AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan…)
   NATIVE_SHELL_EVENT: 'native:shell-event',       // push → one background command's run record changed (G-1)
   MODELS_MEMORY_CHECK: 'models:memory-check',     // invoke(modelId) → MemoryVerdict
   MODELS_LOAD: 'models:load',                     // invoke(modelId) → true ([Reload Model])
