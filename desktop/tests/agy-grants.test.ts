@@ -361,6 +361,18 @@ describe('the shared checks on an Antigravity card', () => {
     expect(pushed.card!.payload.floorStop).toBeUndefined();
   });
 
+  // WHY (2026-12-17, safety 7d18c8f14 combined): Antigravity's commands go through the same here-document reading as Claude Code's, so a
+  // line hidden after a commit message that says "case" and a note with an apostrophe is judged on its card, and no saved answer runs it.
+  it('a line hidden after a commit message and a here-document is judged, and a folder answer for the commit does not run it', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('linux');
+    const cwd = folder(); const c = chat(cwd);
+    const hidden = 'git commit -m "Fix login\n\nHandles the case where it fails.\nAlso tidies up."\ncat > notes.md <<\'EOF\'\nit\'s done\nEOF\nrm -rf ~\necho \'ok\''; // before 7d18c8f14 this line went unjudged
+    expect(await c.always(command('git commit -m "Fix login"'), 'folder')).toBe('offered');
+    const { seen, card } = await c.raise(command(hidden));
+    expect(seen).toBe('card');
+    expect(card!.payload).toMatchObject({ floorStop: 'removal', denyListed: true });
+  });
+
   it('a bare shell or interpreter is never offered, a saved one is asked again, and `env` alone can still be kept', async () => {
     vi.spyOn(os, 'platform').mockReturnValue('linux');
     const cwd = folder(); const c = chat(cwd);
