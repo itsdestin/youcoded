@@ -525,6 +525,7 @@ export class AgyManager {
     const message = agentWords(error);
     // WHY by the process error's own kind: `spawn-failed` = the OS refused to start it; `exited` = it ran and left. Anything else agy ANSWERED, in its own words.
     if (error instanceof AgyProcessError) {
+      if (error.kind === 'folder-missing') return new AgyCreateError('folder-missing', message);
       return new AgyCreateError(error.kind === 'spawn-failed' ? 'spawn-failed' : error.kind === 'exited' ? 'crashed-on-start' : 'start-failed', message, error.stderrTail);
     }
     return new AgyCreateError('start-failed', message);

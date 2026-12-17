@@ -297,6 +297,9 @@ export class AcpTranslator {
     return { events: [this.event('session-error', data)], side: [] };
   }
 
+  /** A message could not be sent because the chat's folder is gone; the words name it. */
+  folderMissing(words: string): AcpTranslation { return { events: [this.event('session-error', { text: words })], side: [] }; }
+
   /**
    * A mid-turn steer that agy refused (e.g. -32603 "waiting for a permission or question answer"). The turn it tried to join is
    * still running and will finish normally, so unlike `promptFailed` this closes nothing and reports no error: it only forgets the prompt.

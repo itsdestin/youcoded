@@ -8,7 +8,7 @@ import ModelPicker from '../src/renderer/components/model/ModelPicker';
 import { AgyStartError } from '../src/renderer/components/AgyStartError';
 import { agyErrorCopy } from '../src/renderer/utils/agy-error-copy';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
-import { formatAgyError, type AgyErrorCode } from '../src/shared/agy-errors';
+import { agyFolderMissing, formatAgyError, type AgyErrorCode } from '../src/shared/agy-errors';
 import { AgyNoticeDialog } from '../src/renderer/components/AgyNoticeDialog';
 import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
@@ -142,7 +142,7 @@ describe('the create payload', () => {
 });
 
 describe('each stable error code has its own accurate words and the right buttons', () => {
-  const codes: AgyErrorCode[] = ['not-installed', 'auth-required', 'spawn-failed', 'crashed-on-start', 'start-failed', 'no-saved-chat'];
+  const codes: AgyErrorCode[] = ['not-installed', 'auth-required', 'spawn-failed', 'crashed-on-start', 'start-failed', 'folder-missing', 'no-saved-chat'];
   const wrap = (code: AgyErrorCode, detail = '') => `Error invoking remote method 'session:create': Error: ${formatAgyError(code, 'agy said so', detail)}`;
 
   it('maps every code (and nothing else) to a copy', () => {
@@ -156,6 +156,11 @@ describe('each stable error code has its own accurate words and the right button
     bridge();
     expect(agyErrorCopy(wrap('auth-required'))!.message).toBe('Antigravity needs you to sign in.');
     for (const code of codes) expect(agyErrorCopy(wrap(code))!.message).not.toMatch(/terminal|run agy/i);
+  });
+
+  it("a missing folder is named in the sentence itself, with nothing to unfold and nothing to report", () => {
+    const c = agyErrorCopy(`Error: ${formatAgyError('folder-missing', agyFolderMissing('/work/garden'))}`)!;
+    expect(c).toEqual({ code: 'folder-missing', message: "This chat's folder wasn't found at /work/garden. Put it back, then try again.", canRetry: true, canReport: false });
   });
 
   it('crash/spawn/start failures show the computer\'s own words under Details, never a guessed cause', () => {

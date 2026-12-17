@@ -27,6 +27,7 @@ export interface AgyErrorCopy {
 //  - not-installed: main looked for `agy` on this computer's PATH before spawning anything and found none.
 //  - auth-required: agy itself answered "Authentication required" (JSON-RPC -32000). The notice carries the sign-in itself (AgyStartError, agy-sign-in-retry.ts).
 //  - spawn-failed / crashed-on-start / start-failed: only THAT it happened; the real text rides in Details.
+//  - folder-missing: the computer looked and the folder is not there; its own message names the folder, so it IS the sentence (agyFolderMissing).
 //  - no-saved-chat: YouCoded's own store has no copy of this chat, so there is nothing to reopen.
 const COPY: Record<AgyErrorCode, Omit<AgyErrorCopy, 'code' | 'details'>> = {
   'not-installed': {
@@ -41,6 +42,7 @@ const COPY: Record<AgyErrorCode, Omit<AgyErrorCopy, 'code' | 'details'>> = {
   'spawn-failed': { message: "Antigravity couldn't be started.", canRetry: true, canReport: true },
   'crashed-on-start': { message: 'Antigravity stopped while it was starting.', canRetry: true, canReport: true },
   'start-failed': { message: "Antigravity couldn't open this chat.", canRetry: true, canReport: true },
+  'folder-missing': { message: "This chat's folder wasn't found. Put it back, then try again.", canRetry: true, canReport: false },
   // Normally answered by the notice itself (state/agy-notice.ts); Try again asks it.
   'notice-required': { message: 'Read the notice about Antigravity chats first.', canRetry: true, canReport: false },
   'no-saved-chat': { message: "This Antigravity chat can't be reopened because YouCoded has no saved copy of it.", canRetry: false, canReport: true },
@@ -51,6 +53,7 @@ export function agyErrorCopy(rawMessage: string | undefined | null): AgyErrorCop
   const parsed = rawMessage ? parseAgyError(rawMessage) : null;
   if (!parsed) return null;
   const c = COPY[parsed.code];
+  if (parsed.code === 'folder-missing') return { code: parsed.code, ...c, ...(parsed.message.trim() ? { message: parsed.message.trim() } : {}) };
   const own = [parsed.message, parsed.detail].map((s) => s.trim()).filter(Boolean).join('\n');
   // WHY auth-required hides it: the computer's sentence ("Antigravity says you need to sign in.") only repeats ours.
   const repeats = parsed.code === 'auth-required' || parsed.code === 'notice-required';

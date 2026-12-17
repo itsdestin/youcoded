@@ -151,7 +151,7 @@ export const agentWords = (error: unknown): string => {
  * Lives here (not in the client) so the pure translator can recognise one without importing the process code.
  */
 export class AgyProcessError extends Error {
-  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed' | 'timed-out', readonly stderrTail = '') {
+  constructor(message: string, readonly kind: 'not-running' | 'exited' | 'spawn-failed' | 'folder-missing' | 'timed-out', readonly stderrTail = '') {
     super(message);
     this.name = 'AgyProcessError';
   }

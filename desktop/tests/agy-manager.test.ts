@@ -615,6 +615,24 @@ describe('AgyManager persistence and resume', () => {
     const missing = rig([freshChat()], { store, hostOptions: () => ({ clientFactory: (options) => new AgyAcpClient({ ...options, binaryPath: path.join(tmp, 'no-such-program'), closeGraceMs: 5000 }) }) });
     await expect(missing.manager.create('yc-3', { cwd: tmp })).rejects.toMatchObject({ code: 'spawn-failed' });
   });
+
+  it('a project folder that is gone is named, when the chat is reopened and when an open chat needs a new agy; putting it back is enough', async () => {
+    const { store } = newStore();
+    const cwd = fs.mkdtempSync(path.join(tmp, 'project-'));
+    const away = `${cwd}-moved`;
+    const words = `This chat's folder wasn't found at ${cwd}. Put it back, then try again.`;
+    await chatOnce(store, 'a', cwd, 'hello');
+    fs.renameSync(cwd, away);
+    const r = rig([resumedChat(), resumedChat()], { store });
+    await expect(r.manager.resume('a')).rejects.toMatchObject({ code: 'folder-missing', message: expect.stringContaining(words) });
+    fs.renameSync(away, cwd);
+    expect(await r.manager.resume('a')).toMatchObject({ via: 'resume' });
+    // The open chat's agy goes away, and the folder with it.
+    await r.clients.at(-1)!.close();
+    fs.renameSync(cwd, away);
+    expect(await r.manager.send('a', 'still there?')).toMatchObject({ status: 'not-sent' });
+    expect((r.events.at(-1)!.data as { text: string }).text).toBe(words);
+  });
 });
 
 describe('AgyPermissions when the publisher keeps failing', () => {

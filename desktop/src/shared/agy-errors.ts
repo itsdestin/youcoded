@@ -8,12 +8,16 @@ const AGY_ERROR_CODES = [
   'crashed-on-start', // agy started and exited before the chat opened (exit code/signal and stderr tail are the detail)
   'start-failed',    // agy answered the handshake with an error of its own (its message is the detail)
   'notice-required', // nobody has accepted the first-use notice on this computer (shared/agy-notice.ts); detail 'plugin' = it names the plugin
+  'folder-missing',  // the program could not be started and the chat's folder is not there (looked up at that moment; the message names it)
   'no-saved-chat',   // resume found no saved copy of this chat in YouCoded's own store
 ] as const;
 export type AgyErrorCode = typeof AGY_ERROR_CODES[number];
 
 /** The `errorCode` of a chat's session-error when agy answered -32000: the error card then offers the sign-in (AttentionBanner). */
 export const AGY_SIGN_IN_REQUIRED = 'antigravity-signin-required';
+
+/** Said where a chat could not be opened and inside an open one whose agy had to be started again. */
+export const agyFolderMissing = (folder: string): string => `This chat's folder wasn't found at ${folder}. Put it back, then try again.`;
 
 const PREFIX = 'agy-error:';
 

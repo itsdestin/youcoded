@@ -133,7 +133,7 @@ export class AgyHost {
   // WHY: an agy process keeps the sign-in it started with. After a sign-in, a sign-out or a -32000 answer, the next message must go through a
   // NEW process (the same resume a crashed one gets) or the chat would keep failing, or keep using an account the person signed out of.
   private stale = false;
-  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError }> | null = null;
+  private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError; folderMissing?: true }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, OpenAsk>();
   private readonly awaiting = new Set<PendingSend>();
@@ -292,7 +292,7 @@ export class AgyHost {
     return { ok: true, via };
   }
 
-  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError }> {
+  private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError; folderMissing?: true }> {
     this.reviving ??= (async () => {
       try {
         if (this.acpSessionId || this.needsSeed) {
@@ -312,7 +312,7 @@ export class AgyHost {
         await this.start();
         return { ok: true as const };
       } catch (error) {
-        return { ok: false as const, reason: agentWords(error), ...(isServerRefusal(error) ? { refused: error } : {}) };
+        return { ok: false as const, reason: agentWords(error), ...(isServerRefusal(error) ? { refused: error } : {}), ...(error instanceof AgyProcessError && error.kind === 'folder-missing' ? { folderMissing: true as const } : {}) };
       } finally { this.reviving = null; }
     })();
     return this.reviving;
@@ -519,6 +519,8 @@ export class AgyHost {
       if (!revived.ok) {
         // WHY said in the chat: nothing was sent, so no turn exists to report it; without this the person only saw "not sent".
         if (revived.refused) this.emit(this.translator.refusal(revived.refused));
+        // WHY `refused`: the chat is still open and works again once the folder is back; "no longer running" would send the person elsewhere.
+        if (revived.folderMissing) { this.emit(this.translator.folderMissing(revived.reason)); return { status: 'not-sent', reason: revived.reason, refused: true }; }
         return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}), ...(revived.refused ? this.refusedAs(revived.refused) : {}) };
       }
     }

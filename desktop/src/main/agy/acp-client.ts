@@ -1,9 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import { resolveCommand as resolveOnPath, shouldUseShell } from '../prerequisite-installer';
 import { isInheritedSessionVar } from '../inherited-session-env';
+import { agyFolderMissing } from '../../shared/agy-errors';
 import { killTree } from './kill-tree';
 import type { AgyGroupRecorder } from './orphan-groups';
 import {
@@ -145,7 +147,7 @@ export class AgyAcpClient extends EventEmitter {
     // WHY: a write to a process that already died raises EPIPE on stdin; unhandled it would crash main.
     this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
     // WHY: 'error' means spawn failure (e.g. ENOENT) — no 'exit' follows one.
-    this.child.once('error', (error) => this.finish(null, null, new AgyProcessError(`agy could not be started: ${error.message}`, 'spawn-failed', this.stderr)));
+    this.child.once('error', (error) => { void this.spawnFailed(options.cwd, error); });
     // WHY wait for stdout to close (bounded): 'exit' can fire before the last stdout bytes are read, and a crash
     // would otherwise drop the final streamed lines. A child that keeps the pipe open (a grandchild holding it)
     // must not hold us forever, so the wait is capped.
@@ -156,6 +158,12 @@ export class AgyAcpClient extends EventEmitter {
       (timer as { unref?: () => void }).unref?.();
       this.child.stdout.once('close', () => { clearTimeout(timer); done(); });
     });
+  }
+
+  /** WHY the folder is looked up: the system reports a missing folder exactly like a missing program (ENOENT, naming the program). */
+  private async spawnFailed(cwd: string, error: Error): Promise<void> {
+    const gone = await stat(cwd).then(() => false, (e: NodeJS.ErrnoException) => e.code === 'ENOENT' || e.code === 'ENOTDIR');
+    this.finish(null, null, gone ? new AgyProcessError(agyFolderMissing(cwd), 'folder-missing') : new AgyProcessError(`agy could not be started: ${error.message}`, 'spawn-failed', this.stderr));
   }
 
   get stderrTail(): string { return this.stderr; }
@@ -189,6 +197,7 @@ export class AgyAcpClient extends EventEmitter {
         ...(timeoutMs !== undefined ? { rearm: arm } : {}),
       });
       this.write({ jsonrpc: '2.0', id, method, params }, (error) => {
+        if (error && this.child.pid === undefined) return; // it never started: spawnFailed answers, with the reason
         if (error && this.pending.delete(id)) { if (timer) clearTimeout(timer); reject(error); }
       });
     });
