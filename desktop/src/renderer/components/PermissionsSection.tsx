@@ -233,6 +233,9 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
  *  them anywhere else. Only the prose around them moved to the explainer. */
 // Exported for the first-time Full auto warning (first-time-warnings.ts), which
 // repeats this list verbatim so the two never disagree.
+/** Said under Full auto: an Antigravity chat's Auto is not this mode, and its list does not apply there. */
+const AGY_AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+
 export const ALWAYS_ASKS: readonly string[] = [
   'Deleting files or folders',
   'Sending your work to a shared code repository',
@@ -481,11 +484,16 @@ export default function PermissionsSection() {
                     so an explicit "Always allow" on one of them outranks it. The
                     (i) explainer states that accurately. */}
                 {m.id === 'full-auto' && (
-                  <ul className="mt-1.5 text-2xs text-fg-2 leading-relaxed list-disc pl-4 space-y-1">
-                    {ALWAYS_ASKS.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul className="mt-1.5 text-2xs text-fg-2 leading-relaxed list-disc pl-4 space-y-1">
+                      {ALWAYS_ASKS.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                    {/* WHY (Antigravity round-2 fault 2): Antigravity's Auto is its own mode and asked about none of the list above (agy 1.6.0
+                        deleted a folder and pushed without a card). Words from the in-chat Auto warning (first-time-warnings.ts). */}
+                    <p className="mt-1.5 text-2xs text-fg-2 leading-relaxed">{AGY_AUTO_NOTE}</p>
+                  </>
                 )}
               </div>
             ))}

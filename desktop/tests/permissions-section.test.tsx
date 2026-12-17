@@ -300,6 +300,23 @@ describe('PermissionsSection — the modes block is reference content', () => {
       expect(other.querySelectorAll('li')).toHaveLength(0);
     }
   });
+
+  // Antigravity's Auto is its own mode: in agy 1.6.0 it deleted a folder and pushed without a card (second real test).
+  it('says under Full auto that an Antigravity chat\'s Auto asks about none of these', async () => {
+    list.mockResolvedValue([]);
+    render(<PermissionsSection />);
+    const fullAuto = await screen.findByText('Full auto');
+    const modeBlock = fullAuto.closest('p')!.parentElement as HTMLElement;
+    expect(modeBlock.textContent).toContain('In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.');
+  });
+
+  // Antigravity decides itself whether a look-only command asks (it asked for `git status -b`); YouCoded's list is not applied there.
+  it('does not promise that look-only commands never interrupt an Antigravity chat', async () => {
+    list.mockResolvedValue([]);
+    render(<PermissionsSection />);
+    await screen.findByRole('heading', { name: 'Permission modes' });
+    expect(document.body.textContent).toContain('Antigravity chats ask by Antigravity\'s own rules.');
+  });
 });
 
 describe('PermissionsSection — behavioural contracts', () => {

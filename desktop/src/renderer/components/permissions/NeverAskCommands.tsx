@@ -18,7 +18,8 @@ export function NeverAskCommands() {
       <SectionLabel className="mb-2">Commands that never ask</SectionLabel>
       <FoldRow
         title="Look-only commands"
-        description="Used in Ask first and Auto edit. Checking things never interrupts you."
+        // WHY the last sentence: YouCoded does not apply this list to Antigravity chats; Antigravity itself decides, and asked for `git status -b`.
+        description="Used in Ask first and Auto edit. Checking things never interrupts you. Antigravity chats ask by Antigravity's own rules."
       >
         <div className="space-y-2.5">
           <p className="text-2xs text-fg-2 leading-relaxed">
