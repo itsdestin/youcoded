@@ -147,7 +147,7 @@ describe('buildUsageSnapshot — live native display totals', () => {
     const totals = nativeDisplayTotals(session.totals, session.inProgressUsage)!;
     expect(totals.anyUnpriced).toBe(false);
     expect(widgetUnavailableReason('session-cost', { runtime: 'native', hasPricedWork: totals.anyPriced,
-      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, chatgptWindows: false })).toBeNull();
+      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, planWindows: false })).toBeNull();
   });
 
   it('keeps free, unpriced and absent progress costs distinct', () => {

@@ -920,7 +920,7 @@ export async function publishStoppedHandoff(
   if (!record) return { status: 'incomplete', reason: 'record absent' };
   return publishHandoffTranscript({ context, writer, stopped, currentWriter, record,
     conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
-    // @@: non-native => Claude's projects dir; TransferContext.provider is typed claude|native.
+    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
@@ -971,7 +971,7 @@ export async function importConfirmedHandoff(context: TransferContext, pinActive
   const allowed = () => handoffPins.has(context.sessionId) && !sessions.has(context.sessionId) &&
     !heldForkIds().has(context.sessionId) && pinActive() && mayCommit();
   return importHandoffTranscript({ context, record, conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
-    // @@: non-native => Claude's projects dir; TransferContext.provider is typed claude|native.
+    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     destination: localJsonlPath(projectPath, context.sessionId, context.provider), projectPath, mayCommit: allowed,
     resolveRecord: () => s.get(context.provider, context.sessionId),

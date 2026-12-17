@@ -993,19 +993,19 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
   // gate reserves for Claude Code apply again — fed with the ChatGPT windows
   // App put in `usage` for exactly this session.
-  // An Antigravity chat has its own pair too (WHY the one name: the gate, the Customize menu and the chips treat both plans alike).
-  const chatgptWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
+  // An Antigravity chat has its own pair too: the gate, the Customize menu and the chips treat both plans alike.
+  const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
-    && (widgetApplies(id, runtime) || (chatgptWindows && (id === 'usage-5h' || id === 'usage-7d')));
+    && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
   // Where a usage chip goes when clicked: the Claude account page, or — for a
   // ChatGPT plan — the Model Providers row that shows the plan and its windows.
   // Antigravity has no usage page of its own in the app or on the web that we know of, so its chip opens the /usage card in the chat.
-  const openUsage = () => usagePlan === 'antigravity' ? onDispatch?.('/usage') : chatgptWindows
+  const openUsage = () => usagePlan === 'antigravity' ? onDispatch?.('/usage') : planWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to see your usage' : chatgptWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
+  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to see your usage' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native-runtime chips (Task 12). Non-null only for native sessions that have
@@ -1827,7 +1827,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         toggle={toggle}
         // anyUnpriced rides along because the bar draws a "Cost: not listed"
         // chip for it — the menu has to offer the row whenever the chip is up.
-        relevance={{ runtime, hasPricedWork: displayTotals?.anyPriced ?? true, anyUnpriced: displayTotals?.anyUnpriced ?? false, runsLocally: displayTotals?.anyFree ?? false, chatgptWindows }}
+        relevance={{ runtime, hasPricedWork: displayTotals?.anyPriced ?? true, anyUnpriced: displayTotals?.anyUnpriced ?? false, runsLocally: displayTotals?.anyFree ?? false, planWindows }}
       />
 
       {/* Announcement popup — the whole message, since the chip truncates it.
