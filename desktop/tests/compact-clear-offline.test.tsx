@@ -12,6 +12,10 @@ vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-prob
 import { dispatchSlashCommand, runsWithoutConnection } from '../src/renderer/state/slash-command-dispatcher';
 import { expandWithAliases, YOUCODED_COMMANDS } from '../src/main/youcoded-commands';
 import { summariseAndContinue } from '../src/renderer/state/native-slash-actions';
+import { getAgySide } from '../src/renderer/state/agy-side-store';
+import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
+import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
+import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { AGY_ID, agySession, mountAgyApp } from './helpers/mount-agy-app';
@@ -19,7 +23,7 @@ import { AGY_ID, agySession, mountAgyApp } from './helpers/mount-agy-app';
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); resetFloatingNotices(); vi.restoreAllMocks(); });
 
 const OFFLINE = 'Not connected — try again when you reconnect.';
 
@@ -83,7 +87,7 @@ describe('the command and skill list, while disconnected', () => {
       (window.claude as any).on = over(on, { agySideUpdate: (cb: any) => { side = cb; return () => {}; } });
       (window.claude as any).commands = over(commands, { list: async () => [...await commands.list(), { name: '/deploy', description: 'A command file', source: 'filesystem', clickable: true }] });
       (window.claude as any).skills = over(skills, { list: async () => [skill('slash-skill', '/slash-skill'), skill('plain-skill', 'Write a summary')] });
-      window.claude.native = over(window.claude.native, { compact: note('compact'), clear: note('clear'), send: note('send'), invokeSkill: note('skill') });
+      window.claude.native = over(window.claude.native, { compact: note('compact'), clear: note('clear'), send: note('send'), invokeSkill: note('skill'), setMode: note('mode') });
       window.claude.session = over(window.claude.session, { canSend: () => false, queue: { action: note('queue') }, control: note('control'), sendInput: () => { asked.push('input'); return false; } });
     } });
     await screen.findByPlaceholderText(/Message/);
@@ -95,7 +99,7 @@ describe('the command and skill list, while disconnected', () => {
       fireEvent.change(await screen.findByPlaceholderText(/Search/), { target: { value: card.replace('/', '') } });
       await act(async () => { fireEvent.click(await screen.findByText(card)); });
     };
-    return { asked, choose };
+    return { asked, choose, say: (update: unknown) => side!({ sessionId: AGY_ID, update }) };
   }
 
   it.each([
@@ -126,6 +130,20 @@ describe('the command and skill list, while disconnected', () => {
     await act(async () => { fireEvent.click(await screen.findByText('/clear', { selector: 'button *' })); });
     expect(await screen.findByText(KEPT)).toBeInTheDocument();
     expect(box().value).toBe('/cle');
+  });
+
+  it('in an Antigravity chat that is in Auto: a refused Clear and a refused command leave the mode alone and raise no first-use notice', async () => {
+    const { asked, choose, say } = await mount('antigravity');
+    act(() => { noteAgyNotice({ needed: true, plugin: true }); say({ kind: 'config', family: { id: 'm', name: 'M' }, levels: [], mode: 'auto', modes: [{ id: 'default', name: 'Default' }, { id: 'auto', name: 'Auto' }] }); });
+    for (const card of ['/clear', '/review']) {
+      await choose(card);
+      expect(await screen.findByText(OFFLINE), card).toBeInTheDocument();
+      expect(getAgySide(AGY_ID)).toMatchObject({ modeId: 'auto', commands: [{ name: 'review' }, { name: 'goal' }] });
+      expect(getAgySide(AGY_ID).modePending, card).toBeFalsy();
+      expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE }), card).toBeNull();
+    }
+    expect(asked).toEqual([]);
+    act(() => resetAgyNotice());
   });
 
   it('what needs no connection still works: Antigravity\'s commands that only fill the box', async () => {
