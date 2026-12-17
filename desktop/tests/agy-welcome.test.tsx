@@ -31,6 +31,9 @@ import { findChannel } from '../src/main/ipc/channel-table';
 import { bindFirstRunManager } from '../src/main/ipc/first-run';
 import FirstRunView from '../src/renderer/components/FirstRunView';
 import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
+import { PageCreateDialog, THEME_NEW_CHAT } from '../src/renderer/components/pages/PageCreateDialog';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import { formatAgyError } from '../src/shared/agy-errors';
 import { defaultRuntime } from '../src/renderer/components/RuntimeBinding';
 import { AGY_INSTALL_PAGE } from '../src/renderer/utils/agy-error-copy';
 
@@ -182,18 +185,57 @@ describe('the welcome screen', () => {
   });
 });
 
-describe('the small floating window on an install set up on Antigravity', () => {
-  it('never starts a Claude Code chat nobody chose: Create waits for a pick', async () => {
-    localStorage.setItem('youcoded-runtime-default', 'antigravity');
-    const create = vi.fn();
+describe('the shared new-chat form (the floating window, Create a page, Build a theme, Ask Your Assistant)', () => {
+  const ROWS = [{ id: 'gemini-4-neon', providerId: 'antigravity', label: 'Gemini 4 Neon', agy: { status: 'ready', levels: [] } }];
+  const bridge = (create = vi.fn(async (_args: unknown): Promise<unknown> => ({ id: 'new' }))) => {
     (window as any).claude = {
-      native: { supported: true }, session: { create }, defaults: { get: async () => ({ projectFolder: '/tmp/p' }) },
-      providers: { catalog: async () => [], list: async () => [] }, on: vi.fn(), off: vi.fn(),
+      capabilities: DESKTOP_WINDOW_CAPABILITIES, native: { supported: true }, session: { create }, defaults: { get: async () => ({ projectFolder: '/tmp/p' }) },
+      providers: { catalog: async () => ROWS, list: async () => [] }, models: { onDownloadProgress: () => () => {} }, on: vi.fn(), off: vi.fn(),
     };
-    await act(async () => { render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() })); });
-    const button = screen.getByRole('button', { name: /^Create/ }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.click(button);
-    expect(create).not.toHaveBeenCalled();
+    return create;
+  };
+  const pressCreate = async () => { await act(async () => {}); fireEvent.click(screen.getByRole('button', { name: 'Create session' })); };
+
+  it('opens on Antigravity where setup ended on it, and starts that chat, never a Claude Code one', async () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    const create = bridge(); const onCreated = vi.fn();
+    render(React.createElement(BuddyNewSessionForm, { onCreated, onCancel: vi.fn() }));
+    expect(screen.queryByLabelText('Skip permissions')).toBeNull(); // Claude Code's own switch
+    await pressCreate();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new', { id: 'new' }));
+    expect(create.mock.calls[0]![0]).toMatchObject({ provider: 'antigravity', cwd: '/tmp/p', skipPermissions: false });
+    expect((create.mock.calls[0]![0] as any).model).toBeUndefined(); // Antigravity's own default, not the Claude alias behind the form
+  });
+
+  it('offers its models beside the other choices on any install, and starts the one picked', async () => {
+    const create = bridge();
+    render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Neon/ }));
+    await pressCreate();
+    await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ provider: 'antigravity', model: 'gemini-4-neon' }));
+  });
+
+  it.each([
+    ['Create a page', { title: 'Create a page', initialInput: '/page-builder ' }, '/tmp/p'],
+    ['Build a new theme', THEME_NEW_CHAT, '/tmp/p'],
+    ['Ask your assistant', { title: 'Ask your assistant', initialInput: 'Work through these comments', cwd: '/tmp/project' }, '/tmp/project'],
+  ])('%s hands its waiting message and folder to the Antigravity chat', async (_name, request, cwd) => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    const create = bridge();
+    render(React.createElement(PageCreateDialog, { request, onCreated: vi.fn(), onCancel: vi.fn(), onManageProjects: vi.fn() }));
+    await pressCreate();
+    await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ provider: 'antigravity', cwd, initialInput: request.initialInput }));
+  });
+
+  it('a start that fails says why in the same words as everywhere else, and can be tried again', async () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    const create = bridge(vi.fn(async () => { throw new Error(formatAgyError('not-installed', 'x')); }));
+    render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() }));
+    await pressCreate();
+    expect(await screen.findByText(/Antigravity isn't installed on this computer/)).toBeTruthy();
+    create.mockImplementation(async () => ({ id: 'second' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   });
 });

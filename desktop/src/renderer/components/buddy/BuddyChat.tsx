@@ -111,8 +111,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
 
   const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> => {
     const info = await createWithAgyNotice(buildSessionCreateArgs({
-      // WHY three named arms (was: native, else Claude): the buddy form offers claude/native only (map §3.7), but a stray 'antigravity' must start
-      // an Antigravity chat or nothing, never a Claude one.
+      // WHY three named arms (was: native, else Claude): this window's forms offer Antigravity too, and its chat must never start as a Claude one.
       name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
     })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return 'declined' as const; throw e; });
     if (info === 'declined') return 'declined'; // Cancel on the notice: no chat, no error, and the form comes back

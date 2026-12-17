@@ -16,6 +16,7 @@ import { isClaudeCode, PROVIDER_CAPS } from '../src/shared/session-capabilities'
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import StatusBar from '../src/renderer/components/StatusBar';
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
+import { makeDraftToken } from '../src/renderer/components/context-menu/compose-ref';
 import InputBar from '../src/renderer/components/InputBar';
 
 vi.mock('../src/renderer/state/skill-context', () => ({
@@ -133,12 +134,12 @@ describe('the command drawer lists the agent\'s own commands', () => {
 });
 
 describe('the message box runs an Antigravity command chosen in the drawer', () => {
-  const mountBox = (provider: string, send: ReturnType<typeof vi.fn>) => {
+  const mountBox = (provider: string, send: ReturnType<typeof vi.fn>, initialInput?: string) => {
     (window as any).claude = { ...(window as any).claude, native: { supported: true, send }, session: { sendInput: vi.fn(), canSend: () => true },
       skills: { list: async () => [], getFavorites: async () => [], getChips: async () => [], getCuratedDefaults: async () => [] } };
     (window as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
     const { wrapper: Wrapper } = makeStoreWrapper();
-    render(<Wrapper><InputBar sessionId={S} provider={provider as any} /></Wrapper>);
+    render(<Wrapper><InputBar sessionId={S} provider={provider as any} initialInput={initialInput} /></Wrapper>);
     return screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
   };
   const choose = (detail: object) => act(() => { window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail })); });
@@ -156,6 +157,17 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
     fireEvent.change(box, { target: { value: 'my draft' } });
     choose({ sessionId: S, text: '/other ', send: false });
     expect(box.value).toBe('my draft');
+  });
+  it.each([
+    ['Create a page', '/page-builder a tide clock', '/page-builder a tide clock'],
+    ['Build a theme', '/theme-builder foggy harbour', '/theme-builder foggy harbour'],
+    ['Ask Your Assistant', `Work through these: ${makeDraftToken({ id: 'r', kind: 'doc', label: '3 comments', path: 'notes.md', commentIds: ['a', 'b', 'c'] })}`, expect.stringMatching(/^Work through these: .*notes\.md/)],
+  ])('what %s leaves waiting goes to Antigravity in full, a file reference with its path', async (_from, waiting, sent) => {
+    const send = vi.fn().mockResolvedValue({ status: 'sent' });
+    const box = mountBox('antigravity', send, waiting);
+    await vi.waitFor(() => expect(box.value).toBe(waiting));
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(S, sent, [], expect.any(String)));
   });
   it('ignores a command chosen for another chat, and does nothing in a Claude Code chat', () => {
     const send = vi.fn();

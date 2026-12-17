@@ -9,6 +9,8 @@ import {
 } from '../RuntimeBinding';
 import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
+import { AgyStartError } from '../AgyStartError';
+import { agyErrorCopy } from '../../utils/agy-error-copy';
 
 interface Props {
   /** Invoked with the new session id after session.create resolves. `info` is
@@ -58,15 +60,15 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   const [cwd, setCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [model, setModel] = useState<string>('sonnet');
+  // Antigravity's own model id (undefined = its default). Apart from the Claude alias, so neither can ride into the other's create.
+  const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Runtime + native binding, exactly as both main-window forms do it. `active`
   // is true because this component only exists while its form is open — the
   // main forms pass their own open-flag because their state outlives the form.
-  // WHY 'native' for an install set up on Antigravity: this form cannot start Antigravity chats, and must not start a Claude one nobody chose.
-  // With no other model set up, Create stays off and the picker offers the others.
-  const [runtime, setRuntime] = useState<Runtime>(() => { const saved = defaultRuntime(); return saved === 'antigravity' ? 'native' : saved; });
+  const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active: true, runtime, binding, setBinding });
   const { preset, setPreset } = usePreset({ active: true, cwd });
@@ -74,7 +76,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // Same bridge the welcome form uses: the picker speaks ModelChoice, the create
   // call speaks runtime + alias-or-binding. Derived, not stored, so there is
   // only ever one answer to "what will this launch".
-  const modelChoice: ModelChoice | null = runtime === 'native'
+  const modelChoice: ModelChoice | null = runtime === 'antigravity' ? { runtime: 'antigravity', ...(agyModel ? { modelId: agyModel } : {}) } : runtime === 'native'
     ? (nb.effectiveBinding
         ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
         : null)
@@ -85,7 +87,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       setRuntime('claude');
       setModel(c.alias);
     } else if (c.runtime === 'antigravity') {
-      // WHY ignored: the floater's picker never offers Antigravity (map §3.7, v1); a stray choice must not start a Claude or native chat.
+      setRuntime('antigravity');
+      setAgyModel(c.modelId);
     } else {
       setRuntime('native');
       nb.setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -136,7 +139,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         name: 'New Session',
         cwd,
         runtime,
-        model,
+        model: runtime === 'antigravity' ? agyModel : model,
         skipPermissions: dangerous,
         binding: nb.effectiveBinding,
         preset,
@@ -153,13 +156,14 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
       setCreating(false);
     }
-  }, [creating, cwd, dangerous, model, runtime, nb.effectiveBinding, preset, onCreated, initialInput]);
+  }, [creating, cwd, dangerous, model, agyModel, runtime, nb.effectiveBinding, preset, onCreated, initialInput]);
 
   // Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's permission
   // flow, and a native session has neither a PTY nor that flow. Same gate as
   // the welcome form, SessionStrip's form and the Resume Browser's per-row one.
-  // WHY ===: Runtime is a closed 'claude' | 'native' union; a third runtime must be named here, not inherit the switch.
+  // WHY ===: Antigravity has no such switch either.
   const showSkipPermissions = runtime === 'claude';
+  const agyError = agyErrorCopy(error);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -179,7 +183,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         <label className="text-xs font-medium text-fg-muted mb-1 block">
           Model
         </label>
-        <ModelPicker value={modelChoice} onSelect={applyModelChoice} />
+        <ModelPicker value={modelChoice} onSelect={applyModelChoice} includeAntigravity />
       </div>
       {/* Native-only extras that are NOT model selection (harness preset,
           local-engine memory-fit warning). They appear because a native model
@@ -231,7 +235,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
           a short error line is the small tinted box, the danger notice in miniature). The way to
           try again is the Create session button just above, so it carries no button of its own.
           Same piece BuddyResumeList already uses for its warning. */}
-      {error && <FieldError as="p">{error}</FieldError>}
+      {/* WHY not FieldError for Antigravity's own failures: they arrive as a code, and this is the notice every other form shows for it, with
+          the sign-in in it. */}
+      {error && (agyError ? <AgyStartError copy={agyError} onRetry={() => { void submit(); }} /> : <FieldError as="p">{error}</FieldError>)}
     </div>
   );
 }
