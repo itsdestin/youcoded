@@ -64,6 +64,8 @@ export interface AgyAccountDeps {
   /** The latest observation any part of the app made. */
   observed(): AgyStatusState;
   observe(state: AgyStatusState): void;
+  /** A check ran and could not tell: whoever asks without being pressed should wait before asking again. */
+  checkFailed?(): void;
   /** True while a chat is starting: its own answer says the same thing, so a check would only start a second agy beside it. */
   busy(): boolean;
   /** Signed in or out: open chats hold processes with the old sign-in and must not keep using them. */
@@ -228,7 +230,10 @@ export class AgyAccount {
       } catch (error) {
         if (isSignedOut(error)) { if (!this.attempt && !this.signingOut) this.deps.observe('signed-out'); }
         // Anything else says nothing about the sign-in: the last observation stands.
-        else if (!(error instanceof NotInstalled)) this.deps.log?.('antigravity sign-in check failed', { error: describe(error) });
+        else if (!(error instanceof NotInstalled)) {
+          this.deps.checkFailed?.();
+          this.deps.log?.('antigravity sign-in check failed', { error: describe(error) });
+        }
       } finally { await client?.close(); }
     })().finally(() => { this.checking = null; });
     return this.checking;

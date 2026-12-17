@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
+import { MODELS_RETRY_MS } from '../providers/chatgpt-auth';
 import type { AgySkillsSync } from './skills-sync';
 import type { AgyReporterPlugin } from './reporter-plugin';
 import type { AgyReportChannel } from './report-channel';
@@ -113,8 +114,9 @@ export interface AgyManagerDeps {
 export type AgyStatusState = 'ready' | 'signed-out' | 'not-installed' | 'unknown';
 export interface AgyStatus { state: AgyStatusState; at: number }
 
-/** One probe at most this often when it keeps failing, so a signed-out agy is not spawned again by every picker open. */
-const PROBE_RETRY_MS = 5 * 60_000;
+/** After a question to agy failed (its models, or whether it is signed in), no picker open starts it again for this long. The same wait as
+ *  ChatGPT's model list after a failure. */
+const PROBE_RETRY_MS = MODELS_RETRY_MS;
 /** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
 const PROBE_CLOSE_WAIT_MS = 2000;
 
@@ -178,6 +180,7 @@ export class AgyManager {
       // WHY only with a chat open and no numbers: accountChanged dropped the old account's, and only a chat shows them (see refreshUsage).
       if (this.hosts.size > 0 && !this.deps.usage?.current()) this.deps.usage?.refresh();
     },
+    checkFailed: () => { this.probeFailedAt = (this.deps.now ?? Date.now)(); },
     busy: () => this.opening.size > 0 || this.probing !== null,
     accountChanged: () => this.accountChanged(),
     // WHY locked unless told otherwise: forgetting to say so must never let a test copy change the real sign-in.
@@ -576,7 +579,8 @@ export class AgyManager {
       // once per PROBE_RETRY_MS (counted from the observation or the last probe), and never beside a chat that is starting.
       const s = this.observed;
       // WHY here: nothing asks at launch, so the first screen that shows Antigravity does. It is not waited for and leaves no conversation behind.
-      if (s.state === 'unknown') void this.account.status(true);
+      // WHY the wait here too: a check that fails leaves the state unknown, so every later open would start agy again.
+      if (s.state === 'unknown' && !failedRecently) void this.account.status(true);
       const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
       // A list from before the sign-in changed is asked for again by the first read after it (or by the first chat to reconnect).
       const otherAccount = s.state === 'ready' && this.listSignIn !== this.signIn && !failedRecently;
