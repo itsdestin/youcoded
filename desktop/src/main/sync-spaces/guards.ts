@@ -1,6 +1,8 @@
 // Pure helpers for the sync-spaces subsystem. NO fs/os imports — keeps this
 // unit-testable without mocks (same rule as local-theme-synthesizer).
 
+import { PROVIDER_CAPS } from '../../shared/session-capabilities';
+
 // Why: a name created on macOS/Linux must not break a Windows device later.
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const INVALID_CHARS = /[<>:"|?*\x00-\x1f/\\]/;
@@ -46,6 +48,16 @@ export const DEFAULT_IGNORES: string[] = [
   '.youcoded-import-*.part',
   ...NEVER_SYNC,
 ];
+
+/**
+ * Personal-space folders that stay on this computer: the chat records of a provider whose conversations are not copied to other computers
+ * (PROVIDER_CAPS.syncsTranscript false; today Antigravity). WHY: another computer could neither show nor open such a chat. WHY only providers
+ * that have a conversation file: one without (a terminal) has no records to keep. gitignore syntax; the inner "/" anchors it to the space root.
+ * Written to the Personal space's info/exclude only (git-transport init). Records an earlier build already sent stay tracked, and need no clean-up.
+ */
+export const PERSONAL_KEPT_HERE: string[] = (Object.keys(PROVIDER_CAPS) as Array<keyof typeof PROVIDER_CAPS>)
+  .filter((p) => !PROVIDER_CAPS[p].syncsTranscript && PROVIDER_CAPS[p].hasTranscriptFile)
+  .map((p) => `Conversations/${p}/`);
 
 /** Bare folder names DEFAULT_IGNORES skips wherever they appear ('build/' →
  *  'build'). WHY: the sync watcher's `ignored` check is synchronous, so it

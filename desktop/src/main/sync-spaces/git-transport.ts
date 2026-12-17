@@ -11,7 +11,7 @@ import os from 'os';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, conflictCopyName, isNeverSyncPath } from './guards';
+import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, PERSONAL_KEPT_HERE, conflictCopyName, isNeverSyncPath } from './guards';
 import { nextGcCounter } from './gc-policy';
 import { GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { matchGitCorruption, isNetworkFailureStderr, stderrTail, REPO_CORRUPT_ERROR_CODE } from '../sync-error-classifier';
@@ -501,7 +501,8 @@ export class GitTransport implements SyncTransport {
     // WHY: also covers repos created earlier on a phone, where info/ never existed.
     // (async: init runs on the main process, which must never block — main-blocking-calls.test.ts)
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
-    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), DEFAULT_IGNORES.join('\n') + '\n');
+    const ignores = space.kind === 'personal' ? [...DEFAULT_IGNORES, ...PERSONAL_KEPT_HERE] : DEFAULT_IGNORES;
+    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), ignores.join('\n') + '\n');
   }
 
   async hasRemote(space: SyncSpace): Promise<boolean> {

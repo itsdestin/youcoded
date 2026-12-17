@@ -70,6 +70,32 @@ describe('GitTransport specifics', () => {
     }
   });
 
+  // WHY: Antigravity chats stay on their own computer in v1 (PROVIDER_CAPS.syncsTranscript), and so do their records (title, folder, tags,
+  // note): another computer could show nothing for them. Other providers' records go as before.
+  it('the Personal space keeps Antigravity chat records on this computer and sends the others', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-local-'));
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const transport = new GitTransport({ deviceName: 'TestDevice' });
+      const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, 'Personal') };
+      for (const provider of ['antigravity', 'claude', 'native']) {
+        fs.mkdirSync(path.join(space.root, 'Conversations', provider), { recursive: true });
+        fs.writeFileSync(path.join(space.root, 'Conversations', provider, 'a.json'), '{"title":"x"}');
+      }
+      await transport.init(space);
+      await transport.setRemote(space, bare);
+      await transport.push(space, 'sync');
+      const sent = execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n');
+      expect(sent.sort()).toEqual(['Conversations/claude/a.json', 'Conversations/native/a.json']);
+      // A project space is not the Personal space: nothing of this applies there.
+      const project: SyncSpace = { id: 'project:p', kind: 'project', root: path.join(tmp, 'Project') };
+      fs.mkdirSync(project.root);
+      await transport.init(project);
+      expect(fs.readFileSync(path.join((transport as any).gitDir(project), 'info', 'exclude'), 'utf8')).not.toContain('antigravity');
+    } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  });
+
   it('oversize files are excluded from sync and reported', async () => {
     const h = await makeHarness();
     const a = await h.makeDeviceSpace();

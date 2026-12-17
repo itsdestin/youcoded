@@ -21,8 +21,9 @@ export interface ProviderCaps {
    */
   launchable: boolean;
   /**
-   * Is the conversation's text copied through the synced Personal folder, so another computer can open it? WHY false for Antigravity:
-   * its chats are left out of that in the first version; only the record (name, tags, note) is written there, for its own computer.
+   * Is the conversation copied through the synced Personal folder, so another computer can open it? WHY false for Antigravity: its chats
+   * are left out of that in the first version, and so are their records (name, tags, note; sync-spaces/guards.ts PERSONAL_KEPT_HERE), which
+   * stay in the Personal folder for this computer only.
    */
   syncsTranscript: boolean;
 }
