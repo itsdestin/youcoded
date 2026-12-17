@@ -154,6 +154,7 @@ import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words'
 import { BugReportPopup } from './components/development/BugReportPopup';
 import { AgyStartError } from './components/AgyStartError';
 import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
+import { runSettingsCommand } from './state/run-settings-command';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
 import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
@@ -4798,22 +4799,23 @@ function AppInner() {
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
             setToast('Open a conversation first, then try again.'); return;
           }
-          const result = dispatchSlashCommand({
-            raw: command,
+          // WHY a module: an Antigravity chat runs it as if typed in its message box; the others as before (run-settings-command.ts).
+          runSettingsCommand(command, {
             sessionId,
-            view: viewModes.get(sessionId) || 'chat',
-            files: [],
-            dispatch,
-            timeline: [],
-            callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
-            deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
+            provider: sessionsRef.current.find((x) => x.id === sessionId)?.provider,
+            runThroughDispatcher: (raw) => runSlashResult(sessionId, dispatchSlashCommand({
+              raw,
+              sessionId,
+              view: viewModes.get(sessionId) || 'chat',
+              files: [],
+              dispatch,
+              timeline: [],
+              callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
+              deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
+            })),
+            sendToTerminal: (text) => guardedPtySend(sessionId, text),
+            notHere: (cmd) => commandNotHere(sessionId, cmd),
           });
-          if (runSlashResult(sessionId, result)) return;
-          // Claude Code fallback: not a dispatcher command, so hand the raw text
-          // to the PTY the way this button always did.
-          if (!guardedPtySend(sessionId, `${command} \r`)) {
-            commandNotHere(sessionId, command);
-          }
         }}
         hasActiveSession={!!sessionId}
         // Task 10: Settings → Specialists needs the active session's cwd to
