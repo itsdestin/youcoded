@@ -1,0 +1,36 @@
+// @vitest-environment jsdom
+// The first new-chat form after setup, in the REAL App over the workbench fake backend.
+// WHY a test of its own: App is already mounted while the setup screen shows, so a default read at mount is the one from BEFORE setup.
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mountAgyApp } from './helpers/mount-agy-app';
+
+vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
+vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
+vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
+vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+
+beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
+afterEach(cleanup);
+
+describe('the first new chat after setup', () => {
+  it('finished through Antigravity: the form starts an Antigravity chat, not a Claude Code one', async () => {
+    const create = vi.fn(async () => null);
+    await mountAgyApp({ sessions: [], beforeRender: () => {
+      const { firstRun, session } = window.claude as any;
+      const state = { currentStep: 'LAUNCH_WIZARD', prerequisites: [], overallProgress: 100, statusMessage: '', authMode: 'antigravity', authComplete: true };
+      (window.claude as any).firstRun = new Proxy(firstRun, { get: (t, k) => (k === 'getState' ? async () => state : Reflect.get(t, k)) });
+      window.claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
+    } });
+    // Setup says it is finished, then hands over to the app by itself.
+    await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
+    const start = /^(Start|Create) session$/;
+    if (!screen.queryByRole('button', { name: start })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
+    fireEvent.click(await screen.findByRole('button', { name: start }));
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    expect((create.mock.calls as any[])[0][0]).toMatchObject({ provider: 'antigravity' });
+  });
+});

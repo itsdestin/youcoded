@@ -30,8 +30,11 @@ import { FirstRunManager, setupIsUsable, type AntigravitySignInAuth } from '../s
 import { findChannel } from '../src/main/ipc/channel-table';
 import { bindFirstRunManager } from '../src/main/ipc/first-run';
 import FirstRunView from '../src/renderer/components/FirstRunView';
+import { BuddyNewSessionForm } from '../src/renderer/components/buddy/BuddyNewSessionForm';
 import { defaultRuntime } from '../src/renderer/components/RuntimeBinding';
 import { AGY_INSTALL_PAGE } from '../src/renderer/utils/agy-error-copy';
+
+vi.mock('../src/renderer/components/FolderSwitcher', () => ({ default: () => null }));
 
 const HOME = join(tmpdir(), `agy-welcome-home-${process.pid}`);
 const wipe = () => rmSync(HOME, { recursive: true, force: true });
@@ -176,5 +179,21 @@ describe('the welcome screen', () => {
     open({ state: 'signed-in' }, { currentStep: 'COMPLETE', authMode: 'antigravity', authComplete: true });
     await waitFor(() => expect(defaultRuntime()).toBe('antigravity'));
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
+  });
+});
+
+describe('the small floating window on an install set up on Antigravity', () => {
+  it('never starts a Claude Code chat nobody chose: Create waits for a pick', async () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    const create = vi.fn();
+    (window as any).claude = {
+      native: { supported: true }, session: { create }, defaults: { get: async () => ({ projectFolder: '/tmp/p' }) },
+      providers: { catalog: async () => [], list: async () => [] }, on: vi.fn(), off: vi.fn(),
+    };
+    await act(async () => { render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() })); });
+    const button = screen.getByRole('button', { name: /^Create/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(create).not.toHaveBeenCalled();
   });
 });

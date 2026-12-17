@@ -1129,7 +1129,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             // nudge — and the old Claude-only check would have locked out a
             // ChatGPT-only install (every launch), an install running on an
             // OpenRouter key, and anyone whose `claude` CLI broke. Order is
-            // load-bearing: the two LOCAL reads first, the `claude auth status`
+            // load-bearing: the LOCAL reads first, the `claude auth status`
             // spawn last, so a signed-in ChatGPT account never pays for it.
             // chatgptAuth is read directly (not via the registry row) so the
             // kill switch, which removes the row, cannot lock anyone out either.
