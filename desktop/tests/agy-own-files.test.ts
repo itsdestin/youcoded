@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { ownFilesOf } from '../src/main/agy/own-files';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
-import { Chat, call, played } from './helpers/agy-chat';
+import { chatReducer } from '../src/renderer/state/chat-reducer';
+import { Chat, S, call, played } from './helpers/agy-chat';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-own-')));
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
@@ -74,6 +75,21 @@ describe('in the chat', () => {
     chat.tell({ ...read('/w/notes.md', '3'), status: 'completed' });
     expect(readsOf(chat)).toEqual(['/w/notes.md']);
     expect(buildToolGroupHeadline(chat.cards())).toBe('Read a file and looked in its own files');
+  });
+
+  // Both pieces know this folder: one hides what Antigravity reads there, the other shows the picture it saved there for the person.
+  it('a picture it made for the person is shown though it lies in there, also after a reopen; looking at it again is not a file read', () => {
+    const picture = '/home/user/.gemini/antigravity-cli/brain/abc/red_circle.png';
+    const chat = new Chat();
+    chat.tell({ toolCallId: 'draw', name: 'generate_image', status: 'completed', rawInput: { Prompt: 'a red circle' }, content: [{ type: 'content', content: { type: 'text', text: `Generated image is saved at ${picture}.` } }] as never });
+    chat.tell({ ...read(picture, 'look'), status: 'completed' });
+    const fresh = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S });
+    const reopened = chatReducer(fresh, { type: 'HISTORY_PAGE_LOADED', sessionId: S, events: chat.events, cursor: null, hasMore: false });
+    for (const cards of [chat.cards(), [...reopened.get(S)!.toolCalls.values()]]) {
+      expect(cards.filter((c) => c.toolName === 'SendUserFile').map((c) => [c.input, c.status])).toEqual([[{ files: [picture] }, 'complete']]);
+      expect(cards.filter((c) => c.toolName === 'Read')).toEqual([]);
+      expect(cards.some((c) => c.toolName === 'Looked in its own files')).toBe(true);
+    }
   });
 
   it('asked about, it is an ordinary approval with the whole path', async () => {

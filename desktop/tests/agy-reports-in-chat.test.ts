@@ -1,7 +1,7 @@
 // A real AgyManager and a real report channel around a tiny scripted agy: one chat starts a sub-agent, which asks to run a command.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient, type AgyClientOptions } from '../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
 import { AgyReporterPlugin, REPORTER_PLUGIN } from '../src/main/agy/reporter-plugin';
@@ -64,6 +64,22 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
   return { dir, manager, events, hooks, envs, clients, hook, started, ends, beforeChat };
 }
 
+/** The real plugin code over a scripted `agy plugin`; what it installs lands in `<dir>/installed`. */
+function realPlugin(dir: string, commands: string[] = [], installCode = 0): AgyReporterPlugin {
+  let listed: unknown[] = [];
+  return new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: path.join(dir, 'yc'), homeDir: dir, platform: 'linux', run: async (_agy, args) => {
+    commands.push(args[0] === 'plugin' ? args[1] : args[0]);
+    if (args[1] === 'install' && installCode) return { code: installCode, stdout: '', stderr: 'no room' };
+    if (args[1] === 'install') {
+      fs.cpSync(args[2], path.join(dir, 'installed'), { recursive: true });
+      const { version } = JSON.parse(fs.readFileSync(path.join(args[2], 'plugin.json'), 'utf8'));
+      listed = [{ name: REPORTER_PLUGIN, enabled: true, version }];
+    }
+    if (args[1] === 'uninstall') listed = [];
+    return { code: 0, stdout: args[0] === '--version' ? '1.5.32' : JSON.stringify(listed), stderr: '' };
+  } });
+}
+
 it('gives the chat its own line, and nests a sub-agent\'s ask under the call that started it', async () => {
   const c = await chat();
   expect(c.beforeChat).toHaveBeenCalledOnce();
@@ -77,16 +93,7 @@ it('gives the chat its own line, and nests a sub-agent\'s ask under the call tha
 it('accepting the first-use notice adds the plugin once, before that chat starts, and its sub-agent\'s steps show while they happen', async () => {
   const commands: string[] = [];
   const c = await chat({ files: 'installed', plugin: (dir) => {
-    let listed: unknown[] = [];
-    return new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: path.join(dir, 'yc'), homeDir: dir, platform: 'linux', run: async (_agy, args) => {
-      commands.push(args[0] === 'plugin' ? args[1] : args[0]);
-      if (args[1] === 'install') {
-        fs.cpSync(args[2], path.join(dir, 'installed'), { recursive: true });
-        const { version } = JSON.parse(fs.readFileSync(path.join(args[2], 'plugin.json'), 'utf8'));
-        listed = [{ name: REPORTER_PLUGIN, enabled: true, version }];
-      }
-      return { code: 0, stdout: args[0] === '--version' ? '1.5.32' : JSON.stringify(listed), stderr: '' };
-    } });
+    return realPlugin(dir, commands);
   } });
   expect(commands).toEqual(['--version', 'list', 'install']);
   await c.hook(c.started);
@@ -94,6 +101,28 @@ it('accepting the first-use notice adds the plugin once, before that chat starts
   expect(c.events.filter((e) => (e.data as { parentAgentToolUseId?: string }).parentAgentToolUseId === 'c1').map((e) => e.type)).toEqual(['tool-use', 'tool-result']);
   await c.manager.create('B', { cwd: c.dir });
   expect(commands.filter((name) => name === 'install')).toHaveLength(1);
+});
+
+describe('a sub-agent nobody reports on, after Continue on the notice, reads as simply over', () => {
+  const endOf = (c: Awaited<ReturnType<typeof chat>>, id: string) => c.events.flatMap((e) => (e.type === 'background-task' && e.sessionId === id ? [e.data.backgroundTask] : []));
+
+  it('when the plugin could not be installed', async () => {
+    const c = await chat({ plugin: (dir) => realPlugin(dir, [], 1) });
+    await c.manager.destroy('A');
+    expect(endOf(c, 'A')).toMatchObject([{ status: 'ended', ending: 'unheard' }]);
+  });
+
+  it('when it is removed on the settings card: in the chat open at that moment, and in a new one, which is not asked again', async () => {
+    const c = await chat({ plugin: (dir) => realPlugin(dir) });
+    expect(await c.manager.reporterPlugin!.remove()).toEqual({ ok: true });
+    await c.manager.create('B', { cwd: c.dir });
+    await c.manager.send('B', 'go');
+    await vi.waitFor(() => expect(c.events.some((e) => e.type === 'tool-result' && e.sessionId === 'B')).toBe(true));
+    for (const id of ['A', 'B']) {
+      await c.manager.destroy(id);
+      expect(endOf(c, id), id).toMatchObject([{ status: 'ended', ending: 'unheard' }]);
+    }
+  });
 });
 
 it('ignores an agy that somebody started from inside this chat', async () => {

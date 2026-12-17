@@ -333,6 +333,26 @@ describe('a finished edit', () => {
     expect(counted).toEqual([1, 1]);
   });
 
+  it('the count goes on beside the turn\'s tokens and across a Clear, and a reopened chat counts the same once', () => {
+    const chat = new Chat();
+    const edit = (toolCallId: string, oldText: string, newText: string) => chat.tell({ toolCallId, name: 'edit_file', kind: 'edit', status: 'completed', rawInput: { Path: '/w/a.ts', Target: 'x', Replacement: 'y' }, content: [{ type: 'diff', path: '/w/a.ts', oldText, newText }] as never });
+    const body = Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n');
+    const turn = (id: string, before: string, after: string) => {
+      chat.translator.beginPrompt();
+      edit(id, before, after);
+      chat.apply(chat.translator.endPrompt({ stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 7 } } as AcpPromptResult).events);
+    };
+    turn('one', body, body.replace('line 7', 'line seven'));
+    chat.apply(chat.translator.cleared().events);
+    turn('two', body, body.replace('line 9\n', ''));
+    const counted = (state: typeof chat.state) => { const t = state.get(S)!.totals; return [t.linesAdded, t.linesRemoved, t.inputTokens, t.outputTokens]; };
+    expect(counted(chat.state)).toEqual([1, 2, 100, 14]);
+    const page = { type: 'HISTORY_PAGE_LOADED', sessionId: S, events: JSON.parse(JSON.stringify(chat.events)), cursor: null, hasMore: false } as const;
+    const reopened = chatReducer(chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: S }), page);
+    expect(counted(reopened)).toEqual([1, 2, 100, 14]);
+    expect(counted(chatReducer(reopened, page))).toEqual([1, 2, 100, 14]);
+  });
+
   it('the recorded edits count what really changed', async () => {
     const totals = (await played('many-tools')).state.get(S)!.totals;
     expect([totals.linesAdded, totals.linesRemoved]).toEqual([3, 2]); // two lines of README.md, and notes.txt with one
