@@ -287,6 +287,11 @@ function ErrorBlock({ error }: { error: string }) {
 // to components/diff/UnifiedDiff so the artifact-pane conflict view renders the
 // SAME diff (spec 2026-07-20 §6); the old hand-rolled LCS fallback is now jsdiff.
 
+/** Over a change the app did not compare because of its size (agy/changed-lines.ts): below it is the call's own text, and no number. */
+function LargeChangeNote({ tool }: { tool: ToolCallState }) {
+  return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — its lines are not counted.</div> : null;
+}
+
 function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   // Fix: an object file_path crashed basename() in PathHeader; object old/new
   // strings crashed the diff (jsdiff expects strings).
@@ -295,6 +300,8 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const newStr = asString(tool.input.new_string);
   const replaceAll = tool.input.replace_all as boolean | undefined;
   // One call with several changes to the file, in the shape of Claude Code's MultiEdit (Antigravity: agy/acp-translator.ts severalEdits).
+  // WHY without one that only says "too large": it has no lines, so the diff is drawn from the call's own text, as while the edit runs.
+  const patch = tool.structuredPatch?.some((h) => h.tooLarge) ? undefined : tool.structuredPatch;
   const changes = Array.isArray(tool.input.edits) ? tool.input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];
 
   return (
@@ -304,10 +311,11 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
         sessionId={sessionId}
         chips={replaceAll ? <Chip tone="warn">Replace all</Chip> : null}
       />
+      <LargeChangeNote tool={tool} />
       {(oldStr || newStr) ? (
-        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={tool.structuredPatch} />
-      ) : changes.length && tool.structuredPatch?.length ? (
-        <UnifiedDiff oldStr="" newStr="" structuredPatch={tool.structuredPatch} />
+        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={patch} />
+      ) : changes.length && patch?.length ? (
+        <UnifiedDiff oldStr="" newStr="" structuredPatch={patch} />
       ) : changes.length ? (
         // WHY one box each: where each change sits in the file is known only once the edit is done.
         changes.map((c, i) => <UnifiedDiff key={i} oldStr={asString(c?.old_string)} newStr={asString(c?.new_string)} />)
@@ -354,6 +362,7 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           </>
         }
       />
+      <LargeChangeNote tool={tool} />
       {content ? (
         <div className="rounded-sm overflow-hidden border border-green-400/30 bg-green-400/10">
           <CollapsibleBlock maxLines={20}>{content}</CollapsibleBlock>

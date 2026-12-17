@@ -7,7 +7,6 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';
-import { changedLines } from '../src/main/agy/changed-lines';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { CollapsedToolGroup } from '../src/renderer/components/AssistantTurnBubble';
@@ -21,6 +20,8 @@ beforeEach(() => { (window as any).claude = { session: { respondToPermission: vi
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 const draw = (tool: ToolCallState) => render(<ChatProvider><ToolCard tool={tool} sessionId={S} /></ChatProvider>).container.textContent!;
+/** The same card, opened. */
+const openedText = (tool: ToolCallState): string => { const { container } = render(<ChatProvider><ToolCard tool={tool} sessionId={S} /></ChatProvider>); fireEvent.click(container.querySelector('button')!); return container.textContent!; };
 
 describe('before a person approves', () => {
   it('a server tool names the server, the tool and its arguments, on one card', async () => {
@@ -310,7 +311,7 @@ describe('a finished edit', () => {
     const rawInput = name === 'edit_file' ? { Path: '/w/a.txt', Target: 'x', Replacement: 'y' } : { Path: '/w/a.txt', Content: newText };
     chat.tell({ name, kind: 'edit', status: 'completed', rawInput, content: [{ type: 'diff', path: '/w/a.txt', ...(oldText === undefined ? {} : { oldText }), newText }] as never });
     const { linesAdded, linesRemoved } = chat.state.get(S)!.totals;
-    return { patch: chat.cards()[0].structuredPatch!, counted: [linesAdded, linesRemoved] };
+    return { card: chat.cards()[0], patch: chat.cards()[0].structuredPatch!, counted: [linesAdded, linesRemoved] };
   };
   const numbered = (n: number, word = 'line') => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`);
 
@@ -337,17 +338,47 @@ describe('a finished edit', () => {
     expect(edit(undefined, 'a\nb\n', 'write_file')).toMatchObject({ patch: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+a', '+b'] }], counted: [2, 0] });
   });
 
-  it('a very large file rewritten from top to bottom does not hold up the app, and its unchanged ends stay out', () => {
-    const before = ['top', ...numbered(60_000), 'end'].join('\n');
-    const after = ['top', ...numbered(60_000, 'row'), 'end'].join('\n');
-    const start = process.cpuUsage();
-    const patch = changedLines(before, after, '/w/a.txt');
-    const { user, system } = process.cpuUsage(start);
-    expect((user + system) / 1000).toBeLessThan(2_000); // CPU time; an unlimited comparison takes minutes
-    expect(patch).toHaveLength(1);
-    expect(patch[0].lines.slice(0, 2)).toEqual([' top', '-line 1']);
-    expect(patch[0].lines.at(-1)).toBe(' end');
-    expect(patch[0]).toMatchObject({ oldStart: 1, oldLines: 60_002, newStart: 1, newLines: 60_002 });
+  /** `count` lines replaced, each `apart` from the next. */
+  const replaced = (lines: string[], count: number, apart: number) => lines.map((l, i) => (i % apart === 0 && i / apart < count ? `new ${i}` : l));
+  it.each([[2_000, 499, 3], [2_000, 501, 3], [5_000, 600, 8]])('%i lines with %i replaced: counts exactly those', (size, count, apart) => {
+    const before = numbered(size);
+    expect(edit(before.join('\n'), replaced(before, count, apart).join('\n')).counted).toEqual([count, count]);
+  });
+
+  it('one line in a million is compared without a word about its size', () => {
+    const before = numbered(1_000_000);
+    const { patch, counted } = edit(before.join('\n'), before.with(500_000, 'new').join('\n'));
+    expect(patch).toMatchObject([{ oldStart: 499_997, newStart: 499_997 }]);
+    expect(counted).toEqual([1, 1]);
+  });
+
+  it.each<[string, () => [string[], string[]]]>([
+    ['every line of a long file', () => [numbered(60_000), numbered(60_000, 'row')]],
+    ['thousands of lines across a file', () => [numbered(20_000), replaced(numbered(20_000), 2_000, 10)]],
+    ['both ends of a huge file', () => [numbered(1_000_000), numbered(1_000_000).with(0, 'a').with(-1, 'b')]],
+    ['long runs of blank lines', () => [['a', ...Array(1_500_000).fill(''), 'b'], ['c', ...Array(1_400_000).fill(''), 'd']]],
+  ])('too large to compare (%s): no number at all, and the card says so over the call\'s own text', (_what, files) => {
+    const [before, after] = files().map((lines) => lines.join('\n'));
+    const { patch, counted, card } = edit(before, after);
+    expect(patch).toEqual([{ oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true }]);
+    expect(counted).toEqual([0, 0]);
+    const text = openedText(card);
+    expect(text).toContain('Large change — its lines are not counted.');
+    expect(text).toMatch(/−x.*\+y/);
+  });
+
+  it('the same for a file written whole', () => {
+    const { counted, card } = edit(numbered(60_000).join('\n'), numbered(60_000, 'row').join('\n'), 'write_file');
+    expect(counted).toEqual([0, 0]);
+    const text = openedText(card);
+    expect(text).toContain('Large change — its lines are not counted.');
+    expect(text).toContain('row 1');
+  });
+
+  it('only whole lines at both ends count as the same', () => {
+    expect(edit('one\nxy\nlast\n', 'onf\nzy\nlast\n').patch[0].lines).toEqual(['-one', '-xy', '+onf', '+zy', ' last']);
+    expect(edit('a\na\n', 'a\na\na\n').counted).toEqual([1, 0]);
+    expect(edit('a\nb\n', '').patch).toMatchObject([{ oldStart: 1, oldLines: 2, newStart: 0, newLines: 0, lines: ['-a', '-b'] }]);
   });
 });
 

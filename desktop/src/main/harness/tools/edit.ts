@@ -13,10 +13,22 @@ export function toHunks(oldText: string, newText: string, filePath: string): Str
   return plainHunks(structuredPatch(filePath, filePath, oldText, newText).hunks);
 }
 
-/** The same, or null once more than `maxChanged` lines differ. WHY: an unlimited comparison of two big unlike files takes minutes. */
-export function toHunksWithin(oldText: string, newText: string, filePath: string, maxChanged: number): StructuredPatchHunk[] | null {
-  const patch = structuredPatch(filePath, filePath, oldText, newText, undefined, undefined, { maxEditLength: maxChanged });
-  return patch ? plainHunks(patch.hunks) : null;
+/** The same, or null once more than `changed` lines differ or `compared` pairs of lines were looked at.
+ *  WHY both: two big unlike files take minutes, and long runs of equal lines (blank ones, say) cost much with few changes. */
+export function toHunksWithin(oldText: string, newText: string, filePath: string, limits: { changed: number; compared: number }): StructuredPatchHunk[] | null {
+  let left = limits.compared;
+  const over = new Error('over the limit');
+  const comparator = (a: string, b: string): boolean => { if (left-- <= 0) throw over; return a === b; };
+  // WHY a name for it: the library uses `comparator` for lines too, its types say so only for lists. agy-tool-cards.test.tsx ("long runs of
+  // blank lines") fails if an update stops using it.
+  const options = { maxEditLength: limits.changed, comparator };
+  try {
+    const patch = structuredPatch(filePath, filePath, oldText, newText, undefined, undefined, options);
+    return patch ? plainHunks(patch.hunks) : null;
+  } catch (error) {
+    if (error === over) return null;
+    throw error;
+  }
 }
 
 function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
