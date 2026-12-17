@@ -152,7 +152,7 @@ export class AgyAcpClient extends EventEmitter {
     // would otherwise drop the final streamed lines. A child that keeps the pipe open (a grandchild holding it)
     // must not hold us forever, so the wait is capped.
     this.child.once('exit', (code, signal) => {
-      const done = () => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr));
+      const done = () => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr, code ?? signal ?? null));
       if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
       const timer = setTimeout(done, EXIT_DRAIN_MS);
       (timer as { unref?: () => void }).unref?.();

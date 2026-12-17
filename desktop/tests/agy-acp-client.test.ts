@@ -8,6 +8,7 @@ import type { AcpPermissionRequest } from '../src/main/agy/acp-types';
 import { AcpTranslator } from '../src/main/agy/acp-translator';
 import { FAKE_AGY, fixturePath, permissionOutcome, removeTempDirs, startFake, updatesOf, type FakeRun } from './helpers/agy-acp-harness';
 import { recordedLines } from './helpers/agy-replay';
+import { failureKind } from '../src/main/agy/helpers';
 
 // The fake replays real agy 1.5.30 traffic (tests/fixtures/agy-acp/*.jsonl). Waiting is always on a promise or
 // an event the client itself raises — never a sleep.
@@ -210,7 +211,10 @@ describe('AgyAcpClient process failure', () => {
     await run.client.initialize();
     const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
-    await expect(run.client.prompt(sessionId, [{ type: 'text', text: 'go' }])).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'exited' });
+    const failed = await run.client.prompt(sessionId, [{ type: 'text', text: 'go' }]).catch((e: unknown) => e);
+    expect(failed).toMatchObject({ name: 'AgyProcessError', kind: 'exited' });
+    // WHY: the exit code is our own number, not agy's words, so the log keeps it (helpers.ts failureKind).
+    expect(failureKind(failed)).toBe('exited 137');
     const info = await exited;
     expect(info.code).toBe(137);
     const events = [...updatesOf(run).flatMap((u) => tr.update(u).events), ...tr.processExited(info).events];

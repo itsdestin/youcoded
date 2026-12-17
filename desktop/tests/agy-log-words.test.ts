@@ -18,6 +18,8 @@ describe('what an Antigravity failure says in the log', () => {
   it.each([
     [new AcpRpcError(-32000, LINK), 'agy answered -32000'],
     [new AgyProcessError(LINK, 'exited', LINK), 'exited'],
+    [new AgyProcessError(LINK, 'exited', LINK, 3), 'exited 3'],
+    [new AgyProcessError(LINK, 'exited', LINK, 'SIGKILL'), 'exited SIGKILL'],
     [new AgyCreateError('not-installed', LINK, LINK), 'AgyCreateError not-installed'],
     [new AgyCommandError('plugin install', { code: 1, stdout: LINK, stderr: LINK }), 'agy plugin install ended with 1'],
     [Object.assign(new Error(`ENOSPC: ${LINK}`), { code: 'ENOSPC' }), 'Error ENOSPC'],

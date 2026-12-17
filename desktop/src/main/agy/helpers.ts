@@ -34,7 +34,8 @@ export function isAlive(pid: number): boolean {
  */
 export function failureKind(error: unknown): string {
   if (error instanceof AcpRpcError) return `agy answered ${error.code}`;
-  if (error instanceof AgyProcessError) return error.kind;
+  // WHY the exit code or signal is kept: it is the system's number for how the process ended, not agy's words, and it tells crashes apart.
+  if (error instanceof AgyProcessError) return error.exit !== null && /^[\w-]{1,20}$/.test(String(error.exit)) ? `${error.kind} ${error.exit}` : error.kind;
   if (error instanceof AgyCommandError) return `agy ${error.command} ended with ${error.exitCode}`;
   if (!(error instanceof Error)) return 'unknown';
   const { code } = error as { code?: unknown };
