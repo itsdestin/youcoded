@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import FolderSwitcher from '../FolderSwitcher';
 import { Button, FieldError, Toggle } from '../ui';
 import { SkipPermissionsCaption } from '../SkipPermissionsCaption';
@@ -124,6 +124,20 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The chat this form asks for as it stands now. */
+  const request = buildSessionCreateArgs({
+    name: 'New Session',
+    cwd,
+    runtime,
+    model: runtime === 'antigravity' ? agyModel : model,
+    skipPermissions: dangerous,
+    binding: nb.effectiveBinding,
+    preset,
+    initialInput,
+  });
+  const requestKey = JSON.stringify(request);
+  const askedFor = useRef<string | null>(null);
+
   const submit = useCallback(async () => {
     if (creating) return;
     if (!cwd) {
@@ -133,18 +147,10 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     if (runtime === 'native' && !nb.effectiveBinding) return; // guarded by `disabled` too
     setCreating(true);
     setError(null);
+    askedFor.current = requestKey;
     try {
       if (runtime === 'native' && nb.effectiveBinding) persistLastBinding(nb.effectiveBinding);
-      const info = await createWithAgyNotice(buildSessionCreateArgs({
-        name: 'New Session',
-        cwd,
-        runtime,
-        model: runtime === 'antigravity' ? agyModel : model,
-        skipPermissions: dangerous,
-        binding: nb.effectiveBinding,
-        preset,
-        initialInput,
-      }));
+      const info = await createWithAgyNotice(request);
       if (info?.id) onCreated(info.id, info);
       else {
         // The create never acked. Non-committal per docs/error-message-standards.md
@@ -156,7 +162,13 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
       setCreating(false);
     }
-  }, [creating, cwd, dangerous, model, agyModel, runtime, nb.effectiveBinding, preset, onCreated, initialInput]);
+    // WHY requestKey and not request: request is a new object on every render; the key changes only when what it asks for does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creating, cwd, runtime, nb.effectiveBinding, requestKey, onCreated]);
+
+  // WHY not submit() straight away: nobody presses anything here, so it may only start the chat that Create was pressed for. Anything picked
+  // while the browser page was open makes it a different chat: the notice goes, and the form waits for Create.
+  const signedIn = () => { if (requestKey === askedFor.current) void submit(); else setError(null); };
 
   // Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's permission
   // flow, and a native session has neither a PTY nor that flow. Same gate as
@@ -237,7 +249,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
           Same piece BuddyResumeList already uses for its warning. */}
       {/* WHY not FieldError for Antigravity's own failures: they arrive as a code, and this is the notice every other form shows for it, with
           the sign-in in it. */}
-      {error && (agyError ? <AgyStartError copy={agyError} onRetry={() => { void submit(); }} /> : <FieldError as="p">{error}</FieldError>)}
+      {error && (agyError ? <AgyStartError copy={agyError} onRetry={() => { void submit(); }} onSignedIn={signedIn} /> : <FieldError as="p">{error}</FieldError>)}
     </div>
   );
 }

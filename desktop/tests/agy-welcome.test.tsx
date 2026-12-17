@@ -36,8 +36,11 @@ import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { defaultRuntime } from '../src/renderer/components/RuntimeBinding';
 import { AGY_INSTALL_PAGE } from '../src/renderer/utils/agy-error-copy';
+import { resetSignIn } from '../src/renderer/state/provider-sign-in-store';
 
-vi.mock('../src/renderer/components/FolderSwitcher', () => ({ default: () => null }));
+vi.mock('../src/renderer/components/FolderSwitcher', () => ({
+  default: ({ onChange }: { onChange: (path: string) => void }) => React.createElement('button', { onClick: () => onChange('/tmp/other') }, 'Other folder'),
+}));
 
 const HOME = join(tmpdir(), `agy-welcome-home-${process.pid}`);
 const wipe = () => rmSync(HOME, { recursive: true, force: true });
@@ -237,5 +240,46 @@ describe('the shared new-chat form (the floating window, Create a page, Build a 
     create.mockImplementation(async () => ({ id: 'second' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  });
+
+  describe('nobody was signed in, and the sign-in is finished from the form', () => {
+    const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const press = async (name: string | RegExp) => { fireEvent.click(screen.getByRole('button', { name })); await tick(); };
+    afterEach(() => { cleanup(); resetSignIn('antigravity'); vi.useRealTimers(); });
+
+    /** Create is refused, the browser page opens, `meanwhile` happens, the sign-in finishes; answers with every chat asked for. */
+    const signInAfter = async (meanwhile: () => Promise<void>) => {
+      localStorage.setItem('youcoded-runtime-default', 'antigravity');
+      const create = bridge(vi.fn(async () => { throw new Error(formatAgyError('auth-required', 'x')); }));
+      let status: AgyAccountStatus = { state: 'signed-out', signingIn: true };
+      Object.assign((window as any).claude, { network: { check: async () => ({ online: true }) }, antigravity: { status: async () => status, signIn: async () => true } });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      render(React.createElement(BuddyNewSessionForm, { onCreated: vi.fn(), onCancel: vi.fn() }));
+      await tick();
+      await press('Create session');
+      create.mockImplementation(async () => ({ id: 'second' }));
+      await press('Sign in with Google');
+      await meanwhile();
+      status = { state: 'signed-in' };
+      await tick(1600);
+      return create.mock.calls.map(([args]) => args as any);
+    };
+
+    it('starts the chat that was asked for', async () => {
+      const asked = await signInAfter(async () => {});
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toEqual(asked[0]);
+    });
+
+    it.each([
+      ['a Claude model', async () => { await press('Model'); await press(/^Sonnet/); }, { provider: 'claude', model: 'sonnet' }],
+      ['another Antigravity model', async () => { await press('Model'); await press(/^Gemini 4 Neon/); }, { provider: 'antigravity', model: 'gemini-4-neon' }],
+      ['another folder', async () => { await press('Other folder'); }, { provider: 'antigravity', cwd: '/tmp/other' }],
+    ])('%s was picked meanwhile: it starts nothing, and the form is ready for Create', async (_what, change, now) => {
+      expect(await signInAfter(change)).toHaveLength(1);
+      expect(screen.queryByText(/Browser opened|needs you to sign in/)).toBeNull();
+      await press('Create session');
+      expect((window.claude.session.create as any).mock.calls[1][0]).toMatchObject(now);
+    });
   });
 });

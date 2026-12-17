@@ -9,11 +9,17 @@ import { getCapabilities } from '../platform';
 import { AGY_INSTALL_PAGE, type AgyErrorCopy } from '../utils/agy-error-copy';
 import { resetSignIn, useSignInPhase } from '../state/provider-sign-in-store';
 
-interface Props { copy: AgyErrorCopy; onRetry?: () => void; variant?: 'block' | 'inline' }
+interface Props {
+  copy: AgyErrorCopy;
+  onRetry?: () => void;
+  /** The sign-in finished, with nobody pressing anything. Absent = the same as Try again. A form that can be changed meanwhile needs its own. */
+  onSignedIn?: () => void;
+  variant?: 'block' | 'inline';
+}
 
-export function AgyStartError({ copy, onRetry, variant = 'inline' }: Props) {
+export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = 'inline' }: Props) {
   const [reporting, setReporting] = useState(false);
-  if (copy.code === 'auth-required' && onRetry && getCapabilities().openExternal) return <AgyStartSignIn copy={copy} onSignedIn={onRetry} />;
+  if (copy.code === 'auth-required' && onSignedIn && getCapabilities().openExternal) return <AgyStartSignIn copy={copy} onSignedIn={onSignedIn} />;
   const retry = copy.canRetry ? onRetry : undefined;
   // WHY the fallback: ErrorState refuses an error with no action; a code that cannot be retried or reported still gets Report bug.
   const report = copy.canReport || !retry ? () => setReporting(true) : undefined;
