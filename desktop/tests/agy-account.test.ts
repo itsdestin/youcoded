@@ -554,6 +554,18 @@ describe('what the app last knew, kept between runs', () => {
     expect(next.made).toHaveLength(0); // the answer came from the file
   });
 
+  // WHY (task 20 re-review, New 1): nothing asks Antigravity at launch, so a screen reading the status first got "unknown" and hid Antigravity
+  // from someone who uses it. The status now also says what was true last time, read from our own file; it still starts nothing.
+  it('the status says it was signed in last time while nothing has been seen this run, and starts nothing to say so', async () => {
+    const f = file();
+    fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));
+    const r = run(f, listOk());
+    expect(await r.manager.account.status()).toMatchObject({ state: 'unknown', signedInLastTime: true });
+    expect(r.made).toHaveLength(0);
+    fs.writeFileSync(f, JSON.stringify({ state: 'signed-out' }));
+    expect(await run(f, listOk()).manager.account.status()).not.toHaveProperty('signedInLastTime');
+  });
+
   it('reading it starts nothing, then or later: someone who does not use Antigravity never has it run behind their back', async () => {
     const f = file();
     fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));

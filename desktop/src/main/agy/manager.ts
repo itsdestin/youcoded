@@ -176,6 +176,7 @@ export class AgyManager {
   readonly account = new AgyAccount({
     open: () => this.openHelperClient('__agy-account__'),
     observed: () => this.observed.state,
+    signedInLastTime: () => this.signedInLastTime(),
     observe: (state) => {
       this.observe(state);
       if (state !== 'ready') return;

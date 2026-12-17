@@ -131,6 +131,14 @@ describe('Assistant settings — the row summary', () => {
     } finally { localStorage.removeItem('youcoded-runtime-default'); }
   });
 
+  it('names the Antigravity model chosen, as the other providers\' rows do', () => {
+    expect(startSummary({
+      ...DEFAULTS,
+      startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
+      startModelLabel: { provider: 'Google', model: 'Gemini 4 Carbon' },
+    })).toBe('Antigravity · Gemini 4 Carbon');
+  });
+
   it('a saved default model still wins over the assistant setup chose', () => {
     localStorage.setItem('youcoded-runtime-default', 'antigravity');
     try {
@@ -157,24 +165,63 @@ describe('Assistant settings — the default model offers Antigravity where it i
     { id: 'gemini-4-neon', providerId: 'antigravity', label: 'Gemini 4 Neon', agy: { status: 'ready', levels: [], current: true } },
     { id: 'gemini-4-carbon', providerId: 'antigravity', label: 'Gemini 4 Carbon', agy: { status: 'ready', levels: [] } },
   ];
-  async function openPicker(state: string) {
-    const status = vi.fn(async () => ({ state }));
+  async function openSettings(status: (o?: { refresh?: boolean }) => Promise<unknown>, opts: {
+    defaults?: Record<string, unknown>; onDefaultsChange?: (d: unknown) => void; savedList?: boolean;
+  } = {}) {
+    const asked = vi.fn(status);
     stub({
       native: { supported: false },
-      providers: { list: async () => [], catalog: async (o?: { antigravity?: boolean }) => (o?.antigravity ? agyRows : []) },
-      antigravity: { status },
+      // WHY savedList: the real catalog always carries the saved Antigravity list; only a screen showing Antigravity may ask agy for a new one.
+      providers: { list: async () => [], catalog: async (o?: { antigravity?: boolean }) => (o?.antigravity || opts.savedList ? agyRows : []) },
+      antigravity: { status: asked },
     });
-    row();
+    render(<AssistantSettingsRow defaults={{ ...DEFAULTS, ...opts.defaults } as any} onDefaultsChange={opts.onDefaultsChange ?? (() => {})} />);
     fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
     await screen.findByText('Default model');
-    await waitFor(() => expect(status).toHaveBeenCalled());
+    await waitFor(() => expect(asked).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+    return asked;
+  }
+  async function openPicker(state: string) {
+    await openSettings(async () => ({ state }));
     fireEvent.click(screen.getByRole('button', { name: 'Model' }));
   }
 
   it('lists Antigravity\'s models when it is signed in here', async () => {
     await openPicker('signed-in');
     expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
+  });
+
+  it('right after a launch, offers Antigravity\'s models from what was true last time, while it asks again', async () => {
+    const asked = await openSettings((o) => (o?.refresh ? new Promise(() => {}) : Promise.resolve({ state: 'unknown', signedInLastTime: true })));
+    expect(asked).toHaveBeenCalledWith({ refresh: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
+  });
+
+  it('signed out, names a saved Antigravity default by its name, never its id', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
+    expect(button.textContent).not.toContain('gemini-4-carbon');
+  });
+
+  it('with no list of Antigravity models known, says Antigravity rather than the id', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    expect(button.textContent).toContain('Antigravity');
+    expect(button.textContent).not.toContain('gemini-4-carbon');
+  });
+
+  it('keeps the name of an Antigravity model picked here, so the row can name it', async () => {
+    const onDefaultsChange = vi.fn();
+    await openSettings(async () => ({ state: 'signed-in' }), { onDefaultsChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ }));
+    expect(onDefaultsChange).toHaveBeenCalledWith(expect.objectContaining({
+      startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
+      startModelLabel: { provider: 'Google', model: 'Gemini 4 Carbon' },
+    }));
   });
 
   it('lists none when Antigravity is not set up', async () => {

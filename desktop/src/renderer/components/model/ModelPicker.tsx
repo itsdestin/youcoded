@@ -71,6 +71,8 @@ const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABE
 
 const CLAUDE_SOURCE = 'claude';
 const ANTIGRAVITY_SOURCE = 'antigravity';
+/** The provider name the list shows beside an Antigravity model. */
+const ANTIGRAVITY_SOURCE_LABEL = 'Google';
 
 /** How much brand COLOUR the list carries. The company mark is always drawn in
  *  full colour at every level — the variable is how far the colour spreads into
@@ -727,7 +729,7 @@ export default function ModelPicker({
         const choice: ModelChoice = m.id ? { runtime: 'antigravity', modelId: m.id } : { runtime: 'antigravity' };
         out.push({
           key: choiceKey(choice), label: m.label, choice,
-          sourceId: ANTIGRAVITY_SOURCE, sourceLabel: 'Google', local: false, band: BAND_ANTIGRAVITY,
+          sourceId: ANTIGRAVITY_SOURCE, sourceLabel: ANTIGRAVITY_SOURCE_LABEL, local: false, band: BAND_ANTIGRAVITY,
           unavailable: unavailableReason(choice, data) ?? undefined,
         });
       }
@@ -880,14 +882,20 @@ export default function ModelPicker({
       // WHY the list's own entry: its provider name is the one the list shows beside that model.
       const listed = own && entries.find((e) => e.key === choiceKey({ runtime: 'antigravity', modelId: own.id }));
       if (listed) return `${listed.label} · ${listed.sourceLabel}`;
+      // WHY: where Antigravity is not offered (signed out) the saved list still names its default model.
+      if (own) return `${own.label} · ${ANTIGRAVITY_SOURCE_LABEL}`;
     }
     const hit = entries.find((e) => e.key === choiceKey(value));
     if (hit) return `${hit.label} · ${hit.sourceLabel}`;
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
-    // WHY the catalog's name: the raw id ("gemini-4-neon") is agy's, the row's label is the name agy shows people.
-    if (value.runtime === 'antigravity') return catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId)?.label || value.modelId || 'Antigravity';
+    // WHY the catalog's name, never the id: the raw id ("gemini-4-neon") is agy's, the row's label is the name agy shows people. The catalog
+    // carries agy's saved list even where Antigravity is not offered (signed out); with no list known at all, "Antigravity" is still true.
+    if (value.runtime === 'antigravity') {
+      const known = value.modelId ? catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId) : undefined;
+      return known ? `${known.label} · ${ANTIGRAVITY_SOURCE_LABEL}` : 'Antigravity';
+    }
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);

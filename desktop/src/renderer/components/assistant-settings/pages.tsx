@@ -118,7 +118,8 @@ export function startChoice(defaults: AssistantDefaults): ModelChoice {
 export function startSummary(defaults: AssistantDefaults, labels?: Map<string, { provider: string; model: string }>): string {
   const c = startChoice(defaults);
   if (c.runtime === 'claude') return `Claude Code · ${CLAUDE_LABELS[c.alias] ?? 'Sonnet'}`;
-  if (c.runtime === 'antigravity') return 'Antigravity';
+  // WHY the stored name: like a native pick, an Antigravity model chosen here carries the words the picker showed, so the row names it.
+  if (c.runtime === 'antigravity') return c.modelId && defaults.startModelLabel ? `Antigravity · ${defaults.startModelLabel.model}` : 'Antigravity';
   // Stored at pick time first, then a caller-supplied map, then the raw id as a
   // last resort — which now only happens for a default saved by an older build.
   const stored = defaults.startModelLabel;
@@ -297,7 +298,8 @@ function GeneralPage(ctx: PageContext) {
             triggerClassName=""
             onSelect={(choice, label) => onDefaultsChange({
               startModel: choice,
-              startModelLabel: choice.runtime === 'native' ? label : undefined,
+              // WHY Antigravity too: its summary names the model from these words (startSummary).
+              startModelLabel: choice.runtime === 'native' || choice.runtime === 'antigravity' ? label : undefined,
               // Keep the legacy alias in step for a Claude pick, so everything
               // that still reads `model` (session create, the status bar) agrees.
               ...(choice.runtime === 'claude' ? { model: choice.alias } : {}),

@@ -64,6 +64,8 @@ export interface AgyAccountDeps {
   open(): Promise<AgyAcpClient>;
   /** The latest observation any part of the app made. */
   observed(): AgyStatusState;
+  /** Was agy signed in when the app last heard, in an earlier run (our own small file; starts nothing)? */
+  signedInLastTime?(): Promise<boolean>;
   observe(state: AgyStatusState): void;
   /** A check ran and could not tell: whoever asks without being pressed should wait before asking again. */
   checkFailed?(): void;
@@ -90,8 +92,12 @@ export class AgyAccount {
   async status(refresh = false): Promise<AgyAccountStatus> {
     if (refresh && !this.attempt && !this.signingOut && !this.deps.busy()) await this.check();
     const seen = this.deps.observed();
+    // WHY: nothing asks agy at launch, so a screen reading this first got "unknown" and hid Antigravity from someone who uses it.
+    // What was true last time is said beside it, never as the state itself: `state` stays what this run observed.
+    const lastTime = seen === 'unknown' && await this.deps.signedInLastTime?.().catch(() => false);
     return {
       state: seen === 'ready' ? 'signed-in' : seen,
+      ...(lastTime ? { signedInLastTime: true as const } : {}),
       ...(this.attempt ? { signingIn: true as const } : {}),
       ...(this.failure ? { signInFailed: this.failure } : {}),
       ...(this.deps.locked() ? { testCopy: true as const } : {}),
