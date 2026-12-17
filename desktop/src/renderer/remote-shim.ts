@@ -2679,11 +2679,12 @@ export function installShim(): void {
       // there, and window.open from a promise callback is a no-op (a trap the
       // old restore wizard's browse-url handler hit first, 2026-05) — a
       // link tile in the Deliverables card would be a dead button. The bridge
-      // fires Intent.ACTION_VIEW, which always works. `targetUrl` means we are
-      // a REMOTE browser talking to a desktop server instead, where opening a
-      // tab is both possible and the right behaviour.
+      // fires Intent.ACTION_VIEW, which always works. Everywhere else (a visiting
+      // browser, the Android app showing a computer) the page opens the tab itself.
+      // WHY at once, with nothing asked first: a browser may block a tab that does
+      // not open directly from the tap, and the computer refuses the request anyway.
       openExternal: async (url: string) => {
-        if (!targetUrl) {
+        if (isAndroidLocal()) {
           try {
             await invoke('shell:open-external', { url });
             return;
