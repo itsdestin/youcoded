@@ -27,7 +27,10 @@ const api = () => (window as any).claude;
 /** Fire and forget: nothing here may hold up the hand-over to the app, so a list or a save that fails is left to the forms. */
 export function rememberSetupChoice(ended: Ended): void {
   persistRuntimeDefault(ended.runtime);
-  if (ended.runtime !== 'native') { void dropOldDefaultModel(ended, []).catch(() => { /* benign: the form then opens on the old default, as it did before */ }); return; }
+  if (!('providerId' in ended)) { // Claude Code and Antigravity pick their own model
+    void dropOldDefaultModel(ended, []).catch(() => { /* benign: the form then opens on the old default, as it did before */ });
+    return;
+  }
   const { providerId } = ended;
   if (loadLastBinding()?.providerId !== providerId) forgetLastBinding(); // with none remembered, the form takes the ready provider's first model
   void Promise.resolve()
@@ -45,7 +48,7 @@ async function dropOldDefaultModel(ended: Ended, models: string[]): Promise<void
   const saved = (await api()?.defaults?.get?.())?.startModel as ModelChoice | null | undefined;
   if (!saved) return;
   const stillRight = saved.runtime === ended.runtime
-    && (saved.runtime !== 'native' || ended.runtime !== 'native' || (saved.providerId === ended.providerId && (!models.length || models.includes(saved.modelId))));
+    && (!('providerId' in saved) || !('providerId' in ended) || (saved.providerId === ended.providerId && (!models.length || models.includes(saved.modelId))));
   if (stillRight) return;
   // WHY null and not undefined: an undefined field is lost on the way to the saved file over a phone's connection.
   await api().defaults.set({ startModel: null, startModelLabel: null });
