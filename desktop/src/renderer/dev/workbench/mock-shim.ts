@@ -4647,17 +4647,19 @@ function createPagesMock(scenario: string): PagesBridge {
       }
       // WHY (2026-10-21, `shoot --check` failed once under heavy load, then passed): the `#menu-open` screen opens the
       // kit's dropdown INSIDE the page frame on the frame's load event, after the screen already counts as showing. A
-      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. Opening the
-      // list focuses the frame (page-kit.ts openFor), so hold the picture until the frame has focus (cap 8 s).
+      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. The screen's
+      // `frameReady` waits for the list; this hold waits for the frame to have the focus, so Escape goes to the list.
+      // WHY the app gives the focus (2026-12-16): Chrome refuses it to a sandboxed page nobody has pressed in yet, however
+      // often the page asks, so waiting for the page to take it ran out every time. A person's press gives it the same way.
       if (id === 'page-kit-pieces' && (page?.data as { demoMenu?: string } | null)?.demoMenu) {
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number') {
           w.__shootInflight += 1;
-          // WHY 30 s, not 8 (2026-10-22): the frame retries its own focus for up to 30 s (kit-pieces-page.ts), and this hold
-          // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
+          // WHY 30 s, not 8 (2026-10-22): this hold ends the moment focus lands, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
           const poll = () => {
+            document.querySelector('iframe')?.focus();
             if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };

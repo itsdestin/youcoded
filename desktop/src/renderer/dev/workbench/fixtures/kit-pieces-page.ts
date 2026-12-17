@@ -164,20 +164,8 @@ const KIT_PIECES_HTML = `<!doctype html>
     window.addEventListener('load', function () {
       var demoSel = document.getElementById(saved.demoMenu);
       demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      // WHY keep asking for focus until it lands (2026-10-22, shoot --check "frame never took focus" under heavy
-      // load): the page runs in its own browser process, and the press's single focus() call can arrive before
-      // the browser has finished attaching that process to the app window - then it is silently dropped. The
-      // list still opens, but focus stays on the app, so Escape closes the whole page instead of the list.
-      // Measured with the app's tab slowed down 8x: ~5 in 6 runs ended with the list open and focus lost; a
-      // second focus() a moment later always landed and kept the list open. So repeat it (cheap, workbench
-      // only) until the select really has focus, giving up after 30 s.
-      var tries = 0;
-      (function ensureFocus() {
-        if (document.activeElement === demoSel && document.hasFocus()) return;
-        if (++tries > 300) return;
-        try { demoSel.focus(); } catch (e) {}
-        setTimeout(ensureFocus, 100);
-      })();
+      // WHY: if the app has not given this frame the focus yet (mock-shim.ts does), the press's own focus() call was refused.
+      window.addEventListener('focus', function () { demoSel.focus(); }, { once: true });
     }, { once: true });
   }
   // The filter chips are the page's own: one meal at a time, as an author would write them.
