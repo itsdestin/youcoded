@@ -10,10 +10,10 @@ vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
 // The header hands App's own "start a chat" to the session list; the tests call that instead of walking the form.
-const seam = vi.hoisted(() => ({ create: null as any, pick: null as any, endSignIn: [] as Array<(end: any) => void> }));
+const seam = vi.hoisted(() => ({ create: null as any, select: null as any, pick: null as any, endSignIn: [] as Array<(end: any) => void> }));
 vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => {
   const real = await importOriginal<any>(); const Real = real.default;
-  return { ...real, default: (props: any) => { seam.create = props.onCreateSession; return <Real {...props} />; } };
+  return { ...real, default: (props: any) => { seam.create = props.onCreateSession; seam.select = props.onSelectSession; return <Real {...props} />; } };
 });
 // A built-in chat asks for a model before it reopens; the tests pick one directly.
 vi.mock('../src/renderer/components/model/ModelPicker', async (importOriginal) => ({
@@ -30,7 +30,7 @@ import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
-import { openPastChat } from '../src/renderer/state/past-chat-reader';
+import { openPastChat, resetHeldMessages } from '../src/renderer/state/past-chat-reader';
 
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
@@ -39,22 +39,24 @@ budgetCpuPerTest();
 type Call = { args: any; resolve: (info: any) => void; reject: (e: Error) => void };
 let calls: Call[];
 let narrow = false;
+let online = true;
 let sends: any[];
 let hook: (event: any) => void;
 let push: { created: (info: any) => void; destroyed: (id: string) => void };
 beforeEach(() => {
-  calls = []; sends = []; push = { created: () => {}, destroyed: () => {} }; seam.endSignIn = []; narrow = false;
+  calls = []; sends = []; push = { created: () => {}, destroyed: () => {} }; seam.endSignIn = []; narrow = false; online = true;
   window.matchMedia = ((q: string) => ({ matches: narrow && /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
 });
 afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia; });
 
 const proxied = (target: any, over: Record<string, unknown>) => new Proxy(target, { get: (t, k) => (k in over ? over[k as string] : Reflect.get(t, k)) });
-const mount = async () => {
-  await mountAgyApp({ sessions: [agySession({ id: 'open-1', name: 'Open chat' })], beforeRender: () => {
+const mount = async (opts: { sessions?: unknown[]; keepStorage?: boolean } = {}) => {
+  await mountAgyApp({ sessions: [agySession({ id: 'open-1', name: 'Open chat' }), ...(opts.sessions ?? [])], keepStorage: opts.keepStorage, beforeRender: () => {
     const c = window.claude as any;
     c.session = proxied(c.session, {
       create: (args: any) => new Promise((resolve, reject) => { calls.push({ args, resolve, reject }); }),
       sendInput: (...a: any[]) => { sends.push(a); },
+      canSend: () => online,
     });
     // The two pushes main makes around every create (below), caught so a test can send them in main's own order.
     c.on = proxied(c.on, {
@@ -64,7 +66,8 @@ const mount = async () => {
     });
     c.native = proxied(c.native, { send: async (...a: any[]) => { sends.push(a); return { status: 'sent' }; } });
   } });
-  await waitFor(() => expect(document.querySelector('[data-chat-session-id="open-1"]')).not.toBeNull());
+  // Any chat: a window that loads again comes back on the one it was showing, and draws only that.
+  await waitFor(() => expect(document.querySelector('[data-chat-session-id]')).not.toBeNull());
   await act(async () => {});
 };
 const signedOut = () => new Error(formatAgyError('auth-required', 'Authentication required', ''));
@@ -330,6 +333,102 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     await waitFor(() => expect(box().value).toBe('FIRST words'));
     expect(screen.queryByText('Choose a model to resume with')).toBeNull();
     expect(sent()).toHaveLength(0);
+  });
+
+  const attach = async (path: string) => {
+    const file = Object.assign(new File(['x'], path.split('/').pop()!), { path });
+    (window.claude as any).dialog = proxied((window.claude as any).dialog, { pathForFile: () => path });
+    await act(async () => { fireEvent.drop(box().closest('.input-bar-container')!, { dataTransfer: { types: ['Files'], files: [file] } }); });
+    await screen.findByRole('button', { name: `Remove ${path.split('/').pop()}` });
+  };
+  const chips = () => screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label') ?? b.textContent);
+
+  it('opened, but the message cannot go out: it is back in the box with its file, ahead of what was typed since', async () => {
+    narrow = isNarrow;
+    await mount();
+    act(() => openPastChat(CHAT));
+    await shown('past:past-1');
+    type('FIRST words'); await attach('/p/one.png');
+    await send();
+    if (provider === 'native') await pick();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    type('SECOND words'); await attach('/p/two.png');
+    online = false;
+    await opens(0);
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(chips()).toEqual(['Remove one.png', 'Remove two.png']);
+    expect(sent()).toHaveLength(0);
+  });
+
+  const showChat = async (id: string) => { await act(async () => { seam.select(id); }); await shown(id); };
+  // The window loads again: nothing in memory survives, only what it saved. WHY not vi.resetModules: the mocked session list above would keep
+  // the old copy of the app's contexts, so the one in-memory store involved is emptied instead.
+  const reload = async (sessions: unknown[]) => {
+    window.dispatchEvent(new Event('pagehide'));
+    cleanup(); resetHeldMessages(); resetFloatingNotices(); seam.select = null;
+    await mount({ sessions, keepStorage: true });
+  };
+
+  it('reloaded while it reopens, and the chat is open by then: both texts are in its box, unsent', async () => {
+    await openAndSend();
+    type('SECOND words');
+    await reload([info()]);
+    await showChat(ID);
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    await ready();
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('reloaded while it reopens, and the start is refused after that: both texts are back in the past chat', async () => {
+    await openAndSend();
+    type('SECOND words');
+    await reload([info()]);
+    await showChat(ID);
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    await act(async () => { push.destroyed(ID); });
+    act(() => openPastChat(CHAT));
+    await shown('past:past-1');
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('reloaded before it reopened: both texts are in the past chat, unsent', async () => {
+    await openAndSend();
+    type('SECOND words');
+    await reload([]);
+    act(() => openPastChat(CHAT));
+    await shown('past:past-1');
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(calls).toHaveLength(1);
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('a message that went out is not saved as unsent: after a reload the box is empty', async () => {
+    await openAndSend();
+    await opens(0);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await reload([info()]);
+    await showChat(ID);
+    expect(box().value).toBe('');
+    expect(sent()).toHaveLength(1);
+  });
+
+  it.each([['opens', true], ['is refused', false]])('run again while a different past chat is on screen: that one keeps the screen until the first %s', async (_how, works) => {
+    await openAndSend();
+    await refuse(0);
+    act(() => openPastChat({ ...CHAT, sessionId: 'past-2', name: 'Second old chat' }));
+    await shown('past:past-2');
+    await again();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    type('OTHER words');
+    await announce();
+    await shown('past:past-2');
+    expect(box().value).toBe('OTHER words');
+    if (works) { await answer(1); await shown(ID); await waitFor(() => expect(box().value).toBe('FIRST words')); return; }
+    await act(async () => { push.destroyed(ID); });
+    await act(async () => { calls[1].reject(new Error('It would not start.')); });
+    await shown('past:past-2');
+    expect(box().value).toBe('OTHER words');
   });
 });
 

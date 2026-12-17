@@ -20,8 +20,9 @@ export function agySession(over: Record<string, unknown> = {}) {
   return { id: AGY_ID, name: 'Antigravity chat', cwd: '/tmp/agy', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: Date.now(), provider: 'antigravity', ...over };
 }
 
-export async function mountAgyApp(opts: { sessions?: unknown[]; beforeRender?: () => void; /** the buddy's chat window instead of the main one */ buddy?: boolean } = {}): Promise<void> {
-  for (const name of ['localStorage', 'sessionStorage'] as const) {
+export async function mountAgyApp(opts: { sessions?: unknown[]; beforeRender?: () => void; keepStorage?: boolean; /** the buddy's chat window instead of the main one */ buddy?: boolean } = {}): Promise<void> {
+  // keepStorage: the same window loaded again (a reload), which keeps what it had saved.
+  if (!opts.keepStorage) for (const name of ['localStorage', 'sessionStorage'] as const) {
     const store = memoryStorage();
     Object.defineProperty(window, name, { value: store, configurable: true, writable: true });
     Object.defineProperty(globalThis, name, { value: store, configurable: true, writable: true });

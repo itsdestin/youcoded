@@ -8,7 +8,7 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
@@ -350,14 +350,13 @@ function AppInner() {
   const adoptPastRef = useRef<(info: any, conversation: string) => void>(() => {});
   // Conversations with a reopening under way (handleResumeSession), from the request until its answer.
   const reopeningRef = useRef(new Set<string>());
-  // The session announced for the past chat on screen before its reopening was answered. WHY it is listed but neither shown nor filled yet:
-  // Antigravity and built-in chats are announced BEFORE they start, and taken away again when that fails, so the past chat keeps the
-  // screen, its timeline and its words until the answer (state/past-chat-reader.ts).
+  // The session announced for a reopening that is not answered yet. WHY it is listed but neither shown nor filled: Antigravity and built-in
+  // chats are announced BEFORE they start, and taken away again when that fails, so whatever is on screen stays there until the answer. For
+  // the past chat being reopened that keeps its timeline and its words too (state/past-chat-reader.ts).
   const unansweredRef = useRef(new Map<string, string>()); // session id → conversation id
-  const awaitsPastAnswer = (info: any): boolean => {
-    const conversation = info?.resumeSessionId ?? info?.id;
-    return reopeningRef.current.has(conversation) && pastTabRef.current?.chat.sessionId === conversation;
-  };
+  const awaitsAnswer = (info: any): boolean => reopeningRef.current.has(info?.resumeSessionId ?? info?.id);
+  // Conversations whose waiting message came back from a reload, and the open chat it went to (null: not open yet).
+  const recoveredRef = useRef<Map<string, string | null> | null>(null);
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
   const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
@@ -435,7 +434,7 @@ function AppInner() {
   const inputBarRef = useRef<InputBarHandle>(null);
   // Unsent words, put in a chat's box or moved to another's, whichever chat is on screen. WHY the stored copy as well: a terminal tab has no
   // message box, and each box starts from its stored copy.
-  const returnWords = useCallback((id: string, m: HeldMessage): void => {
+  const returnWords = useCallback((id: string, m: Pick<HeldMessage, 'words' | 'paths'>): void => {
     if (inputBarRef.current) inputBarRef.current.returnToDraft(id, m.words, m.paths);
     else addToStoredDraft(id, { text: m.words, attachments: m.paths });
   }, []);
@@ -1334,7 +1333,7 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
-      const unanswered = awaitsPastAnswer(info);
+      const unanswered = awaitsAnswer(info);
       if (unanswered) unansweredRef.current.set(info.id, info.resumeSessionId ?? info.id);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
@@ -1406,6 +1405,8 @@ function AppInner() {
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
       forgetNativeStartup(id);
       unansweredRef.current.delete(id);
+      // WHY: after a reload nobody hears the answer to the reopening, so a chat that was listed may still be refused. Its words go back to the past chat.
+      for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
       // Plan 2b Moved Gate: this session was TAKEN OVER, not closed. Keep its pill
       // (so clicking it hits the gate), skip the "session died" banner
       // (SESSION_PROCESS_EXITED), and DON'T wipe chat state (SESSION_REMOVE) — the
@@ -1966,6 +1967,24 @@ function AppInner() {
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
     if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && !unansweredRef.current.has(s.id)) void loadFirstPage(s.id);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
+
+  // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
+  // the chat turns out to be open (now, or announced a moment later) both move into its box. Never sent: only the person does that now.
+  useEffect(() => {
+    if (!sessionListLoaded) return;
+    if (!recoveredRef.current) {
+      const saved = takeSavedMessages();
+      for (const m of saved) returnWords(pastTabId(m.conversationId), m);
+      recoveredRef.current = new Map(saved.map((m) => [m.conversationId, null]));
+    }
+    for (const s of sessions) {
+      const conversation = s.resumeSessionId ?? s.id;
+      if (reopeningRef.current.has(conversation) || pastTabRef.current?.chat.sessionId === conversation) continue;
+      if (recoveredRef.current.get(conversation) !== null) continue; // not one of them, or moved already
+      recoveredRef.current.set(conversation, s.id);
+      moveWords(pastTabId(conversation), s.id);
+    }
+  }, [sessions, sessionListLoaded, moveWords, returnWords]);
 
   useEffect(() => {
     window.claude.session.list().then((list: any[]) => {

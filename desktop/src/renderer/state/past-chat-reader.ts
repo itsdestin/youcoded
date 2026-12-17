@@ -16,6 +16,7 @@
 //   2. the first message, waiting for the restarted chat's own message box to send it.
 import { useSyncExternalStore } from 'react';
 import type { PastSession } from '../../shared/types';
+import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from './draft-recovery';
 
 // lastUsedModel: the status bar shows it before the chat is continued (Destin, 2026-12-07: "model unknown" should
 // "be pre-filled with hte known last model").
@@ -56,11 +57,28 @@ export interface HeldMessage { words: string; paths: string[]; sendId: string }
 // Conversation id → message, until the restart names its tab; then tab id → message, until that tab's box
 // sends it. One entry each: App refuses a second send while one waits here (it stays in the box).
 const byConversation = new Map<string, HeldMessage>();
-const byTab = new Map<string, HeldMessage>();
+const byTab = new Map<string, HeldMessage & { conversationId: string }>();
+// WHY a saved copy too: both maps are gone when the window reloads (a phone browser does that by itself to a background tab), and the message
+// with them. It sits beside the saved drafts until the message is given back or handed to the box that sends it.
+const SAVED = 'waiting:';
 const tabListeners = new Set<() => void>();
 
 /** The past tab's Send: hold the message for the chat about to be restarted. */
-export function holdFirstMessage(conversationId: string, message: HeldMessage): void { byConversation.set(conversationId, message); }
+export function holdFirstMessage(conversationId: string, message: HeldMessage): void {
+  byConversation.set(conversationId, message);
+  writeRecoveryDraft(`${SAVED}${conversationId}`, { text: message.words, attachments: message.paths });
+  flushRecoveryDrafts(); // now, not with the next batch: this is written once, and the window may go at any moment
+}
+
+/** After a reload: the messages that were waiting. Each is read once, and becomes unsent text: nothing here sends itself. */
+export function takeSavedMessages(): Array<{ conversationId: string; words: string; paths: string[] }> {
+  const live = new Set([...byConversation.keys(), ...[...byTab.values()].map((m) => m.conversationId)]);
+  return recoveryDraftIds(SAVED).filter((id) => !live.has(id)).flatMap((conversationId) => {
+    const saved = readRecoveryDraft(`${SAVED}${conversationId}`);
+    clearRecoveryDraft(`${SAVED}${conversationId}`);
+    return saved ? [{ conversationId, words: saved.text, paths: saved.attachments ?? [] }] : [];
+  });
+}
 
 /** Is a message already waiting for this conversation to open? */
 export const hasFirstMessage = (conversationId: string): boolean => byConversation.has(conversationId);
@@ -70,6 +88,7 @@ export const hasFirstMessage = (conversationId: string): boolean => byConversati
 export function releaseFirstMessage(conversationId: string): HeldMessage | undefined {
   const m = byConversation.get(conversationId);
   byConversation.delete(conversationId);
+  if (m) clearRecoveryDraft(`${SAVED}${conversationId}`);
   return m;
 }
 
@@ -78,14 +97,14 @@ export function claimFirstMessage(conversationId: string, tabId: string): void {
   const m = byConversation.get(conversationId);
   if (m === undefined) return;
   byConversation.delete(conversationId);
-  byTab.set(tabId, m);
+  byTab.set(tabId, { ...m, conversationId });
   tabListeners.forEach((l) => l());
 }
 
 /** The tab's message box, once ready: takes the message (once) to send it. */
 export function takeFirstMessage(tabId: string): HeldMessage | undefined {
   const m = byTab.get(tabId);
-  if (m !== undefined) byTab.delete(tabId);
+  if (m !== undefined) { byTab.delete(tabId); clearRecoveryDraft(`${SAVED}${m.conversationId}`); }
   return m;
 }
 
@@ -97,3 +116,6 @@ export function useFirstMessagePending(tabId: string): boolean {
     () => false,
   );
 }
+
+/** Tests only: what a reload of the window does to the messages held in memory. */
+export function resetHeldMessages(): void { byConversation.clear(); byTab.clear(); }
