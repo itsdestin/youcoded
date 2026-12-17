@@ -95,14 +95,28 @@ describe('an exact command', () => {
     }
   });
 
-  // Every change of such a call would have to be judged; until that is written it is asked about each time.
-  it('an edit with several changes is never remembered, and "Always allow" on a single edit of the file does not cover it', async () => {
-    const cwd = folder(); const c = chat(cwd); const Path = path.join(cwd, 'a.txt');
-    const several = { name: 'edit_file', kind: 'edit', rawInput: { Path, Edits: [{ Target: 'a', Replacement: 'b' }] } };
-    expect(await c.always(several)).toBe('card');
-    expect(await c.store.list()).toEqual([]);
+  // Several changes in one step all change the step's one file (agy names no file per change), so a rule for that file covers them all.
+  it('an edit with several changes to one file can be always allowed, and a saved rule for that file covers it', async () => {
+    const cwd = folder(); const Path = path.join(cwd, 'a.txt');
+    const several = (edits: unknown[]) => ({ name: 'edit_file', kind: 'edit', rawInput: { Path, Edits: edits } });
+    const two = several([{ Target: 'a', Replacement: 'b' }, { Target: 'c', Replacement: 'd' }]);
+    const c = chat(cwd);
+    expect(await c.always(two)).toBe('offered');
+    expect(await c.ask(two)).toBe('ran');
+    const cwd2 = folder(); const d = chat(cwd2); const other = path.join(cwd2, 'a.txt');
+    await d.always({ name: 'edit_file', kind: 'edit', rawInput: { Path: other, Target: 'a', Replacement: 'b' } });
+    expect(await d.ask({ name: 'edit_file', kind: 'edit', rawInput: { Path: other, Edits: [{ Target: 'x', Replacement: 'y' }, { Target: 'z', Replacement: 'w' }] } })).toBe('ran');
+  });
+
+  it('an edit whose changes are not all plain changes of that one file keeps its card and offers nothing', async () => {
+    const cwd = folder(); const Path = path.join(cwd, 'a.txt');
+    const c = chat(cwd);
     await c.always({ name: 'edit_file', kind: 'edit', rawInput: { Path, Target: 'a', Replacement: 'b' } });
-    expect(await c.ask(several)).toBe('card');
+    for (const edits of [[], [{ Target: 'a', Replacement: 'b', Path: path.join(cwd, 'b.txt') }], [{ Target: 'a', Replacement: 'b', Extra: 1 }], [{ Target: 'a' }], ['a'], 'a']) {
+      expect(await c.ask({ name: 'edit_file', kind: 'edit', rawInput: { Path, Edits: edits } }), JSON.stringify(edits)).toBe('card');
+    }
+    // Both forms at once: which one runs is not ours to guess.
+    expect(await c.ask({ name: 'edit_file', kind: 'edit', rawInput: { Path, Target: 'a', Replacement: 'b', Edits: [{ Target: 'c', Replacement: 'd' }] } })).toBe('card');
   });
 
   it('a step of YouCoded\'s own tools is judged by their rules alone, whatever its server is called', async () => {

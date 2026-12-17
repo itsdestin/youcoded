@@ -30,7 +30,7 @@ export function agyRuleScope(cwd: string): string {
 const KNOWN: Record<string, readonly string[]> = {
   run_command: ['CommandLine', 'WaitMsBeforeAsync', 'IsDaemon', 'NotificationTimeoutSeconds', 'toolSummary'],
   write_file: ['Path', 'Content', 'Overwrite', 'toolSummary'],
-  edit_file: ['Path', 'Target', 'Replacement', 'toolSummary'],
+  edit_file: ['Path', 'Target', 'Replacement', 'Edits', 'toolSummary'],
   call_mcp_tool: ['ServerName', 'ToolName', 'Arguments', 'toolSummary'],
 };
 
@@ -73,6 +73,19 @@ function editTarget(toolName: 'Edit' | 'Write', raw: Record<string, unknown>, ca
   return { toolName, subject: file };
 }
 
+const oneChange = (raw: Record<string, unknown>): boolean => typeof raw.Target === 'string' && typeof raw.Replacement === 'string' && raw.Edits === undefined;
+
+/**
+ * `Edits`, several changes in one step (recorded: many-tools). WHY a saved rule for the file covers them: agy names one file per step
+ * and no file per change, so every change is to that file. WHY nothing but Target and Replacement in each: a change that named a file of
+ * its own, or carried anything we do not know, might be to another file or do something else, so it is asked about every time.
+ */
+function severalChanges(raw: Record<string, unknown>): boolean {
+  const list = raw.Edits;
+  if (raw.Target !== undefined || raw.Replacement !== undefined || !Array.isArray(list) || !list.length) return false;
+  return list.every((e) => isRecord(e) && typeof e.Target === 'string' && typeof e.Replacement === 'string' && Object.keys(e).every((key) => key === 'Target' || key === 'Replacement'));
+}
+
 /**
  * A helper's call (agy puts the helper's own id in front, with a colon). WHY its card offers no "Always allow": native saves a helper's answer
  * for that kind of helper only, and agy does not say which kind asked, so the answer would quietly cover the main chat too.
@@ -88,7 +101,7 @@ export function grantTargetOf(call: AcpToolCallFields, cwd: string | undefined):
     // WHY refused when it may reach Antigravity's settings (agy/settings-words.ts): a command that can rewrite them could switch off the asking itself.
     case 'run_command': return filled(raw.CommandLine) && !mayTouchAgySettings(raw.CommandLine, cwd, strictShell()) ? { toolName: 'Bash', subject: raw.CommandLine } : null;
     case 'write_file': return typeof raw.Content === 'string' ? editTarget('Write', raw, call, cwd) : null;
-    case 'edit_file': return typeof raw.Target === 'string' && typeof raw.Replacement === 'string' ? editTarget('Edit', raw, call, cwd) : null;
+    case 'edit_file': return oneChange(raw) || severalChanges(raw) ? editTarget('Edit', raw, call, cwd) : null;
     case 'call_mcp_tool': return mcpTarget(raw);
     default: return null;
   }
