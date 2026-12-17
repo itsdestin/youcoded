@@ -159,6 +159,8 @@ function fileNameFromPath(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
 
+const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+
 const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, extraTool, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
@@ -425,7 +427,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const sendRef = useRef<(force?: boolean) => void>(() => {});
   const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
 
-  const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
   /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
   const draftOf = (id: string): { text: string; attachments: string[] } => {
     const held = id === sessionId ? { text: inputRef.current?.value ?? text, attachments } : draftsRef.current.get(id);
@@ -1021,9 +1022,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     heldSendIdRef.current = undefined;
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
-      setText((t) => (t.trim() ? `${t}\n\n${held.words}` : held.words));
+      // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
+      // still shows the other chat's text.
+      const back = joinDrafts({ text: tokenizeComposeRefs(held.words), attachments: held.paths }, { text: textValue.current, attachments: filesValue.current.map((a) => a.path) });
+      setText(back.text);
+      setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, sendBlocked, sessionId, setText, sendMessage, dispatch]);
+  }, [firstPending, disabled, sendBlocked, sessionId, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {
