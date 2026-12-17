@@ -153,6 +153,31 @@ describe('the command and skill list, while disconnected', () => {
     expect(screen.queryByText(OFFLINE)).toBeNull();
   });
 
+  it('Antigravity\'s /usage only draws a card, so it works while disconnected, chosen from the list or typed', async () => {
+    const { asked, choose, say } = await mount('antigravity');
+    act(() => say({ kind: 'commands', commands: [{ name: 'usage', description: 'Show usage' }] }));
+    await choose('/usage');
+    expect(await screen.findByText('Session usage')).toBeInTheDocument();
+    fireEvent.change(box(), { target: { value: '/usage' } });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    await waitFor(() => expect(screen.getAllByText('Session usage')).toHaveLength(2));
+    expect(screen.queryByText(OFFLINE)).toBeNull();
+    expect(screen.queryByText(KEPT)).toBeNull();
+    expect(asked).toEqual([]);
+    expect(document.querySelector('.user-bubble')).toBeNull();
+  });
+
+  it.each(['/usage', '/cost'])('%s in a brand-new Claude Code chat, with no figures yet, would go to Claude Code: refused, box kept, no bubble', async (card) => {
+    const { asked, choose } = await mount('claude');
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    await choose(card);
+    expect(await screen.findByText(KEPT)).toBeInTheDocument();
+    expect(box().value).toBe('half a thought');
+    expect(asked).toEqual([]);
+    expect(document.querySelector('.user-bubble')).toBeNull();
+    expect(screen.queryByText('Session usage')).toBeNull();
+  });
+
   it('every YouCoded command is sorted by what it does: only one that asks the computer for nothing runs', () => {
     const screenOnly = withScreen(true);
     for (const { name } of expandWithAliases(YOUCODED_COMMANDS)) {

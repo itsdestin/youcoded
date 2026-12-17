@@ -76,6 +76,7 @@ import { useSessionDefaults } from './hooks/useSessionDefaults';
 import { showFirstRunWelcome } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
+import { isAgyUsageCard } from './state/agy-slash-commands';
 import { dispatchSlashCommand, runsWithoutConnection, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
 import { useStatusBarData, useStatusBarDispatch } from './hooks/useStatusBarProps';
 import { runNativeSlashAction, routeSlashResult } from './state/native-slash-actions';
@@ -2663,7 +2664,10 @@ function AppInner() {
       const isAgy = sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity';
       const hint = isAgy ? (entry as CommandEntry & { inputHint?: string }).inputHint : undefined;
       // An Antigravity command with a hint only fills the box; every other one there is sent, even those YouCoded would answer by itself elsewhere.
-      if (!hint && (isAgy || !runsWithoutConnection(entry.name)) && listPressRefused()) return;
+      // WHY the usage card is asked first in an Antigravity chat: it never needs the connection; its snapshot is not read here, because
+      // reading one also asks for newer limits.
+      const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
+      if (!hint && !offlineOk && listPressRefused()) return;
       inputBarRef.current?.clear();
 
       // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
@@ -2726,7 +2730,7 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
-      if (!runsWithoutConnection(skill.prompt) && listPressRefused()) return;
+      if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
       inputBarRef.current?.clear();
 
       // If the skill's prompt is a slash command, route it through the dispatcher

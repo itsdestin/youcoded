@@ -108,7 +108,13 @@ export type DispatcherResult =
 /** The bare commands this screen carries out by itself (a picker, a card, a copy), so they work while disconnected. Checked against the
  *  dispatcher below by tests/compact-clear-offline.test.tsx. */
 const SCREEN_ONLY: ReadonlySet<string> = new Set(['/model', '/fast', '/effort', '/copy', '/resume', '/config', '/settings', '/cost', '/usage']);
-export const runsWithoutConnection = (raw: string): boolean => SCREEN_ONLY.has(raw.trim().toLowerCase());
+/** WHY the figures: /cost and /usage draw a card only when there are figures. With none yet (a brand-new Claude Code chat) they go on to
+ *  Claude Code, which needs the connection. `hasFigures` is asked only for those two. */
+export const runsWithoutConnection = (raw: string, hasFigures: () => boolean = () => true): boolean => {
+  const command = raw.trim().toLowerCase();
+  return SCREEN_ONLY.has(command) && (!USAGE_CARD.has(command) || hasFigures());
+};
+const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
 
 /**
  * Route a slash command through the central dispatcher.

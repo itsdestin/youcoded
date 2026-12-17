@@ -40,7 +40,7 @@ import { SEND_HELD_BACK } from '../utils/notice-words';
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
-import { isAppCommandInAgyChat } from '../state/agy-slash-commands';
+import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
@@ -894,7 +894,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Contract row R2: while the connection is down what you typed stays a draft and
       // waits for you to press Send. It is NOT queued — queueing is what let a message the
       // app had already reported as failed run minutes later, after a reconnect.
-      if (window.claude.session.canSend?.() === false) {
+      // WHY Antigravity's usage card is let through: it is drawn from figures the screen has, and nothing is sent (agy-slash-commands.ts).
+      if (window.claude.session.canSend?.() === false && !(provider === 'antigravity' && isAgyUsageCard(message))) {
         onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
