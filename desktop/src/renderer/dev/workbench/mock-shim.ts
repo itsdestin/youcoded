@@ -4,6 +4,8 @@ import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
 import type { ChatGptAccountStatus } from '../../../shared/chatgpt-types';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
+import type { AgyReporterStatus } from '../../../shared/agy-notice';
+import { formatAgyError } from '../../../shared/agy-errors';
 import type { ClaudeAccountStatus } from '../../../shared/claude-account-types';
 import type { TranscriptEvent } from '../../../shared/types';
 import type { MockStore } from './mock-store';
@@ -895,6 +897,9 @@ function chatgptPlanPin(): string | null {
   return (typeof location !== 'undefined' && new URLSearchParams(location.search).get('chatgpt')) || null;
 }
 
+/** Antigravity's first-use notice: already accepted, unless `?agyNotice=needed`. */
+let agyNoticeDone = false;
+const agyNoticeNeeded = () => !agyNoticeDone && typeof location !== 'undefined' && new URLSearchParams(location.search).get('agyNotice') === 'needed';
 function statusBarFixtureFor(scenario: string): { usage: unknown; sessionStatsMap: Record<string, unknown> } | null {
   // Every other scenario used to return null here (no status:data push at all).
   // It now pushes an empty Claude side so the ChatGPT windows can ride along;
@@ -1146,6 +1151,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
 
     create: async (opts) => {
+      // `?agyNotice=needed`: refused until the first-use notice is accepted, as main does (agy/manager.ts requireNotice).
+      if (opts.provider === 'antigravity' && agyNoticeNeeded()) {
+        if (!opts.agyNoticeAccepted) throw new Error(formatAgyError('notice-required', 'The notice about Antigravity chats has not been accepted on this computer.', 'plugin'));
+        agyNoticeDone = true;
+      }
       // Admission belongs to creation, just like the desktop backend. A race
       // fixture must deny BEFORE it emits a session-created event or adds a row.
       if (opts.resumeSessionId && leaseHolder && !leaseReleased) return { status: 'lease-denied', device: leaseHolder };
@@ -1464,6 +1474,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
   let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in' };
   let agyTimer: ReturnType<typeof setTimeout> | null = null;
+  // YouCoded's plugin inside Antigravity: there by default; `?agyPlugin=removed|waiting` pins "removed" and "comes with the first chat".
+  const pluginPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyPlugin') : null;
+  let agyPlugin: AgyReporterStatus = { accepted: pluginPin !== 'waiting', installed: pluginPin === null, enabled: pluginPin === null };
   const antigravity = {
     status: async () => agyStatus,
     signIn: async () => {
@@ -1475,6 +1488,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
     cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
     signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
+    pluginStatus: async () => agyPlugin,
+    installPlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: true, enabled: true }; return { ok: true as const }; },
+    removePlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: false, enabled: false }; return { ok: true as const }; },
   };
 
   // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
@@ -3725,6 +3741,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         cb({
           usage: fixture.usage,
           chatgptUsage: chatgptUsageFixture(),
+          agyNotice: { needed: agyNoticeNeeded(), plugin: true },
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],

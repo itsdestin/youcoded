@@ -16,7 +16,7 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
   const home = tempDir();
   dirs.push(home);
   const calls: string[] = [];
-  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
+  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, whileInstalling: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const run: AgyRunner = async (_program, args, env) => {
     calls.push(args[0] === 'plugin' ? args[1] : args[0]);
@@ -31,6 +31,7 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
     if (agy.installCode) return { code: agy.installCode, stdout: '', stderr: 'no room' };
     const before = agy.listed.find((p) => p.name === REPORTER_PLUGIN); // measured: installing over a disabled copy leaves it disabled
     agy.listed = [...agy.listed.filter((p) => p !== before), { ...JSON.parse(agy.staged['plugin.json']), enabled: before?.enabled ?? true }];
+    await agy.whileInstalling();
     return ok();
   };
   const yc = path.join(home, '.youcoded');
@@ -201,6 +202,59 @@ describe('AgyReporterPlugin', () => {
     await status;
     expect(await install).toEqual({ ok: false, reason: 'not-accepted' });
     expect(r.installs()).toBe(0);
+  });
+
+  it.each(['at a chat start', 'from the app'])('a consent taken back while the install itself runs removes the plugin when it finishes (%s)', async (from) => {
+    const r = rig([other]);
+    const plugin = r.app();
+    await plugin.setAccepted(true);
+    r.agy.whileInstalling = () => plugin.setAccepted(false);
+    if (from === 'at a chat start') await plugin.beforeChat();
+    else expect(await plugin.install()).toEqual({ ok: false, reason: 'not-accepted' });
+    expect(r.installs()).toBe(1);
+    expect(r.agy.listed).toEqual([other]);
+    // Not "the person removed it": accepting again brings it.
+    r.agy.whileInstalling = async () => undefined;
+    await plugin.setAccepted(true);
+    await plugin.beforeChat();
+    expect(r.ours()).toBeTruthy();
+  });
+
+  it('a Remove pressed while an install runs removes it when that finishes, and it stays out', async () => {
+    const r = rig();
+    const plugin = r.app();
+    await plugin.setAccepted(true);
+    let removed!: ReturnType<typeof plugin.remove>;
+    r.agy.whileInstalling = async () => { removed = plugin.remove(); };
+    await plugin.beforeChat();
+    expect(await removed).toEqual({ ok: true });
+    expect(r.agy.listed).toEqual([]);
+    await r.chat();
+    expect(r.installs()).toBe(1);
+  });
+
+  it('the notice is needed until it is accepted, also in the next run of the app, and needs no Antigravity to say so', async () => {
+    const r = rig();
+    expect(await r.app().notice()).toEqual({ needed: true, plugin: true });
+    await r.app().setAccepted(true);
+    expect(await r.app().notice()).toEqual({ needed: false, plugin: true });
+    expect(r.calls).toEqual([]);
+  });
+
+  it('a removed plugin does not bring the notice back', async () => {
+    const r = rig();
+    const plugin = await r.chat();
+    await plugin.remove();
+    expect((await r.app().notice()).needed).toBe(false);
+  });
+
+  it('on Windows the notice says nothing of a plugin, and accepting it there is no consent to one', async () => {
+    const r = rig([], { platform: 'win32' });
+    const plugin = r.app();
+    expect(await plugin.notice()).toEqual({ needed: true, plugin: false });
+    await plugin.setAccepted(true);
+    expect(await plugin.notice()).toEqual({ needed: false, plugin: false });
+    expect(r.state()).toEqual({ acceptedWithoutPlugin: true });
   });
 
   it('installing from the app also switches a disabled copy on', async () => {

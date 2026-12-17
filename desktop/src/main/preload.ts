@@ -9,6 +9,7 @@ import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { ClaudeAccountStatus } from '../shared/claude-account-types';
 import type { AgyAccountStatus } from '../shared/agy-account-types';
+import type { AgyReporterResult, AgyReporterStatus } from '../shared/agy-notice';
 import type { PreloadBridge } from '../shared/backend-contract';
 
 // WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
@@ -365,6 +366,9 @@ const IPC = {
   ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
   ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
   ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   CLAUDE_CODE_STATUS: 'claude-code:status',
   CLAUDE_CODE_INSTALL: 'claude-code:install',
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
@@ -2282,6 +2286,10 @@ contextBridge.exposeInMainWorld('claude', {
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
+    // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts).
+    pluginStatus: (): Promise<AgyReporterStatus | null> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_STATUS),
+    installPlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_INSTALL),
+    removePlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_REMOVE),
   },
   // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
   // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in

@@ -227,6 +227,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/cloud/chatgpt#official', 'dialog', 'sign-in'), params: { chatgpt: 'official', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/chatgpt#reauth', 'dialog', 'sign-in'), params: { chatgpt: 'reauth', planUsage: '1' } },
   settings('settings/assistant/cloud/antigravity', 'dialog'),
+  { ...settings('settings/assistant/cloud/antigravity#plugin-removed', 'dialog'), params: { agyPlugin: 'removed' } },
+  { ...settings('settings/assistant/cloud/antigravity#plugin-waiting', 'dialog'), params: { agyPlugin: 'waiting' } },
   { ...settings('settings/assistant/cloud/antigravity#signed-out', 'dialog', 'sign-in'), params: { antigravity: 'signed-out' } },
   { ...settings('settings/assistant/cloud/antigravity#not-installed', 'dialog', 'sign-in'), params: { antigravity: 'not-installed' } },
   { ...settings('settings/assistant/cloud/antigravity#waiting', 'dialog', 'sign-in'), params: { antigravity: 'signed-out', signIn: 'waiting' }, open: ['Sign in with Google'], newIn: 'after' as const },

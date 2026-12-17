@@ -16,6 +16,7 @@ import type { ChatGptAccountStatus } from './chatgpt-types';
 import type { AgySkillsStatus } from './agy-skills-status';
 import type { AgyUsage } from './agy-usage';
 import type { AgyAccountStatus } from './agy-account-types';
+import type { AgyReporterResult, AgyReporterStatus } from './agy-notice';
 import type { ClaudeAccountStatus } from './claude-account-types';
 import type { EngineBackend, EnginePrereqs, EngineSpeedSettings } from './engine-types';
 import type { ModelSettingsWrite, DetectedEndpoint, StoredModelSettings, ModelFolderInfo } from './model-manager-types';
@@ -53,6 +54,9 @@ export interface ModelsChannelTypes {
   'antigravity:sign-in': { request: void; response: boolean };
   'antigravity:cancel-sign-in': { request: void; response: boolean };
   'antigravity:sign-out': { request: void; response: boolean };
+  'antigravity:plugin-status': { request: void; response: AgyReporterStatus | null };
+  'antigravity:plugin-install': { request: void; response: AgyReporterResult };
+  'antigravity:plugin-remove': { request: void; response: AgyReporterResult };
   'claude-code:status': { request: { refresh?: boolean } | undefined; response: ClaudeAccountStatus };
   'claude-code:install': { request: void; response: { success: boolean; error?: string } };
   'claude-code:sign-in': { request: void; response: boolean };

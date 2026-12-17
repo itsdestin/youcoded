@@ -512,7 +512,7 @@ describe('a sign-in beside everything else a chat can be doing', () => {
     const child = 'd70784cc-0000-4000-8000-000000000001';
     const launch = ['in_progress', 'completed'].map((status) => update('S', { sessionUpdate: 'tool_call', toolCallId: 'launch', status, kind: 'other', name: 'invoke_subagent', rawInput: { Prompt: 'p', Role: 'Reader', TypeName: 'research' } }));
     const lines: Array<(r: AgyReport) => void> = [];
-    const plugin = { beforeChat: async () => undefined, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const plugin = { beforeChat: async () => undefined, setAccepted: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
     const r = chats([[...opened('S'), out('session/prompt', 3), ...launch, out('session/cancel'), res(3, { stopReason: 'end_turn' })], signIn, reopened(...answered(3, 'again'))],
       { ...UNLOCKED, reporter: { plugin, channel: { open: async (hear) => { lines.push(hear); return { env: {}, close: () => undefined }; } } } });
     const statuses = () => r.events.flatMap((e) => (e.type === 'background-task' ? [(e.data as any).backgroundTask.status] : []));

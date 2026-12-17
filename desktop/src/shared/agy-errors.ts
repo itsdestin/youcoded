@@ -7,6 +7,7 @@ const AGY_ERROR_CODES = [
   'spawn-failed',    // the operating system could not start the program (its own message is the detail)
   'crashed-on-start', // agy started and exited before the chat opened (exit code/signal and stderr tail are the detail)
   'start-failed',    // agy answered the handshake with an error of its own (its message is the detail)
+  'notice-required', // nobody has accepted the first-use notice on this computer (shared/agy-notice.ts); detail 'plugin' = it names the plugin
   'no-saved-chat',   // resume found no saved copy of this chat in YouCoded's own store
 ] as const;
 export type AgyErrorCode = typeof AGY_ERROR_CODES[number];

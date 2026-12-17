@@ -4,6 +4,7 @@ import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { persistLastBinding } from '../RuntimeBinding';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { takeoverDialogCopy, type TakeoverDialogPhase } from '../takeover-dialog-copy';
+import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
@@ -157,7 +158,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         },
         onWarn: setWarning,
         // The backend owns the claim through startup; this surface only retries.
-        open: () => window.claude.session.create(buildSessionCreateArgs({
+        open: () => createWithAgyNotice(buildSessionCreateArgs({
         // The RESUMING_* constants, not a bare literal: main's title feeder has
         // to RECOGNISE these as placeholders or auto-titling stays blocked for
         // the whole resumed conversation (shared/session-title.ts).
@@ -172,8 +173,9 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       });
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
-    } catch {
-      setError("Couldn't resume this conversation.");
+    } catch (e) {
+      // Cancel on the Antigravity notice is the person's own answer, not a failure.
+      if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
       setResuming(null);
     }
   }, [rowChoice, askTakeover, defaultDangerous, onResumed]);

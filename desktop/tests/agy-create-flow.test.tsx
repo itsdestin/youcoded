@@ -9,6 +9,8 @@ import { AgyStartError } from '../src/renderer/components/AgyStartError';
 import { agyErrorCopy } from '../src/renderer/utils/agy-error-copy';
 import { buildSessionCreateArgs } from '../src/shared/session-create-args';
 import { formatAgyError, type AgyErrorCode } from '../src/shared/agy-errors';
+import { AgyNoticeDialog } from '../src/renderer/components/AgyNoticeDialog';
+import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
 afterEach(cleanup);
@@ -192,6 +194,41 @@ describe('the new-session form hands the chosen Antigravity model to create', ()
     const call = onCreateSession.mock.calls[0];
     expect(call[2]).toBe('claude-opus-5-5');
     expect(call[3]).toBe('antigravity');
+  });
+
+  it('the notice comes before the form closes: Cancel leaves the form as it was, Continue starts the chat', async () => {
+    const { default: SessionStrip } = await import('../src/renderer/components/SessionStrip');
+    const { ArtifactProvider } = await import('../src/renderer/state/ArtifactContext');
+    bridgeWith(MODELS);
+    Object.assign((globalThis as any).window.claude, {
+      tags: { list: async () => [] }, session: { getMeta: async () => ({ tags: [], flags: {}, note: '' }) }, on: { tagsChanged: () => () => {} },
+      platformFacts: { platform: 'linux', wayland: false },
+    });
+    resetAgyNotice();
+    noteAgyNotice({ needed: true, plugin: true });
+    const onCreateSession = vi.fn();
+    render(
+      <ArtifactProvider value={{ state: {} as any, dispatch: vi.fn() } as any}>
+        <SessionStrip sessions={[{ id: 'a', name: 'alpha', cwd: '/p', status: 'active', permissionMode: 'normal' } as any]} activeSessionId="a" onSelectSession={vi.fn()} onCreateSession={onCreateSession} onCloseSession={vi.fn()}
+          onOpenResumeBrowser={vi.fn()} onReorderSessions={vi.fn()} myWindowId={1} />
+        <AgyNoticeDialog />
+      </ArtifactProvider>,
+    );
+    fireEvent.click(await screen.findByLabelText('All sessions'));
+    fireEvent.click(await screen.findByText('New session'));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Create session/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    const createAgain = await screen.findByRole('button', { name: /Create session/ });
+    // The list draws again with the form, so its name may arrive a moment after the pick itself.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent('Claude Opus 5.5'));
+    expect(onCreateSession).not.toHaveBeenCalled();
+    fireEvent.click(createAgain);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(onCreateSession).toHaveBeenCalledOnce());
+    expect(onCreateSession.mock.calls[0].slice(2, 4)).toEqual(['claude-opus-5-5', 'antigravity']);
+    resetAgyNotice();
   });
 });
 

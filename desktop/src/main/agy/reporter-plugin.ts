@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { AgyNotice, AgyReporterResult, AgyReporterStatus } from '../../shared/agy-notice';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
@@ -108,15 +109,12 @@ export function reporterFiles(platform: NodeJS.Platform): Record<string, string>
 }
 
 /**
- * What we remember. `accepted` = the person agreed to it being added (nothing is installed before that). `version` = what we last
- * installed. `removed` = the person uninstalled it, so it stays out. `paused` = WE switched it off, for an Antigravity that is too old.
+ * What we remember. `accepted` = the person accepted the first-use notice, which names the plugin (nothing is installed before that).
+ * `acceptedWithoutPlugin` = they accepted it where the notice said nothing of a plugin: chats may start, and it is no consent to one.
+ * `version` = what we last installed. `removed` = the person uninstalled it, so it stays out. `paused` = WE switched it off, for an Antigravity that is too old.
  */
-interface ReporterState { accepted?: boolean; version?: string; removed?: boolean; paused?: boolean }
+interface ReporterState { accepted?: boolean; acceptedWithoutPlugin?: boolean; version?: string; removed?: boolean; paused?: boolean }
 
-/** `installed` / `enabled` are null when Antigravity could not be asked: "unknown" must not read as "not installed". */
-export interface AgyReporterStatus { accepted: boolean; installed: boolean | null; enabled: boolean | null }
-/** `detail` is Antigravity's own first line of output, for the log or a details view. */
-export type AgyReporterResult = { ok: true } | { ok: false; reason: 'not-accepted' | 'not-on-windows' | 'old-antigravity' | 'failed'; detail?: string };
 interface Listed { name?: unknown; enabled?: unknown; version?: unknown }
 
 export interface AgyReporterPluginOptions {
@@ -153,10 +151,20 @@ export class AgyReporterPlugin {
 
   constructor(private readonly opts: AgyReporterPluginOptions) { this.stateFile = path.join(opts.youcodedDir, REPORTER_STATE_FILE); }
 
-  /** The person's answer to whether the plugin may be added. `true` takes effect as the next chat starts; `false` removes nothing (see `remove`). */
+  /**
+   * The person's answer to the first-use notice. `true` takes effect as the next chat starts. `false` undoes an install that is running,
+   * and leaves one that has finished (see `remove`).
+   */
   async setAccepted(accepted: boolean): Promise<void> {
-    await this.save({ accepted });
+    await this.save(this.platformReady() ? { accepted } : { acceptedWithoutPlugin: accepted });
     this.checked = null;
+  }
+
+  /** Must the notice be accepted before a chat, and does it name the plugin here? Reads one small file; starts nothing. */
+  async notice(): Promise<AgyNotice> {
+    const state = await this.readState();
+    const plugin = this.platformReady();
+    return { needed: !state.accepted && (plugin || !state.acceptedWithoutPlugin), plugin };
   }
 
   async status(): Promise<AgyReporterStatus> {
@@ -169,13 +177,13 @@ export class AgyReporterPlugin {
 
   /** The person asks for it: also brings back a copy they had removed or switched off. */
   async install(): Promise<AgyReporterResult> {
-    if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' };
     if (!this.platformReady()) return { ok: false, reason: 'not-on-windows' };
+    if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' };
     return this.acting(async () => {
       const agy = await this.findAgy();
       if (olderThan(await this.agyVersion(agy), OLDEST_AGY)) return { ok: false, reason: 'old-antigravity' };
       if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' }; // taken back while this waited its turn
-      await this.put(agy);
+      if (!await this.put(agy)) return { ok: false, reason: 'not-accepted' };
       await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // measured: installing over a disabled copy leaves it disabled
       return { ok: true };
     });
@@ -229,7 +237,7 @@ export class AgyReporterPlugin {
     }
     // WHY asked again: agy can take seconds to answer the questions above, and consent can be taken back meanwhile.
     if ((!current || off) && !(await this.readState()).accepted) return;
-    if (!current) await this.put(agy);
+    if (!current && !await this.put(agy)) return;
     if (off) await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // we had switched it off ourselves
     await this.save({ version: current ? String(found.version ?? '') : REPORTER_VERSION, removed: undefined, paused: undefined });
   }
@@ -259,14 +267,22 @@ export class AgyReporterPlugin {
     return (plugins as Array<Listed | null>).find((p) => p?.name === REPORTER_PLUGIN) ?? undefined;
   }
 
-  private async put(agy: string): Promise<void> {
+  /** Installs our files. False = the consent was taken back meanwhile, and they are gone again. */
+  private async put(agy: string): Promise<boolean> {
     const stage = await createStage(this.opts.youcodedDir, REPORTER_PLUGIN);
     try {
       await fs.promises.mkdir(stage.dir, { recursive: true });
       for (const [name, text] of Object.entries(reporterFiles(this.opts.platform ?? process.platform))) await fs.promises.writeFile(path.join(stage.dir, name), text);
       await this.must(agy, ['plugin', 'install', stage.dir]);
     } finally { await removeStage(this.opts.youcodedDir, stage.holder); }
+    if (!(await this.readState()).accepted) {
+      await this.must(agy, ['plugin', 'uninstall', REPORTER_PLUGIN]);
+      // WHY no version is kept: an installed version that is gone reads as "the person removed it", and accepting again must bring it.
+      await this.save({ version: undefined, removed: undefined, paused: undefined });
+      return false;
+    }
     await this.save({ version: REPORTER_VERSION, removed: undefined, paused: undefined });
+    return true;
   }
 
   private async acting(action: () => Promise<AgyReporterResult>): Promise<AgyReporterResult> {
@@ -300,7 +316,8 @@ export class AgyReporterPlugin {
       const raw: unknown = JSON.parse(await fs.promises.readFile(this.stateFile, 'utf8'));
       if (!isRecord(raw)) return {};
       return {
-        ...(raw.accepted === true ? { accepted: true } : {}), ...(typeof raw.version === 'string' ? { version: raw.version } : {}),
+        ...(raw.accepted === true ? { accepted: true } : {}), ...(raw.acceptedWithoutPlugin === true ? { acceptedWithoutPlugin: true } : {}),
+        ...(typeof raw.version === 'string' ? { version: raw.version } : {}),
         ...(raw.removed === true ? { removed: true } : {}), ...(raw.paused === true ? { paused: true } : {}),
       };
     } catch { return {}; /* benign: no file = never asked, never installed */ }

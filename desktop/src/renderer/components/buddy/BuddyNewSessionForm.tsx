@@ -7,6 +7,7 @@ import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type Runtime,
 } from '../RuntimeBinding';
+import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 
 interface Props {
@@ -129,7 +130,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     setError(null);
     try {
       if (runtime === 'native' && nb.effectiveBinding) persistLastBinding(nb.effectiveBinding);
-      const info = await (window.claude.session.create as any)(buildSessionCreateArgs({
+      const info = await createWithAgyNotice(buildSessionCreateArgs({
         name: 'New Session',
         cwd,
         runtime,
@@ -147,7 +148,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         setCreating(false);
       }
     } catch (e: any) {
-      setError(e?.message ?? 'Could not start a session.');
+      if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
       setCreating(false);
     }
   }, [creating, cwd, dangerous, model, runtime, nb.effectiveBinding, preset, onCreated, initialInput]);

@@ -155,6 +155,8 @@ import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { useAgyModeCycle } from './hooks/useAgyModeCycle';
+import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice } from './state/agy-notice';
+import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -1610,6 +1612,7 @@ function AppInner() {
       const json = JSON.stringify(data);
       if (json === lastStatusJsonRef.current) return;
       lastStatusJsonRef.current = json;
+      noteAgyNotice(data.agyNotice);
       const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
       // Signed in or signed out since the last push → the list of providers and
       // models has changed, so anything showing "which plan is this session on"
@@ -2921,7 +2924,7 @@ function AppInner() {
     startArgsRef.current = startArgs;
     let info: any;
     try {
-      info = await (window.claude.session.create as any)(buildSessionCreateArgs({
+      info = await createWithAgyNotice(buildSessionCreateArgs({
         name: 'New Session',
         cwd,
         // WHY the three named arms (was: native, else Claude): an Antigravity create must never take the Claude path. An absent provider is the
@@ -2937,6 +2940,7 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen — that is the "it just reset" Destin saw.
       setStartingSession(false);
+      if (err instanceof AgyNoticeDeclined) return; // the person's own Cancel: no chat, and no error
       // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
       // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
       // signed out ...) must still not vanish silently behind a chat that is already open.
@@ -3096,7 +3100,7 @@ function AppInner() {
       },
       onWarn: (message) => raiseResumeNotice(message, { tone: 'warn', durationMs: 8000 }), // handoff-unconfirmed
       // WHY: creation and its claim are one backend operation, shared with remote.
-      open: () => epoch === sessionEpochRef.current ? window.claude.session.create(args) : Promise.reject(new Error('Stale session request')),
+      open: () => epoch === sessionEpochRef.current ? createWithAgyNotice(args) : Promise.reject(new Error('Stale session request')),
     }).then((info) => {
       if (epoch !== sessionEpochRef.current) return null;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
@@ -3110,6 +3114,7 @@ function AppInner() {
       return info;
     }).catch((err: unknown) => {
       if (epoch !== sessionEpochRef.current) return null;
+      if (err instanceof AgyNoticeDeclined) return null; // the person's own Cancel: nothing opened, the words go back where they were (below)
       // WHY the coded copy first: an Antigravity resume failure names its code (not-installed, auth-required, no-saved-chat ...); the sentence says
       // only what that code proves. Anything else keeps the generic words.
       const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
@@ -4549,7 +4554,7 @@ function AppInner() {
                         setWelcomeRuntime(defaultRuntime());
                         if (sessionDefaults.startModel) applyWelcomeModelChoice(sessionDefaults.startModel);
                         };
-                        if (small) gateSmallModel(proceed); else proceed();
+                        if (small) gateSmallModel(proceed); else if (welcomeRuntime === 'antigravity') gateAgyNotice(proceed); else proceed();
                       }}
                       disabled={welcomeNb.nativeCreateBlocked}
                       variant={welcomeDangerous && welcomeRuntime === 'claude' ? 'danger' : 'primary'}
@@ -4745,6 +4750,7 @@ function AppInner() {
       {smallModelWarning}
       {fullAutoWarning}
       {agyAutoWarning}
+      <AgyNoticeDialog />
       {quitPrompt && (
         <QuitSessionsPrompt
           count={quitPrompt.sessions}

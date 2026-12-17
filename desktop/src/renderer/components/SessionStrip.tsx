@@ -45,6 +45,7 @@ import type { MenuEntry } from './context-menu/build-menu';
 import { SkipPermissionsCaption } from './SkipPermissionsCaption';
 import { useFirstTimeGate } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
+import { gateAgyNotice } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
 
@@ -983,6 +984,7 @@ export default function SessionStrip({
       localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
     });
     if (small) gateSmallModel(proceed);
+    else if (runtime === 'antigravity') gateAgyNotice(proceed, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) });
     else proceed();
   }, [newCwd, dangerous, newModel, agyModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
 

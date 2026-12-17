@@ -32,7 +32,7 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
     { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } },
   ].map((l) => JSON.stringify(l)).join('\n') + '\n');
   const beforeChat = vi.fn(over.beforeChat ?? (async () => undefined));
-  const plugin = { beforeChat, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+  const plugin = { beforeChat, setAccepted: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
   const manager = new AgyManager({
     publish: { transcript: (_id, e) => events.push(e), hook: (h) => hooks.push(h), side: () => undefined },
     resolveCommand: () => process.execPath, reporter: { plugin, channel: over.open ? { open: over.open } : channel }, ...(over.skills ? { skills: over.skills } : {}),

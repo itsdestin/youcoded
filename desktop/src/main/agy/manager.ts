@@ -15,6 +15,7 @@ import type { AgyReportChannel } from './report-channel';
 import { AgyHost, type AgyCompactionPhase, type AgyControlResult, type AgyHostOptions, type AgyHostState, type AgySendResult, type AgySideUpdate } from './host';
 import { buildReseed } from './reseed';
 import type { AgyErrorCode } from '../../shared/agy-errors';
+import type { AgyNotice } from '../../shared/agy-notice';
 import { AgyProcessError, agentWords, isSignedOut } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
 import { AgyAccount } from './account';
@@ -75,7 +76,7 @@ export interface AgyPublishers {
 }
 
 /** Accepting, checking, installing and removing the reporter plugin, for the app's notice and settings. */
-export type AgyReporterControls = Pick<AgyReporterPlugin, 'setAccepted' | 'status' | 'install' | 'remove'>;
+export type AgyReporterControls = Pick<AgyReporterPlugin, 'setAccepted' | 'notice' | 'status' | 'install' | 'remove'>;
 
 export interface AgyManagerDeps {
   /** Optional at construction: createRuntime builds the manager before the door that owns the real publishers exists; `bindPublishers` fills them in. */
@@ -260,6 +261,19 @@ export class AgyManager {
   /** For the app's notice and settings. Nothing is installed until `setAccepted(true)` has been called once. */
   get reporterPlugin(): AgyReporterControls | null { return this.deps.reporter?.plugin ?? null; }
 
+  /** The first-use notice as every screen needs it (status:data carries it). Reads one small file. */
+  async notice(): Promise<AgyNotice> { return await this.deps.reporter?.plugin.notice() ?? { needed: false, plugin: false }; }
+
+  /**
+   * Refuses to go on until this computer's first-use notice was accepted. `acceptedNow` = the person just did, on the screen that asks for
+   * this chat (the computer's own, a phone's or a browser's): it counts for the computer from here on.
+   */
+  async requireNotice(acceptedNow = false): Promise<void> {
+    if (acceptedNow) await this.deps.reporter?.plugin.setAccepted(true);
+    const { needed, plugin } = await this.notice();
+    if (needed) throw new AgyCreateError('notice-required', 'The notice about Antigravity chats has not been accepted on this computer.', plugin ? 'plugin' : '');
+  }
+
   /**
    * WHY awaited here, before the chat opens: a new chat should already have the user's skills. beforeChat has its own hard
    * time limit, so a slow import never holds the chat back (it keeps running and the next start retries).
@@ -282,6 +296,7 @@ export class AgyManager {
     const mark = { closed: false };
     this.opening.set(sessionId, mark);
     try {
+      await this.requireNotice(); // WHY here too (the door asks first, ipc-handlers.ts): nothing that starts or reopens a chat may go around it
       return await start(async (cwd) => {
         const tools = await this.appTools.toolsFor(sessionId, cwd);
         if (!mark.closed && tools !== 'closed') return tools;

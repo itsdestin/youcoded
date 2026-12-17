@@ -13,8 +13,9 @@
 // approval", and these paragraphs say the same thing at greater length.
 
 import { ALWAYS_ASKS } from './PermissionsSection';
+import { AGY_NOTICE_TITLE, agyNoticeWords } from '../../shared/agy-notice';
 
-export type WarningKind = 'skip-permissions' | 'full-auto' | 'small-model' | 'agy-auto';
+export type WarningKind = 'skip-permissions' | 'full-auto' | 'small-model' | 'agy-auto' | 'antigravity';
 
 export interface WarningCopy {
   title: string;
@@ -77,6 +78,9 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
     ],
     continueLabel: 'Got it',
   },
+  // WHY no useFirstTimeGate for this kind: its answer belongs to the computer, not to one screen's own storage (state/agy-notice.ts), and whether
+  // the plugin is named depends on the computer, so <AgyNoticeDialog> passes the body.
+  antigravity: { title: AGY_NOTICE_TITLE, body: agyNoticeWords(true), continueLabel: 'Continue' },
 };
 
 // ── Acknowledgement flag ─────────────────────────────────────────────────────

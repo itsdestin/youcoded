@@ -613,6 +613,8 @@ export function registerIpcHandlers(
     getOpeningTitle: (sessionId) => nativeHost.openingTitle(sessionId),
   };
 
+  // WHY the code goes in the message: the screen switches on the code (shared/agy-errors.ts), and it survives the invoke and the phone's socket.
+  const codedAgyError = (e: unknown): unknown => (e instanceof AgyCreateError ? new Error(formatAgyError(e.code, e.message, e.detail)) : e);
   const leasesEnabled = () => leaseWiring?.syncEnabled?.() ?? isSyncSpacesEnabled();
   // Session CRUD. The same operation serves Electron and the remote socket;
   // admission happens before createSession can spawn a writer on either path.
@@ -640,6 +642,11 @@ export function registerIpcHandlers(
     // not-yet-launchable provider must fail with its own message, not Node-install prompts.
     if (!PROVIDER_CAPS[providerOrLegacyClaude(opts.provider)].launchable) {
       throw new Error(`The ${opts.provider} provider cannot start a session yet.`);
+    }
+    // WHY before anything else of the start: the refusal must leave no tab behind, and nothing may be installed or sent before the person accepted.
+    if (opts.provider === 'antigravity') {
+      await runtime.agy.requireNotice(opts.agyNoticeAccepted === true).catch((e) => { throw codedAgyError(e); });
+      checkWindow();
     }
     // AGY-SILENT-DEFAULT: non-native => Node/Claude prerequisites; the `launchable` refusal just above stops every provider that is not claude/native/shell.
     if (providerOrLegacyClaude(opts.provider) !== 'native') {
@@ -718,8 +725,7 @@ export function registerIpcHandlers(
           windowRegistry?.endSession(info.id);
         }
         log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: String(e) });
-        // WHY re-thrown with the code in the message: the screen switches on the code (shared/agy-errors.ts), and it survives the invoke and the phone's socket.
-        throw e instanceof AgyCreateError ? new Error(formatAgyError(e.code, e.message, e.detail)) : e;
+        throw codedAgyError(e);
       }
       return info;
     }
@@ -1283,7 +1289,7 @@ export function registerIpcHandlers(
     // null when signed out, never polled, or under the kill switch.
     const chatgptUsage = chatgptForUi?.usageForStatus() ?? null;
 
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime?.agy.usageForStatus() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own
+    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime?.agy.usageForStatus() ?? null, agyNotice: await runtime?.agy.notice() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
   }
 
   // Single-flight: an attention change that lands while the 10 s build is in

@@ -60,6 +60,9 @@ export interface CreateSessionOpts {
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */
   initialInput?: string;
+  /** provider='antigravity' only: the person accepted the first-use notice on the screen that asks for this chat (agy/manager.ts requireNotice).
+   *  WHY it rides on the start: every door that may start a chat can then accept it, and an acceptance cannot get lost on the way. */
+  agyNoticeAccepted?: boolean;
   /** provider='shell' only: proof that this session was built by
    *  prepareRunInTerminal() and its command was therefore validated. A module
    *  -private Symbol, so it cannot be forged from a JSON payload or written by

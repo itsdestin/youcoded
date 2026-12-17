@@ -585,6 +585,10 @@ export const IPC = {
   ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
   ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
   ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts): status → AgyReporterStatus or null; the verbs → AgyReporterResult.
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   // ---- Claude Code's own sign-in, read LIVE (2026-09-09) ----
   // → ClaudeAccountStatus (shared/claude-account-types.ts). Payload
   // `{refresh?: true}` drops the cache first. There is no sign-OUT verb on purpose:
@@ -1081,7 +1085,7 @@ interface SessionBridge {
     cancel(id: string): Promise<HandoffAttemptResult>;
     setCreateParams(id: string, create: HandoffCreateParams): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string } }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean }): Promise<any>;
   /** The ONE way a conversation is filled (one-core R5-2; main/session-open.ts has the ask and the answer). Resolves to the answer, or to
    *  undefined when this bridge has no host record to fill from (the Android app on its own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;

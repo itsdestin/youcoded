@@ -8,6 +8,7 @@ import { openBrowserPane } from './state/browser-store';
 import type { Dispatch, SetStateAction } from 'react';
 import { useScreenOpen } from './shoot-mode';
 import { GUIDE_STOPS } from './components/guide/guide-stops';
+import { gateAgyNotice, noteAgyNotice } from './state/agy-notice';
 import { setTourStart } from './components/guide/guide-state';
 import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
 import type { ScreenNoticeData } from './components/ScreenNotice';
@@ -16,7 +17,7 @@ import type { PendingTab } from './state/pending-handoff';
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
 const TAKEOVER_PHASES = ['confirm', 'force', 'undeliverable', 'claim-denied'] as const;
-const FIRST_TIME_KINDS = ['skip-permissions', 'full-auto', 'small-model', 'agy-auto'] as const;
+const FIRST_TIME_KINDS = ['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'] as const;
 
 export type AppScreenSetters = {
   sessionId: string | null;
@@ -136,6 +137,7 @@ export function useAppScreens(s: AppScreenSetters): void {
     else if (kind === 'full-auto') s.gateFullAuto(() => {});
     else if (kind === 'small-model') s.gateSmallModel(() => {});
     else if (kind === 'agy-auto') s.gateAgyAuto(() => {});
+    else if (kind === 'antigravity') { noteAgyNotice({ needed: true, plugin: new URLSearchParams(location.search).get('agyPlugin') !== '0' }); gateAgyNotice(() => {}); }
   }, FIRST_TIME_KINDS);
   useScreenOpen('marketplace/theme-share', () => s.setPublishThemeSlug('meadow-mist'));
   useScreenOpen('marketplace/share', () => s.setShareSkillId('civic-report'));

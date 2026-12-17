@@ -340,6 +340,16 @@ function assertAssignBeforeCreated(order: string[], sends: Array<{ window: strin
   expect(assignAt < createdAt, detail).toBe(true);
 }
 
+// Both doors (a window, a phone) run this one handler, so this is where "before the first Antigravity chat" is kept.
+describe('session:create — an Antigravity chat and the first-use notice', () => {
+  it.each([['a new chat', {}], ['a reopened one', { resumeSessionId: 'native-session-under-test' }], ['a yes that is not a yes', { agyNoticeAccepted: 'true' }]])('%s is refused before any session exists', async (_name, extra) => {
+    const agyOpts = { provider: 'antigravity', cwd: '/tmp', name: 'New chat', skipPermissions: false, ...extra };
+    await expect(runSessionCreate(agyOpts)).rejects.toThrow(/agy-error:notice-required: .*\nplugin$/s);
+    expect(rec.sends.filter((s) => s.channel === IPC.SESSION_CREATED)).toEqual([]);
+    expect(rec.order).toEqual([]);
+  });
+});
+
 describe('session:create — assignSession must precede the SESSION_CREATED forward', () => {
   it('the ownership fixture starts no background provider persistence', async () => {
     const writes = vi.spyOn(NativeHome.prototype, 'mutateJson');

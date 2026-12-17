@@ -41,6 +41,8 @@ const COPY: Record<AgyErrorCode, Omit<AgyErrorCopy, 'code' | 'details'>> = {
   'spawn-failed': { message: "Antigravity couldn't be started.", canRetry: true, canReport: true },
   'crashed-on-start': { message: 'Antigravity stopped while it was starting.', canRetry: true, canReport: true },
   'start-failed': { message: "Antigravity couldn't open this chat.", canRetry: true, canReport: true },
+  // Normally answered by the notice itself (state/agy-notice.ts); Try again asks it.
+  'notice-required': { message: 'Read the notice about Antigravity chats first.', canRetry: true, canReport: false },
   'no-saved-chat': { message: "This Antigravity chat can't be reopened because YouCoded has no saved copy of it.", canRetry: false, canReport: true },
 };
 
@@ -51,7 +53,7 @@ export function agyErrorCopy(rawMessage: string | undefined | null): AgyErrorCop
   const c = COPY[parsed.code];
   const own = [parsed.message, parsed.detail].map((s) => s.trim()).filter(Boolean).join('\n');
   // WHY auth-required hides it: the computer's sentence ("Antigravity says you need to sign in.") only repeats ours.
-  const repeats = parsed.code === 'auth-required';
+  const repeats = parsed.code === 'auth-required' || parsed.code === 'notice-required';
   const where = parsed.code === 'auth-required' && !getCapabilities().openExternal ? { message: `${AGY_SIGN_IN_LINE} ${AGY_HOST_LINE}` } : {};
   return { code: parsed.code, ...c, ...where, ...(own && !repeats ? { details: own } : {}) };
 }

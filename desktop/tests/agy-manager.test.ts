@@ -77,6 +77,38 @@ function pidGone(pid: number): boolean { try { process.kill(pid, 0); return fals
 const S1 = fixturePath('s1');
 const MODEL = 'gemini-4-hydrogen-low';
 
+describe('the first-use notice', () => {
+  const plugin = (accepted: boolean) => {
+    const p = {
+      accepted, beforeChat: vi.fn(async () => undefined), status: vi.fn(), install: vi.fn(), remove: vi.fn(),
+      setAccepted: vi.fn(async (yes: boolean) => { p.accepted = yes; }), notice: async () => ({ needed: !p.accepted, plugin: true }),
+    };
+    return p;
+  };
+  const channel = { open: async () => null } as unknown as NonNullable<AgyManagerDeps['reporter']>['channel'];
+
+  it('until it is accepted no chat starts or reopens, no agy runs and nothing is installed; accepting counts for every later chat', async () => {
+    const p = plugin(false);
+    const beforeChat = vi.fn(async () => ({ ran: false as const, reason: 'timeout' as const }));
+    const r = rig([S1], { reporter: { plugin: p, channel }, skills: { beforeChat, noteSkillsChanged: vi.fn() } });
+    await expect(r.manager.create('yc-1', { cwd: tmp })).rejects.toMatchObject({ code: 'notice-required', detail: 'plugin' });
+    await expect(r.manager.resume('yc-1')).rejects.toMatchObject({ code: 'notice-required' });
+    expect([r.clients.length, p.beforeChat.mock.calls.length, beforeChat.mock.calls.length]).toEqual([0, 0, 0]);
+    await r.manager.requireNotice(true);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.create('yc-2', { cwd: tmp });
+    expect(p.setAccepted).toHaveBeenCalledOnce();
+  });
+
+  it('is asked for as things are now: taken back, the next chat is refused again', async () => {
+    const p = plugin(true);
+    const r = rig([S1], { reporter: { plugin: p, channel } });
+    await r.manager.requireNotice();
+    await p.setAccepted(false);
+    await expect(r.manager.requireNotice()).rejects.toMatchObject({ code: 'notice-required' });
+  });
+});
+
 describe('AgyManager lifecycle', () => {
   it('creates a chat, sends, streams transcript events, and destroys it leaving no child', async () => {
     const r = rig([S1]);

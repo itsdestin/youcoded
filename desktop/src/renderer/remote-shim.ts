@@ -3582,6 +3582,9 @@ export function installShim(): void {
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
       signOut: () => invoke('antigravity:sign-out'),
+      pluginStatus: () => invoke('antigravity:plugin-status'),
+      installPlugin: () => invoke('antigravity:plugin-install'),
+      removePlugin: () => invoke('antigravity:plugin-remove'),
     },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session

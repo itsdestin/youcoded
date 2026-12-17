@@ -26,11 +26,13 @@ import {
 export interface FirstTimeWarningProps {
   kind: WarningKind;
   open: boolean;
+  /** Replaces the kind's own paragraphs, where they depend on the computer (Antigravity). */
+  body?: string[];
   onCancel: () => void;
   onContinue: () => void;
 }
 
-function FirstTimeWarningImpl({ kind, open, onCancel, onContinue }: FirstTimeWarningProps) {
+function FirstTimeWarningImpl({ kind, open, body, onCancel, onContinue }: FirstTimeWarningProps) {
   const copy = WARNING_COPY[kind];
   const [checked, setChecked] = useState(false);
   // WHY: the checkbox state is reset whenever the dialog closes rather than on
@@ -72,7 +74,7 @@ function FirstTimeWarningImpl({ kind, open, onCancel, onContinue }: FirstTimeWar
         </Button>
       </>}>
         <OneJobText>
-          {copy.body.map((paragraph, i) => (
+          {(body ?? copy.body).map((paragraph, i) => (
             <React.Fragment key={i}>
               <p>{paragraph}</p>
               {i === 0 && copy.bullets && (

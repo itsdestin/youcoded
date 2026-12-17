@@ -193,7 +193,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // Each first-run warning, once per kind (localStorage is unwritten on a fresh
   // photo-only tab, so every kind is still un-acknowledged).
-  ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  // Where YouCoded adds no plugin (Windows), the notice does not name one.
+  { ...chat('chat/first-time-warning/antigravity#no-plugin', 'dialog'), params: { agyPlugin: '0' } },
   chat('chat/files', 'pane'),
   chat('chat/terminal', 'view'),
   // Terminal view on a phone, in each chrome style: the key row above the box and the floating up/down

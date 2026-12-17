@@ -1779,6 +1779,8 @@ describe('antigravity:* channel parity', () => {
   const CONSTS: Record<string, string> = {
     'antigravity:status': 'ANTIGRAVITY_STATUS', 'antigravity:sign-in': 'ANTIGRAVITY_SIGN_IN',
     'antigravity:cancel-sign-in': 'ANTIGRAVITY_CANCEL_SIGN_IN', 'antigravity:sign-out': 'ANTIGRAVITY_SIGN_OUT',
+    'antigravity:plugin-status': 'ANTIGRAVITY_PLUGIN_STATUS', 'antigravity:plugin-install': 'ANTIGRAVITY_PLUGIN_INSTALL',
+    'antigravity:plugin-remove': 'ANTIGRAVITY_PLUGIN_REMOVE',
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('is invoked by preload and the remote shim, and registered by the table', () => {
@@ -1789,8 +1791,8 @@ describe('antigravity:* channel parity', () => {
     }
   });
   // The Google page opens on the computer running YouCoded, so a visiting phone or browser is refused every verb.
-  it('a visiting phone or browser is refused all four', () => {
-    expect(read('src', 'main', 'ipc', 'antigravity.ts').match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(4);
+  it('a visiting phone or browser is refused all of them', () => {
+    expect(read('src', 'main', 'ipc', 'antigravity.ts').match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(7);
   });
 });
 

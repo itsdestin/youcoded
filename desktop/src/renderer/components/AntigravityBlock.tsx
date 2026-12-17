@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { ProviderRow, signInNotice } from './ModelProvidersPopup';
 import { AGY_ACCOUNT_EVENT } from './SignInNotices';
 import { Button, Dialog } from './ui';
@@ -7,6 +7,9 @@ import { deviceNoun, getCapabilities } from '../platform';
 import { cancelSignIn, resetSignIn, startSignIn, useSignInPhase } from '../state/provider-sign-in-store';
 import { useScreenOpen } from '../shoot-mode';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
+import { agyNoticeWords } from '../../shared/agy-notice';
+import { AgyPluginRow } from './AgyPluginRow';
+import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
@@ -25,6 +28,7 @@ export function AntigravityBlock() {
   const signIn = useSignInPhase('antigravity');
   const [status, setStatus] = useState<AgyAccountStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const noticeNamesPlugin = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useScreenOpen('settings/assistant/cloud/antigravity/sign-out', () => setSignOutOpen(true));
@@ -90,6 +94,7 @@ export function AntigravityBlock() {
             <>
               <p>Antigravity is Google's AI agent. YouCoded runs it for your Antigravity chats, using your Google account's plan.</p>
               <p>You sign in on Google's page in your browser. Antigravity keeps the sign-in; YouCoded never sees it.</p>
+              {agyNoticeWords(noticeNamesPlugin).map((words) => <p key={words}>{words}</p>)}
             </>
           ),
         }}
@@ -107,7 +112,10 @@ export function AntigravityBlock() {
         ) : status ? (
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
         ) : null}
-      />
+      >
+        {/* WHY only where the notice names it: on Windows YouCoded adds none, so there is nothing to show or remove. */}
+        {canSignIn && noticeNamesPlugin && status && !missing && <AgyPluginRow />}
+      </ProviderRow>
       {/* WHY asked first, unlike ChatGPT's Sign out: that one forgets a sign-in only YouCoded had. Antigravity keeps ONE sign-in for the
           computer, so this reaches outside the app (Google's docs: it clears the saved sign-in). Same small window as Claude Code's. */}
       <Dialog open={signOutOpen} onClose={() => setSignOutOpen(false)} title="Sign out of Antigravity" size="prompt" screen="settings/assistant/cloud/antigravity/sign-out">

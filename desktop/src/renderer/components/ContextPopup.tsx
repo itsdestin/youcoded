@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Textarea } from './ui';
 import type { ContextMode } from '../../shared/context-preferences';
 import type { SessionContext } from '../../shared/types';
+import { AGY_NOTICE_TITLE, agyNoticeWords } from '../../shared/agy-notice';
+import { getAgyNotice } from '../state/agy-notice';
 import { useEscClose } from '../hooks/use-esc-close';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
@@ -256,7 +258,11 @@ export default function ContextPopup({
         screen="chat/context"
       >
         {showInfo ? (
-          <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={[CONTEXT_INFO_SIZE, ...CONTEXT_INFO_SECTIONS]} />
+          <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={[
+            CONTEXT_INFO_SIZE, ...CONTEXT_INFO_SECTIONS,
+            // The first-use notice stays findable here, in the same words (Destin, Q-6: "once, then in info").
+            ...(provider === 'antigravity' ? [{ heading: AGY_NOTICE_TITLE, paragraphs: agyNoticeWords(getAgyNotice().plugin) }] : []),
+          ]} />
         ) : (
           // Card #342 approved design (deck round 10): one "Session management" card — the
           // ring beside the size switch, then Clear and Compact — and the status-bar choice
