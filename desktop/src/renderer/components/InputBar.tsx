@@ -47,7 +47,7 @@ import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, R
 import { sendClaudeCommand } from '../state/claude-control';
 import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
+import { joinDrafts, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
 import { reportSendFailure } from '../state/native-send-copy';
 import { raiseCommandNotHere } from '../state/raise-notice';
@@ -83,8 +83,10 @@ export interface InputBarHandle {
   /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
   readDraft: (sessionId?: string) => string;
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
-  /** Carry text and attachments to an admitted session without submitting either. */
+  /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
   transferDraft: (fromId: string, toId: string) => void;
+  /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
+  returnToDraft: (sessionId: string, text: string, files: string[]) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
   fillDraft: (text: string, files?: string[]) => void;
 }
@@ -116,7 +118,7 @@ interface Props {
   onSendBlocked?: (retry: () => void, block: NonNullable<ReturnType<typeof sendBlock>>) => void;
   /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
    *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
-  onSendInstead?: (message: HeldMessage) => void;
+  onSendInstead?: (message: HeldMessage) => boolean;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -423,6 +425,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const sendRef = useRef<(force?: boolean) => void>(() => {});
   const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
 
+  const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+  /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
+  const draftOf = (id: string): { text: string; attachments: string[] } => {
+    const held = id === sessionId ? { text: inputRef.current?.value ?? text, attachments } : draftsRef.current.get(id);
+    if (held) return { text: held.text, attachments: held.attachments.map((a) => a.path) };
+    const saved = readComposerDraft(`composer:${id}`);
+    return { text: saved?.text ?? '', attachments: saved?.attachments ?? [] };
+  };
+  const putDraft = (id: string, draft: { text: string; attachments: string[] }): void => {
+    if (id === sessionId) { setText(draft.text); setAttachments(chipsFor(draft.attachments)); return; }
+    draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments) });
+    writeComposerDraft(`composer:${id}`, draft);
+  };
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
     fillQueuedDraftIfCurrent: (before,draftText,paths) => {
@@ -472,17 +487,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's
       // conversation ID. Admission changes that key without sending anything.
-      const draft = fromId === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(fromId);
-      if (draft) {
-        draftsRef.current.set(toId, draft);
-        writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: draft.attachments.map((a) => a.path) });
-      }
+      const draft = draftOf(fromId);
+      if (draft.text.trim() || draft.attachments.length) putDraft(toId, joinDrafts(draft, draftOf(toId)));
       clearRecoveryDraft(`composer:${fromId}`);
-      movedDraftFromRef.current = fromId;
+      // WHY only for the chat on screen: the mark means "do not save this box under its old id when it is left". Set for a chat that is not
+      // on screen it would wait, and swallow that chat's next draft.
+      if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
     },
+    returnToDraft: (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id))),
     // Mirrors the initialInput prefill effect above (setText + focus + caret
     // at the end) so an edited queued message gets the same "ready to review/
     // send" placement.
@@ -815,9 +828,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
         if (!outgoing) return true;
         const sendId = newSendId();
+        // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
+        if (!onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId })) return false;
         // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
         dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
-        onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
         return true;
       }
       // WHY read the live gate again: a status push can precede React's next render.

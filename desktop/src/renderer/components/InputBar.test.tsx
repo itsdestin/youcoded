@@ -333,7 +333,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
   // Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless". On a past
   // chat's tab, Send draws the bubble at once and hands the message over; nothing is sent to a session.
   it('on a past chat, Send draws the bubble and hands the message over instead of sending', async () => {
-    const onSendInstead = vi.fn();
+    const onSendInstead = vi.fn(() => true) as any;
     let store!: ReturnType<typeof useChatStore>;
     function CaptureStore() {
       store = useChatStore();

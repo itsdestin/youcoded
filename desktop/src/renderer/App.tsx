@@ -8,7 +8,7 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
@@ -26,6 +26,7 @@ import PendingHandoffView from './components/PendingHandoffView';
 import { PendingHandoff, type PendingTab } from './state/pending-handoff';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
+import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
 import StatusBar from './components/StatusBar';
 import { MODELS, type ModelAlias } from './components/StatusBar';
 import { modelChipFor, supportsAliasCycling } from './components/model-chip';
@@ -343,7 +344,17 @@ function AppInner() {
   const pastSkipRef = useRef(new Set<string>());
   const phoneLayoutRef = useRef(false);
   pastTabRef.current = pastTab;
-  const adoptPastRef = useRef<(info: any) => void>(() => {});
+  const adoptPastRef = useRef<(info: any, conversation: string) => void>(() => {});
+  // Conversations with a reopening under way (handleResumeSession), from the request until its answer.
+  const reopeningRef = useRef(new Set<string>());
+  // The session announced for the past chat on screen before its reopening was answered. WHY it is listed but neither shown nor filled yet:
+  // Antigravity and built-in chats are announced BEFORE they start, and taken away again when that fails, so the past chat keeps the
+  // screen, its timeline and its words until the answer (state/past-chat-reader.ts).
+  const unansweredRef = useRef(new Map<string, string>()); // session id → conversation id
+  const awaitsPastAnswer = (info: any): boolean => {
+    const conversation = info?.resumeSessionId ?? info?.id;
+    return reopeningRef.current.has(conversation) && pastTabRef.current?.chat.sessionId === conversation;
+  };
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
   const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
@@ -419,6 +430,16 @@ function AppInner() {
   const [drawerFilterStore] = useState(createDrawerFilterStore);
   const setDrawerFilter = drawerFilterStore.set;
   const inputBarRef = useRef<InputBarHandle>(null);
+  // Unsent words, put in a chat's box or moved to another's, whichever chat is on screen. WHY the stored copy as well: a terminal tab has no
+  // message box, and each box starts from its stored copy.
+  const returnWords = useCallback((id: string, m: HeldMessage): void => {
+    if (inputBarRef.current) inputBarRef.current.returnToDraft(id, m.words, m.paths);
+    else addToStoredDraft(id, { text: m.words, attachments: m.paths });
+  }, []);
+  const moveWords = useCallback((from: string, to: string): void => {
+    if (inputBarRef.current) inputBarRef.current.transferDraft(from, to);
+    else moveStoredDraft(from, to);
+  }, []);
   const [pendingTab, setPendingTab] = useState<PendingTab | null>(null);
   const pendingAdmitRef = useRef<(tabId: string, info: any, detach: boolean) => void>(() => {});
   const pendingRef = useRef<PendingHandoff | null>(null);
@@ -1310,7 +1331,8 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
-      adoptPastRef.current(info);
+      const unanswered = awaitsPastAnswer(info);
+      if (unanswered) unansweredRef.current.set(info.id, info.resumeSessionId ?? info.id);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
@@ -1330,7 +1352,7 @@ function AppInner() {
         // Only auto-focus genuinely new sessions (not replayed ones) — and on a remote
         // client not before its place is decided: the restore sends every session as
         // session:created ahead of the hydrate.
-        selectCreatedSession(info.id, recovering);
+        if (!unanswered) selectCreatedSession(info.id, recovering);
         return [...prev, info];
       });
       }
@@ -1380,6 +1402,7 @@ function AppInner() {
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
       forgetNativeStartup(id);
+      unansweredRef.current.delete(id);
       // Plan 2b Moved Gate: this session was TAKEN OVER, not closed. Keep its pill
       // (so clicking it hits the gate), skip the "session died" banner
       // (SESSION_PROCESS_EXITED), and DON'T wipe chat state (SESSION_REMOVE) — the
@@ -1937,7 +1960,7 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:')) void loadFirstPage(s.id);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && !unansweredRef.current.has(s.id)) void loadFirstPage(s.id);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
 
   useEffect(() => {
@@ -2712,19 +2735,13 @@ function AppInner() {
   // WHY (Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless"): the
   // restarted session takes the past tab's timeline over as it stands — history and the bubble just sent —
   // instead of opening empty and refilling. Its refill then waits for a page to replace it with in one render
-  // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the announcement
-  // and from the create reply (a reused writer sends no announcement); the first call wins.
-  adoptPastRef.current = (info: any) => {
-    // A resume run again from its notice (handleResumeSession `again`): the words given back to the past tab's box move to the reopened
-    // chat's box, unsent. WHY by id and not through `t`: the person may have looked at another chat meanwhile, which closes the past tab.
-    const conversation = info?.resumeSessionId ?? info?.id;
-    if (conversation && keepPastDraftRef.current.delete(conversation)) {
-      const from = pastTabId(conversation);
-      const has = (id: string) => { const d = inputBarRef.current?.readDraftPayload(id); return !!d && (!!d.text.trim() || d.attachments.length > 0); };
-      if (has(from) && !has(info.id)) inputBarRef.current?.transferDraft(from, info.id);
-    }
+  // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the create reply
+  // ONLY: an announcement is not proof that the chat opened (unansweredRef).
+  adoptPastRef.current = (info: any, conversation: string) => {
+    // Words typed there and not sent. WHY by id and not through the tab: the person may have looked at another chat meanwhile, which closes it.
+    moveWords(pastTabId(conversation), info.id);
     const t = pastTabRef.current;
-    if (!t?.resuming || (info?.resumeSessionId ?? info?.id) !== t.chat.sessionId) return;
+    if (!t?.resuming || conversation !== t.chat.sessionId) return;
     pastTabRef.current = null;
     dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
     // The restarted chat keeps the model the past tab showed until Claude Code reports its own, so the chip never
@@ -2817,47 +2834,33 @@ function AppInner() {
     reopenPhoneMenu();
   }, []));
 
-  // Conversations whose resume is being run again from a notice: their past tab's unsent words follow them (adoptPastRef).
-  const keepPastDraftRef = useRef(new Set<string>());
-  // The past tab's first Send: its bubble is already up (InputBar); restart the chat behind it.
-  const sendFromPastTab = useCallback((m: HeldMessage) => {
+  // The past tab's first Send (its bubble goes up when this answers true): restart the chat behind it.
+  const sendFromPastTab = useCallback((m: HeldMessage): boolean => {
     const t = pastTabRef.current;
-    if (!t) return;
-    if (t.resuming) {
-      // WHY never just dropped: the box is already empty and the bubble drawn. While a retry from the notice runs, nothing is waiting yet, so
-      // this message goes out once the chat is open. If one IS waiting already, this one goes back in the box instead.
-      const waiting = releaseFirstMessage(t.chat.sessionId);
-      holdFirstMessage(t.chat.sessionId, waiting ?? m);
-      if (!waiting) return;
-      dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
-      queueMicrotask(() => inputBarRef.current?.fillDraft(m.words, m.paths)); // after the box has cleared itself for this send
-      return;
-    }
+    // One message waits at a time; another stays in the box, which goes to the new chat as a draft.
+    if (!t || hasFirstMessage(t.chat.sessionId)) return false;
+    // A reopening from its notice is already under way: this message goes out once that chat is open.
+    if (t.resuming) { holdFirstMessage(t.chat.sessionId, m); return true; }
     const c = t.chat;
     holdFirstMessage(c.sessionId, m);
     const next = { ...t, resuming: true };
     pastTabRef.current = next;
     setPastTab(next);
-    void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name).then((ok: unknown) => {
-      // WHY (code review F2): a built-in chat answers false because its model picker opened (the message waits for
-      // that pick, or comes back when it is cancelled). Any other false is a declined takeover or a failed restart.
-      // WHY explicit: native answers false when its model picker opened (the words wait for the pick). Claude Code and Antigravity have no picker, so
-      // for them a false is a declined takeover or a failed restart (an Antigravity one also raised its coded notice): the words go back to the box.
-      if (!ok && c.provider !== 'native') giveBackPastMessageRef.current(c.sessionId);
-    });
+    // Whatever happens next is handled where every reopening ends (handleResumeSession); a built-in chat first asks for its model.
+    void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
+    return true;
   }, []);
-  // The continue did not happen: the bubble comes down and the words go back in the box, on the same past tab.
+  // The continue did not happen: the bubble comes down and the words go back in the past chat's box, on screen or not.
   const giveBackPastMessageRef = useRef<(conversationId: string) => void>(() => {});
   giveBackPastMessageRef.current = (conversationId: string) => {
     const m = releaseFirstMessage(conversationId);
+    if (m) returnWords(pastTabId(conversationId), m);
     const t = pastTabRef.current;
     if (!t || t.chat.sessionId !== conversationId) return;
     const back = { ...t, resuming: false };
     pastTabRef.current = back;
     setPastTab(back);
-    if (!m) return;
-    dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
-    if (sessionId === t.tabId) inputBarRef.current?.fillDraft(m.words, m.paths);
+    if (m) dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
   };
 
   // WHY: a pending tab is renderer-only until the backend returns an admitted
@@ -3029,6 +3032,11 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
+    reopeningRef.current.add(claudeSessionId);
+    // A past chat on screen is the one being reopened: it stays until the answer, and the new session takes its place (adoptPast).
+    if (pastTabRef.current?.chat.sessionId === claudeSessionId && !pastTabRef.current.resuming) {
+      const next = { ...pastTabRef.current, resuming: true }; pastTabRef.current = next; setPastTab(next);
+    }
     const resume = (args: ReturnType<typeof buildSessionCreateArgs<'claude' | 'native' | 'antigravity'>>) => runLeaseTakeoverGate({
       claudeSessionId,
       askTakeover: (...args) => epoch === sessionEpochRef.current ? askTakeover(...args) : Promise.resolve(false),
@@ -3058,10 +3066,13 @@ function AppInner() {
           // WHY the reader's words go into the box here, unsent (code review F1, 2026-12-07): this tab is a
           // placeholder that gets a new id once the other device lets go, and only its draft moves across, so
           // a held auto-send would be lost. Taking a chat over is a deliberate step; the person sends it then.
-          const readerWords = releaseFirstMessage(claudeSessionId)?.words;
+          // Its unsent draft first, then the held message ahead of it: the order they were written in.
+          const waiting = releaseFirstMessage(claudeSessionId);
+          moveWords(pastTabId(claudeSessionId), tab.tabId);
+          if (waiting) returnWords(tab.tabId, waiting);
           // The past tab this came from (if any) goes, bubble and all: its words wait in this tab's box instead.
           if (pastTabRef.current?.chat.sessionId === claudeSessionId) dropPastTabRef.current();
-          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider, ...(readerWords ? { initialInput: readerWords } : {}) }]);
+          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }]);
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
           setViewModes((prev) => new Map(prev).set(tab.tabId, 'chat'));
@@ -3089,10 +3100,12 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return null;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
-      if (info) adoptPastRef.current(info);
+      if (info) adoptPastRef.current(info, claudeSessionId);
       if (info) adoptCreatedSession(info, recovering);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
+      // "Try again" on the notice can open a built-in chat while its model picker is still up; the picker has nothing left to ask.
+      if (info) setPendingNativeResume((p) => (p?.claudeSessionId === claudeSessionId ? null : p));
       return info;
     }).catch((err: unknown) => {
       if (epoch !== sessionEpochRef.current) return null;
@@ -3102,16 +3115,8 @@ function AppInner() {
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
       const again = () => {
-        // A past chat open to read (phone-width): this is its restart, like its Send. Already restarting = that one is enough, and carries its message.
-        const past = pastTabRef.current?.chat.sessionId === claudeSessionId ? pastTabRef.current : null;
-        if (past?.resuming) return;
-        if (past) { const next = { ...past, resuming: true }; pastTabRef.current = next; setPastTab(next); }
-        keepPastDraftRef.current.add(claudeSessionId);
-        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering).then((ok) => {
-          if (ok) return;
-          keepPastDraftRef.current.delete(claudeSessionId);
-          giveBackPastMessageRef.current(claudeSessionId);
-        });
+        if (reopeningRef.current.has(claudeSessionId)) return; // already reopening: that one is enough, and carries its message
+        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering);
       };
       // An Antigravity failure picks its own button: sign in (then this same resume), try again, or none (no-saved-chat can never succeed).
       if (agy) reportAgyFailure({ copy: agy, retry: again, onScreen: (text, action) => {
@@ -3121,6 +3126,16 @@ function AppInner() {
       } }, claudeSessionId);
       else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: again });
       return null;
+    }).then((info) => {
+      // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
+      reopeningRef.current.delete(claudeSessionId);
+      if (!info) giveBackPastMessageRef.current(claudeSessionId);
+      // A session announced on the way and still running (the answer was lost) is an ordinary chat from here on.
+      for (const [id, conversation] of [...unansweredRef.current]) if (conversation === claudeSessionId) {
+        unansweredRef.current.delete(id);
+        if (!info) void loadFirstPage(id);
+      }
+      return info;
     });
     if (provider === 'native') {
       const nativeSession = await resume(buildSessionCreateArgs({
@@ -3197,7 +3212,7 @@ function AppInner() {
     // pass the locator the page handler can resolve the file from.
     void loadFirstPage(newSession.id, { claudeSessionId, projectSlug });
     return true;
-  }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice]);
+  }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice, moveWords, returnWords]);
   handleResumeRef.current = handleResumeSession;
 
   // Cards deep in the chat tree ask for a resume by event — the same

@@ -10,11 +10,15 @@ vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
 // The header hands App's own "start a chat" to the session list; the tests call that instead of walking the form.
-const seam = vi.hoisted(() => ({ create: null as any, endSignIn: [] as Array<(end: any) => void> }));
+const seam = vi.hoisted(() => ({ create: null as any, pick: null as any, endSignIn: [] as Array<(end: any) => void> }));
 vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => {
   const real = await importOriginal<any>(); const Real = real.default;
   return { ...real, default: (props: any) => { seam.create = props.onCreateSession; return <Real {...props} />; } };
 });
+// A built-in chat asks for a model before it reopens; the tests pick one directly.
+vi.mock('../src/renderer/components/model/ModelPicker', async (importOriginal) => ({
+  ...(await importOriginal<any>()), default: (props: any) => { seam.pick = props.onSelect; return null; },
+}));
 // The browser part is tested in agy-sign-in.test.tsx; here each sign-in ends when the test says so.
 vi.mock('../src/renderer/state/provider-sign-in-store', async (importOriginal) => ({
   ...(await importOriginal<any>()), signInAndWait: () => new Promise((resolve) => { seam.endSignIn.push(resolve); }),
@@ -34,8 +38,10 @@ type Call = { args: any; resolve: (info: any) => void; reject: (e: Error) => voi
 let calls: Call[];
 let narrow = false;
 let sends: any[];
+let hook: (event: any) => void;
+let push: { created: (info: any) => void; destroyed: (id: string) => void };
 beforeEach(() => {
-  calls = []; sends = []; seam.endSignIn = []; narrow = false;
+  calls = []; sends = []; push = { created: () => {}, destroyed: () => {} }; seam.endSignIn = []; narrow = false;
   window.matchMedia = ((q: string) => ({ matches: narrow && /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
 });
 afterEach(() => { cleanup(); resetFloatingNotices(); delete (window as any).matchMedia; });
@@ -47,6 +53,12 @@ const mount = async () => {
     c.session = proxied(c.session, {
       create: (args: any) => new Promise((resolve, reject) => { calls.push({ args, resolve, reject }); }),
       sendInput: (...a: any[]) => { sends.push(a); },
+    });
+    // The two pushes main makes around every create (below), caught so a test can send them in main's own order.
+    c.on = proxied(c.on, {
+      sessionCreated: (cb: any) => { push.created = cb; return () => {}; },
+      hookEvent: (cb: any) => { hook = cb; return () => {}; },
+      sessionDestroyed: (cb: any) => { push.destroyed = (id) => cb(id, 0); return () => {}; },
     });
     c.native = proxied(c.native, { send: async (...a: any[]) => { sends.push(a); return { status: 'sent' }; } });
   } });
@@ -121,83 +133,171 @@ describe('a start that failed while another chat is open', () => {
   });
 });
 
-describe.each([['a wide window', false], ['a phone-width window', true]])('a message typed into a past chat that is signed out, in %s', (_name, isNarrow) => {
-  const CHAT = { sessionId: 'past-agy', name: 'Old Antigravity chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' as any };
-  const box = () => screen.getAllByRole('textbox').find((b) => b.tagName === 'TEXTAREA' && b.closest('form')) as HTMLTextAreaElement;
-  const resumed = () => ({ ...agySession({ id: 'past-agy', name: CHAT.name, cwd: '/past' }), resumeSessionId: 'past-agy' });
+// Main's real order (read 2026-12-16): SessionManager.createSession emits `session-created`, which ipc-handlers forwards on the next tick,
+// BEFORE Antigravity or the built-in assistant has started (`startSession`, ipc-handlers.ts). When that start fails, destroySession sends
+// `session:destroyed`, and only then does the create reject. Claude Code has no such second step: its create answers right after the
+// announcement, or throws before there is one. A conversation already open answers `reused` with no announcement at all.
+const PROVIDERS = ['antigravity', 'claude', 'native'] as const;
+const WIDTHS = [['a wide window', false], ['a phone-width window', true]] as const;
+const CASES = WIDTHS.flatMap(([width, isNarrow]) => PROVIDERS.map((provider) => [provider, width, isNarrow] as const));
+describe.each(CASES)('reopening a past %s chat from its message box, in %s', (provider, _width, isNarrow) => {
+  const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: provider as any };
+  // Claude Code gives the reopened chat an id of its own; the other two keep the conversation's.
+  const ID = provider === 'claude' ? 'desk-1' : 'past-1';
+  const info = () => ({ ...agySession({ id: ID, name: CHAT.name, cwd: '/past', provider }), ...(provider === 'claude' ? { resumeSessionId: 'past-1' } : {}) });
+  const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
   const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
   const send = () => act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
-  const failOnce = async () => {
-    narrow = isNarrow;
-    await mount();
-    act(() => openPastChat(CHAT));
-    await waitFor(() => expect(box()).toBeTruthy());
-    type('keep these words');
-    await send();
-    await waitFor(() => expect(calls).toHaveLength(1));
-    await fail(0);
-    await waitFor(() => expect(box().value).toBe('keep these words'));
+  const shown = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
+  const announce = () => act(async () => { push.created(info()); });
+  const answer = (i: number) => act(async () => { calls[i].resolve(info()); });
+  const ready = () => act(async () => { hook({ type: 'SessionStart', sessionId: ID, payload: {} }); });
+  const opens = async (i: number) => { await announce(); await answer(i); await shown(ID); if (provider === 'claude') await ready(); };
+  const refuse = async (i: number, error = provider === 'antigravity' ? signedOut() : new Error('It would not start.')) => {
+    if (provider !== 'claude') { await announce(); await act(async () => { push.destroyed(ID); }); }
+    await act(async () => { calls[i].reject(error); });
   };
-  // Each message is in exactly one place: sent, or in the box.
-  const sentWords = () => sends.filter((a) => JSON.stringify(a).includes('these words'));
-
-  it('is in the reopened chat\'s box after the sign-in, unsent', async () => {
-    await failOnce();
+  const sent = () => sends.map((a) => JSON.stringify(a)).filter((a) => /FIRST|SECOND/.test(a));
+  const again = async () => {
+    if (provider !== 'antigravity') { fireEvent.click(await screen.findByRole('button', { name: 'Try again' })); return; }
     await pressSignIn();
-    await end(0, { phase: 'signed-in' });
-    await waitFor(() => expect(calls).toHaveLength(2));
-    await act(async () => { calls[1].resolve(resumed()); });
-    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past-agy"]:not([aria-hidden="true"])')).not.toBeNull());
-    await waitFor(() => expect(box().value).toBe('keep these words'));
-    expect(sentWords()).toHaveLength(0);
-  });
-
-  it('sent again while the retry is running, it goes out exactly once and leaves the box empty', async () => {
-    await failOnce();
-    await pressSignIn();
-    await end(0, { phase: 'signed-in' });
-    await waitFor(() => expect(calls).toHaveLength(2));
-    await send();
-    await act(async () => { calls[1].resolve(resumed()); });
-    await waitFor(() => expect(sentWords()).toHaveLength(1));
-    expect(box().value).toBe('');
-    expect(calls).toHaveLength(2);
-  });
-
-  it('follows along when another chat was looked at meanwhile', async () => {
-    await failOnce();
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }); // leaves the past chat
-    await waitFor(() => expect(box().value).toBe(''));
-    await pressSignIn();
-    await end(0, { phase: 'signed-in' });
-    await waitFor(() => expect(calls).toHaveLength(2));
-    await act(async () => { calls[1].resolve(resumed()); });
-    await waitFor(() => expect(box().value).toBe('keep these words'));
-    expect(sentWords()).toHaveLength(0);
-  });
-
-  it('a second message sent while the chat is still reopening comes back to the box instead of vanishing', async () => {
+    await end(seam.endSignIn.length - 1, { phase: 'signed-in' });
+  };
+  const pick = async () => {
+    await act(async () => { seam.pick({ runtime: 'native', providerId: 'local', modelId: 'm1' }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
+  };
+  const openAndSend = async (text = 'FIRST words') => {
     narrow = isNarrow;
     await mount();
     act(() => openPastChat(CHAT));
-    await waitFor(() => expect(box()).toBeTruthy());
-    type('first of these words'); await send();
+    await shown('past:past-1');
+    type(text);
+    await send();
+    if (provider === 'native') await pick();
     await waitFor(() => expect(calls).toHaveLength(1));
-    type('second of these words'); await send();
-    await waitFor(() => expect(box().value).toBe('second of these words'));
-    await act(async () => { calls[0].resolve(resumed()); });
-    await waitFor(() => expect(sentWords()).toHaveLength(1));
-    expect(JSON.stringify(sentWords())).toContain('first of these words');
+  };
+
+  it('one message, no trouble: sent once, its bubble once, the box empty', async () => {
+    await openAndSend();
+    await opens(0);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toContain('FIRST words');
+    expect(box().value).toBe('');
+    expect(document.body.textContent!.split('FIRST words')).toHaveLength(2);
   });
 
-  it('stays in the past chat\'s box when the retry fails too', async () => {
-    await failOnce();
-    await pressSignIn();
-    await end(0, { phase: 'signed-in' });
+  it('refused: the words are back in the past chat, which is still on screen; nothing was sent', async () => {
+    await openAndSend();
+    await refuse(0);
+    await shown('past:past-1');
+    expect(box().value).toBe('FIRST words');
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('refused, refused again, then opened: the words are in the reopened chat, unsent', async () => {
+    await openAndSend();
+    await refuse(0);
+    await again();
     await waitFor(() => expect(calls).toHaveLength(2));
-    await fail(1);
-    expect(box().value).toBe('keep these words');
-    expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
-    expect(sentWords()).toHaveLength(0);
+    await refuse(1);
+    expect(box().value).toBe('FIRST words');
+    await again();
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await opens(2);
+    await waitFor(() => expect(box().value).toBe('FIRST words'));
+    expect(sent()).toHaveLength(0);
+  });
+
+  it.each([['before', false], ['after', true]])('typed and sent again %s the announcement: kept in the box, through the opening', async (_when, announced) => {
+    await openAndSend();
+    if (announced) await announce();
+    type('SECOND words');
+    await send();
+    expect(box().value).toBe('SECOND words');
+    await opens(0);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toContain('FIRST words');
+    expect(box().value).toBe('SECOND words');
+  });
+
+  it('typed but not sent while it reopens, then refused: both are in the box, in the order written', async () => {
+    await openAndSend();
+    type('SECOND words');
+    await refuse(0);
+    expect(box().value).toBe('FIRST words\n\nSECOND words');
+    await again();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await opens(1);
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('another chat looked at meanwhile: the words still follow', async () => {
+    await openAndSend();
+    await refuse(0);
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); }); // leaves the past chat
+    await waitFor(() => expect(box().value).toBe(''));
+    await again();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await opens(1);
+    await waitFor(() => expect(box().value).toBe('FIRST words'));
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('refused while a different chat is on screen: the words wait in the past chat', async () => {
+    await openAndSend();
+    await act(async () => { push.created(agySession({ id: 'z-1', name: 'Another', provider: 'native' })); });
+    await shown('z-1');
+    await refuse(0);
+    expect(box().value).toBe('');
+    act(() => openPastChat(CHAT));
+    await shown('past:past-1');
+    await waitFor(() => expect(box().value).toBe('FIRST words'));
+    expect(sent()).toHaveLength(0);
+  });
+
+  // The other refusal order: nothing was announced at all (a lost reply, or main refused before making the session).
+  it('refused before any announcement: Try again still runs, and the words follow', async () => {
+    await openAndSend();
+    await act(async () => { calls[0].reject(provider === 'antigravity' ? signedOut() : new Error('It would not start.')); });
+    expect(box().value).toBe('FIRST words');
+    await again();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await opens(1);
+    await waitFor(() => expect(box().value).toBe('FIRST words'));
+    expect(screen.queryByText('Choose a model to resume with')).toBeNull();
+    expect(sent()).toHaveLength(0);
+  });
+});
+
+// Another computer holds the chat: the question is asked while the message already waits.
+describe('a past chat another computer holds', () => {
+  const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'claude' as const };
+  const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
+  const sendWhileHeld = async () => {
+    await mount();
+    const c = window.claude as any;
+    c.syncSpaces = proxied(c.syncSpaces, { leaseQuery: async () => ({ held: true, self: false, device: 'Desk' }) });
+    act(() => openPastChat(CHAT));
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past:past-1"]')).not.toBeNull());
+    fireEvent.change(box(), { target: { value: 'FIRST words' } });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+    fireEvent.change(box(), { target: { value: 'SECOND words' } });
+  };
+
+  it('left there: both texts are back in the past chat, in order', async () => {
+    await sendWhileHeld();
+    fireEvent.click(await screen.findByRole('button', { name: 'Never mind' }));
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(calls).toHaveLength(0);
+  });
+
+  it('taken over: both texts wait in the new tab, in order, unsent', async () => {
+    await sendWhileHeld();
+    fireEvent.click(await screen.findByRole('button', { name: 'Take over' }));
+    await waitFor(() => expect(document.querySelector('[data-chat-session-id="past:past-1"]')).toBeNull());
+    await waitFor(() => expect(box().value).toBe('FIRST words\n\nSECOND words'));
+    expect(sends).toHaveLength(0);
   });
 });

@@ -48,14 +48,22 @@ export function usePastChatContinued(): number {
 /** The first message: its words, attached files, and the id of the bubble already drawn for it. */
 export interface HeldMessage { words: string; paths: string[]; sendId: string }
 
+// WHO OWNS THE WORDS while a past chat reopens: the past chat, until the computer has said the chat is open. Not the session the computer
+// announces on the way: Antigravity and the built-in assistant announce one BEFORE they start, and take it away again when the start fails.
+//   - opened: App.adoptPast moves them, once. The sent message goes out (claimFirstMessage), the unsent draft lands in the new chat's box.
+//   - failed: App.giveBackPastMessage puts the sent message back in the past chat's box, ahead of anything typed since. Nothing sends itself later.
+
 // Conversation id → message, until the restart names its tab; then tab id → message, until that tab's box
-// sends it. One entry each: a newer send for the same conversation replaces an older one that never got out.
+// sends it. One entry each: App refuses a second send while one waits here (it stays in the box).
 const byConversation = new Map<string, HeldMessage>();
 const byTab = new Map<string, HeldMessage>();
 const tabListeners = new Set<() => void>();
 
 /** The past tab's Send: hold the message for the chat about to be restarted. */
 export function holdFirstMessage(conversationId: string, message: HeldMessage): void { byConversation.set(conversationId, message); }
+
+/** Is a message already waiting for this conversation to open? */
+export const hasFirstMessage = (conversationId: string): boolean => byConversation.has(conversationId);
 
 /** The continue did not happen (declined takeover, failed restart, cancelled model picker): give the message
  *  back, so the caller can put it back in the box, and nothing stale is sent by a LATER restart (code review F2). */

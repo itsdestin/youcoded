@@ -148,7 +148,7 @@ function useAgySignedIn(enabled: boolean): boolean {
     const read = (refresh: boolean) => {
       Promise.resolve((window as any).claude?.antigravity?.status?.(refresh ? { refresh: true } : undefined))
         .then((s: any) => { if (alive && (s?.state === 'signed-in' || s?.state === 'signed-out')) setSignedIn(s.state === 'signed-in'); })
-        .catch(() => { /* unknown: leave the card as it is */ });
+        .catch(() => { /* benign: an unread status proves nothing, so the card stays as it is */ });
     };
     read(false);
     const onFocus = () => read(true);
