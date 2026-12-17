@@ -873,6 +873,12 @@ export default function ModelPicker({
 
   const currentLabel = useMemo(() => {
     if (!value) return emptyLabel;
+    // WHY: no model chosen means Antigravity's own default, which its list marks `current`; name that model ("Gemini 4 Neon · Google")
+    // rather than the bare "Antigravity" the new-chat form and Settings showed.
+    if (value.runtime === 'antigravity' && !value.modelId) {
+      const own = catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current);
+      if (own) return `${own.label} · Google`;
+    }
     const hit = entries.find((e) => e.key === choiceKey(value));
     if (hit) return `${hit.label} · ${hit.sourceLabel}`;
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still

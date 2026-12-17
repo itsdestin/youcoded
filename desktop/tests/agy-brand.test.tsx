@@ -54,6 +54,13 @@ describe('Antigravity brand', () => {
       expect(b.querySelector('svg[data-provider-icon="claudecode"]')).toBeNull();
     }
   });
+  // The new-chat form and Settings stand on agy's own default (no model chosen): they name the model agy will use, not just "Antigravity".
+  it("with no model chosen the closed picker names Antigravity's own default model", async () => {
+    bridge();
+    (window as any).claude.providers.catalog.mockResolvedValue([row('claude-opus-5-5', 'Claude Opus 5.5'), { ...row('gemini-4-neon', 'Gemini 4 Neon'), agy: { status: 'ready', levels: lv, current: true } }]);
+    render(<ModelPicker value={{ runtime: 'antigravity' }} onSelect={() => {}} includeAntigravity includeClaude />);
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Model' }).textContent).toContain('Gemini 4 Neon · Google'));
+  });
   it('the colour exists in every theme block of globals.css and in the engine tables (same mechanism as --brand-google)', () => {
     const css = readFileSync(resolve(__dirname, '..', 'src', 'renderer', 'styles', 'globals.css'), 'utf8');
     const count = (name: string) => (css.match(new RegExp(`--brand-${name}:`, 'g')) ?? []).length;

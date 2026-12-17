@@ -12,11 +12,12 @@
  * row has, and it only works if it is rare and true.
  */
 import React from 'react';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import AssistantSettingsRow from '../src/renderer/components/assistant-settings/AssistantSettings';
-import { startSummary } from '../src/renderer/components/assistant-settings/pages';
+import { startChoice, startSummary } from '../src/renderer/components/assistant-settings/pages';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 const DEFAULTS = { skipPermissions: false, model: 'sonnet', projectFolder: '' };
 
@@ -105,6 +106,9 @@ describe('Assistant settings — the attention dot', () => {
  * The picker knows the words it displayed; they are stored at pick time.
  */
 describe('Assistant settings — the row summary', () => {
+  // WHY a stand-in: Node 26's own localStorage hides jsdom's here (helpers/queue-browser-storage.ts).
+  beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
   it('names a Claude default from its local labels', () => {
     expect(startSummary({ skipPermissions: false, model: 'opus[1m]', projectFolder: '' }))
       .toBe('Claude Code · Opus');
@@ -116,6 +120,22 @@ describe('Assistant settings — the row summary', () => {
       startModel: { runtime: 'native', providerId: 'p1', modelId: 'gpt-5.6-2026-04-01' },
       startModelLabel: { provider: 'ChatGPT', model: 'GPT-5.6' },
     })).toBe('ChatGPT · GPT-5.6');
+  });
+
+  // Someone who set up with Antigravity has no saved default model; their new chats start in Antigravity, not Claude Code's Sonnet.
+  it('names Antigravity when setup chose it and no default model was saved', () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    try {
+      expect(startChoice(DEFAULTS)).toEqual({ runtime: 'antigravity' });
+      expect(startSummary(DEFAULTS)).toBe('Antigravity');
+    } finally { localStorage.removeItem('youcoded-runtime-default'); }
+  });
+
+  it('a saved default model still wins over the assistant setup chose', () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    try {
+      expect(startSummary({ ...DEFAULTS, startModel: { runtime: 'claude', alias: 'opus[1m]' } })).toBe('Claude Code · Opus');
+    } finally { localStorage.removeItem('youcoded-runtime-default'); }
   });
 
   it('falls back to the raw id only for a default saved by an older build', () => {

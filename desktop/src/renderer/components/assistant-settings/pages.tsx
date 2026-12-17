@@ -12,6 +12,7 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProvidersPopup';
 import { AntigravityBlock } from '../AntigravityBlock';
+import { defaultRuntime } from '../RuntimeBinding';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
@@ -99,6 +100,9 @@ const CLAUDE_LABELS: Record<string, string> = { haiku: 'Haiku', sonnet: 'Sonnet'
  *  alias every install has carried since 1.0. */
 export function startChoice(defaults: AssistantDefaults): ModelChoice {
   if (defaults.startModel) return defaults.startModel;
+  // WHY: with no saved default model a new chat opens on the assistant setup chose (defaultRuntime). Someone who set up with
+  // Antigravity got "Sonnet · Claude Code — sign in to use" here, which was untrue for them: their chats start on Antigravity's own default.
+  if (defaultRuntime() === 'antigravity') return { runtime: 'antigravity' };
   // `model` is an alias ('sonnet') on every real install; a full id
   // ('claude-sonnet-4-6', the workbench fixture) is folded to its alias so the
   // picker can show the row it means instead of the raw id.
