@@ -974,7 +974,7 @@ export class MeshService {
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       this.#boundFile.clear(); this.#boundChat.clear();
-      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); this.#aliasOf.set(`claude-code:${path.basename(a.dest, '.jsonl')}`, a.chat); this.#aliasFile.set(path.basename(a.dest, '.jsonl'), a.dest); }   // (the newest takeover's file wins)
+      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); this.#aliasOf.set(`claude-code:${path.basename(a.dest, '.jsonl')}`, a.chat); this.#aliasFile.set(path.basename(a.dest, '.jsonl'), a.dest); this.#placedAt.set(path.basename(a.dest, '.jsonl'), a.at); }   // (the newest takeover's file wins)
       // WHY the newest of the two: a file adopted after the last placement is the chat's file; a placement made after the adoption wins again (its journal is newer)
       const placedAt = new Map<string, number>(); for (const a of await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) placedAt.set(a.chat, Math.max(placedAt.get(a.chat) ?? 0, a.at));
       for (const a of await loadAdoptions(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))) { if (a.at > (placedAt.get(a.chat) ?? 0)) this.#boundFile.set(a.chat, a.file); this.#foldedStrays.add(`claude-code:${path.basename(a.file, '.jsonl')}`); }
@@ -1150,7 +1150,7 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); const old = this.#boundFile.get(j.chat); if (old) this.#boundChat.delete(old); this.#boundFile.set(j.chat, j.dest); this.#boundChat.set(j.dest, j.chat); }, inUse: (c) => this.chatInUse(c) }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { this.#aliasOf.set(`claude-code:${path.basename(j.dest, '.jsonl')}`, j.chat); this.#aliasFile.set(path.basename(j.dest, '.jsonl'), j.dest); this.#placedAt.set(path.basename(j.dest, '.jsonl'), this.now()); const old = this.#boundFile.get(j.chat); if (old) this.#boundChat.delete(old); this.#boundFile.set(j.chat, j.dest); this.#boundChat.set(j.dest, j.chat); }, inUse: (c) => this.chatInUse(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
@@ -2162,6 +2162,8 @@ export class MeshService {
   readonly #foldedStrays = new Set<string>();
   /** leftover-file chat id -> the chat it was placed for (this device's placement journals); the feed stamps those copies (chat-fold.ts) */
   readonly #aliasOf = new Map<string, string>();
+  readonly #leftoverCache = new Map<string, { size: number; mtimeMs: number; v: { found: Array<{ uuid: string; n: number; ts: number }>; end: number } }>();
+  readonly #placedAt = new Map<string, number>();   // a placed file's session id -> when it was placed (a later placement is when it stopped being the chat's file)
   readonly #aliasFile = new Map<string, string>();   // a placed file's session id -> its path (so a leftover can be read)
   private bindChatFile(chat: string, file: string): Promise<void> {
     const p = this.#bindChain.then(() => this.bindChatFileNow(chat, file), () => this.bindChatFileNow(chat, file));
@@ -2174,7 +2176,7 @@ export class MeshService {
     // ... and the maps change and the feed forgets the chat's old file in one step with no wait between: a look at the new file in between would find the chat still followed at its old file and read the new one as a second copy of it
     const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
     this.#boundFile.set(chat, file); this.#boundChat.set(file, chat);
-    this.#aliasOf.set(`claude-code:${path.basename(file, '.jsonl')}`, chat); this.#aliasFile.set(path.basename(file, '.jsonl'), file);
+    this.#aliasOf.set(`claude-code:${path.basename(file, '.jsonl')}`, chat); this.#aliasFile.set(path.basename(file, '.jsonl'), file); this.#placedAt.set(path.basename(file, '.jsonl'), this.now());
     this.#foldedStrays.add(`claude-code:${path.basename(file, '.jsonl')}`);   // (its copy of the same file, if the feed made one before the report, is hidden from the chat list; nothing is deleted)
     await this.#feed?.rebind(chat);
   }
@@ -2187,24 +2189,36 @@ export class MeshService {
   async hideableLeftoversOf(chat: string): Promise<string[]> {
     const ids = this.leftoverSessionsOf(chat); const now = this.#boundFile.get(chat);
     if (ids.length === 0 || !now) return ids;
-    // WHY only up to the last FINISHED reply of an older file (two-computer run 18): the cut-off tail after it (a stopped prompt, its partial reply, the interrupt line) is the turn a move drops on purpose; it is kept in the
-    // store, and showing that file as a second copy of the chat would make a duplicate row out of it. New messages the person wrote in a resumed old file are finished turns and count.
-    const uuids = async (f: string, finishedOnly: boolean): Promise<Set<string>> => {
-      const out = new Set<string>(); const found: Array<{ uuid: string; n: number }> = []; let end = -1; let rs: ReplyState | null = null; let n = 0;
-      try {
-        for (const l of (await fs.promises.readFile(f, 'utf8')).split('\n')) {
-          if (!l) continue; const at = n++;
-          const info = analyseLine('claude-code', Buffer.from(l)); const step = replyEndStep('claude-code', rs, info, at); rs = step.rs; for (const c of step.confirmed) end = Math.max(end, c);
-          if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
-          try { const u = (JSON.parse(l) as { uuid?: string }).uuid; if (u) found.push({ uuid: u, n: at }); } catch { /* benign: a half-written last line holds no message yet */ }
-        }
-      } catch { /* benign: an unreadable file is judged by the caller */ }
-      for (const x of found) if (!finishedOnly || x.n <= end) out.add(x.uuid);
-      return out;
-    };
-    const chatUuids = await uuids(now, false); const out: string[] = [];
-    for (const id of ids) { const f = this.#aliasFile.get(id); if (!f) { out.push(id); continue; } const mine = await uuids(f, true); let extra = false; for (const u of mine) if (!chatUuids.has(u)) { extra = true; break; } if (!extra) out.push(id); }
+    const chatUuids = new Set((await this.#messageLinesOfFile(now)).found.map((x) => x.uuid)); const out: string[] = [];
+    // WHEN each placed file of the chat stopped being the chat's file: the time of the NEXT placement (the newest one is the bound file)
+    const placedAt = [...ids, ...(this.placedSessionOf(chat) ? [this.placedSessionOf(chat)!] : [])].map((id) => this.#placedAt.get(id)).filter((t): t is number => t !== undefined);
+    for (const id of ids) {
+      const f = this.#aliasFile.get(id); if (!f) { out.push(id); continue; }
+      const mine = await this.#messageLinesOfFile(f);
+      const own = this.#placedAt.get(id); const supersededAt = own === undefined ? Infinity : Math.min(Infinity, ...placedAt.filter((t) => t > own));
+      // WHY only the FINISHED part, plus anything written after the file stopped being the chat's (review round 2): the cut-off tail that existed when the chat moved on (a stopped prompt, its partial reply, the interrupt line)
+      // is the turn a move drops on purpose, and is kept in the store; showing that file as a second chat would be a duplicate row. But a prompt the person types into the resumed old file later, even one that never finishes, is
+      // theirs and keeps its row.
+      let extra = false;
+      for (const m of mine.found) if (!chatUuids.has(m.uuid) && (m.n <= mine.end || m.ts > supersededAt)) { extra = true; break; }
+      if (!extra) out.push(id);
+    }
     return out;
+  }
+  /** The message lines of one transcript file (uuid, position, time) and where its last finished reply ends. WHY cached by size and modified time (review round 2): the Resume list asks on every refresh, for every chat, and a file that did not change is not read again. */
+  async #messageLinesOfFile(f: string): Promise<{ found: Array<{ uuid: string; n: number; ts: number }>; end: number }> {
+    let st: fs.Stats; try { st = await fs.promises.stat(f); } catch { return { found: [], end: -1 }; /* benign: an unreadable file is judged by the caller as a plain leftover */ }
+    const hit = this.#leftoverCache.get(f); if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.v;
+    const found: Array<{ uuid: string; n: number; ts: number }> = []; let end = -1; let rs: ReplyState | null = null; let n = 0;
+    try {
+      for (const l of (await fs.promises.readFile(f, 'utf8')).split('\n')) {
+        if (!l) continue; const at = n++;
+        const info = analyseLine('claude-code', Buffer.from(l)); const step = replyEndStep('claude-code', rs, info, at); rs = step.rs; for (const c of step.confirmed) end = Math.max(end, c);
+        if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
+        try { const j = JSON.parse(l) as { uuid?: string; timestamp?: string | number }; if (j.uuid) found.push({ uuid: j.uuid, n: at, ts: j.timestamp === undefined ? 0 : typeof j.timestamp === 'number' ? j.timestamp : Date.parse(j.timestamp) || 0 }); } catch { /* benign: a half-written last line holds no message yet */ }
+      }
+    } catch { /* benign: an unreadable file is judged by the caller */ }
+    const v = { found, end }; this.#leftoverCache.set(f, { size: st.size, mtimeMs: st.mtimeMs, v }); return v;
   }
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, nl } from '../../src/main/mesh/store/fixtures';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
@@ -187,8 +187,8 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     const STRAY_A = '11111111-2222-4333-8444-555555555555'; const STRAY_B = '66666666-7777-4888-9999-000000000000'; const FORK = 'cccccccc-1111-4222-8333-444444444444';
     const dirB = path.join(B.claudeDir, '-synthetic-project'); fs.mkdirSync(dirB, { recursive: true });
     const journal = (D: Dev, name: string, id: string, dest: string, at = 1): void => { const d = path.join(D.dir, 'mesh', 'placed'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${name}.json`), JSON.stringify({ v: 1, chat: CHAT, takeover: name, newId: id, dest, keptFile: file, stage: 'placed', at })); };   // (the NEWEST journal is the chat's own file; older ones are the leftovers)
-    journal(A, '1'.repeat(40), STRAY_A, path.join(dir, `${STRAY_A}.jsonl`)); journal(B, '2'.repeat(40), STRAY_B, path.join(dirB, `${STRAY_B}.jsonl`));
-    journal(A, '3'.repeat(40), SESSION, file, 2);
+    journal(A, '1'.repeat(40), STRAY_A, path.join(dir, `${STRAY_A}.jsonl`), Date.parse('2026-12-13T13:00:00Z')); journal(B, '2'.repeat(40), STRAY_B, path.join(dirB, `${STRAY_B}.jsonl`));
+    journal(A, '3'.repeat(40), SESSION, file, Date.parse('2026-12-13T14:00:00Z'));   // (the old file stopped being the chat's at 14:00; its stopped tail, written at 13:50, existed then)
     fs.writeFileSync(path.join(dirB, `${SESSION}.jsonl`), Buffer.concat(lines)); journal(B, '4'.repeat(40), SESSION, path.join(dirB, `${SESSION}.jsonl`), 2);
     fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat(lines.slice(0, 3)));
     fs.writeFileSync(path.join(dirB, `${STRAY_B}.jsonl`), Buffer.concat(lines.slice(0, 6)));
@@ -203,6 +203,14 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     // run 18: the cut-off turn of a stopped prompt (the prompt, its partial reply, the interrupt line) is dropped by a move on purpose and kept in the older file; that is not "a message the chat lacks"
     fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([prompt(SESSION, 'stopped'), cc.block('partial', null), cc.interrupt()]));
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a stopped turn after the last finished reply does not show the old file as a second chat').toEqual([STRAY_A]);
+    // review round 2: an unchanged file is not read again on the next refresh (size and modified time are the proof it is the same)
+    const reads = vi.spyOn(fs.promises, 'readFile'); await A.svc.hideableLeftoversOf(CHAT); const first = reads.mock.calls.length;
+    await A.svc.hideableLeftoversOf(CHAT); await A.svc.hideableLeftoversOf(CHAT);
+    expect(reads.mock.calls.length, 'two more looks at unchanged files read nothing').toBe(first); reads.mockRestore();
+    // review round 2: a prompt typed into the resumed old file AFTER the move, which never finishes, still keeps its row (only the tail that existed when the file stopped being the chat's is hidden)
+    fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), cc.user('typed later, never answered', { sessionId: SESSION, timestamp: new Date().toISOString() }));
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'an unfinished prompt written after the move is shown').toEqual([]);
+    fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([...lines.slice(0, 3), prompt(SESSION, 'stopped'), cc.block('partial', null), cc.interrupt()]));
     fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([prompt(SESSION, 'typed after the move'), reply(SESSION, 'answered'), cc.turnDuration()]));
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover with a new FINISHED turn is not hidden').toEqual([]);
     for (const D of [A, B]) {
