@@ -10,8 +10,8 @@ import type { AgyNotice, AgyReporterResult, AgyReporterStatus } from '../../shar
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
-import { atMost } from './helpers';
-import { firstLine, runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
+import { atMost, failureKind } from './helpers';
+import { AgyCommandError, runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { createStage, removeStage } from './skills-staging';
 
 export const REPORTER_PLUGIN = 'youcoded-reporter';
@@ -204,7 +204,7 @@ export class AgyReporterPlugin {
     if (!this.platformReady() || !(await this.readState()).accepted) return;
     this.checked ??= this.inTurn(() => this.ensure()).catch((error) => {
       this.checked = null; // the next chat tries again
-      this.opts.log?.('antigravity reporter plugin could not be installed', { error: String(error) });
+      this.opts.log?.('antigravity reporter plugin could not be installed', { error: failureKind(error) });
     });
     await atMost(this.checked, waitMs);
   }
@@ -250,7 +250,7 @@ export class AgyReporterPlugin {
   private async agyVersion(agy: string): Promise<string> {
     const asked = await this.must(agy, ['--version']);
     const version = /\d+\.\d+\.\d+/.exec(asked.stdout)?.[0];
-    if (!version) throw new Error(`agy --version: ${firstLine(asked)}`);
+    if (!version) throw new AgyCommandError('--version', asked);
     return version;
   }
 
@@ -258,7 +258,7 @@ export class AgyReporterPlugin {
   private async find(agy: string): Promise<Listed | undefined> {
     const listed = await this.must(agy, ['plugin', 'list', '--json']);
     const plugins: unknown = JSON.parse(listed.stdout);
-    if (!Array.isArray(plugins)) throw new Error(`agy plugin list: ${firstLine(listed)}`);
+    if (!Array.isArray(plugins)) throw new AgyCommandError('plugin list', listed);
     return (plugins as Array<Listed | null>).find((p) => p?.name === REPORTER_PLUGIN) ?? undefined;
   }
 
@@ -275,7 +275,7 @@ export class AgyReporterPlugin {
   private async acting(action: () => Promise<AgyReporterResult>): Promise<AgyReporterResult> {
     try { return await this.inTurn(action); }
     catch (error) {
-      this.opts.log?.('antigravity reporter plugin could not be changed', { error: String(error) });
+      this.opts.log?.('antigravity reporter plugin could not be changed', { error: failureKind(error) });
       return { ok: false, reason: 'failed', detail: error instanceof Error ? error.message : String(error) };
     }
   }
@@ -288,7 +288,7 @@ export class AgyReporterPlugin {
 
   private async must(agy: string, args: string[]): Promise<RunOutcome> {
     const done = await this.command(agy, args);
-    if (done.code !== 0) throw new Error(`agy ${args.slice(0, 2).join(' ')}: ${firstLine(done)}`);
+    if (done.code !== 0) throw new AgyCommandError(args.slice(0, 2).join(' '), done);
     return done;
   }
 

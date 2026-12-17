@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgySkillsStatus } from '../../shared/agy-skills-status';
-import { atMost } from './helpers';
+import { atMost, failureKind } from './helpers';
 import { firstLine, runAgyPlugin, type AgyRunner, type RunOutcome } from './plugin-runner';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
@@ -146,7 +146,7 @@ export class AgySkillsSync {
   private async markUsed(): Promise<void> {
     if (await this.hasEverUsed()) return;
     // An empty hash never matches, so the first sync always imports.
-    await this.writeState({ hash: '', importedAt: 0, imported: [], notConverted: [] }).catch((e) => this.opts.log?.('antigravity import state could not be created', { error: String(e) }));
+    await this.writeState({ hash: '', importedAt: 0, imported: [], notConverted: [] }).catch((e) => this.opts.log?.('antigravity import state could not be created', { error: failureKind(e) }));
   }
 
   // ── one sync ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -170,7 +170,7 @@ export class AgySkillsSync {
     this.deadlineAt = this.now() + (this.opts.deadlineMs ?? 90_000);
     try { return await this.doSync(); }
     catch (error) {
-      this.opts.log?.('antigravity skills sync failed', { error: String(error) });
+      this.opts.log?.('antigravity skills sync failed', { error: failureKind(error) });
       return { ran: true, reason: 'failed', error: String(error) };
     }
   }

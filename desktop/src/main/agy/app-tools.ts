@@ -11,6 +11,7 @@ import type { AgyChatTools } from './mcp-calls';
 import type { AgyPermissionAsk } from './host';
 import type { AppToolAttachment } from '../session-manager';
 import { AgyToolFiles, type ChatToolFile, type ToolFilesOptions, type ToolServerConfig } from './tool-files';
+import { failureKind } from './helpers';
 
 /** Sets the tools up for one chat. Null = the chat is already gone. `release` ends what was opened for this chat alone (its Browser access). */
 export type AttachAppTools = (sessionId: string, cwd: string) => Promise<(AppToolAttachment & { release?: () => void }) | null>;
@@ -58,7 +59,7 @@ export class AgyAppTools {
       return tools;
     } catch (error) {
       release?.();
-      this.log?.('antigravity chat starts without YouCoded\'s tools', { sessionId, error: (error as NodeJS.ErrnoException).code ?? (error as Error).name });
+      this.log?.('antigravity chat starts without YouCoded\'s tools', { sessionId, error: failureKind(error) });
       return none;
     }
   }

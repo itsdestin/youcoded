@@ -8,6 +8,7 @@ import { hookPipeName } from '../hook-relay';
 import { relistenIfDeleted } from '../socket-repair';
 import { isRecord } from './acp-types';
 import { REPORT_RUNTIME_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV } from './reporter-plugin';
+import { failureKind } from './helpers';
 
 /** What one hook run said. `conversation` is the agent it is about, `root` the chat's own Antigravity conversation. */
 export interface AgyReport {
@@ -64,7 +65,7 @@ export class AgyReportChannel {
   async open(onReport: (report: AgyReport) => void): Promise<AgyReportLine | null> {
     // WHY at every chat start: it starts the listener the first time, and puts the socket file back if something cleaned it away.
     // WHY the catch: one failure must not stop every later chat from trying again.
-    this.listening = this.listening.then(() => this.listen()).catch((error) => { this.log?.('antigravity reports: could not listen', { error: String(error) }); });
+    this.listening = this.listening.then(() => this.listen()).catch((error) => { this.log?.('antigravity reports: could not listen', { error: failureKind(error) }); });
     await this.listening;
     if (this.stopped || !this.servers.length) return null;
     const token = randomBytes(32).toString('hex');
@@ -124,7 +125,7 @@ export class AgyReportChannel {
     const report = onReport && asReport(message);
     if (!report) return;
     // WHY caught: this runs inside a socket's event, where a fault in drawing one report would otherwise reach the whole app.
-    try { onReport(report); } catch (error) { this.log?.('an antigravity report could not be used', { error: String(error) }); }
+    try { onReport(report); } catch (error) { this.log?.('an antigravity report could not be used', { error: failureKind(error) }); }
   }
 }
 

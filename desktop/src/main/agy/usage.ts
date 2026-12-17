@@ -3,7 +3,7 @@
 import os from 'node:os';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
-import { later } from './helpers';
+import { later, failureKind } from './helpers';
 import { runAgyCommand, type AgyRunner } from './plugin-runner';
 import type { AgyUsage, AgyUsageGroup, AgyUsageWindow } from '../../shared/agy-usage';
 
@@ -144,9 +144,9 @@ export class AgyUsageReader {
         // WHY the temp folder: the command is about the account; it must not pick up any project's Antigravity settings.
         const r = await (this.deps.run ?? runAgyCommand)(agy, ['usage', '--json'], buildAgyEnv(process.env), os.tmpdir(), READ_TIMEOUT_MS, this.stop.signal);
         usage = r.code === 0 ? parseAgyUsage(r.stdout, this.deps.log) : null;
-        if (!usage) this.deps.log?.('antigravity usage could not be read', { code: r.code, stderr: r.stderr.slice(0, 300) });
+        if (!usage) this.deps.log?.('antigravity usage could not be read', { code: r.code });
       }
-    } catch (e) { this.deps.log?.('antigravity usage could not be read', { error: String(e) }); }
+    } catch (e) { this.deps.log?.('antigravity usage could not be read', { error: failureKind(e) }); }
     this.reading = null;
     // WHY a failed read keeps the last numbers for a while: a blink to nothing would look like a fault. Not for ever: USAGE_MAX_AGE_MS.
     if (usage && epoch === this.epoch && !this.disposed) {

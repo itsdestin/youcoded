@@ -5,6 +5,7 @@
 import type { HookEvent } from '../../shared/types';
 import { isRecord } from './acp-types';
 import type { AgyAskOwner } from './subagents';
+import { failureKind } from './helpers';
 
 /** The card's tool name: the one ToolCard draws as a question, whoever asked it. */
 export const QUESTION_TOOL = 'AskUserQuestion';
@@ -161,7 +162,7 @@ export class AgyQuestions {
     } catch (error) {
       // WHY: a card that was never drawn can never be answered; agy would wait on it for good.
       this.open.delete(ask.requestId);
-      this.deps.log?.('agy question could not be shown; answered cancelled', { error: String(error instanceof Error ? error.message : error).slice(0, 200) });
+      this.deps.log?.('agy question could not be shown; answered cancelled', { error: failureKind(error) });
       this.deps.answer(sessionId, ask.requestId, QUESTION_CLOSED);
     }
   }
@@ -190,7 +191,7 @@ export class AgyQuestions {
     // WHY the card is told BEFORE the host: answering also finishes the card, and "answered" must reach a screen before "finished"
     // (native's order), or a second device never learns that the question was answered elsewhere.
     try { this.deps.hook({ sessionId: open.sessionId, type, payload: { _requestId: requestId }, timestamp: Date.now() }); }
-    catch (error) { this.deps.log?.('agy question close could not be published', { error: String(error).slice(0, 200) }); }
+    catch (error) { this.deps.log?.('agy question close could not be published', { error: failureKind(error) }); }
     return this.deps.answer(open.sessionId, requestId, answer);
   }
 

@@ -23,7 +23,7 @@ import { AgyLastState } from './last-state';
 import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import { AgyQuestions } from './questions';
-import { atMost } from './helpers';
+import { atMost, failureKind } from './helpers';
 import { AgyAppTools, type AttachAppTools } from './app-tools';
 import type { AgyChatTools } from './mcp-calls';
 import { AUTO_NAME_MAX, shortenPathTokens, stripLeadingAttachmentPaths } from '../conversations/naming-core';
@@ -295,7 +295,7 @@ export class AgyManager {
     // WHY first: `agy plugin` commands run one at a time, and a long skills import would use up this one's short time limit.
     await this.deps.reporter?.plugin.beforeChat(); // never rejects and has its own time limit, as below
     try { await this.deps.skills?.beforeChat(); }
-    catch (e) { this.deps.log?.('antigravity skills sync before a chat failed', { error: String(e) }); }
+    catch (e) { this.deps.log?.('antigravity skills sync before a chat failed', { error: failureKind(e) }); }
   }
 
   /** Start a chat. Throws AgyCreateError; on any failure nothing is left registered or running. */
@@ -388,7 +388,7 @@ export class AgyManager {
 
   /** One save, to its end. WHY a failure is logged and never thrown: the chat must keep working. */
   private async saving(what: string, work: Promise<unknown> | undefined, sessionId?: string): Promise<void> {
-    try { await work; } catch (e) { this.deps.log?.(`antigravity ${what} could not be saved`, { ...(sessionId ? { sessionId } : {}), error: String(e) }); }
+    try { await work; } catch (e) { this.deps.log?.(`antigravity ${what} could not be saved`, { ...(sessionId ? { sessionId } : {}), error: failureKind(e) }); }
   }
 
   /**
@@ -411,7 +411,7 @@ export class AgyManager {
       onCompaction: (phase) => this.publish.compaction?.(sessionId, phase),
       // WHY: the user's line is shown and saved when the message is sent; if agy then refuses it, take it back out of our copy and tell the screen.
       onUndelivered: (info) => {
-        if (this.deps.store) void this.deps.store.retract(opts.cwd, sessionId, info.uuid).catch((e) => this.deps.log?.('antigravity refused message could not be removed from the saved copy', { sessionId, error: String(e) }));
+        if (this.deps.store) void this.deps.store.retract(opts.cwd, sessionId, info.uuid).catch((e) => this.deps.log?.('antigravity refused message could not be removed from the saved copy', { sessionId, error: failureKind(e) }));
         this.publish.side(sessionId, { kind: 'message-undelivered', ...info });
       },
       onStateChange: (state) => {
@@ -631,7 +631,7 @@ export class AgyManager {
       const known = this.createError(error); // records a signed-out answer; every other failure only means "no list yet"
       // WHY not-installed is exempt: a lookup costs nothing, and installing agy should be noticed on the next open, not 5 minutes later.
       if (known.code !== 'not-installed') this.probeFailedAt = (this.deps.now ?? Date.now)();
-      this.deps.log?.('antigravity model probe failed', { error: error instanceof Error ? error.message : String(error) });
+      this.deps.log?.('antigravity model probe failed', { error: failureKind(error) });
       return null;
     } finally {
       await client?.close().catch(() => { /* benign: it is going away either way */ });

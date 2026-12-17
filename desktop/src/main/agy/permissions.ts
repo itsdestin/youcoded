@@ -15,6 +15,7 @@ import type { GrantScope } from '../../shared/bash-grant-shapes';
 import type { FloorStop, HookEvent } from '../../shared/types';
 import type { AgyPermissionAsk } from './host';
 import type { AgyAppTools } from './app-tools';
+import { failureKind } from './helpers';
 
 /** The marker the card sends back as `updatedPermissions[0]` when the person chose Always allow (CC-style suggestion). */
 const AGY_ALWAYS_ALLOW_SUGGESTION = 'agy:always-allow';
@@ -81,13 +82,13 @@ export class AgyPermissions {
     } catch (error) {
       // WHY answer cancelled: the caller fires this and forgets it, so a throw (a verdict check, a publisher) left agy waiting on a card
       // that was never drawn, forever. `cancelled` is the one reply that is always valid and allows nothing.
-      this.deps.log?.('agy permission ask failed; answered cancelled', { error: String(error instanceof Error ? error.message : error).slice(0, 200) });
+      this.deps.log?.('agy permission ask failed; answered cancelled', { error: failureKind(error) });
       // WHY a second guard: the same broken publisher can throw again from close()'s expiry event; close() has already removed the ask
       // and answered agy by then, so the failure only needs logging - an escape here would be an unhandled rejection (the caller is `void`).
       try {
         if (!this.close(ask.requestId, 'cancelled', 'PermissionExpired')) this.deps.answer(sessionId, ask.requestId, 'cancelled');
       } catch (again) {
-        this.deps.log?.('agy permission expiry could not be published', { error: String(again instanceof Error ? again.message : again).slice(0, 200) });
+        this.deps.log?.('agy permission expiry could not be published', { error: failureKind(again) });
       }
     }
   }
@@ -116,7 +117,7 @@ export class AgyPermissions {
     this.open.set(ask.requestId, open);
     if (grant) {
       let rules: PermissionRule[] = [];
-      try { rules = await this.deps.rulesFor(agyRuleScope(cwd)); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: String(error) }); }
+      try { rules = await this.deps.rulesFor(agyRuleScope(cwd)); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: failureKind(error) }); }
       // WHY the same engine and layers as native (no mode rules, the deny-list, then remembered rules on top): a remembered grant
       // beats the deny-list exactly as it does there, and no match is an ask. Floors were judged above and never reach this.
       const verdict = decidePermission(grant.toolName, grant.subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, context, work);
@@ -187,7 +188,7 @@ export class AgyPermissions {
     for (const rule of this.rulesOf(grant, width, cwd)) {
       // WHY 'glob' on a whole-tool rule: the store reads a rule without a `match` back as "exactly this text", and a rule with no text then
       // matches nothing. (A native chat keeps its own copy in memory, so it only forgets such an answer once the app is restarted.)
-      void this.deps.remember(agyRuleScope(cwd), rule.pattern === undefined ? { ...rule, match: 'glob' } : rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));
+      void this.deps.remember(agyRuleScope(cwd), rule.pattern === undefined ? { ...rule, match: 'glob' } : rule).catch((error) => this.deps.log?.('agy remember failed', { error: failureKind(error) }));
     }
   }
 

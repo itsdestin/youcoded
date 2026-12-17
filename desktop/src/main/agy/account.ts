@@ -11,6 +11,7 @@ import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import type { AgyAcpClient } from './acp-client';
 import type { AgyStatusState } from './manager';
 import { AcpRpcError, AgyProcessError, isRecord, isSignedOut, UNSHOWABLE } from './acp-types';
+import { failureKind } from './helpers';
 
 /** How long the browser page may stay open. agy 1.5.32 ends it itself after 5 min; this is only the backstop for one that never answers,
  *  and the same 10 min as Claude Code's and ChatGPT's sign-ins (provider-sign-in-store.ts). */
@@ -126,7 +127,7 @@ export class AgyAccount {
       if (this.attempt !== attempt) return true; // cancelled meanwhile: the person already left
       this.attempt = null;
       attempt.end();
-      this.deps.log?.('antigravity sign-in could not start', { error: describe(error) });
+      this.deps.log?.('antigravity sign-in could not start', { error: failureKind(error) });
       throw error instanceof NotInstalled ? error : new Error(accountFailureSentence(error));
     }
     void this.finish(attempt, client);
@@ -148,7 +149,7 @@ export class AgyAccount {
       }
     } catch (error) {
       failure = accountFailureSentence(error);
-      if (this.attempt === attempt) this.deps.log?.('antigravity sign-in did not finish', { error: describe(error) });
+      if (this.attempt === attempt) this.deps.log?.('antigravity sign-in did not finish', { error: failureKind(error) });
     } finally { clearTimeout(timer); }
     if (this.attempt === attempt) {
       this.attempt = null;
@@ -205,7 +206,7 @@ export class AgyAccount {
         throw error;
       });
     } catch (error) {
-      this.deps.log?.('antigravity sign-out failed', { error: describe(error) });
+      this.deps.log?.('antigravity sign-out failed', { error: failureKind(error) });
       if (error instanceof NotInstalled || error instanceof Unsupported || error instanceof Unconfirmed) throw error;
       throw new Error(accountFailureSentence(error, AGY_SIGN_OUT_FAILED_MESSAGE));
     } finally { await client?.close(); }
@@ -232,7 +233,7 @@ export class AgyAccount {
         // Anything else says nothing about the sign-in: the last observation stands.
         else if (!(error instanceof NotInstalled)) {
           this.deps.checkFailed?.();
-          this.deps.log?.('antigravity sign-in check failed', { error: describe(error) });
+          this.deps.log?.('antigravity sign-in check failed', { error: failureKind(error) });
         }
       } finally { await client?.close(); }
     })().finally(() => { this.checking = null; });
@@ -248,10 +249,3 @@ export class AgyAccount {
 class NotInstalled extends Error { constructor() { super(AGY_NOT_INSTALLED_MESSAGE); } }
 class Unconfirmed extends Error { constructor() { super(AGY_SIGN_OUT_UNCONFIRMED_MESSAGE); } }
 class Unsupported extends Error { constructor() { super(AGY_SIGN_OUT_UNSUPPORTED_MESSAGE); } }
-
-/** For the log: which kind of failure, never agy's text or stderr (either could hold a sign-in link). */
-function describe(error: unknown): string {
-  if (error instanceof AcpRpcError) return `agy answered ${error.code}`;
-  if (error instanceof AgyProcessError) return error.kind;
-  return error instanceof Error ? error.name : 'unknown';
-}

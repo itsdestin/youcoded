@@ -179,6 +179,7 @@ import { createTransferredExitGate } from './conversations/handoff-exit';
 import { hubLeaseRequest, syncSpacesSyncNowAwaited } from './sync-spaces/service';
 import type { RequesterTakeoverType } from './conversations/takeover';
 import { createTerminalOutputRouter } from './terminal-output-router';
+import { failureKind } from './agy/helpers';
 
 // Max age for clipboard paste images (1 hour)
 
@@ -742,7 +743,7 @@ export function registerIpcHandlers(
           sessionManager.destroySession(info.id);
           windowRegistry?.endSession(info.id);
         }
-        log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: String(e) });
+        log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: failureKind(e) });
         throw codedAgyError(e);
       }
       return info;
@@ -1730,7 +1731,7 @@ export function registerIpcHandlers(
       if (update.kind === 'title') {
         if (update.title.trim()) {
           void runtime.applyAutomaticTitle(sessionId, sessionId, 'antigravity', update.title.trim())
-            .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: String(e) }));
+            .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: failureKind(e) }));
         }
         return;
       }
@@ -2264,7 +2265,7 @@ export function registerIpcHandlers(
     // Native drains its in-process host here; Antigravity has its own teardown just below (AgyManager).
     const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
     // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
-    void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: String(e) }));
+    void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
     const stop = nativeHost.destroy(sessionId);
     // WHY: capture provider before the await; SessionManager deletes its entry after emit.
     void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },

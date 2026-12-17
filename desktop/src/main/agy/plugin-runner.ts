@@ -6,6 +6,11 @@ import { killTree } from './kill-tree';
 export interface RunOutcome { code: number | null; stdout: string; stderr: string }
 /** What went wrong, in the command's own first line. */
 export const firstLine = (r: RunOutcome): string => (r.stderr || r.stdout).trim().split('\n')[0] || 'failed';
+/** An `agy` command that failed. `message` may be shown to the person; the log gets only the command and how it ended (helpers.ts failureKind). */
+export class AgyCommandError extends Error {
+  readonly exitCode: number | null;
+  constructor(readonly command: string, done: RunOutcome) { super(`agy ${command}: ${firstLine(done)}`); this.name = 'AgyCommandError'; this.exitCode = done.code; }
+}
 export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number, stop?: AbortSignal) => Promise<RunOutcome>;
 
 /** cmd.exe quoting for one word: wrap in double quotes, double any inside. (Our args are paths and fixed words, never user prose.) */

@@ -3,6 +3,7 @@
 // ("agy answered", "agy said it is signed out", "agy was not found") is kept; agy's sign-in itself is never read or stored.
 import fs from 'node:fs';
 import { atomicWrite } from '../atomic-write';
+import { failureKind } from './helpers';
 
 export const AGY_LAST_STATE_FILE = 'agy-last-state.json';
 type Known = 'ready' | 'signed-out' | 'not-installed';
@@ -23,7 +24,7 @@ export class AgyLastState {
     this.saved = state;
     // WHY a chain: two changes close together must reach the disk in the order they were seen.
     this.writes = this.writes.then(() => this.write(state))
-      .catch((error) => { this.saved = null; this.log?.('antigravity last known state could not be saved', { error: String(error) }); });
+      .catch((error) => { this.saved = null; this.log?.('antigravity last known state could not be saved', { error: failureKind(error) }); });
   }
 
   /** WHY "not installed" only replaces: most computers never had Antigravity, and they get no file about it. */
