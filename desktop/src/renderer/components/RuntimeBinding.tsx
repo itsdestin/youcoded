@@ -101,7 +101,7 @@ export function persistLastBinding(binding: Binding): void {
 
 /** Setup ended on another provider: the remembered model belongs to one that no longer works. */
 export function forgetLastBinding(): void {
-  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* storage blocked — non-fatal */ }
+  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* benign: storage blocked, so nothing was remembered either */ }
 }
 
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
