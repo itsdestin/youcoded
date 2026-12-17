@@ -16,7 +16,7 @@ import type { PendingTab } from './state/pending-handoff';
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
 const TAKEOVER_PHASES = ['confirm', 'force', 'undeliverable', 'claim-denied'] as const;
-const FIRST_TIME_KINDS = ['skip-permissions', 'full-auto', 'small-model'] as const;
+const FIRST_TIME_KINDS = ['skip-permissions', 'full-auto', 'small-model', 'agy-auto'] as const;
 
 export type AppScreenSetters = {
   sessionId: string | null;
@@ -47,13 +47,14 @@ export type AppScreenSetters = {
   // Fakes the main process's onCloseRequest push (App.tsx's own real trigger
   // needs a whole-app quit to race, which a browser tab can't do).
   setQuitPrompt: Setter<{ requestId: string; sessions: number; reason?: 'update' } | null>;
-  // The three useFirstTimeGate() instances App.tsx owns. Each `gate` shows the
+  // The four useFirstTimeGate() instances App.tsx owns. Each `gate` shows the
   // dialog only when its kind was never acknowledged before (localStorage) —
   // true by default in a fresh photo-only tab, so `() => {}` (never actually
   // run) is enough to force it open.
   gateSkip: (proceed: () => void) => void;
   gateSmallModel: (proceed: () => void) => void;
   gateFullAuto: (proceed: () => void) => void;
+  gateAgyAuto: (proceed: () => void) => void;
   // ThemeShareSheet's / ShareSheet's own slug/id props — same shape as above,
   // reusing marketplace/detail's and marketplace/theme-detail's fixture items.
   setPublishThemeSlug: Setter<string | null>;
@@ -134,6 +135,7 @@ export function useAppScreens(s: AppScreenSetters): void {
     if (kind === 'skip-permissions') s.gateSkip(() => {});
     else if (kind === 'full-auto') s.gateFullAuto(() => {});
     else if (kind === 'small-model') s.gateSmallModel(() => {});
+    else if (kind === 'agy-auto') s.gateAgyAuto(() => {});
   }, FIRST_TIME_KINDS);
   useScreenOpen('marketplace/theme-share', () => s.setPublishThemeSlug('meadow-mist'));
   useScreenOpen('marketplace/share', () => s.setShareSkillId('civic-report'));

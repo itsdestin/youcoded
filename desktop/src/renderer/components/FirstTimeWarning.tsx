@@ -109,7 +109,8 @@ export interface FirstTimeGateOptions {
 /**
  * `gate(proceed)` runs `proceed` at once when this kind was acknowledged
  * before, else shows the warning and runs `proceed` only on Continue (which
- * also records the acknowledgement). Render `dialog` next to the component's
+ * also records the acknowledgement). `declined`, when given, runs on Cancel and
+ * the ✕ (Antigravity's mode cycle goes on to its next mode). Render `dialog` next to the component's
  * other dialogs.
  *
  * `onShow` / `onSettle` exist for one host: SessionStrip's new-session popover
@@ -119,7 +120,7 @@ export interface FirstTimeGateOptions {
  * it again after — the same yield-to-modal move "Manage models…" already makes.
  */
 export function useFirstTimeGate(kind: WarningKind, options: FirstTimeGateOptions = {}): {
-  gate: (proceed: () => void) => void;
+  gate: (proceed: () => void, declined?: () => void) => void;
   dialog: ReactNode;
 } {
   const [open, setOpen] = useState(false);
@@ -128,24 +129,26 @@ export function useFirstTimeGate(kind: WarningKind, options: FirstTimeGateOption
   // re-render the host component (SessionStrip is large) for no visible
   // change. Reading options through a ref also keeps `gate` stable even when
   // the caller passes fresh arrow functions each render.
-  const pending = useRef<(() => void) | null>(null);
+  const pending = useRef<{ proceed: () => void; declined?: () => void } | null>(null);
   const opts = useRef(options);
   opts.current = options;
 
-  const gate = useCallback((proceed: () => void) => {
+  const gate = useCallback((proceed: () => void, declined?: () => void) => {
     if (hasAcknowledged(kind)) {
       proceed();
       return;
     }
-    pending.current = proceed;
+    pending.current = { proceed, ...(declined ? { declined } : {}) };
     setOpen(true);
     opts.current.onShow?.();
   }, [kind]);
 
   const onCancel = useCallback(() => {
+    const declined = pending.current?.declined;
     pending.current = null;
     setOpen(false);
     opts.current.onSettle?.();
+    declined?.();
   }, []);
 
   const onContinue = useCallback(() => {
@@ -153,7 +156,7 @@ export function useFirstTimeGate(kind: WarningKind, options: FirstTimeGateOption
     // binding, say), the person has still read and agreed, and must not be
     // asked again on the retry.
     markAcknowledged(kind);
-    const proceed = pending.current;
+    const proceed = pending.current?.proceed;
     pending.current = null;
     setOpen(false);
     opts.current.onSettle?.();

@@ -27,7 +27,7 @@ vi.mock('../src/renderer/components/ModelPickerPopup', async (importOriginal) =>
 
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { mountAgyApp, agySession, AGY_ID } from './helpers/mount-agy-app';
-import { getAgySide, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
+import { applyAgySideUpdate, getAgySide, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { setConnectionMode } from '../src/renderer/platform';
 
@@ -40,6 +40,32 @@ afterEach(() => { cleanup(); resetFloatingNotices(); setConnectionMode('local');
 
 const viewMode = () => document.documentElement.dataset.viewMode;
 const key = (init: KeyboardEventInit) => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); });
+
+describe('Shift+Tab in an Antigravity chat', () => {
+  it('moves through Antigravity\'s own modes, warns before Auto, and Cancel there goes on to Default', async () => {
+    const asked: string[] = [];
+    const modes = ['default', 'accept-edits', 'auto', 'plan'].map((value) => ({ value, name: value }));
+    const report = (mode: string) => act(() => { applyAgySideUpdate({ sessionId: AGY_ID, update: { kind: 'config', family: { id: 'a', name: 'A' }, levels: [], mode, modes } }); });
+    const switchModel = async (_id: string, b: { mode: string }) => { asked.push(b.mode); report(b.mode); return { status: 'switched' }; };
+    const sendInput = vi.fn();
+    await mountAgyApp({ beforeRender: () => {
+      const { native, session } = window.claude;
+      (window.claude as any).native = new Proxy(native, { get: (t, k) => (k === 'switchModel' ? switchModel : Reflect.get(t, k)) });
+      window.claude.session = new Proxy(session, { get: (t, k) => (k === 'sendInput' ? sendInput : Reflect.get(t, k)) });
+    } });
+    await screen.findByLabelText('Settings');
+    await waitFor(() => expect(viewMode()).toBe('chat')); // the chat is the one on screen
+    report('default');
+    const shiftTab = async () => { key({ shiftKey: true, key: 'Tab' }); await act(async () => {}); };
+    await shiftTab(); await shiftTab();
+    expect(asked).toEqual(['accept-edits', 'plan']);
+    await shiftTab();
+    expect(asked).toEqual(['accept-edits', 'plan']); // nothing switched yet
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(asked).toEqual(['accept-edits', 'plan', 'default']));
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+});
 
 describe('App with an Antigravity chat open', () => {
   it('Ctrl+` does not open a terminal view for it; for a Claude Code chat it does', async () => {

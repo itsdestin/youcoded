@@ -42,6 +42,7 @@ export const STOP_OFFLINE = "Stop wasn't sent: you're offline. Press it again on
 
 // ---- Phone: permission mode, closing a chat, switching model ----
 export const MODE_UNCHANGED = "The permission mode didn't change. Try again.";
+export const MODE_NOT_RUNNING = "This session isn't running, so the mode can't be changed. Send a message to start it again.";
 export const closeUnconfirmed = (label: string): string => `Couldn't close ${label} on your computer, so it's back in the list.`;
 export const modelSwitchFailed = (model: string): string => `Couldn't switch to ${model}.`;
 export const modelSwitchFailedAgain = (model: string): string => `Couldn't switch to ${model} again.`;
