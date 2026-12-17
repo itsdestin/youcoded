@@ -354,7 +354,8 @@ export function deployClaudeCodePagesMcp(baseDir: string, nodePath: string, root
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
   fs.mkdirSync(dir, { recursive: true });
-  const serverPath = path.join(dir, 'pages-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'pages-mcp.cjs');
   fs.writeFileSync(serverPath, PAGES_SERVER_JS, 'utf8');
   const configPath = path.join(dir, `mcp-config-${randomBytes(4).toString('hex')}.json`);
   const config = { mcpServers: { [PAGES_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath], env: { [ROOTS_ENV]: JSON.stringify(clean) } } } };

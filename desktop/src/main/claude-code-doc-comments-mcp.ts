@@ -1123,7 +1123,8 @@ export function deployClaudeCodeDocCommentsMcp(
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
 
-  const serverPath = path.join(dir, 'doc-comments-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'doc-comments-mcp.cjs');
   fs.writeFileSync(serverPath, DOC_COMMENTS_SERVER_JS, 'utf8');
 
   const configPath = path.join(dir, 'mcp-config.json');

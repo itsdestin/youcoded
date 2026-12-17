@@ -16,7 +16,7 @@ import { createStage, removeStage } from './skills-staging';
 
 export const REPORTER_PLUGIN = 'youcoded-reporter';
 /** Raise this with ANY change to the files below: an installed copy is replaced only by a newer version (agy-reporter-plugin.test.ts pins it). */
-export const REPORTER_VERSION = '1.0.0';
+export const REPORTER_VERSION = '1.0.1';
 export const REPORTER_STATE_FILE = 'agy-reporter.json';
 /**
  * The oldest Antigravity the plugin is used with. From its own change list: before 1.5.30 a hook's plain `{}` could count as a refusal,
@@ -92,10 +92,10 @@ else {
 // WHY the check is in the shell: outside a YouCoded chat no program is started at all. WHY in the background on macOS and Linux: agy
 // waits for a hook before it goes on, and starting the runtime takes tens of milliseconds; a report must not slow the work it describes.
 // (Reports can then arrive out of order; subagents.ts expects that.) `<&3` because a background job's own stdin is /dev/null.
-const POSIX_COMMAND = `if [ -n "$${REPORT_SOCKET_ENV}" ]; then exec 3<&0; ELECTRON_RUN_AS_NODE=1 "$${REPORT_RUNTIME_ENV}" ./report.js <&3 >/dev/null 2>&1 & fi; echo '{}'`;
+const POSIX_COMMAND = `if [ -n "$${REPORT_SOCKET_ENV}" ]; then exec 3<&0; ELECTRON_RUN_AS_NODE=1 "$${REPORT_RUNTIME_ENV}" ./report.cjs <&3 >/dev/null 2>&1 & fi; echo '{}'`;
 // WHY a .cmd file: the quoted program path then never passes through agy's own command line, where cmd.exe can misread quotes.
 const WINDOWS_COMMAND = `if defined ${REPORT_SOCKET_ENV} (.\\report.cmd) else (echo {})`;
-const REPORT_CMD = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"%${REPORT_RUNTIME_ENV}%" "%~dp0report.js" 2>nul || echo {}`, 'exit /b 0', ''].join('\r\n');
+const REPORT_CMD = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" 2>nul || echo {}`, 'exit /b 0', ''].join('\r\n');
 
 /** Every file of the plugin for one operating system. */
 export function reporterFiles(platform: NodeJS.Platform): Record<string, string> {
@@ -104,7 +104,8 @@ export function reporterFiles(platform: NodeJS.Platform): Record<string, string>
   return {
     'plugin.json': `${JSON.stringify({ name: REPORTER_PLUGIN, version: REPORTER_VERSION, description: 'Lets YouCoded show what Antigravity\'s sub-agents and web searches did. Only reports, and only in YouCoded chats.' }, null, 2)}\n`,
     'hooks.json': `${JSON.stringify({ youcoded: { PostToolUse: perTool, Stop: [hook] } }, null, 2)}\n`,
-    'report.js': REPORT_JS,
+    // WHY `.cjs`: agy keeps the plugin in the home folder, where a package.json may make node read `.js` files as modules; `require` fails there.
+    'report.cjs': REPORT_JS,
     ...(platform === 'win32' ? { 'report.cmd': REPORT_CMD } : {}),
   };
 }

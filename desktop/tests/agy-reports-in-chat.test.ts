@@ -53,7 +53,7 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
   await manager.create('A', { cwd: dir });
   /** A hook run of this chat's agy. */
   const hook = async (payload: Record<string, unknown>) => {
-    await runWith(process.execPath, ['report.js'], over.files ? path.join(dir, over.files) : dir, envs[0] as Record<string, string>, JSON.stringify({ rootConversationId: 'S', ...payload }));
+    await runWith(process.execPath, ['report.cjs'], over.files ? path.join(dir, over.files) : dir, envs[0] as Record<string, string>, JSON.stringify({ rootConversationId: 'S', ...payload }));
     await channelDrained(channel);
   };
   await manager.send('A', 'go');

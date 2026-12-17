@@ -317,7 +317,8 @@ export async function deployBrowserRelay(baseDir: string, nodePath: string, sock
   const serverId = `youcoded-browser-${randomBytes(4).toString('hex')}`;
   const dir = path.join(root, serverId);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
-  const scriptPath = path.join(dir, 'browser-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const scriptPath = path.join(dir, 'browser-mcp.cjs');
   const toolsPath = path.join(dir, 'tools.json');
   const configPath = path.join(dir, 'mcp-config.json');
   await fs.promises.writeFile(scriptPath, BROWSER_RELAY_JS, 'utf8');

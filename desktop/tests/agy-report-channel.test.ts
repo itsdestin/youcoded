@@ -121,7 +121,7 @@ describe('the reporter script', () => {
     writePlugin(dir);
     const got: AgyReport[] = [];
     const line = (await channel.open((r) => got.push(r)))!;
-    expect(await runWith(process.execPath, ['report.js'], dir, line.env, input)).toEqual({ code: 0, stdout: '{}', stderr: '' });
+    expect(await runWith(process.execPath, ['report.cjs'], dir, line.env, input)).toEqual({ code: 0, stdout: '{}', stderr: '' });
     await channelDrained(channel);
     return got[0];
   }
@@ -147,11 +147,25 @@ describe('the reporter script', () => {
     expect(await report(input)).toBeUndefined();
   });
 
+  it('works in a home folder that declares its JavaScript as modules', async () => {
+    const { dir: home, channel } = setup();
+    fs.writeFileSync(path.join(home, 'package.json'), '{"type":"module"}');
+    const dir = path.join(home, '.gemini', 'plugin');
+    fs.mkdirSync(dir, { recursive: true });
+    writePlugin(dir);
+    const got: AgyReport[] = [];
+    const line = (await channel.open((r) => got.push(r)))!;
+    const script = Object.keys(reporterFiles('linux')).find((name) => name.startsWith('report.'))!;
+    expect(await runWith(process.execPath, [script], dir, line.env, payload())).toEqual({ code: 0, stdout: '{}', stderr: '' });
+    await channelDrained(channel);
+    expect(got).toHaveLength(1);
+  });
+
   it('prints {} and exits 0 when the app is gone', async () => {
     const dir = writePlugin(tempDir());
     undo.push(() => removeDir(dir));
     const env = { YC_AGY_REPORT_SOCKET: path.join(dir, 'gone.sock'), YC_AGY_REPORT_TOKEN: 't' };
-    expect(await runWith(process.execPath, ['report.js'], dir, env, payload())).toEqual({ code: 0, stdout: '{}', stderr: '' });
+    expect(await runWith(process.execPath, ['report.cjs'], dir, env, payload())).toEqual({ code: 0, stdout: '{}', stderr: '' });
   });
 });
 
@@ -162,7 +176,7 @@ describe.skipIf(process.platform === 'win32')('the hook command, as Antigravity 
     const dir = writePlugin(tempDir());
     undo.push(() => removeDir(dir));
     const started = path.join(dir, 'started');
-    fs.writeFileSync(path.join(dir, 'report.js'), `require('fs').writeFileSync(${JSON.stringify(started)}, '')`);
+    fs.writeFileSync(path.join(dir, 'report.cjs'), `require('fs').writeFileSync(${JSON.stringify(started)}, '')`);
     expect(await runWith('sh', ['-c', command], dir, { YC_AGY_REPORT_RUNTIME: process.execPath }, '{}')).toEqual({ code: 0, stdout: '{}\n', stderr: '' });
     expect(fs.existsSync(started)).toBe(false);
   });

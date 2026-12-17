@@ -44,7 +44,7 @@ export async function recordedReports(name: AgyHookRecording): Promise<Array<{ a
     for (const hook of recordedHooks(name)) {
       if (!(hook.hookEventName in JSON.parse(reporterFiles('linux')['hooks.json']).youcoded)) continue;
       at = hook.at;
-      await runWith(process.execPath, ['report.js'], dir, line.env, JSON.stringify(hook));
+      await runWith(process.execPath, ['report.cjs'], dir, line.env, JSON.stringify(hook));
       // WHY a probe: the script is done once its line is written; this one, sent after it, arriving means that one was read too.
       await channelDrained(channel);
     }

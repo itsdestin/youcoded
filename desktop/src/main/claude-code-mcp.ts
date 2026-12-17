@@ -244,7 +244,10 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
   const dir = path.join(baseDir, CLAUDE_CODE_MCP_DIR);
   fs.mkdirSync(dir, { recursive: true });
 
-  const serverPath = path.join(dir, 'send-user-link-mcp.js');
+  // WHY `.cjs` (the Pages, comments and Browser servers too): a `package.json` with "type": "module" in any folder above, such as the
+  // person's home folder, makes node read every `.js` below it as a module. These scripts use `require`, so they then could not start
+  // and the chat silently had no such tools.
+  const serverPath = path.join(dir, 'send-user-link-mcp.cjs');
 
   const configPath = path.join(dir, 'mcp-config.json');
   const config = {
