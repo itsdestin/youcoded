@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+import { anyTextNote, describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+
+it('a saved answer for a shell with no script says that it no longer counts', () => {
+  const saved = (pattern: string) => anyTextNote({ tool: 'Bash', pattern, action: 'allow', match: 'exact' });
+  expect(saved('bash')).toMatch(/asks each time/);
+  expect(saved('python3 -')).toMatch(/asks each time/);
+  for (const pattern of ['bash build.sh', 'npm test', 'echo "ls" | bash']) expect(saved(pattern), pattern).toBeNull();
+});
 
 describe('describeRule', () => {
   it('describes admin approvals by their actual scope, never an internal tool id', () => {

@@ -86,14 +86,16 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
   // Text between `<<EOF` and `EOF` is only text, but with a plain EOF the shell still runs the `$(…)` in it.
   it.each([
     ['cat <<EOF\n$(rm -rf ~)\nEOF', /^removal/], ['cat > a.md <<EOF\nx `cat .env` y\nEOF', /^secret-/], ['echo ${x:-$(cat .env)}', /^secret-/], ['echo "${x:-`cat .env`}"', /^secret-/], ['cat <<E"O"F\nx\nEOF\nrm -rf ~', /^removal/], ["cat <<E <<< x\nit's\nE\nrm -rf ~", /^removal/],
-    ['echo "<<EOF"\nrm -rf ~\nEOF', /^removal/], ['echo "a << b"\nrm -rf ~', /^removal/], ['echo $((1<<n))\nrm -rf ~', /^removal/],
+    ['echo "<<EOF"\nrm -rf ~\nEOF', /^removal/], ['echo "a << b"\nrm -rf ~', /^removal/], ['echo $((1<<n))\nrm -rf ~', /^removal/], ['echo "one\ntwo <<EOF"\nrm -rf ~\nEOF', /^removal/],
   ])('what a heredoc hides: %j', (command, expected) => { expect(stop(command)).toMatch(expected); });
   it.each([
-    "cat > a.md <<'EOF'\n$(rm -rf ~)\nEOF", 'cat > a.md <<EOF\nrm -rf ~\ncat .env\nEOF', 'cat > a.md <<"EOF"\n`rm -rf ~`\nEOF', 'git commit -m "$(cat <<\'EOF\'\nnever rm -rf ~\nEOF\n)"', 'cat > a.md <<EOF\ncosts \\$(5) and \\`rm -rf ~\\`\nEOF',
+    "cat > a.md <<'EOF'\n$(rm -rf ~)\nEOF", 'cat > a.md <<EOF\nrm -rf ~\ncat .env\nEOF', 'cat > a.md <<"EOF"\n`rm -rf ~`\nEOF', 'git commit -m "$(cat <<\'EOF\'\nnever rm -rf ~\nEOF\n)"', 'python3 -c "\nprint(1)\n" && cat > a.md <<\'EOF\'\nrm -rf ~\nEOF', "git commit -m 'one\n\ntwo' && cat > a.md <<'EOF'\nrm -rf ~\nEOF", "ls # don't\ncat > a.md <<'EOF'\nrm -rf ~\nEOF", 'cat > a.md <<EOF\ncosts \\$(5) and \\`rm -rf ~\\`\nEOF',
   ])('what is only text in one: %j', (command) => { expect(stop(command)).toBeUndefined(); });
 
   it.each(['find ~ -delete', 'find ~/ -type f -delete', 'find / -xdev -delete', 'find . -type f -delete'])('a search that deletes a protected folder: %s', (command) => { expect(stop(command)).toMatch(/^removal/); });
   it('but not one that names what goes, or an ordinary folder', () => { for (const command of ["find ~ -name '*.pyc' -delete", 'find dist -delete', 'find . -type d -empty -delete', 'find . -mtime +30 -delete', 'find . -name "*.log" -delete', 'find /tmp/x -type f -delete']) expect(stop(command), command).toBeUndefined(); });
+
+  it('and what asked before the body of a `function` was read still does', () => { expect(stop('function f { printf %s *; }')).toBe('secret-maybe'); });
 
   it('the card never claims more than is known', () => {
     expect(stop('cd ~/.ss? && cat mykey')).toBe('secret-maybe');
@@ -142,7 +144,7 @@ describe('the always-asks list reads a line the way a shell does', () => {
   it.each([
     'git   push', 'git\tpush', 'git \\\n push', 'cd a\nrm -rf b', 'cd a\r\nrm -rf b', 'git add .\ngit commit -m x\ngit push', 'cd a&&rm -rf b', 'cd a;rm -rf b', 'true||rm b', 'ls|rm b', 'ls;git push', '(rm -rf b)', '{ ls;rm b; }', 'bash -c "rm -rf b"', "eval 'git push'",
     'A=1   git   push', 'A=1;git push', 'echo $(rm b)', 'echo `rm b`', 'bash <<EOF\ngit push\nEOF', 'ls | xargs rm', 'x&git push', 'git\t-C y\treset  --hard', "'rm' b", 'r\\m b', '>log git push', '/bin/r? b', 'env  A=1  rm  b', 'if true;then rm b;fi', 'sudo\tid',
-    'git 2>/dev/null push origin main', 'git >x push', 'git 2> x push', 'git push >x', 'function f { git\tpush; }; f', 'function f { rm b; }', 'git reset HEAD~1 --hard', 'git reset -q --hard', 'cat <<EOF\n$(rm b)\nEOF', 'cat <<EOF\n`git push`\nEOF', 'echo ${x:-$(rm b)}',
+    'git 2>/dev/null push origin main', 'git >x push', 'git 2> x push', 'git push >x', '>a rm >b', 'function f { git\tpush; }; f', 'function f { rm b; }', 'git reset HEAD~1 --hard', 'git reset -q --hard', 'cat <<EOF\n$(rm b)\nEOF', 'cat <<EOF\n`git push`\nEOF', 'echo ${x:-$(rm b)}',
   ])('%j', (command) => { expect(listed(command)).toBe(true); });
   it.each([
     'git commit -m "git push fix"', 'git commit -m "x\ngit push"', 'git commit -m "a;git push"', 'echo "rm x"', 'echo "a&&rm x"', 'grep "git push" docs', 'git stash push -m x', 'git log --oneline', './scripts/format src', 'npm run format', 'npm run rm', 'git status', 'git pull',

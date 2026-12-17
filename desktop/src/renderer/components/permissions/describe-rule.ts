@@ -1,6 +1,7 @@
 import type { PermissionRule } from '../../../shared/permission-types';
 import { describeBashRule } from '../../../shared/bash-grant-shapes';
 import { narrowedGrantNote } from '../../../shared/bash-risky-variants';
+import { runsWhatComesIn } from '../../../shared/shell-words';
 import { wildcardGrantCovers } from '../../../shared/subject-glob';
 
 export interface RuleDescription {
@@ -283,6 +284,12 @@ export function narrowedNote(rule: PermissionRule & { grantedAt?: string }): str
   if (rule.tool !== 'Bash' || rule.match !== 'glob' || rule.action !== 'allow' || rule.pattern === undefined) return null;
   if (rule.grantedAt && rule.grantedAt >= GRANT_NARROWING_DATE) return null;
   return narrowedGrantNote(rule.pattern, (pattern, subject) => wildcardGrantCovers(pattern, subject));
+}
+
+/** A saved `bash` or `python3` with no script runs whatever it is given, so it stopped counting (subject-glob.ts). */
+export function anyTextNote(rule: PermissionRule): string | null {
+  if (rule.tool !== 'Bash' || rule.match !== 'exact' || rule.action !== 'allow' || rule.pattern === undefined || !runsWhatComesIn(rule.pattern)) return null;
+  return 'No longer used. This runs whatever it is given, so it now asks each time.';
 }
 
 /** Older "Always allow downloading with curl/wget" rows still cover a download from ANY website. New download grants

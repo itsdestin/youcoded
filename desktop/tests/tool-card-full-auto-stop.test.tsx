@@ -40,6 +40,10 @@ const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('passwordless admin approval choices', () => {
+  it.each(['sudo bash', 'sudo -s'])('are not offered for %s, which runs whatever it is given', (command) => {
+    renderCard(stopTool({ input: { command }, floorStop: 'admin' }));
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+  });
   it.each([
     ['command', 'Only this exact command'], ['full-auto', 'Always allow in Full Auto'], ['session', 'Allow all for this session'],
   ])('sends only the chosen %s scope after the final confirmation', async (scope, label) => {

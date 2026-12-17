@@ -54,6 +54,14 @@ const CRAFTED: Array<[string, (n: number) => string]> = [
   ['redirects', (n) => '>$a '.repeat(n)],
   ['redirect signs', (n) => `cat ${'<'.repeat(n)}`],
   ['folders', (n) => 'cd a/'.repeat(n)],
+  ['texts piped into a shell', (n) => 'echo ls | bash; '.repeat(n)],
+  ['one long text piped into a shell', (n) => `echo "${'ls; '.repeat(n)}" | bash`],
+  ['a format repeated for every word', (n) => `printf '${'a'.repeat(n)}%s' ${'b '.repeat(n)} | bash`],
+  ['shells that start shells', (n) => `echo ls | ${'bash -c '.repeat(n)}bash`],
+  ['shells in a pipe', (n) => `echo ls ${'| bash '.repeat(n)}`],
+  ['texts that are never ended', (n) => 'cat <<E\n'.repeat(n)],
+  ['commands in a text', (n) => `cat <<E\n${'$(ls) `ls` '.repeat(n)}\nE`],
+  ['open quotes before a text', (n) => `ls ${'"a\n'.repeat(n)} <<E`],
 ];
 /** Shapes for the limit on the whole judgement only: several grow with the length of the folder names they build. */
 const LONGER: typeof CRAFTED = [

@@ -14,6 +14,7 @@ import { Button, Pill, Radio, RadioGroup, Textarea, Tooltip } from './ui';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
 import { agyGrantOptions } from '../../shared/agy-grant-options';
+import { runsWhatComesIn } from '../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../shared/edit-grants';
 import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, EndedIcon, ChatIcon } from './Icons';
@@ -661,7 +662,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // WHY: add admin scopes to the existing confirmation, including older asks
   // without the admin floor marker. Other floors still cannot be remembered.
   const adminStop = floorStop === 'admin';
-  const canChooseAdmin = isNative && (adminStop || (!floorStop && /^\s*sudo\s/.test(command ?? '')));
+  const canChooseAdmin = isNative && (adminStop || (!floorStop && /^\s*sudo\s/.test(command ?? '')))
+    && !runsWhatComesIn(command ?? ''); // `sudo bash`: no answer about it can be kept
   const suppressBroadChoice = suppressAlwaysAllow && !canChooseAdmin;
   const [adminApprovalScope, setAdminApprovalScope] = useState<AdminApprovalScope>('command');
   const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop;

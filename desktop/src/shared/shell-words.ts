@@ -388,6 +388,7 @@ function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
     // After a plain `<<EOF` the shell runs the `$(…)` in the text; after `<<'EOF'` it does not.
     else if (!done.quoted) for (const inner of substitutionsIn(body)) bodies.push({ body: inner, feeder: 'bash' });
   };
+  const quotes: string[] = []; // still open where the next line starts
   for (const line of lines) {
     if (open) {
       if (line.trim() === open.delimiter) { close(open, true); open = null; }
@@ -396,7 +397,10 @@ function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
     }
     out.push(line);
     const m = line.match(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+    followQuotes(m ? line.slice(0, m.index) : line, quotes);
     if (m && m.index !== undefined) {
+      const within = quotes.at(-1);
+      followQuotes(line.slice(m.index), quotes);
       const more = /^[^\s;&|<>()`]*/.exec(line.slice(m.index + m[0].length))![0]; // `<<E"O"F` ends at `EOF`
       // The feeder is the last simple command before `<<` on this line.
       const before = line.slice(0, m.index).split(/[;&|(`]|\$\(/).pop() ?? '';
@@ -405,7 +409,8 @@ function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
       const name = w < words.length ? baseName(words[w].value) : '';
       // `cat <<EOF | bash`: the shell is what runs the text.
       open = {
-        delimiter: (m[2] + more).replace(/['"\\]/g, ''), quoted: m[1] !== '' || /['"\\]/.test(more), unsure: line.includes('<<<') || insideQuotes(line.slice(0, m.index)), lines: [],
+        delimiter: (m[2] + more).replace(/['"\\]/g, ''), quoted: m[1] !== '' || /['"\\]/.test(more), lines: [],
+        unsure: line.includes('<<<') || within === '"' || within === "'" || within === 'sum',
         feeder: name === 'cat' && pipedIntoShell(line.slice(m.index + m[0].length)) ? 'bash' : name,
       };
     }
@@ -430,11 +435,23 @@ function substitutionsIn(text: string): string[] {
   return found;
 }
 
-/** Is the end of this piece of a line inside quotes or `$((…`, so that a `<<` there starts no heredoc? A `$(` inside the quotes is a command again. */
-function insideQuotes(before: string): boolean {
-  const open = before.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, '');
-  const from = Math.max(open.lastIndexOf('"'), open.lastIndexOf("'"), open.lastIndexOf('(('));
-  return from !== -1 && !/\$\((?!\()|`/.test(open.slice(from));
+/**
+ * Follows quotes, `$(…)` and `$((…))` over one more piece of a command. `open` holds what is still open and is changed.
+ * WHY: a `<<` in quotes or in a sum (`$((1<<n))`) starts no heredoc, and the lines below it are commands.
+ */
+function followQuotes(text: string, open: string[]): void {
+  spend(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const top = open.at(-1);
+    if (top === "'") { if (c === "'") open.pop(); continue; }
+    if (c === '\\') { i++; continue; }
+    if (c === top && (c === '"' || c === '`')) { open.pop(); continue; }
+    if (c === '"' || c === '`' || (c === "'" && top !== '"')) { open.push(c); continue; }
+    if (c === '(' && (top !== '"' || text[i - 1] === '$')) { if (text[i + 1] === '(') { open.push('sum', 'sum'); i++; } else open.push('('); continue; }
+    if (c === ')' && (top === '(' || top === 'sum')) open.pop();
+    if (c === '#' && top !== '"' && (i === 0 || /[\s;&|(]/.test(text[i - 1]))) return; // a comment
+  }
 }
 
 /** The rest of a word from character `from` on, as a word of its own (`<.env` → `.env`). */
@@ -552,6 +569,9 @@ export function readAs(words: Word[], wanted: Iterable<string> = []): Word[][] {
   const forms = [words];
   const bare = withoutRedirects(words);
   if (bare !== words) forms.push(bare);
+  const first = words.indexOf(bare[0]);
+  if (first > 0 && words.length - first !== bare.length) forms.push(words.slice(first)); // redirects in front and behind: `>a rm >b`
+  if (bare[commandIndex(bare)]?.value === 'function') forms.push(bare.slice(commandIndex(bare) + 2)); // `function f { rm x`
   for (const form of [...forms]) {
     let spelled = form;
     for (let tries = 0; tries < 4; tries++) { // a wrapper typed as a wildcard (`/usr/bin/en? sud? id`) uncovers the next one
@@ -580,9 +600,9 @@ const READER_NAMES = ['python3', 'python', 'node', 'perl', 'ruby', 'ssh', ...SHE
 
 /**
  * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'other': as code of another
- * language, or as arguments. null: it names what it runs. Its redirects are not looked at.
+ * language, or as arguments. 'far shell': as commands on another computer. null: it names what it runs. Its redirects are not looked at.
  */
-function runsInput(typed: Word[]): 'shell' | 'other' | null {
+function runsInput(typed: Word[]): 'shell' | 'far shell' | 'other' | null {
   const words = withoutRedirects(typed, ANY_REDIRECT);
   const w = commandIndex(words);
   const before = words.slice(0, w).map((x) => x.value);
@@ -590,7 +610,7 @@ function runsInput(typed: Word[]): 'shell' | 'other' | null {
   if (names.includes('command') && before.some((x) => /^-[pvV]*[vV]$/.test(x))) return null; // only asks where a program is
   if (w >= words.length) {
     const wrapper = names.find((n) => WRAPPER_NAMES.has(n));
-    if (wrapper === undefined) return null;
+    if (wrapper === undefined || wrapper === 'exec' || wrapper === 'command' || wrapper === 'builtin') return null; // `exec 2>&1` runs nothing
     return wrapper === 'parallel' || ((wrapper === 'sudo' || wrapper === 'doas') && before.some((x) => /^-[a-zA-Z]*[si]$|^--(?:shell|login)$/.test(x))) ? 'shell' : 'other';
   }
   const name = baseName(words[w].value);
@@ -599,16 +619,25 @@ function runsInput(typed: Word[]): 'shell' | 'other' | null {
   if (name === 'source' || name === '.') return args[0] !== undefined && STDIN_FILE.test(args[0]) ? 'shell' : null;
   if (args.includes('--version') || args.includes('--help')) return null;
   if (name === 'ssh') {
+    if (!/^(?:\/.*)?$/.test(words[w].value.slice(0, -4))) return null; // `./ssh` is the person's own script
     let k = 0;
     while (k < args.length && args[k].startsWith('-')) {
       if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
       k += SSH_VALUES.test(args[k]) ? 2 : 1;
     }
-    if (k + 1 >= args.length) return 'shell';
+    if (k + 1 >= args.length) return 'far shell';
     const there = tokenize(args.slice(k + 1).join(' '), true).tokens;
-    return there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
+    const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
+    return run === 'shell' ? 'far shell' : run;
   }
   const isShell = SHELLS.has(name);
+  const inner = names.some((n) => INPUT_RUNNERS.has(n)) ? null : inlineShellScript(name, words.slice(w + 1));
+  if (inner !== null) {
+    // `bash -c bash` hands its input on to the first command of its script.
+    const { tokens } = tokenize(inner, true);
+    const end = tokens.findIndex((t) => t.op !== undefined);
+    return inner.length < MAX_COMMAND && tokens.length > 0 ? runsInput(tokens.slice(0, end === -1 ? undefined : end) as Word[]) : null;
+  }
   const reader = isShell ? undefined : CODE_READER.exec(name)?.[1];
   if (!isShell && reader === undefined) return null;
   const runner = names.some((n) => INPUT_RUNNERS.has(n));
@@ -739,7 +768,7 @@ function pipedIntoShell(rest: string): boolean {
   const start = after.findIndex((t) => t.op === undefined);
   if (start === -1) return false;
   const end = after.findIndex((t, i) => i > start && t.op !== undefined);
-  return readAs(after.slice(start, end === -1 ? undefined : end) as Word[]).some((form) => runsInput(form) === 'shell');
+  return readAs(after.slice(start, end === -1 ? undefined : end) as Word[]).some((form) => runsInput(form)?.endsWith('shell'));
 }
 
 /**
@@ -752,7 +781,6 @@ function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread:
   let words: Word[] = [];
   let fed: ReturnType<typeof writes> | null = null;
   let held = false; // inside `| ( … )` or `| while …; do … done` every command gets the input
-  const take = (input: ReturnType<typeof writes>) => { if (input.texts === null || input.heredoc) unread = true; else texts.push(...input.texts); };
   for (const token of [...tokens, { op: 'end' } as Op]) {
     if (token.op === undefined) { words.push(token); continue; }
     const op = token.op;
@@ -766,14 +794,19 @@ function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread:
       continue;
     }
     if (fed && KEYWORD_GROUPS.has(typed[0].value)) held = true;
-    if (readAs(typed).some((form) => runsInput(form) === 'shell')) {
+    const runs = readAs(typed).map(runsInput);
+    const near = runs.includes('shell');
+    if (near || runs.includes('far shell')) {
+      // WHY only for a shell on this computer: the files these checks protect are here. What can be read is read either way.
+      const cannotKnow = () => { if (near) unread = true; };
+      const take = (input: ReturnType<typeof writes>) => { if (input.texts === null || input.heredoc) cannotKnow(); else texts.push(...input.texts); };
       const last = typed.at(-1)!;
       const own = [...typed].reverse().find((x) => x.bare?.[0] && /^0?<(?!\()/.test(x.value));
       const text = hereString(typed);
-      if (op === '(' && last.bare?.[0] && /^0?<$/.test(last.value)) unread = true; // `bash <(curl …)`
+      if (op === '(' && last.bare?.[0] && /^0?<$/.test(last.value)) cannotKnow(); // `bash <(curl …)`
       else if (own === undefined) { if (fed) take(fed.heredoc && !held ? { texts: [] } : fed); }
       else if (text) take({ texts: isPlainText(text) ? [handedOn(text)] : null });
-      else if (!/^0?<</.test(own.value) && (own.value.replace(/^0?</, '') || typed[typed.indexOf(own) + 1]?.value) !== '/dev/null') unread = true; // `bash < x.sh`
+      else if (!/^0?<</.test(own.value) && (own.value.replace(/^0?</, '') || typed[typed.indexOf(own) + 1]?.value) !== '/dev/null') cannotKnow(); // `bash < x.sh`
     }
     if (op === '|') { if (!held) fed = writes(typed); }
     else if (op === '(') { if (typed.at(-1)!.bare?.[0] && />$/.test(typed.at(-1)!.value)) { fed = { texts: null }; held = true; } } // `tee >(bash)`
@@ -943,7 +976,7 @@ export function commandIndex(words: Word[], stopBefore?: Set<string>): number {
     const before = w;
     spend(20);
     while (w < words.length && ASSIGNMENT.test(words[w].value)) w++;
-    while (w < words.length && (SHELL_KEYWORDS.has(words[w].value) || words[w].value === 'function')) w += words[w].value === 'function' ? 2 : 1; // `function f {`
+    while (w < words.length && SHELL_KEYWORDS.has(words[w].value)) w++;
     const key = w < words.length ? baseName(words[w].value) : '';
     if (stopBefore?.has(key)) return w;
     // Own-property lookup: a command named `constructor` must not find Object's.
