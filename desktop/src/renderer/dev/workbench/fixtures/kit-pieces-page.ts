@@ -165,11 +165,15 @@ const KIT_PIECES_HTML = `<!doctype html>
       var demoSel = document.getElementById(saved.demoMenu);
       demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       // WHY: if the app has not given this frame the focus yet (mock-shim.ts does), the press's own focus() call was refused.
-      // WHY also at once and on every focus (2026-12-17, \`shoot --check\` under load): the app may give the focus before this
-      // load handler runs, and then no focus event follows; the list stayed open with the keyboard on the page's body.
-      var toMenu = function () { if (document.activeElement !== demoSel) demoSel.focus(); };
-      if (document.hasFocus()) toMenu();
-      window.addEventListener('focus', toMenu);
+      // WHY asked again until the list holds it, and marked (2026-12-17, \`shoot --check\` failed now and then): the app may give
+      // the focus before this handler runs, so no focus event follows; and \`:focus\` also depends on the browser tab having the
+      // focus, so the screen's readiness check (screens/pages.ts) reads this mark instead. Workbench only; stops after 30 s.
+      var tries = 0;
+      (function toMenu() {
+        if (document.activeElement !== demoSel) demoSel.focus();
+        demoSel.toggleAttribute('data-has-keyboard', document.activeElement === demoSel);
+        if (++tries < 300) setTimeout(toMenu, 100);
+      })();
     }, { once: true });
   }
   // The filter chips are the page's own: one meal at a time, as an author would write them.
