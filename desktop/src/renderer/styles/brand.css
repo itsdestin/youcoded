@@ -72,6 +72,8 @@
   --edge-dim: #E6DAEF;
   --edge-card: #DCCBE8;
   --edge-strong: #B596CC;
+  /* This page is always light, so Antigravity's mark keeps its light-page blue under a dark theme. */
+  --brand-antigravity: #1A5FD8;
   /* Tailwind's colour names (bg-panel, text-fg…) are declared on :root as var(--panel)
      etc., so they resolve once, at the root. Restate them here or every utility
      inside setup keeps the root theme's greys. */

@@ -30,9 +30,6 @@ interface Group {
   unavailable?: boolean;
 }
 
-// WHY these words: every fact is something the user can check for themselves, and none
-// claims what a company does with their messages beyond "it goes to them" — the
-// error-message rule's "never invent a cause" applied to promises.
 /** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
 function antigravityWay(state: AgyAccountStatus['state']): Group['ways'][number] {
   if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
@@ -40,6 +37,9 @@ function antigravityWay(state: AgyAccountStatus['state']): Group['ways'][number]
   return { id: 'antigravity', label: 'Log in with Antigravity' };
 }
 
+// WHY these words: every fact is something the user can check for themselves, and none
+// claims what a company does with their messages beyond "it goes to them" — the
+// error-message rule's "never invent a cause" applied to promises.
 function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null): Group[] {
   return [
     {
@@ -161,6 +161,10 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
 /** Pick a kind first, then its facts and buttons on a second page. */
 function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
+  // WHY a wider column with three marks, and on every row: in the two-mark width the third disc covered half of the first two logos, and
+  // widening one row alone would push its words out of line with the others.
+  const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-12';
+  const marks = (x: Group) => `flex ${column} ${x.ways.length > 2 ? '-space-x-2.5' : '-space-x-1'} shrink-0 justify-center text-fg`;
   const g = list.find((x) => x.id === open);
   if (g) {
     return (
@@ -180,7 +184,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         // Its badge stays visible on a narrow screen: it is the row's whole point.
         <div key={x.id} aria-disabled="true" className="brand-card w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3 select-none">
           {/* WHY dim colours, not a whole-row opacity (review): opacity on top of the dim summary text fell under readable contrast. */}
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg opacity-50">
+          <span className={`${marks(x)} opacity-50`}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
@@ -191,7 +195,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         </div>
       ) : (
         <button key={x.id} type="button" onClick={() => setOpen(x.id)} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
-          <span className={`flex ${x.ways.length > 2 ? '-space-x-3' : '-space-x-1'} shrink-0 w-12 justify-center text-fg`}>
+          <span className={marks(x)}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">

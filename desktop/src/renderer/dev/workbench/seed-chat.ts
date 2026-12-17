@@ -257,6 +257,15 @@ export function buildHydratePayload(): SerializedChatState {
     if (existing) state.set(override.sessionId, { ...existing, totals: override.totals });
   }
 
+  // `?agyChat=uncached|cached`: wb-2 is an Antigravity chat (fixtures/sessions.ts) with one turn counted, so /usage shows its numbers
+  // without and with a cache line. Antigravity reports no cache writes.
+  const agyChat = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('agyChat');
+  const agyExisting = agyChat ? state.get('wb-2') : undefined;
+  if (agyExisting) {
+    state.set('wb-2', { ...agyExisting, totals: { ...NATIVE_TOKENS, cacheReadTokens: agyChat === 'cached' ? NATIVE_TOKENS.cacheReadTokens : 0, cacheCreationTokens: 0,
+      costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: false, linesAdded: 0, linesRemoved: 0, specialistRuns: 0, specialistCostUsd: 0 } });
+  }
+
   // `?contextSize=medium|standard|capped|local|fixed` (card #342): the practice native chat's size
   // record as the host publishes it, so the Context popup can be photographed in each state. It
   // holds 310k (more than 250k on purpose, so picking 250k asks first, as in the approved design).

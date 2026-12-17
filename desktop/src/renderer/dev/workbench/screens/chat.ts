@@ -311,6 +311,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },
   { name: 'first-run#authenticate-chatgpt', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'chatgpt' } },
+  { name: 'first-run#authenticate-antigravity', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'antigravity', antigravity: 'signed-out' }, newIn: 'after' as const },
   // Card #236: a sign-in button pressed with no internet — the browser stays closed and the screen says why.
   { name: 'first-run#authenticate-offline', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', online: '0' }, newIn: 'after' as const },
   // A new user's checklist: Git installing, then Git done at sign-in (?prereqs, mock-shim).

@@ -2243,6 +2243,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     send: async (sessionId: string, text: string, _attachments?: string[]) => {
       if (store.refuseWrites) return { status: 'failed', reason: 'not-live' };
       if (sessionId === 'wb-2' && nativeStartupBlocked(startup)) return { status: 'failed', reason: 'initializing' };
+      // `?sendRefused=<reason>`: every send is turned down for that reason, so its notice and the message kept in the box can be seen.
+      const refused = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sendRefused') : null;
+      if (refused) return { status: 'failed', reason: refused as 'card-waiting' };
       // `?queueSends=1`: answer as if the assistant were busy, so typed messages
       // wait in the strip above the message box (Send now / Edit / Cancel).
       // WHY a switch: the strip is renderer-local and a restored chat copy
