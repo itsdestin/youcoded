@@ -147,12 +147,15 @@ describe('AgySkillsSync', () => {
     let clock = 1_000_000;
     const r = rig({ alpha: 'standard' }, { commandTimeoutMs: 600, now: () => clock });
     fs.writeFileSync(path.join(r.home, 'hang'), '');
+    const runs = vi.spyOn(r.sync, 'sync');
     const t0 = Date.now();
     expect(await r.sync.beforeChat(150)).toEqual({ ran: false, reason: 'timeout' });
     expect(Date.now() - t0).toBeLessThan(500);
     // The abandoned run ends (killed at 600 ms) and is recorded as failed. WHY `hang` stays until then: a slow-starting child that
     // finds it gone would import normally.
-    await vi.waitFor(() => expect(state(r).lastError).toMatch(/timed out/), { timeout: 10_000 });
+    // WHY the run itself is waited for, not its file: the file is written just before the run ends, and a chat that starts in between joins it.
+    await runs.mock.results[0]!.value;
+    expect(state(r).lastError).toMatch(/timed out/);
     expect(state(r).hash).toBe('');
     fs.rmSync(path.join(r.home, 'hang'));
     expect(await r.sync.beforeChat()).toMatchObject({ ran: false, reason: 'backoff' }); // not hammered on every start
