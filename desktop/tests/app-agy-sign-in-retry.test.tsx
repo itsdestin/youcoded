@@ -54,7 +54,13 @@ beforeEach(() => {
   calls = []; sends = []; push = { created: () => {}, destroyed: () => {} }; seam.endSignIn = []; narrow = false; online = true;
   window.matchMedia = ((q: string) => ({ matches: narrow && /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
 });
-afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia; });
+afterEach(async () => {
+  cleanup();
+  // A start no test answered would still be waiting for its announcement (screen-place.ts) and claim the next test's chat.
+  for (const call of calls) call.reject(new Error('The test is over.'));
+  await act(async () => {});
+  resetFloatingNotices(); resetAgyNotice(); delete (window as any).matchMedia;
+});
 
 const proxied = (target: any, over: Record<string, unknown>) => new Proxy(target, { get: (t, k) => (k in over ? over[k as string] : Reflect.get(t, k)) });
 const mount = async (opts: { sessions?: unknown[]; keepStorage?: boolean } = {}) => {
@@ -740,6 +746,31 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
     await act(async () => { calls[1].resolve(fresh); });
     await answer();
     await onScreen('new-1');
+  });
+
+  it('both announced only after the person started a new chat: the new one keeps the screen', async () => {
+    await mount();
+    await clicked('a conversation card');
+    await start('/new', 'antigravity');
+    const fresh = agySession({ id: 'new-1', name: 'New one' });
+    await announce();
+    await act(async () => { push.created(fresh); });
+    await onScreen('new-1');
+    await act(async () => { calls[1].resolve(fresh); });
+    await answer();
+    await onScreen('new-1');
+  });
+
+  it('a second message typed in its own past chat, then a chat appearing by itself, is not moving on', async () => {
+    await mount();
+    await clicked('the past chat itself');
+    fireEvent.input(box(), { target: { value: 'SECOND words' } });
+    await act(async () => { push.created(elsewhere); });
+    await onScreen('phone-1');
+    await announce();
+    await answer();
+    await onScreen(ID);
+    await waitFor(() => expect(box().value).toBe('SECOND words'));
   });
 
   // The phone with nothing running: its last past chat is on screen when another one is resumed.

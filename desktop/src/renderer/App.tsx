@@ -361,8 +361,8 @@ function AppInner() {
   const leftSince = (from: ScreenPlace, conversation: string, sessionTab: string): boolean => movedOn(from, openSessionIdRef.current,
     [sessionTab, pastTabId(conversation)], (id) => isPastTabId(id) || sessionsRef.current.some((s) => s.id === id));
   /** The app itself changed the screen, for a chat that opened: whoever had not moved on still has not. WHY not "was on the screen it left":
-   *  two can open in one moment, before the first is drawn. */
-  const screenMoved = (to: string): void => { for (const [conversation, place] of reopeningRef.current) if (!leftSince(place, conversation, conversation)) place.at = to; };
+   *  two can open in one moment, before the first is drawn. WHY the typing too: what they typed until now was in that chat's own tab. */
+  const screenMoved = (to: string): void => { for (const [conversation, place] of reopeningRef.current) if (!leftSince(place, conversation, conversation)) Object.assign(place, placeNow(to)); };
   // Conversations whose waiting message came back from a reload, and the open chat it went to (null: not open yet).
   const recoveredRef = useRef<Map<string, string | null> | null>(null);
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
@@ -1352,7 +1352,7 @@ function AppInner() {
       if (asked) unansweredRef.current.set(info.id, { conversation, shown });
       // The words left in its past chat come along with the screen; a refusal takes them back (destroyedHandler).
       if (asked && shown) { moveWords(pastTabId(conversation), info.id); screenMoved(info.id); }
-      const mine = wasStartedHere(info.id);
+      const mine = !asked && wasStartedHere(info.id); // WHY not for a reopening: it would use up the mark of a new chat still starting
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
