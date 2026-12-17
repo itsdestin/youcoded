@@ -7,7 +7,6 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyPermissions, type AgyPermissionDeps } from '../src/main/agy/permissions';
 import { agyRuleScope, grantTargetOf, singledOut } from '../src/main/agy/grants';
 import { mayTouchAgySettings, MAX_LOOKUPS, MAX_READ, MAX_STEPS, newWork } from '../src/main/agy/settings-words';
-import { floorsCanRead, forDenyList, MAX_FLOOR_READ } from '../src/main/agy/permissions';
 import { agyScopeFolder } from '../src/shared/agy-rule-scope';
 import { PermissionStore } from '../src/main/harness/permission-store';
 import { NativeHome } from '../src/main/native-home';
@@ -221,18 +220,22 @@ describe('what is never covered', () => {
     expect(mayTouchAgySettings(`cat ${files(40)}`, cwd, false)).toBe(false);
   });
 
-  // WHY: native's own checks (secret files, removals, admin) run first on every command, and some spellings make them run for minutes.
-  it('native\'s checks are not given a command they could freeze on; it still gets a card, without Always allow', async () => {
+  // WHY: the shared checks read every command now (tests/permission-checks-cost.test.ts holds their cost down), so these cards have their
+  // own warning again instead of the plain one they had while such a command was kept from the checks.
+  it('a crafted command gets a card with the warning that fits it, and never Always allow', async () => {
     const r = (s: string, times: number) => s.repeat(times);
-    const bad = [`cat .${r('*', 24)}zq`, `cat .env${r('*', 24)}zq`, `find . -name '${r('*', 24)}zq'`, `cat .${r('*[ a]', 12)}zq`, r('$(', 5000), r('`', 5000), 'ls ' + r('a', MAX_FLOOR_READ)];
-    for (const cmd of bad) expect(floorsCanRead(cmd), cmd.slice(0, 30)).toBe(false);
-    for (const fine of ['cat *.ts *.js *.md *.css *.html *.json *.yml', 'ls src/**/*.test.*', 'echo "$(date)" `pwd`']) expect(floorsCanRead(fine), fine).toBe(true);
     const c = chat(folder());
-    for (const cmd of bad) expect(await c.ask(command(cmd)), cmd.slice(0, 30)).toBe('card');
-    // Long blank runs make the "always asks" list itself slow, so it reads them as one.
-    expect(forDenyList(`cd a${r('\n', 5000)}rm${r(' ', 5000)}-rf b`)).toBe('cd a\nrm -rf b');
-    const padded = await c.raise(command(`rm -rf build # ${r('a', MAX_FLOOR_READ)}`));
-    expect(padded.card!.payload.denyListed).toBe(true); // the plain "always asks" list still warns
+    for (const [cmd, floorStop] of [
+      [`cat .env${r('*', 24)}`, 'secret-maybe'], [`rm -rf ~${r('/', 5000)}`, 'removal'], [`ls ${r('a', 12_000)}; sudo id`, 'admin'],
+      [r('$(', 5000), 'protected-config-check'], [r('`', 5000) + 'cp x ~/.youcode?/permissions.json', 'protected-config-check'], [`ls ${r('a', 200_000)}`, 'protected-config-check'],
+    ]) {
+      const { seen, card } = await c.raise(command(cmd));
+      expect(seen, cmd.slice(0, 30)).toBe('card');
+      expect(card!.payload, cmd.slice(0, 30)).toMatchObject({ floorStop, denyListed: true });
+    }
+    const padded = await c.raise(command(`ls;${r('\n', 5000)}git${r(' ', 5000)}push`));
+    expect(padded.seen).toBe('card');
+    expect((await c.raise(command(`git${r(' ', 40)}push`))).card!.payload.denyListed).toBe(true); // the "always asks" list reads blanks as one
   });
 
   it('$PWD, $? and $(pwd) are known, so they do not cost a command its saved answer', async () => {

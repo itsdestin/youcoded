@@ -46,7 +46,7 @@ function outsideQuotes(command: string, windows: boolean): string | null {
 /** How much one command has been read. WHY counted: this runs in the app's main process, so a slow command stops every chat and window. */
 export interface Work { steps: number; lookups: number; /** Names whose value the reading relied on, in the command or in a script inside it. */ used: Set<string> }
 export const newWork = (): Work => ({ steps: 0, lookups: 0, used: new Set() });
-/** A longer command is not read at all. WHY this small: the shared choice builder (bash-grant-shapes.ts) takes seconds on some 10,000-character ones. */
+/** A longer command is not read at all and always gets a card, without Always allow. The limits below add up to at most this much work. */
 export const MAX_READ = 2000;
 /** Places looked up on disk for one command. WHY a limit: each lookup waits for the disk. */
 export const MAX_LOOKUPS = 150;
@@ -119,7 +119,7 @@ function mayRedefine(words: Word[], used: Set<string>): boolean {
 }
 
 export function mayTouchAgySettings(command: string, cwd: string, strict: boolean, work: Work = newWork(), depth = 0): boolean {
-  // WHY the blank run: the choice builder and the saved-answer check look at every blank from every other.
+  // The blank run: it was refused while the shared checks were slow on one, and what asks must not start running by itself.
   if (command.length > MAX_READ || /\s{50}/.test(command)) return true;
   work.steps += command.length;
   if (work.steps > MAX_STEPS) return true;
