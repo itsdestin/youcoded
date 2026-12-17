@@ -25,6 +25,11 @@ export interface Rig {
   chats: Map<string, HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
 }
 
+// WHY these two are ceilings, not expectations (E-load fix, 2026-12-17): the holder answers a question only after REAL git and real folder walks, and a full-suite run on a busy computer
+// (1100 s, 270 files) lost four tests because the old budgets (2 tries x 400 ms to answer a question, 20 s to prepare a copy) ran out before git finished: the asker gave up with "no-answer" while
+// the holder was still working. A repeat that arrives while the holder works is answered the moment it is done, so a long ceiling costs nothing when the work is quick. A test that proves the
+// give-up itself ("a stranger gets nothing") passes its own small `askTries` through `clientOpts`.
+const ASK_TRIES = 400; const PREPARE_MS = 300_000;
 export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: number; extraA?: Record<string, unknown>; holderOpts?: Partial<ConstructorParameters<typeof FetchHolder>[0]>; holderPort?: Partial<ConstructorParameters<typeof FetchHolder>[0]['port']>; clientOpts?: Partial<ConstructorParameters<typeof FetchClient>[0]> } = {}): Promise<Rig> {
   const world = new FilesWorld(['A', 'B'], { maxFileBytes: o.maxFileBytes });
   const a = await world.device('A', o.extraA as never);
@@ -45,7 +50,7 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
       allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string'),
       unsharedOfChat: async () => 'no-project', share: async () => { throw new Error('not shared in this rig'); }, keep: async () => undefined, unshare: async () => undefined, ...o.holderPort },
   });
-  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20, directTo: () => r.direct.on }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, chunkBytes: 256 * 1024, ...o.clientOpts });
+  r.client = new FetchClient({ link: { sendLive: (a2) => { if (a2.bulk) { r.bulk.push(a2.kind); if (r.noRoom.some((f) => f(a2.kind))) return false; r.bulkTaken.push(a2.kind); } return deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body); }, roomInMs: () => 20, directTo: () => r.direct.on }, askWaitMs: 400, askTries: ASK_TRIES, pieceWaitMs: 300, pieceTries: 4, prepareMs: PREPARE_MS, chunkBytes: 256 * 1024, ...o.clientOpts });
   fs.mkdirSync(path.join(a.root), { recursive: true });
   return r;
 }

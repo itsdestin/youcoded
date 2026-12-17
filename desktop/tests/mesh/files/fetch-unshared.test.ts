@@ -11,9 +11,10 @@ type Rig = Awaited<ReturnType<typeof jobRig>>;
 const last = (es: Array<{ type: string }>, t: string): Record<string, unknown> | undefined => [...es].reverse().find((e) => e.type === t) as never;
 
 /** A holder on which the chat's project exists but is NOT shared: sharing is a call we count, and it is only "shared" afterwards. */
-async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number }; freeBytes: () => Promise<number>; onShare: () => void; ids: string[] }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[]; held: HeldProject }> {
+async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number }; freeBytes: () => Promise<number>; onShare: () => void; ids: string[]; clientOpts: Record<string, unknown> }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[]; held: HeldProject }> {
   const shares: string[] = []; const kept: string[] = []; const undone: string[] = []; let held: HeldProject | null = null; let r!: Rig;
   r = await jobRig({
+    ...(extra.clientOpts ? { clientOpts: extra.clientOpts as never } : {}),
     holderOpts: { workDir: path.join(os.tmpdir(), 'yc-survey-test'), ...(extra.survey ? { survey: extra.survey } : {}), ...(extra.freeBytes ? { freeBytes: extra.freeBytes } : {}) },
     holderPort: {
       unsharedOfChat: async () => (extra.verdict ? (extra.verdict as never) : { id: extra.ids ? (extra.ids.length > 1 ? extra.ids.shift()! : extra.ids[0]) : (extra.id ?? 'p1'), folder: r.folderA, name: path.basename(r.folderA) }),
@@ -112,7 +113,8 @@ describe('the holder shares the project when the other device turns sync on', ()
 
   it('the other device removed from the set while the folder was being shared: nothing is told to it and the sharing is undone', async () => {
     let revoke = (): void => undefined;
-    const { r, kept, undone, shares } = await unshared({ onShare: () => revoke() });
+    // the give-up is what is proved here, so this test keeps a short preparing budget (the rig's long one is for slow real git)
+    const { r, kept, undone, shares } = await unshared({ onShare: () => revoke(), clientOpts: { prepareMs: 3000 } });
     revoke = () => { r.members.delete(B_HEX); };
     const res = await r.client.begin(A_HEX, 'p1', CHAT);
     expect(res.ok).toBe(false); expect(shares).toHaveLength(1); expect(kept).toEqual([]); expect(undone).toEqual([r.folderA]);

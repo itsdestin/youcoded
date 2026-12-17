@@ -194,7 +194,8 @@ describe('refusals, all named, and nothing written on any of them', () => {
   it('holder-offline when no device that has it is on, whether nobody is on or the one that is on is silent', async () => {
     const r = await jobRig({}, { holders: async () => ({ online: [], offlineCount: 1 }) });
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
-    const r2 = await jobRig(); r2.members.delete(B_HEX); r2.world.write('A', 'a.txt', 'x');
+    const r2 = await jobRig({ clientOpts: { askTries: 2 } }); r2.members.delete(B_HEX);   // silence is what is proved, so the give-up budget stays short
+    r2.world.write('A', 'a.txt', 'x');
     expect(await r2.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
   });
   it('no-holder when every device that is on says it does not have it and none is off', async () => {

@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
 import { CarrierGit } from '../../../src/main/mesh/files/git-run';
 import { findStays } from '../../../src/main/mesh/files/fetch-place';
@@ -58,15 +58,18 @@ describe('the probe: what would travel and what stays behind', () => {
     expect((await r.client.ask(A_HEX, CHAT)).ok).toBe(true);
   });
   it('only a current member of the set is served; a stranger gets nothing', async () => {
-    const r = await rig(); r.world.write('A', 'a.txt', 'x'); r.members.delete(B_HEX);
+    const r = await rig({ clientOpts: { askTries: 2 } }); r.world.write('A', 'a.txt', 'x'); r.members.delete(B_HEX);   // the give-up is the thing proved here, so its budget stays small
     expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-answer' });
   });
   it('a lost question is asked again with the same id and a lost answer is repeated from memory, not worked out twice', async () => {
-    const r = await rig(); r.world.write('A', 'a.txt', 'x');
+    let worked = 0;   // how many times the holder really worked the question out
+    const r = await rig({ holderPort: { heldRefusal: async () => { worked++; return null; } } }); r.world.write('A', 'a.txt', 'x');
     let lost = 0; r.drop.push((k) => { if (k === 'fetch.info' && lost++ === 0) return true; return false; });
     const res = await r.client.ask(A_HEX, CHAT);
     expect(res.ok).toBe(true);
-    expect(r.sent.filter((s) => s.kind === 'fetch.probe').length).toBe(2);
+    // asked again (how many repeats depends on how long the holder's real git takes), but worked out once
+    expect(r.sent.filter((s) => s.kind === 'fetch.probe').length).toBeGreaterThanOrEqual(2);
+    expect(worked).toBe(1);
   });
   it('a device that is off is reported as offline, and nothing is left running on the holder', async () => {
     const r = await rig(); r.drop.push(() => false);
@@ -103,8 +106,8 @@ describe('bounded and cancellable', () => {
     const ctl = new AbortController();
     const p = r.client.ask(A_HEX, CHAT, ctl.signal); ctl.abort();
     expect(await p).toEqual({ ok: false, reason: 'cancelled' });
-    await new Promise((res) => setTimeout(res, 300));
-    expect(r.holder.active()).toBe(0);
+    // wait on the holder really ending (the end frame arrives a tick later and its real git must stop), not on a fixed 300 ms that a busy machine outlasted
+    await vi.waitFor(() => expect(r.holder.active()).toBe(0));
   });
 });
 
