@@ -392,7 +392,8 @@ export class AgyManager {
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
-      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); await this.appTools.forget(sessionId); }
+      // WHY namedBy too: it was set before the attempt (a title agy sends while the chat opens must not rename it); a failed open keeps nothing.
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.namedBy.delete(sessionId); await this.appTools.forget(sessionId); }
       await host.destroy();
       throw this.createError(error);
     }

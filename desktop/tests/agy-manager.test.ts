@@ -572,6 +572,17 @@ describe('AgyManager persistence and resume', () => {
     expect(r.sent().some((m) => m.method === 'session/new')).toBe(false);
   });
 
+  it('a named chat whose reopening fails leaves nothing of itself behind', async () => {
+    const { store } = newStore();
+    await chatOnce(store);
+    await store.updateHeader(tmp, 'yc-1', { title: 'My chat' });
+    const signedOut = script(out('initialize', 1), res(1), out('session/resume', 2), fail(2, -32000, 'Authentication required'));
+    const r = rig([signedOut], { store });
+    await expect(r.manager.resume('yc-1')).rejects.toMatchObject({ code: 'auth-required' });
+    // WHY a look inside: nothing on screen shows this map; a leftover entry per failed chat would only grow.
+    expect((r.manager as unknown as { namedBy: Map<string, string> }).namedBy.has('yc-1')).toBe(false);
+  });
+
   it('answers no-saved-chat for an id with no lane file, and still-open chats refuse a second open', async () => {
     const { store } = newStore();
     const r = rig([freshChat()], { store });
