@@ -106,4 +106,12 @@ describe('the holder seals its head; the taker waits for it', () => {
     hc.decision = real;
     expect(await A.svc.sealOf(CHAT), 'none of the three wrote a seal').toBeNull();
   }, 120_000);
+
+  it('the app leaves a note of each chat\'s main version beside the store for the audit, and it matches the chat list', async () => {
+    const { A } = await two([...done(1)]);
+    const f = path.join(A.dir, 'mesh', 'main-versions.json');
+    await W.until(() => fs.existsSync(f), 'the note is written', 180_000, 1_000);
+    const row = (await rowOf(A))!;
+    expect((JSON.parse(fs.readFileSync(f, 'utf8')) as { chats: Record<string, string> }).chats[CHAT]).toBe(row.mainVersion);
+  }, 300_000);
 });

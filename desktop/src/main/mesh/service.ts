@@ -2223,7 +2223,18 @@ export class MeshService {
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
-  private announceControl(): void { this.#policy?.tick(); if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); }
+  private announceControl(): void { this.#policy?.tick(); if (this.#ctl) { this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); this.bg('note each chat\'s main version for the audit', this.noteMainVersions()); } }
+  #mainsNoted = ''; #mainsAt = 0;
+  /**
+   * WHY (review round 2): the audit (a separate read-only tool) cannot run the control rules, so it asked "which version is the chat's main?" with a guess (the longest). The app knows, and leaves its answer beside the store
+   * (`main-versions.json`: chat id -> version id; ids only). Throttled to one look a minute and written only when it changed.
+   */
+  private async noteMainVersions(): Promise<void> {
+    if (this.now() - this.#mainsAt < 60_000) return; this.#mainsAt = this.now();
+    const chats: Record<string, string> = {}; for (const r of await this.chats()) if (r.mainVersion) chats[r.chatId] = r.mainVersion;
+    const text = JSON.stringify({ format: 1, chats }); if (text === this.#mainsNoted) return;
+    await writeFileDurable(path.join(this.dir, 'main-versions.json'), Buffer.from(text)); this.#mainsNoted = text;
+  }
 
   /** First time this device writes a chat into the store: say "I host it" and give it a title. Skipped when this device's claim already exists (a restart). No chat text is logged. */
   private async recordChat(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> {
