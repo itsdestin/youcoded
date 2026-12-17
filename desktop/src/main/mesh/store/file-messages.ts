@@ -39,3 +39,23 @@ export async function messageLinesOf(file: string, runtime: 'claude-code' = 'cla
   } catch { return 0; /* benign: an unreadable or missing file shows nothing missing; the older rule applies */ }
   return n;
 }
+
+/**
+ * Where a STOPPED turn ends in lines [from, to) of a stored version, or null. A stopped turn is the person's prompt, Claude's cut-off reply (maybe nothing) and the interrupt line Claude Code writes when Stop is pressed: the
+ * last conversation line in the range is that interrupt. The store cannot confirm such a reply end (nothing follows it), yet it is the end of a turn the person has seen and stopped. Returns the 0-based position of the interrupt line.
+ * WHY (Destin, Dec 17: a stopped message stays in the chat after a move): a move's point is the last CONFIRMED reply end, which dropped this turn; the point now reaches through it.
+ */
+export async function stoppedTurnEnd(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null> {
+  if (runtime !== 'claude-code' || to <= from) return null;
+  let last: number | null = null; let sawPrompt = false; let lastIsInterrupt = false;
+  for (let a = from; a < to; a += 512) {
+    const batch = await store.read(version, 0, a, Math.min(to, a + 512));
+    if (batch === 'evicted') return null;
+    for (let i = 0; i < batch.length; i++) {
+      const info = analyseLine(runtime, batch[i]);
+      if (!info.conversation) continue;
+      last = a + i; lastIsInterrupt = !!info.interrupt; if (info.kind === 'user' && !info.interrupt) sawPrompt = true;
+    }
+  }
+  return last !== null && lastIsInterrupt && sawPrompt ? last : null;
+}

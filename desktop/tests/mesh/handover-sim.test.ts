@@ -27,9 +27,9 @@ const resumedFile = (d: Dev): string | null => {
 };
 // what Claude Code writes when its session exits (none of it is a message)
 const exitLines = (): Buffer[] => [cc.bookkeeping('last-prompt'), cc.bookkeeping('cost-state'), cc.title('Another title'), cc.turnDuration(), nl({ type: 'attachment', attachment: { type: 'todo_reminder', content: [] }, sessionId: SESSION })];
-interface Cfg { named: boolean; late: 'real' | 'none' | 'bookkeeping'; head: 'plain' | 'unanswered' }
+interface Cfg { named: boolean; late: 'real' | 'none' | 'bookkeeping'; head: 'plain' | 'unanswered' | 'stopped' }
 const cfgName = (c: Cfg): string => `${c.named ? 'named' : 'seal-only'}/${c.late}-late/${c.head}-head`;
-const CONFIGS: Cfg[] = [true, false].flatMap((named) => (['real', 'none', 'bookkeeping'] as const).flatMap((late) => (['plain', 'unanswered'] as const).map((head) => ({ named, late, head }))));
+const CONFIGS: Cfg[] = [true, false].flatMap((named) => (['real', 'none', 'bookkeeping'] as const).flatMap((late) => (['plain', 'unanswered', 'stopped'] as const).map((head) => ({ named, late, head }))));
 const BASE: Cfg = { named: true, late: 'real', head: 'plain' };
 const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
 
@@ -66,7 +66,7 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   await W.until(async () => { for (const d of [B, C]) if ((await rowOf(d))?.lines !== hist.length) return false; return true; }, 'B and C hold the chat', 30_000);
   let fin: { v: string; lines: number; hash: string } | null = null; let sealedFile: string[] = [];
   const run: Record<Ev, () => Promise<void>> = {
-    holderAppends: async () => { fs.appendFileSync(holderFile(A), Buffer.concat([...done(3), ...(cfg.head === 'unanswered' ? [cc.user('question U', { sessionId: SESSION })] : [])])); },
+    holderAppends: async () => { fs.appendFileSync(holderFile(A), Buffer.concat([...done(3), ...(cfg.head === 'unanswered' ? [cc.user('question U', { sessionId: SESSION })] : cfg.head === 'stopped' ? [cc.user('question S', { sessionId: SESSION }), cc.block('hS', null, 'text', { sessionId: SESSION }), cc.interrupt()] : [])])); },
     holderLooks: async () => { await A.svc.chatFeedPoke(); },
     seal: async () => { fin = (await A.svc.finalTranscriptOf(CHAT))!; sealedFile = fs.readFileSync(holderFile(A), 'utf8').split('\n').filter(Boolean); await A.svc.sealHead(CHAT, fin); },
     sealReplicates: async () => { await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 60_000, 100); },
@@ -111,9 +111,12 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     for (const n of [1, 2, 3, 4]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
     expect(mainText, `${where}: the holder's late reply never enters the main lineage (I5)`).not.toContain(mark(5));
     expect(mainText, `${where}: an unanswered prompt of the sealed head is not carried into the main lineage`).not.toContain('question U');
+    // Destin, Dec 17: a STOPPED prompt (prompt, cut-off reply, interrupt line) stays in the chat after a move, in the taker's lineage and shown once
+    if (cfg.head === 'stopped') { expect(mainText, `${where}: the stopped prompt is in the main lineage`).toContain('question S'); expect(mainText.split('question S').length - 1, `${where}: and only once`).toBe(1); }
+    else expect(mainText, `${where}: no stopped prompt, none carried`).not.toContain('question S');
     expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(lateReal ? 1 : 0);
     // nothing the person typed is dropped from the store: the unanswered prompt is kept in the holder's copy (what is SHOWN of it is item 2 of the review, reported separately)
-    if (cfg.head === 'unanswered') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain('question U');
+    if (cfg.head === 'unanswered' || cfg.head === 'stopped') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain(cfg.head === 'stopped' ? 'question S' : 'question U');
     expect(otherText, `${where}: the taker's turn is not in the holder's copy`).not.toContain(mark(4));
     // I6 nothing deleted
     expect(r.deleted, `${where}: not deleted`).toBe(false);
@@ -122,7 +125,7 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   // The stand-in for Claude Code here resumes in place; the paths stay as safety nets for the ways the real one differs (run 13), which this world does not reproduce.
   expect(W.logs.filter((l) => /chat-in-two-places|chat-rewritten|move-catch-up|chat-note-ahead-of-store/.test(l)), `${tag}: a repair path fired`).toEqual([]);
   // I4 EXACT: the taker's resumed file is the sealed head up to its last finished reply (reply 3), then the taker's own lines, and nothing else
-  const cut = sealedFile.findIndex((l) => l.includes(mark(3))) + 1;
+  const cut = cfg.head === 'stopped' ? sealedFile.findIndex((l) => l.includes('[Request interrupted by user]')) + 1 : sealedFile.findIndex((l) => l.includes(mark(3))) + 1;
   // (the fixture numbers every line's id from a counter, so ids are blanked: what is compared is every line's content and its place)
   const blank = (l: string): string => l.replace(/"uuid":"[^"]*"/g, '"uuid":"_"');
   const expected = [...sealedFile.slice(0, cut), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);

@@ -11,6 +11,7 @@
 // ("wrongly showing two versions is acceptable; wrongly absorbing a copy never is").
 //
 // NOT built here (listed in the Phase 5 report): roster `witness` writing, quit/sleep rules, reservations on a keeper, the keeper register.
+import { stoppedTurnEnd } from './store/file-messages';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control';
@@ -137,6 +138,14 @@ export class HostChange {
       // person's own messages (and what came before them) cross. "The last whole line" would also carry a half-written reply or a tool call without its result, which the old device may still be writing. A single reply that looks
       // finished but is not confirmed yet is cut off too (the point is before it); it still reaches the new device as the OTHER copy of the chat, so nothing is lost. No prompt at all = nothing to continue: no host change.
       if (ends.length === 0) { atLines = await keepThroughLastPrompt(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code'); if (atLines === 0) throw new Error('nothing-to-continue'); }
+      // WHY a stopped turn at the end of the head is kept (Destin, Dec 17): a prompt the person sent and then stopped before Claude answered stays in the chat after a move, shown where and how the old device showed it. The last
+      // confirmed reply end cannot see it (nothing follows an interrupt line to confirm it), so the point reaches through the interrupt line when the lines after the last reply end are exactly such a turn. The new device then
+      // resumes Claude from a transcript that holds it, so Claude sees that prompt too (the accepted trade-off).
+      {
+        const headLines = sealedAt ?? (await this.#d.store.head(copy.local)).lines;
+        const stopped = await stoppedTurnEnd(this.#d.store, copy.local, atLines, headLines, chat.startsWith('native:') ? 'native' : 'claude-code');
+        if (stopped !== null) atLines = stopped + 1;
+      }
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
     }
     // WHY 'host-removed' whenever no parent is left: a removal without a cut-off voids the removed host's own entries, so there may be no host entry to name. entries.ts refuses a
@@ -217,6 +226,8 @@ export class HostChange {
           tailHash = h.hash;
           const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => n >= point); // WHY >=: a reply end is a 0-based position, so one AT `point` is the first line of the tail, not part of what was kept
           lastReplyEnd = ends.length ? Math.max(...ends) : null;
+          // WHY a late STOPPED turn counts as a finished reply (Destin, Dec 17): the old holder's person sent a prompt and stopped it; like a late finished reply it is kept, as the labelled side version, instead of shown nowhere
+          if (lastReplyEnd === null) { const st = await stoppedTurnEnd(this.#d.store, copy.local, point, h.lines, chat.startsWith('native:') ? 'native' : 'claude-code'); if (st !== null) lastReplyEnd = st; }
         }
       }
       // WHY nothing is written for a late tail with no real message in it (the exit bookkeeping Claude Code writes when its session ends): that would make a second version, or a "discarded" notice, out of nothing

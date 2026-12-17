@@ -69,6 +69,17 @@ describe('lines the old holder writes after its seal', () => {
     }, 300_000);
   }
 
+  // Destin, Dec 17: a prompt the old holder's person sent AFTER the seal and then stopped (cut-off reply, interrupt line) is not shown nowhere: it is kept like a late finished reply
+  for (const when of ['before-takeover', 'after-takeover'] as const) {
+    it(`a late STOPPED prompt (${when}) is kept on every device (the labelled side version), never lost, and never moves the main head`, async () => {
+      const stopped = [cc.user('late stopped question', { sessionId: SESSION }), cc.block('hLS', null, 'text', { sessionId: SESSION }), cc.interrupt()];
+      const { A, B } = await movedTwo([...done(1), ...done(2)], stopped, when);
+      await settle(A, B);
+      await W.until(async () => (await rowOf(A))?.logicalVersions.length === 2 && (await rowOf(B))?.logicalVersions.length === 2, 'both list the late stopped prompt as a second version', 90_000, 250);
+      for (const d of [A, B]) { const r = (await rowOf(d))!; expect(r.versions.find((v) => v.version === r.mainVersion)!.lines, `${d.name}: the main head is still the sealed head`).toBe(5); }
+    }, 300_000);
+  }
+
   // review round 2: the first late reply made the side version, and a second one written afterwards stayed outside it
   it('a SECOND finished late reply, written after the first was already kept, is kept in the same side version (every finished late reply ends up in it)', async () => {
     const { A, B } = await movedTwo([...done(1), ...done(2)], done(3), 'after-takeover');
