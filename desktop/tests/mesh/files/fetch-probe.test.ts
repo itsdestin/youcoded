@@ -111,6 +111,22 @@ describe('bounded and cancellable', () => {
   });
 });
 
+describe('a lookup that never answers cannot keep the holder busy for ever (review round 2)', () => {
+  it('a cancelled question whose chat lookup hangs still frees the holder (nothing stays running or in flight), so the next question is not answered busy', async () => {
+    let hang = true;
+    const r = await rig({ holderPort: { projectOfChat: async (c: string) => { if (hang) await new Promise<never>(() => {}); return r.chats.get(c) ?? 'no-such-chat'; } } });
+    r.world.write('A', 'a.txt', 'x');
+    const ctl = new AbortController();
+    const p = r.client.ask(A_HEX, CHAT, ctl.signal);
+    await vi.waitFor(() => expect(r.holder.active()).toBe(1));
+    ctl.abort(); expect(await p).toEqual({ ok: false, reason: 'cancelled' });
+    await vi.waitFor(() => expect(r.holder.active()).toBe(0));
+    hang = false;
+    const again = await r.client.ask(A_HEX, CHAT);
+    expect(again.ok).toBe(true);
+  }, 60_000);
+});
+
 describe('the question "do you have this chat\'s project" asks the share guard too', () => {
   it('a project already shared on the holder that the guard would refuse is answered cannot-share with the reason, with no size offered; an allowed one is still offered', async () => {
     let verdict: 'no-local-chat' | null = 'no-local-chat'; const asked: string[] = [];

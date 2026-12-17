@@ -110,6 +110,20 @@ async function dropKept(dir: string, k: Kept | null): Promise<void> {
   await removeIfPlainFile(path.join(dir, KEPT_INDEX));
 }
 
+/**
+ * WHY a lookup is bounded (review round 2): the holder asks the app which project a chat belongs to, and an answer that never comes left the request counted as running for ever, until the holder answered "busy" to
+ * everyone. The wait ends when the request is cancelled, or after `ms` (the request's own time limit); the caller's cleanup then runs as for any other failure. The lookup itself is not stopped (it cannot be); only the wait is.
+ */
+function bounded<T>(work: Promise<T>, signal: AbortSignal, ms = 60_000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = (): void => { clearTimeout(timer); signal.removeEventListener('abort', onAbort); };
+    const onAbort = (): void => { stop(); reject(new Error('lookup-cancelled')); };
+    const timer = setTimeout(() => { stop(); reject(new Error('lookup-timed-out')); }, ms);
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then((v) => { stop(); resolve(v); }, (e) => { stop(); reject(e); });
+  });
+}
 export class FetchHolder {
   readonly #o: HolderOptions;
   readonly #answers = new Map<string, { body: CborValue; kind: string; at: number }>();
@@ -164,7 +178,7 @@ export class FetchHolder {
     // WHY a time limit of its own: the answer is only useful while the person watches the confirmation; the search for what stays behind has its own, shorter budget
     const timer = setTimeout(() => ctl.abort(), 60_000);
     try {
-      const r = await this.#o.port.projectOfChat(b.chat);
+      const r = await bounded(this.#o.port.projectOfChat(b.chat), ctl.signal);
       if (r === 'not-shared') return await this.probeUnshared(sender, b, ctl.signal);
       if (typeof r === 'string') return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: r }));
       // WHY the share guard is asked here too (live run 9): a project that is already shared on this device, but that no chat ever really ran in (here), was offered with a size; the refusal only came after the person pressed the button. The later check stays.
@@ -231,7 +245,7 @@ export class FetchHolder {
     try {
       // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
       let held = this.#o.port.projectById(b.project);
-      const named = await this.#o.port.projectOfChat(b.chat);
+      const named = await bounded(this.#o.port.projectOfChat(b.chat), ctl.signal);
       if (!held && named === 'not-shared') {
         // WHY it is shared HERE, now: the person pressed "turn on sync" on another of their devices, and that is the whole opt-in; nothing has to be done on this one first. Only the project the named chat belongs to, only
         // when it is a folder this device is willing to share, and only if the id the other device asked for is the one this folder has.
@@ -323,7 +337,7 @@ export class FetchHolder {
    */
   private async beginRepo(sender: string, b: { id: string; project: string; chat: string; have?: string }, k: string, ctl: AbortController, refuse: (r: HolderRefusal) => void): Promise<void> {
     const held = this.#o.port.projectById(b.project);
-    const named = await this.#o.port.projectOfChat(b.chat);
+    const named = await bounded(this.#o.port.projectOfChat(b.chat), ctl.signal);
     // WHY the same rule as a file copy: the chat must name this very project
     if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
     const gitDir = path.join(held.folder, '.git');
