@@ -68,4 +68,16 @@ describe('lines the old holder writes after its seal', () => {
       }
     }, 300_000);
   }
+
+  // review round 2: the first late reply made the side version, and a second one written afterwards stayed outside it
+  it('a SECOND finished late reply, written after the first was already kept, is kept in the same side version (every finished late reply ends up in it)', async () => {
+    const { A, B } = await movedTwo([...done(1), ...done(2)], done(3), 'after-takeover');
+    await settle(A, B);
+    const upTo = async (d: Dev): Promise<number> => { const dec = await (d.svc as unknown as { hostChange: { decision: (c: string) => Promise<{ versions: Record<string, { tail?: boolean; upTo?: number }> }> } }).hostChange.decision(CHAT); return Math.max(0, ...Object.values(dec.versions).filter((v) => v.tail).map((v) => v.upTo ?? 0)); };
+    await W.until(async () => (await upTo(A)) > 0 && (await upTo(B)) > 0, 'both list the first late reply as a side version', 90_000, 250);
+    const first = await upTo(A);
+    fs.appendFileSync(fileOf(A), Buffer.concat(done(4))); await A.svc.chatFeedPoke();             // the old holder finishes ANOTHER reply
+    await W.until(async () => (await upTo(A)) > first && (await upTo(B)) > first, 'the side version grows to hold the second late reply on both devices', 90_000, 250);
+    for (const d of [A, B]) expect((await rowOf(d))!.logicalVersions, `${d.name}: still the chat and ONE side version`).toHaveLength(2);
+  }, 400_000);
 });

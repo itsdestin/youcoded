@@ -197,7 +197,9 @@ export class HostChange {
     for (const t of d.tails) {
       // WHY a chip takeover whose old host kept writing is looked at too (one writer per chat, phase C): a move owes nothing by design (fate 'none'), but a REAL message the old holder wrote after its seal must not
       // vanish from every list. Only the old holder itself speaks for it, and only when the lines after the takeover point hold a real message (see below); exit bookkeeping never does.
-      const lateChip = (t.fate === 'none' || t.fate === 'unfinished') && t.kind === 'takeover' && !t.loser && t.owner === this.#self;
+      // WHY 'version' too (review round 2): after the first late reply is kept, a second finished one must extend the same side version. The decision keeps the LONGEST release for a tail, so a newer, longer release replaces
+      // the older one; it is written only when the tail has grown past what the existing release covers (below), so a quiet duty pass writes nothing.
+      const lateChip = (t.fate === 'none' || t.fate === 'unfinished' || t.fate === 'version') && t.kind === 'takeover' && !t.loser && t.owner === this.#self && (t.fate !== 'version' || (byId.get(t.entry)?.body as TakeoverBody | undefined)?.reason === 'chip');
       if (t.owner === null || (t.fate !== 'waiting' && !lateChip)) continue;
       const mine = t.owner === this.#self;
       if (!mine && !(onBehalf && d.isRemoved(t.owner))) continue;
@@ -221,6 +223,7 @@ export class HostChange {
       // WHY only a tail with a FINISHED reply in it (found by the widened simulation): a release for a tail with no finished reply says "unfinished" and shows a notice, and the first such release (an unanswered prompt inside the
       // sealed head) stood in the way of the later one that carries a real late reply. Exit bookkeeping and an unanswered prompt alone leave things exactly as before this duty existed.
       if (lateChip && (!copy || tailLines === 0 || lastReplyEnd === null)) continue;
+      if (lateChip && t.fate === 'version' && t.release) { const rb = byId.get(t.release)?.body as { tailLines?: number; lastReplyEndInTail?: number | null } | undefined; if (rb && (rb.tailLines ?? 0) >= tailLines) continue; }   // nothing new since the release that is there
       const key = `${t.entry}|${t.owner}|${t.loser ? 'self' : 'parent'}|${tailLines}`;
       if (written.has(key)) continue;
       written.add(key);
