@@ -484,6 +484,25 @@ describe('native /compact focus propagation', () => {
     } finally { (globalThis as any).window = previous; }
   });
 
+  // WHY refused and not held: what a press asked for would otherwise run by itself when the connection returns, so a second Clear could
+  // take out what another device had said in between. A typed /clear is refused the same way.
+  it.each(['compact', 'clear'] as const)('Try again pressed while disconnected asks for nothing: the %s card stays and the app says why', async (op) => {
+    const previous = (globalThis as any).window;
+    const command = vi.fn(async () => ({ ok: true }));
+    const said: string[] = [];
+    (globalThis as any).window = {
+      claude: { capabilities: { sessionRecord: true }, native: { [op]: command }, session: { canSend: () => false } },
+      dispatchEvent: (e: CustomEvent) => { said.push(e.detail.message); return true; },
+    };
+    try {
+      const dispatch = vi.fn();
+      expect(await retryControlFailure('s', op, dispatch)).toBe(false);
+      expect(command).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(said).toEqual(['Not connected — try again when you reconnect.']);
+    } finally { (globalThis as any).window = previous; }
+  });
+
   it('refuses a send while a manual summary is running instead of acknowledging and losing it', async () => {
     let finish!: (result: { ok: true }) => void;
     const compactNow = vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; }));
