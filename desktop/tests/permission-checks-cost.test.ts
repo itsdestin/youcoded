@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cost, wildcardMatches, wildcardParts } from '../src/shared/wildcard-match';
+import { wildcardMatches, wildcardParts } from '../src/shared/wildcard-match';
+import { cost, WORK_LIMIT } from '../src/shared/work-limit';
 import { ruleMatches, subjectMatches } from '../src/shared/subject-glob';
 import { bashGrantOptions } from '../src/shared/bash-grant-shapes';
 import { DESTRUCTIVE_DENY_LIST } from '../src/shared/permission-types';
@@ -14,9 +15,15 @@ import { destructiveRmVerdict } from '../src/main/harness/tools/rm-target';
 import { secretPathVerdict } from '../src/main/harness/tools/bash-secret-paths';
 import { protectedConfigStop } from '../src/main/harness/tools/protected-config-bash';
 import { mentionsProtectedConfig } from '../src/main/harness/tools/protected-config';
-import { MAX_COMMAND } from '../src/main/harness/tools/shell-words';
+import { MAX_COMMAND } from '../src/shared/shell-words';
 import { shouldAutoApprove } from '../src/main/permission-auto-approve';
 import { PERMISSION_OVERRIDES_DEFAULT } from '../src/shared/types';
+import { judgeCommand } from '../src/main/harness/tools/command-judgement';
+import { decidePermission } from '../src/main/harness/permission-engine';
+import { splitChain } from '../src/shared/bash-chain';
+import { readOnlyVerdict } from '../src/shared/safe-readonly-commands';
+import { agyGrantOptions } from '../src/shared/agy-grant-options';
+import { fileGlobMatcher } from '../src/main/harness/tools/file-glob';
 
 const cwd = path.join(os.tmpdir(), 'permission-cost-proj');
 const where = { cwd, home: os.homedir() };
@@ -48,6 +55,20 @@ const CRAFTED: Array<[string, (n: number) => string]> = [
   ['redirect signs', (n) => `cat ${'<'.repeat(n)}`],
   ['folders', (n) => 'cd a/'.repeat(n)],
 ];
+/** Shapes for the limit on the whole judgement only: several grow with the length of the folder names they build. */
+const LONGER: typeof CRAFTED = [
+  ...CRAFTED,
+  // Found by the review of the first fix: each freed one check and left another, up to two minutes for one command.
+  ['letters in a find set', (n) => `find . -path '*[${'q'.repeat(n)}]*é'`],
+  ['letters in a nested find set', (n) => `${'find . -exec '.repeat(14)}find . -path '*[${'q'.repeat(n)}]*é' {a,b} | xargs cat`],
+  ['nested find paths', (n) => `${'find . -exec '.repeat(14)}find . ${'-path "*a*/b?*" '.repeat(n)}`],
+  ['letters in a set', (n) => `cat ~/.*[${'q'.repeat(n)}]*[!q]*`],
+  ['short scripts', (n) => "eval 'ls a'; ".repeat(n)],
+  ['cd after cd', (n) => 'cd a; '.repeat(n)],
+  ['cd with a wildcard', (n) => 'cd ~/.c*; '.repeat(n)],
+  ['names in a folder deep down that does not exist', (n) => `cd ${'a/'.repeat(1900)}; tee ${Array.from({ length: n }, (_, i) => `n${i}`).join(' ')}`],
+  ['find by wildcard', (n) => `/b/fin? . ${'-exec /b/fin? . '.repeat(n)}`],
+];
 
 /** The characters looked at by one check. The command is made unique so no check can answer from its last one. */
 let unique = 0;
@@ -62,11 +83,7 @@ describe('no command makes a permission check slow', () => {
   for (const [name, check] of Object.entries(CHECKS)) {
     it.each(CRAFTED)(`${name}: twice as many %s is about twice the work`, (_shape, make) => {
       const [one, two] = [stepsOf(check, make(600)), stepsOf(check, make(1200))];
-      expect(two).toBeLessThanOrEqual(2.6 * one + 5000);
-    });
-    it.each(CRAFTED)(`${name}: %s filling the longest readable command stays bounded`, (_shape, make) => {
-      const command = make(Math.floor((MAX_COMMAND - 100) / make(1).length)).slice(0, MAX_COMMAND - 100);
-      expect(stepsOf(check, command)).toBeLessThanOrEqual(120 * MAX_COMMAND);
+      if (two < WORK_LIMIT) expect(two).toBeLessThanOrEqual(2.6 * one + 5000); // past the limit the work stops: see below
     });
   }
 
@@ -79,6 +96,81 @@ describe('no command makes a permission check slow', () => {
     expect(mentionsProtectedConfig('.youcoded/sessions/'.repeat(5000))).toBe(false);
     expect(mentionsProtectedConfig(`${'.youcoded/sessions/'.repeat(5000)}..`)).toBe(true);
   });
+});
+
+/** Everything the app works out about one Bash command before a card is drawn, as harness-session.ts and the host do it. */
+function judgeAll(command: string) {
+  const judged = judgeCommand(command, where);
+  const layers = { presetRules: [], modeRules: [{ tool: '*', action: 'allow' as const }], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] };
+  const decision = decidePermission('Bash', command, layers, { cwd }, judged.work);
+  for (const part of splitChain(command, judged.work) ?? []) decidePermission('Bash', part, layers, { cwd }, judged.work);
+  readOnlyVerdict(command, {}, judged.work);
+  return { judged, decision };
+}
+/** What one command cost, and the answer it must get when that was everything it may. */
+function costOf(command: string): number {
+  const before = cost.steps;
+  const { judged } = judgeAll(command);
+  const used = cost.steps - before;
+  if (judged.work.used >= WORK_LIMIT && judged.admin?.kind !== 'refuse') {
+    expect(judged.floor, command.slice(0, 80)).toBeDefined();
+    if (judged.floor !== 'protected-config-check') expect(judged.floor, command.slice(0, 80)).toMatch(/^(?:secret|removal|protected)/); // found before the work ran out: as strong, and nothing is remembered either
+  }
+  return used;
+}
+/** A single step of work may be one pass over the command, so a judgement can end a little past its limit. */
+const MOST = WORK_LIMIT + 8 * MAX_COMMAND;
+
+describe('one command has one limit, whatever is in it', () => {
+  it.each(LONGER)('%s, up to the longest command', (_shape, make) => {
+    for (const size of [2_000, 20_000, MAX_COMMAND - 100]) expect(costOf(make(Math.ceil(size / make(1).length) + 1).slice(0, size))).toBeLessThanOrEqual(MOST);
+    const long = make(MAX_COMMAND).slice(0, MAX_COMMAND - 100);
+    expect(costOf(long)).toBeLessThanOrEqual(MOST);
+  });
+
+  // WHY generated: each slow spelling that was found and fixed left another. This builds new ones out of the pieces that were slow.
+  it('spellings nobody thought of', () => {
+    const pieces = ['cat ', 'rm -rf ', 'cp ', 'tee ', 'find . ', '-name ', "-path '*", '-exec ', 'cd ', 'bash -c ', 'eval ', 'git -c ', 'sudo ', 'xargs ', '~/', '/', '../', '.env', '.ssh', '.youcoded', '*', '?', '[a-z]', '[[:a:]]', '[', ']', '{', '}', '{a,b}', ',', '{1..60}',
+      '"', "'", "$'", '$x', '$(', '(', ')', '`', '\\', ' ', '\n', ';', '|', '>', '<<EOF\n', '\nEOF\n', 'D=', '#', 'a', 'é', '*a ', '/b/s? ', 'cd ~/.c*; ', '$PWD/'];
+    let seed = 20261216;
+    const next = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+    const some = () => Array.from({ length: next(4) + 1 }, () => pieces[next(pieces.length)]).join('');
+    for (let i = 0; i < 70; i++) {
+      const size = [3_000, 30_000, MAX_COMMAND - 10][next(3)];
+      const [start, first, second] = [some(), some(), next(2) ? some() : ''];
+      const half = Math.floor(size / (second ? 2 : 1));
+      const command = (start + first.repeat(Math.ceil(half / first.length)) + (second ? second.repeat(Math.ceil(half / second.length)) : '')).slice(0, size);
+      expect(costOf(command), JSON.stringify([start, first, second, size])).toBeLessThanOrEqual(MOST);
+    }
+  }, 60_000);
+
+  it('when the work runs out: the strongest warning, and nothing to remember', () => {
+    const command = 'cd ~/.c*; '.repeat(12_000);
+    const { judged, decision } = judgeAll(command);
+    expect(judged).toMatchObject({ admin: null, floor: 'protected-config-check' });
+    expect(decision).toEqual({ action: 'ask', denyListed: true });
+    expect(decidePermission('Bash', command, { presetRules: [], modeRules: [], denyList: [], rememberedRules: [{ tool: 'Bash', action: 'allow', pattern: command, match: 'exact' }] }, {}, judged.work).action).toBe('ask');
+    const heavy = `ls ${'$(rm '.repeat(16)}${"'a' ".repeat(30_000)}`;
+    expect([bashGrantOptions(heavy), agyGrantOptions(heavy)]).toEqual([[], []]);
+  });
+
+  it('a command with many stars that is read to the end keeps its choices', () => {
+    for (const command of [`ls ${'*a'.repeat(300)}`, `cat ${'src/*.ts '.repeat(200)}`]) {
+      expect(judgeCommand(command, where).floor).toBeUndefined();
+      expect(agyGrantOptions(command).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('file name patterns', () => {
+  it('the Glob tool reads a path once, whatever the pattern', () => {
+    const steps = (stars: number) => { const matches = fileGlobMatcher(`**/${'*a'.repeat(stars)}b`); const before = cost.steps; expect(matches(`x/${'a'.repeat(200)}`)).toBe(false); return cost.steps - before; };
+    expect(steps(80)).toBeLessThan(100_000);
+  });
+  it.each([
+    ['**/*.ts', 'a/b.ts', true], ['**/*.ts', 'b.ts', true], ['src/*.ts', 'src/a/b.ts', false], ['src/**', 'src/a/b', true], ['*.{ts,tsx}', 'a.TSX', true], ['*.{ts,tsx}', 'a.js', false], ['a?c', 'a/c', false], ['{a*,b}/c', 'ax/c', true],
+    ['{a', '{a', true], ['a.b', 'axb', false], ['[a]', '[a]', true], ['[a]', 'a', false], ['**', 'a\nb', false], ['*', 'a\nb', true], ['{,x}a', 'a', true], ['***/a', 'b/c/a', true], ['**/**/a', 'a', true], ['É', 'é', true], ['ß', 'SS', false],
+  ])('%j against %j', (pattern, name, expected) => { expect(fileGlobMatcher(pattern)(name)).toBe(expected); });
 });
 
 describe('a command nobody can read in a moment', () => {
@@ -123,9 +215,9 @@ it('no permission check builds a pattern out of command text', () => {
   // A pattern here is made of fixed text only. Anything else belongs in shared/wildcard-match.ts, which cannot go back over its input.
   const fixed: Record<string, number> = { 'main/harness/tools/credential-paths.ts': 1 }; // built from that file's own list
   const files = [
-    ...['subject-glob', 'bash-grant-shapes', 'bash-risky-variants', 'bash-chain', 'safe-readonly-commands', 'download-host', 'edit-grants', 'agy-grant-options'].map((f) => `shared/${f}.ts`),
-    ...['admin-command', 'rm-target', 'bash-secret-paths', 'protected-config', 'protected-config-bash', 'shell-words', 'wildcard-path', 'readonly-guard', 'guards', 'credential-paths', 'bash'].map((f) => `main/harness/tools/${f}.ts`),
-    'main/harness/permission-engine.ts', 'main/harness/admin-approval.ts', 'main/agy/permissions.ts', 'main/agy/grants.ts',
+    ...['subject-glob', 'bash-grant-shapes', 'bash-risky-variants', 'bash-chain', 'safe-readonly-commands', 'download-host', 'edit-grants', 'agy-grant-options', 'shell-words', 'wildcard-match', 'work-limit'].map((f) => `shared/${f}.ts`),
+    ...['admin-command', 'rm-target', 'bash-secret-paths', 'protected-config', 'protected-config-bash', 'command-judgement', 'wildcard-path', 'readonly-guard', 'guards', 'credential-paths', 'bash', 'glob', 'file-glob'].map((f) => `main/harness/tools/${f}.ts`),
+    'main/harness/injection/path-triggers.ts', 'main/harness/permission-engine.ts', 'main/harness/admin-approval.ts', 'main/agy/permissions.ts', 'main/agy/grants.ts',
   ];
   for (const file of files) {
     const built = fs.readFileSync(path.join(root, file), 'utf8').match(/new RegExp\(/g)?.length ?? 0;
