@@ -517,6 +517,15 @@ describe('helpers, check-backs and background tasks', () => {
     expect(chat.cards().map((c) => c.toolName)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(manage_|schedule)/)]));
   });
 
+  it('one with nothing inside has no arrow and does not open; with a result it does', async () => {
+    const card = (await played('many-tools')).named('Check on helpers')[0];
+    const closed = render(<ChatProvider><ToolCard tool={{ ...card, response: '' }} sessionId={S} /></ChatProvider>).container;
+    expect(closed.querySelector('button')).toBeNull();
+    expect(screen.queryByTestId('tool-card-chevron')).toBeNull();
+    cleanup();
+    expect(openedText({ ...card, response: 'two at work' })).toContain('two at work');
+  });
+
   it('a check-back lists its condition too', async () => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'schedule', kind: 'other', rawInput: { DurationSeconds: 30, Prompt: 'look', TimerCondition: 'abc' } }), options: [] });
     expect(draw(card)).toContain('"TimerCondition": "abc"');
