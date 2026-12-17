@@ -83,6 +83,21 @@ describe('openSession: a first open (page)', () => {
     expect(sides.map((p: any) => p.update.kind).sort()).toEqual(['commands', 'config', 'mode', 'usage']);
   });
 
+  it('a message Antigravity turned down is not in a late screen\'s answer, and nothing else is lost with it', async () => {
+    const r = new SessionRecords();
+    r.begin(S);
+    r.note(S, 'transcript:event', user(1));
+    r.note(S, 'transcript:event', delta(2, 'working on it'));
+    r.note(S, 'transcript:event', user(3, 'also do this'));
+    const before = r.stats().tailBytes;
+    r.note(S, 'agy:side-update', { sessionId: S, update: { kind: 'message-undelivered', uuid: 'm3', text: 'also do this' } });
+    const reply = ok(await openSession(deps(r), { sessionId: S }));
+    expect(reply.before.map((p: any) => p.payload.uuid)).toEqual(['m1', 'd2']);
+    expect(JSON.stringify(reply.after)).not.toContain('also do this');
+    expect(r.stats().tailBytes).toBeLessThan(before);
+    expect(reply.facts).toEqual({ working: true }); // the turn it tried to join still runs
+  });
+
   it('an idle Claude Code session reports false for idleness (it can never be affirmed), a native one reports what its host says', async () => {
     const r = new SessionRecords();
     r.begin(S);

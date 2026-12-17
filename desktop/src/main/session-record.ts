@@ -932,6 +932,17 @@ export class SessionRecords {
   }
 
   private foldAgySide(rec: Rec, update: Record<string, any>): void {
+    if (update.kind === 'message-undelivered') {
+      // WHY: agy turned the message down after its line was published. The screens that are open took it back; a screen that opens later
+      // is filled from this tail, and must not show as sent something the assistant never got.
+      rec.tail = rec.tail.filter((t) => {
+        const e = asObject(t.payload);
+        const gone = t.type === 'transcript:event' && e.type === 'user-message' && e.uuid === update.uuid;
+        if (gone) rec.tailBytes -= t.bytes;
+        return !gone;
+      });
+      return;
+    }
     if (!(AGY_LASTING as readonly string[]).includes(update.kind)) return;
     // WHY merged for `usage`: agy may send only one of its two numbers, and the screen keeps the other (agy-side-store.ts).
     const known = Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined));
