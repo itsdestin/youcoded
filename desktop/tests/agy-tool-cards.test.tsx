@@ -305,6 +305,14 @@ describe('a question beside the other card rules', () => {
   });
 });
 
+describe('a tool with a plain name asked about without arguments', () => {
+  it.each([['swarm', 'Run a group of helpers', 'Delete old branches with 4 helpers'], ['run_workflow', 'Run a workflow', 'Publish the site']])('%s keeps what Antigravity says about it', async (name, heading, title) => {
+    const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name, kind: 'other', title, rawInput: {} }), options: [] });
+    expect(card).toMatchObject({ toolName: heading, input: { title } });
+    expect(draw(card)).toContain(title);
+  });
+});
+
 describe('a finished edit', () => {
   const edit = (oldText: string | undefined, newText: string, name = 'edit_file') => {
     const chat = new Chat();

@@ -131,18 +131,19 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
   // "My: Server Send" instead of "My Server: Send"; every word of it is still shown.
   const eager = /^mcp_([^_]+)_(.+)$/.exec(name);
   if (eager) return { toolName: mcpName(eager[1], eager[2]), toolInput: withoutSummary(raw) };
-  return Object.hasOwn(PLAIN_NAMES, name) ? { toolName: PLAIN_NAMES[name], toolInput: withoutSummary(raw) } : null;
+  return Object.hasOwn(PLAIN_NAMES, name) ? { toolName: PLAIN_NAMES[name], toolInput: titleIfBare(call, PLAIN_NAMES[name]) ?? withoutSummary(raw) } : null;
 }
 
-/**
- * A call we have no card for: agy's name for the tool and exactly the arguments it sent.
- * WHY the title only when there are no arguments: an approval with nothing on it gives a person nothing to decide on.
- */
+/** Agy's own title as the only thing on the card, when the call has no arguments and the title says more than the name does.
+ *  WHY: an approval with nothing on it gives a person nothing to decide on. */
+function titleIfBare(call: AcpToolCallFields, shownName: string): { title: string } | null {
+  return !Object.keys(rawInputOf(call)).length && call.title && call.title !== shownName && call.title !== call.name ? { title: call.title } : null;
+}
+
+/** A call we have no card for: agy's name for the tool and exactly the arguments it sent. */
 export function unknownToolShape(call: AcpToolCallFields): ToolShape {
-  const raw = rawInputOf(call);
   const toolName = call.name || call.title || 'Tool';
-  const bare = Object.keys(raw).length === 0 && !!call.title && call.title !== toolName;
-  return { toolName, toolInput: bare ? { title: call.title } : raw };
+  return { toolName, toolInput: titleIfBare(call, toolName) ?? rawInputOf(call) };
 }
 
 /**
