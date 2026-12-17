@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { agyRigs, opened, out, res, type Step } from './helpers/agy-manager-rig';
+import { agyRigs, opened, type Step as RigStep } from './helpers/agy-manager-rig';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -106,7 +106,7 @@ describe('the first-use notice', () => {
   it('never cuts off a chat that is open: Clear, a Compact that never ended, a new sign-in and a crash all go on; only another chat is refused', async () => {
     const timers: Array<() => void> = [];
     const p = plugin(true);
-    const reopened = (...rest: Step[]): Step[] => [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...rest];
+    const reopened = (...rest: RigStep[]): RigStep[] => [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...rest];
     const turn = [out('session/prompt', 3), res(3, { stopReason: 'end_turn' })];
     const r = beside([[...opened('OLD'), ...turn], [...opened('NEW'), ...turn, out('session/prompt', 4), out('session/cancel')], reopened(...turn), reopened(...turn), reopened(...turn)],
       { reporter: { plugin: p, channel } }, {}, { later: (fn) => { timers.push(fn); return () => undefined; } });
