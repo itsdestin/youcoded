@@ -22,7 +22,13 @@ export class AgyLastState {
     if (state === this.saved) return; // every chat start observes; the file changes only when the answer does
     this.saved = state;
     // WHY a chain: two changes close together must reach the disk in the order they were seen.
-    this.writes = this.writes.then(() => atomicWrite(this.file, JSON.stringify({ state }), { mode: 0o600 }))
+    this.writes = this.writes.then(() => this.write(state))
       .catch((error) => { this.saved = null; this.log?.('antigravity last known state could not be saved', { error: String(error) }); });
+  }
+
+  /** WHY "not installed" only replaces: most computers never had Antigravity, and they get no file about it. */
+  private async write(state: Known): Promise<void> {
+    if (state === 'not-installed' && !(await fs.promises.access(this.file).then(() => true, () => false))) return;
+    await atomicWrite(this.file, JSON.stringify({ state }), { mode: 0o600 });
   }
 }

@@ -150,6 +150,26 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(fs.readFileSync(path.join(userData, 'native-secrets.json'), 'utf8')).not.toContain('sk-fake-key');
   });
 
+  it("keeps everything it saves about Antigravity in the app's own folder, never loose in the person's home", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-runtime-home-'));
+    vi.stubEnv('HOME', home); vi.stubEnv('USERPROFILE', home);
+    const local = await build();
+    try {
+      const { deps } = local.agy as any;
+      (local.agy as any).observe('ready');
+      await deps.modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } });
+      await deps.orphanGroups.record(process.pid);
+      const own = path.join(home, '.youcoded');
+      await vi.waitFor(() => expect(fs.existsSync(path.join(own, 'agy-last-state.json'))).toBe(true));
+      expect(fs.readdirSync(own)).toEqual(expect.arrayContaining(['agy-models.json', ...(process.platform === 'win32' ? [] : ['antigravity-groups'])]));
+      expect(fs.readdirSync(home).filter((name) => /agy|antigravity/.test(name))).toEqual([]);
+    } finally {
+      await local.cleanup();
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
+
   it('publishes the naming mode file under the given folder', () => {
     runtime.publishNamingMode();
     expect(fs.existsSync(path.join(userData, 'naming-mode'))).toBe(true);
