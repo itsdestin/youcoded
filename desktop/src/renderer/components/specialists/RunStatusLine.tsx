@@ -6,7 +6,7 @@ import { specialistFacts } from '../../state/native-run-facts';
 /** "Working in the background · 2m 14s" / "Finished in 4m · 5 steps" — the
  *  one line that answers "is it done?" without opening anything. Rides the
  *  shared seconds clock only while running. */
-export function RunStatusLine({ run, report, elapsedUnknown = false }: {
+export function RunStatusLine({ run, report, elapsedUnknown = false, canResume = true }: {
   run: NonNullable<ToolCallState['specialistRun']>;
   report?: ToolCallState['specialistReport'];
   /** No clock exists for this helper, so the line must not state one. Set for a
@@ -15,6 +15,8 @@ export function RunStatusLine({ run, report, elapsedUnknown = false }: {
    *  and the status bar's rule is that a value we do not have renders nothing
    *  rather than a fabricated one. */
   elapsedUnknown?: boolean;
+  /** False for Antigravity, which cannot take a stopped sub-agent up again: the line then does not offer it. */
+  canResume?: boolean;
 }) {
   const now = useSecondsTick(run.status === 'running' && !elapsedUnknown);
   const end = run.endedAt ?? now;
@@ -45,7 +47,7 @@ export function RunStatusLine({ run, report, elapsedUnknown = false }: {
   } else if (run.status === 'ended') {
     text = `Ended${after}${steps}`;
   } else {
-    text = `Stopped${after}${steps} — the assistant can pick this back up`;
+    text = `Stopped${after}${steps}${canResume ? ' — the assistant can pick this back up' : ''}`;
   }
   // A finished background run whose report the assistant has not received yet (native host fact).
   const pending = specialistFacts(run).reportPending;

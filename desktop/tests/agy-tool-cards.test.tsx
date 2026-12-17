@@ -371,7 +371,7 @@ describe('a finished edit', () => {
     expect(patch).toEqual([{ oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true }]);
     expect(counted).toEqual([0, 0]);
     const text = openedText(card);
-    expect(text).toContain('Large change — its lines are not counted.');
+    expect(text).toContain('Large change — added and removed lines are not counted.');
     expect(text).toMatch(/−x.*\+y/);
   });
 
@@ -379,7 +379,7 @@ describe('a finished edit', () => {
     const { counted, card } = edit(numbered(60_000).join('\n'), numbered(60_000, 'row').join('\n'), 'write_file');
     expect(counted).toEqual([0, 0]);
     const text = openedText(card);
-    expect(text).toContain('Large change — its lines are not counted.');
+    expect(text).toContain('Large change — added and removed lines are not counted.');
     expect(text).toContain('row 1');
   });
 

@@ -11,6 +11,7 @@ import BrailleSpinner from './BrailleSpinner';
 import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
+import type { SessionRuntime } from '../state/status-widgets';
 import { endedTag } from '../utils/tool-outcome';
 
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -32,7 +33,7 @@ const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 // `compact` (narrow-screens round, 2026-11-05 — the phone layout's pill row):
 // the phone status row shows the state icon and the count only ("2"), so the row
 // fits on one line. The tooltip/aria-label still says the whole thing.
-export default function SpecialistsChip({ sessionId, compact = false }: { sessionId: string | null | undefined; compact?: boolean }) {
+export default function SpecialistsChip({ sessionId, compact = false, runtime }: { sessionId: string | null | undefined; compact?: boolean; runtime?: SessionRuntime }) {
   const summary = useSpecialistSummary(sessionId ?? undefined);
   const [open, setOpen] = useState(false);
   useScreenOpen('chat/specialists', () => setOpen(true)); // photo-only build: `shoot` opens it by name
@@ -106,7 +107,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
           ].filter(Boolean).join(' · ')}
           size="document"
         >
-          <SpecialistManager summary={summary} sessionId={sessionId ?? undefined} onJump={() => setOpen(false)} />
+          <SpecialistManager summary={summary} sessionId={sessionId ?? undefined} canResume={runtime !== 'antigravity'} onJump={() => setOpen(false)} />
         </Dialog>
       )}
     </>
@@ -120,7 +121,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
 // — SectionLabel owns only margin/layout (design lint no-restyle).
 const SECTION_LABEL_WRAPPER_CLASS = 'px-1 pt-1 pb-1.5';
 
-function SpecialistManager({ summary, sessionId, onJump }: { summary: SpecialistSummary; sessionId?: string; onJump: () => void }) {
+function SpecialistManager({ summary, sessionId, canResume, onJump }: { summary: SpecialistSummary; sessionId?: string; canResume: boolean; onJump: () => void }) {
   const groups: Array<{ id: HelperView['group']; label: string }> = [
     { id: 'needs-you', label: 'Needs you' },
     { id: 'working', label: 'Working' },
@@ -137,7 +138,7 @@ function SpecialistManager({ summary, sessionId, onJump }: { summary: Specialist
               <SectionLabel>{g.label}</SectionLabel>
             </div>
             <div className="space-y-2">
-              {items.map(h => <HelperCard key={h.run.childId} h={h} sessionId={sessionId} onJump={onJump} />)}
+              {items.map(h => <HelperCard key={h.run.childId} h={h} sessionId={sessionId} canResume={canResume} onJump={onJump} />)}
             </div>
           </section>
         );
@@ -174,7 +175,7 @@ function StatusPill({ h }: { h: HelperView }) {
   return <Pill tone="neutral" className="gap-1"><CheckIcon className="w-3 h-3" />Finished</Pill>;
 }
 
-function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: string; onJump: () => void }) {
+function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessionId?: string; canResume: boolean; onJump: () => void }) {
   const { run, tool } = h;
   const first = run.title.split(' ')[0];
   const done = h.group === 'finished';
@@ -249,7 +250,7 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
             : <StatusPill h={h} />}
         </div>
         {run.description && <div className="text-xs text-fg-2">{run.description}</div>}
-        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} />
+        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} canResume={canResume} />
         {/* The chat card's own Briefing / Activity / Report sections, verbatim
             (Destin, round 9: one representation of a helper's work). Ask
             buttons inside Activity are suppressed — the band below has them. */}

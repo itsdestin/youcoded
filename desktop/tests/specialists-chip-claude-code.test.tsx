@@ -23,18 +23,19 @@
  *     subagent raised a permission prompt, so the amber state stays native-only
  *     rather than pinning an ask on a guessed helper.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
+import StatusBar from '../src/renderer/components/StatusBar';
 import SpecialistsChip from '../src/renderer/components/SpecialistsChip';
 import { RunStatusLine } from '../src/renderer/components/specialists/RunStatusLine';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import type { ChatAction } from '../src/renderer/state/chat-types';
 import type { ToolCallState, SpecialistRunView, SubagentSegment } from '../src/shared/types';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const agentCard = (over: Partial<ToolCallState> = {}): ToolCallState => ({
   toolUseId: 'tu-1',
@@ -140,18 +141,18 @@ describe('RunStatusLine without a clock', () => {
 });
 
 /** Seeds a session by dispatching real reducer actions, then renders the chip. */
-function Harness({ actions }: { actions: ChatAction[] }) {
+function Harness({ actions, children = <SpecialistsChip sessionId="s1" /> }: { actions: ChatAction[]; children?: React.ReactNode }) {
   const dispatch = useChatDispatch();
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => { actions.forEach(dispatch); setReady(true); }, []);
-  return ready ? <SpecialistsChip sessionId="s1" /> : null;
+  return ready ? children : null;
 }
 
-function renderChip(actions: ChatAction[]) {
+function renderChip(actions: ChatAction[], ui?: React.ReactNode) {
   // SESSION_INIT first: every transcript action bails when the session is not
   // in the map yet, exactly as it does in the app.
   const init: ChatAction = { type: 'SESSION_INIT', sessionId: 's1' };
-  return render(<ChatProvider><Harness actions={[init, ...actions]} /></ChatProvider>);
+  return render(<ChatProvider><Harness actions={[init, ...actions]}>{ui}</Harness></ChatProvider>);
 }
 
 const toolUse = (toolUseId: string, toolName: string, toolInput: Record<string, unknown>): ChatAction => ({
@@ -193,6 +194,20 @@ describe('the chip in a Claude Code session', () => {
     cleanup();
     renderChip([...over('a', 'ended', 'unheard'), ...over('d', 'stopped', 'not-run')]);
     expect(chipLabel()).toBe('1 stopped · 1 ended');
+  });
+
+  it.each([
+    ['antigravity', 'Stopped'], ['claude', 'Stopped — the assistant can pick this back up'], ['native', 'Stopped — the assistant can pick this back up'],
+  ] as const)('a stopped one in a chat of %s reads "%s"', (provider, line) => {
+    // Antigravity cannot resume a sub-agent that was stopped or refused. Through the status bar: that is where the chat's provider is known.
+    vi.stubGlobal('claude', { tags: { list: async () => [] }, session: { getMeta: async () => ({}) }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} } });
+    renderChip([
+      toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' }),
+      { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: 'r', toolUseId: 'a1', result: '', isError: false, backgroundTaskId: 'a1' },
+      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'e', toolUseId: 'a1', taskIds: ['a1'], status: 'stopped' },
+    ], <StatusBar statusData={{} as never} provider={provider} sessionId="s1" />);
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe(line);
   });
 
   it('draws nothing when the session has no subagents', () => {

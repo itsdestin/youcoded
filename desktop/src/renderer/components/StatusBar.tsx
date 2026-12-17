@@ -1265,7 +1265,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Specialists (1c) — hidden when the conversation has no helpers. */}
-      <SpecialistsChip sessionId={sessionId} compact={compact} />
+      <SpecialistsChip sessionId={sessionId} compact={compact} runtime={runtime} />
       {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
       <WorkflowChip sessionId={sessionId} />
 
