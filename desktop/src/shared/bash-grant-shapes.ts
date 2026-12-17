@@ -416,7 +416,7 @@ function scriptRunScope(tokens: string[]): { pattern: string; label: string; lim
 export function bashNoGrantNote(command: string): string | null {
   const tokens = tokenize(command);
   if (tokens.length === 0) return null;
-  if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs whatever it is given, and next time that could be something else.';
+  if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs any text it is given, so next time it could do something else.';
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
   return shape && !shape.rememberable(tokens) ? shape.noGrantNote : null;
 }

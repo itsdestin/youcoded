@@ -61,6 +61,14 @@ const CRAFTED: Array<[string, (n: number) => string]> = [
   ['shells in a pipe', (n) => `echo ls ${'| bash '.repeat(n)}`],
   ['texts that are never ended', (n) => 'cat <<E\n'.repeat(n)],
   ['commands in a text', (n) => `cat <<E\n${'$(ls) `ls` '.repeat(n)}\nE`],
+  ['interpreters that name interpreters', (n) => 'python3 -c '.repeat(n)],
+  ['launchers that start launchers', (n) => `${'setsid uv run '.repeat(n)}x`],
+  ['env that splits env', (n) => `${'env -S '.repeat(n)}x`],
+  ['sums that look like texts', (n) => `${'x=$((1<<n))\n'.repeat(n)}ls`],
+  ['strings that look like texts', (n) => `${'echo "<<n\n"\n'.repeat(n)}ls`],
+  ['quotes and brackets never closed', (n) => `ls ${'"$( '.repeat(n)}\nls`],
+  ['apostrophes in comments', (n) => `${"ls $(a # it's\n)\n".repeat(n)}ls`],
+  ['lists of lists', (n) => `source <(${'ls; '.repeat(n)}`],
   ['open quotes before a text', (n) => `ls ${'"a\n'.repeat(n)} <<E`],
 ];
 /** Shapes for the limit on the whole judgement only: several grow with the length of the folder names they build. */

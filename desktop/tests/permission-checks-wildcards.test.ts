@@ -96,6 +96,20 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
   it.each(['find ~ -delete', 'find ~/ -type f -delete', 'find / -xdev -delete', 'find . -type f -delete'])('a search that deletes a protected folder: %s', (command) => { expect(stop(command)).toMatch(/^removal/); });
   it('but not one that names what goes, or an ordinary folder', () => { for (const command of ["find ~ -name '*.pyc' -delete", 'find dist -delete', 'find . -type d -empty -delete', 'find . -mtime +30 -delete', 'find . -name "*.log" -delete', 'find /tmp/x -type f -delete']) expect(stop(command), command).toBeUndefined(); });
 
+  // `<<` that starts no here-document. The lines below such a line are commands, run where the lines above led.
+  it.each([
+    'x=$((1<<n)); bc <<< "$x"', "grep -c '<<n' <<< \"$x\"", 'x=$((1<<n))', '((x=1<<n))', 'x=$((1 << n)) # it\'s', 'let "x=1<<n"', 'let x=1<<n', 'cat <<<n', 'cat <<< n', 'ls # <<n', "ls # it's <<n", 'echo "<<n"', "echo '<<n'", "echo $'\\'' '<<n'", 'echo "a\nb <<n"', '[[ $x == "<<n" ]]', '[[ 1 << n ]]', 'a[1<<n]=3', 'x=$[1<<n]', 'echo \\<<n', 'echo "$((1<<n))"', 'x="$(echo \'<<n\')"', 'cat <<n', 'cat <<-n', "cat <<'n-x'", 'cat <<\\n x', '# <<n\necho "<<n"', 'x=$(cat a # it\'s\n)', "echo \"$(ls # it's\n)\"",
+  ])('the lines after %j', (line) => {
+    expect(stop(`cd ~/.claude\n${line}\ncp x settings.json`)).toMatch(/^protected-config/);
+    expect(stop(`${line}\nrm -rf ~`)).toBe('removal');
+    expect(stop(`${line}\nn\nrm -rf ~`)).toBe('removal');
+  });
+  it("text that holds a lone quote does not hide what follows it", () => {
+    for (const start of ['cat <<E', "cat <<'E'", 'cat <<\\E', 'cat <<"E"', 'cat <<E <<< x', 'cat <<- E', 'cat <<A <<E\nA']) expect(stop(`cd ~/.claude\n${start}\nit's\nE\ncp x settings.json`), start).toMatch(/^protected-config/);
+    expect(stop("cat <<'a-b'\nit's\na-b\nrm -rf ~")).toBe('removal');
+    expect(stop("cat <<1\nit's\n1\nrm -rf ~")).toBe('removal');
+  });
+
   it('and what asked before the body of a `function` was read still does', () => { expect(stop('function f { printf %s *; }')).toBe('secret-maybe'); });
 
   it('the card never claims more than is known', () => {

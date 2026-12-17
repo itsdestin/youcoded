@@ -60,7 +60,9 @@ const SPECIAL_VAR = /[@*#?$!0-9-]/;
 
 /** Index just past the `)` that closes a `$(` opened at `open` (the index of
  *  `(`). Quotes inside are skipped. Unbalanced → end of string. */
-function closeParen(s: string, open: number): number {
+const closeParen = (s: string, open: number): number => { const end = parenEnd(s, open); return end === -1 ? s.length : end; };
+/** The same, or -1 when nothing closes it. */
+function parenEnd(s: string, open: number): number {
   let depth = 1;
   let j = open + 1;
   while (j < s.length) {
@@ -73,11 +75,12 @@ function closeParen(s: string, open: number): number {
       j++;
       continue;
     }
+    if (ch === '#' && /[\s;&|(]/.test(s[j - 1])) { const k = s.indexOf('\n', j); if (k === -1) return -1; j = k; continue; } // a comment: its quotes and `)` are no signs
     if (ch === '(') depth++;
     else if (ch === ')' && --depth === 0) return j + 1;
     j++;
   }
-  return s.length;
+  return -1;
 }
 
 /** `$'…'` from its opening quote: the text bash reads there, and the index after the closing quote. */
@@ -195,18 +198,23 @@ export function readingsOf(command: string): Reading[] {
  *  'bash-extglob' also takes the wider wildcards (`@(a|b)`) as one `*`; bash knows them only after `extglob` was switched on. */
 export function tokenize(command: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
   return once(`words ${backslashEscapes} ${reading} ${command}`, () => {
-    const { tokens, nested } = cutIntoWords(command, backslashEscapes, reading);
-    const { texts, unread } = shellInput(tokens, backslashEscapes);
-    return { tokens, nested: [...nested, ...texts], unread };
+    const { tokens, nested, lostAt } = cutIntoWords(command, backslashEscapes, reading);
+    const { texts, unread } = shellInput(tokens);
+    // A quote or `$(` that nothing closes may be no such sign at all, and then what follows it is commands. So it is read once more
+    // without that sign, from the start, because a `cd` above counts for them.
+    const again = lostAt !== -1 ? [command.slice(0, lostAt) + (command[lostAt] === '$' ? '  ' : ' ') + command.slice(lostAt + (command[lostAt] === '$' ? 2 : 1))] : [];
+    return { tokens, nested: [...nested, ...texts, ...again], unread };
   });
 }
 
-function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Pick<Tokenized, 'tokens' | 'nested'> {
+function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Pick<Tokenized, 'tokens' | 'nested'> & { lostAt: number } {
   const asBash = reading !== 'plain';
   const out: Token[] = [];
   const nested: string[] = [];
   let cur: Word | null = null;
   const room = { left: 3 * command.length + 4000 };
+  let lostAt = -1; // the first quote or `$(` nothing closes
+  const lost = (at: number) => { if (lostAt === -1 || at < lostAt) lostAt = at; };
   let sign = false; // the word so far is a redirect sign (`2>`), with no file name yet
   const start = (): Word => (cur ??= { value: '', glob: [], vars: [], subs: [], tilde: false, bare: [] });
   const push = (ch: string, isGlob = false, bare = false) => { const w = start(); w.value += ch; w.glob.push(isGlob); w.bare!.push(bare); sign = false; };
@@ -223,6 +231,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (c === '`') {
       const close = command.indexOf('`', i + 1);
       const stop = close === -1 ? command.length : close + 1;
+      if (close === -1) lost(i);
       nested.push(command.slice(i + 1, close === -1 ? command.length : close));
       const w = start(); const s = w.value.length; pushRaw(command.slice(i, stop)); w.subs.push({ start: s, end: w.value.length });
       return stop;
@@ -230,6 +239,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     const next = command[i + 1];
     if (next === '(') {
       const stop = closeParen(command, i + 1);
+      if (parenEnd(command, i + 1) === -1) lost(i);
       nested.push(command.slice(i + 2, Math.max(i + 2, stop - 1)));
       const w = start(); const s = w.value.length; pushRaw(command.slice(i, stop)); w.subs.push({ start: s, end: w.value.length });
       return stop;
@@ -239,6 +249,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (next === '{') {
       const close = command.indexOf('}', i + 2);
       stop = close === -1 ? command.length : close + 1;
+      if (close === -1) lost(i);
       nested.push(...substitutionsIn(command.slice(i + 2, stop))); // `${x:-$(rm y)}`
       guarded = /^\$\{[A-Za-z_0-9]+:?\?/.test(command.slice(i, stop));
     } else if (next !== undefined && /[A-Za-z_]/.test(next)) {
@@ -299,12 +310,14 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (c === "'") {
       start();
       const close = command.indexOf("'", i + 1);
+      if (close === -1) lost(i);
       pushRaw(close === -1 ? command.slice(i + 1) : command.slice(i + 1, close));
       i = close === -1 ? command.length : close + 1;
       continue;
     }
     if (c === '"') {
       start();
+      const from = i;
       i++;
       while (i < command.length && command[i] !== '"') {
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
@@ -321,6 +334,7 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
         push(command[i]);
         i++;
       }
+      if (i >= command.length) lost(from);
       i++;
       continue;
     }
@@ -350,11 +364,11 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     i++;
   }
   end();
-  return { tokens: out, nested };
+  return { tokens: out, nested, lostAt };
 }
 
 /** A heredoc body and the command it is fed to. */
-export interface HeredocBody { body: string; feeder: string }
+export interface HeredocBody { body: string; feeder: string; /** A plain `<<EOF`: the shell writes out the `$…` in it first. */ filled?: boolean }
 
 /** Commands that RUN a heredoc body as shell commands (`bash <<EOF`,
  *  `sudo sh <<EOF`, `ssh host <<EOF`). Any other feeder (`cat > notes.md`,
@@ -371,52 +385,6 @@ export const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'ru
  *  heredoc inside `$(…)` is removed before the tokenizer ever sees it. */
 export function splitHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
   return once(`heredocs ${text}`, () => cutHeredocs(text));
-}
-
-function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
-  spend(text.length);
-  const lines = text.split('\n');
-  const out: string[] = [];
-  const bodies: HeredocBody[] = [];
-  let open: { delimiter: string; feeder: string; lines: string[]; quoted: boolean; unsure: boolean } | null = null;
-  const close = (done: NonNullable<typeof open>, ended: boolean) => {
-    const body = done.lines.join('\n');
-    bodies.push({ body, feeder: done.feeder });
-    if (SHELL_FEEDERS.has(done.feeder)) return;
-    // No heredoc after all (`echo "a << b"`, or its end never comes)? Then these lines are commands, so they are read as such too.
-    if (done.unsure || !ended) bodies.push({ body, feeder: 'bash' });
-    // After a plain `<<EOF` the shell runs the `$(…)` in the text; after `<<'EOF'` it does not.
-    else if (!done.quoted) for (const inner of substitutionsIn(body)) bodies.push({ body: inner, feeder: 'bash' });
-  };
-  const quotes: string[] = []; // still open where the next line starts
-  for (const line of lines) {
-    if (open) {
-      if (line.trim() === open.delimiter) { close(open, true); open = null; }
-      else open.lines.push(line);
-      continue;
-    }
-    out.push(line);
-    const m = line.match(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
-    followQuotes(m ? line.slice(0, m.index) : line, quotes);
-    if (m && m.index !== undefined) {
-      const within = quotes.at(-1);
-      followQuotes(line.slice(m.index), quotes);
-      const more = /^[^\s;&|<>()`]*/.exec(line.slice(m.index + m[0].length))![0]; // `<<E"O"F` ends at `EOF`
-      // The feeder is the last simple command before `<<` on this line.
-      const before = line.slice(0, m.index).split(/[;&|(`]|\$\(/).pop() ?? '';
-      const words = tokenize(before, true).tokens.filter((t): t is Word => !(t as Op).op);
-      const w = commandIndex(words);
-      const name = w < words.length ? baseName(words[w].value) : '';
-      // `cat <<EOF | bash`: the shell is what runs the text.
-      open = {
-        delimiter: (m[2] + more).replace(/['"\\]/g, ''), quoted: m[1] !== '' || /['"\\]/.test(more), lines: [],
-        unsure: line.includes('<<<') || within === '"' || within === "'" || within === 'sum',
-        feeder: name === 'cat' && pipedIntoShell(line.slice(m.index + m[0].length)) ? 'bash' : name,
-      };
-    }
-  }
-  if (open) close(open, false);
-  return { text: out.join('\n'), bodies };
 }
 
 /** The commands of every `$(…)` and backtick in plain text. */
@@ -436,22 +404,95 @@ function substitutionsIn(text: string): string[] {
 }
 
 /**
- * Follows quotes, `$(…)` and `$((…))` over one more piece of a command. `open` holds what is still open and is changed.
- * WHY: a `<<` in quotes or in a sum (`$((1<<n))`) starts no heredoc, and the lines below it are commands.
+ * Follows quotes, `$(…)`, `$((…))` and `[…]` over one more piece of a command. `open` holds what is still open and is changed. Says whether
+ * the piece ends in a comment. WHY: a `<<` in quotes, in a sum (`$((1<<n))`) or in a comment starts no here-document.
  */
-function followQuotes(text: string, open: string[]): void {
+function followQuotes(text: string, open: string[]): boolean {
   spend(text.length);
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const top = open.at(-1);
     if (top === "'") { if (c === "'") open.pop(); continue; }
     if (c === '\\') { i++; continue; }
+    if (top === "$'") { if (c === "'") open.pop(); continue; }
     if (c === top && (c === '"' || c === '`')) { open.pop(); continue; }
-    if (c === '"' || c === '`' || (c === "'" && top !== '"')) { open.push(c); continue; }
+    if (c === '"' || c === '`') { open.push(c); continue; }
+    if (c === "'" && top !== '"') { open.push(text[i - 1] === '$' ? "$'" : c); continue; }
     if (c === '(' && (top !== '"' || text[i - 1] === '$')) { if (text[i + 1] === '(') { open.push('sum', 'sum'); i++; } else open.push('('); continue; }
     if (c === ')' && (top === '(' || top === 'sum')) open.pop();
-    if (c === '#' && top !== '"' && (i === 0 || /[\s;&|(]/.test(text[i - 1]))) return; // a comment
+    if (c === '#' && top !== '"' && (i === 0 || /[\s;&|(]/.test(text[i - 1]))) return true;
   }
+  return false;
+}
+
+function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
+  spend(2 * text.length);
+  const lines = text.split('\n');
+  const lastAt = new Map(lines.map((line, i) => [line.trim(), i] as const));
+  const out: string[] = [];
+  const bodies: HeredocBody[] = [];
+  let open: { delimiter: string; feeder: string; lines: string[]; quoted: boolean; unsure: boolean } | null = null;
+  const close = (done: NonNullable<typeof open>) => {
+    const body = done.lines.join('\n');
+    bodies.push({ body, feeder: done.feeder, ...(!done.quoted && SHELL_FEEDERS.has(done.feeder) ? { filled: true } : {}) });
+    if (SHELL_FEEDERS.has(done.feeder)) return;
+    if (done.unsure) bodies.push({ body, feeder: 'bash' });
+    // After a plain `<<EOF` the shell runs the `$(…)` in the text; after `<<'EOF'` it does not.
+    else if (!done.quoted) for (const inner of substitutionsIn(body)) bodies.push({ body: inner, feeder: 'bash' });
+  };
+  const quotes: string[] = []; // still open where the next line starts
+  let tangled = false; // a `case` in `$(…)`: its `a)` looks like the end
+  let kept = 0;
+  let inString = false;
+  for (const [i, line] of lines.entries()) {
+    if (open) {
+      if (line.trim() === open.delimiter) { close(open); open = null; }
+      else open.lines.push(line);
+      continue;
+    }
+    out.push(line);
+    const m = line.match(/(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+    if (!m || m.index === undefined) { followQuotes(line, quotes); tangled ||= hasCaseInside(line, quotes); continue; }
+    const front = line.slice(0, m.index);
+    const comment = followQuotes(front, quotes);
+    const within = quotes.at(-1);
+    tangled ||= hasCaseInside(line, quotes);
+    if (!comment) followQuotes(line.slice(m.index), quotes);
+    const behind = line.slice(m.index + m[0].length);
+    const more = /^[^\s;&|<>()`]*/.exec(behind)![0]; // `<<E"O"F` ends at `EOF`
+    const delimiter = (m[2] + more).replace(/['"\\]/g, '');
+    // The feeder is the last simple command before `<<` on this line; with the redirect typed first (`<<EOF bash`) it stands behind.
+    const before = front.split(/[;&|(`]|\$\(/).pop() ?? '';
+    const simple = (part: string): Word[] => { const all = tokenize(part, true).tokens; const end = all.findIndex((t) => t.op !== undefined); return all.slice(0, end === -1 ? undefined : end) as Word[]; };
+    const typed = tokenize(before, true).tokens.filter((t): t is Word => !(t as Op).op);
+    const words = commandIndex(typed) < typed.length ? typed : [...typed, ...simple(behind.slice(more.length))];
+    const names = readAs(words).map((form) => { const w = commandIndex(form); return w < form.length ? baseName(form[w].value) : ''; });
+    const name = names.find((n) => SHELL_FEEDERS.has(n)) ?? names[0];
+    // `cat <<EOF | bash`: the shell is what runs the text.
+    const feeder = name === 'cat' && pipedIntoShell(behind) ? 'bash' : name;
+    const sure = !comment && !tangled && within !== '"' && within !== "'" && within !== "$'" && within !== 'sum' && !/(?:^|[^\\])(?:\\\\)*\\$/.test(front.slice(-20)) && !inSum(front);
+    if (sure && (lastAt.get(delimiter) ?? -1) > i) {
+      open = { delimiter, quoted: m[1] !== '' || /['"\\]/.test(more), lines: [], unsure: line.includes('<<<'), feeder };
+      continue;
+    }
+    // No here-document (`$((1<<n))`, `echo "a << b"`), or its end never comes: the lines below stay where they are and are read as the
+    // commands they may be. WHY not as a script of their own: a `cd` above this line counts for them.
+    const string = !inString && (quotes.at(-1) === '"' || quotes.at(-1) === "'"); // inside a text of several lines only this shows them
+    if (kept++ > 20 || (SHELL_FEEDERS.has(feeder) && !string)) continue;
+    const end = lines.findIndex((x, k) => k > i && x.trim() === delimiter);
+    const body = lines.slice(i + 1, end === -1 ? undefined : end).join('\n');
+    spend(lines.length + body.length);
+    if (!SHELL_FEEDERS.has(feeder)) bodies.push({ body, feeder }); // an interpreter's code is looked through for file names
+    if (string) { inString = true; bodies.push({ body, feeder: 'bash' }); }
+  }
+  return { text: out.join('\n'), bodies };
+}
+const hasCaseInside = (line: string, quotes: string[]): boolean => /\bcase\s/.test(line) && (quotes.length > 0 || line.includes('$(') || line.includes('`'));
+/** Does this piece of a line end inside `[ … ]` or `let …`, where `<<` is a sum? */
+function inSum(front: string): boolean {
+  const text = front.replace(/'[^']*'|"[^"]*"/g, '');
+  if (text.lastIndexOf('[') > text.lastIndexOf(']')) return true;
+  return /^\s*(?:(?:then|do|else)\s+)?let\s/.test(front.slice(Math.max(front.lastIndexOf(';'), front.lastIndexOf('&'), front.lastIndexOf('|')) + 1));
 }
 
 /** The rest of a word from character `from` on, as a word of its own (`<.env` → `.env`). */
@@ -484,17 +525,31 @@ export const runsUnreadText = (command: string, posix: boolean): boolean => judg
 function judge(command: string, posix: boolean): { hard: boolean; unread: boolean } {
   if (judged?.command === command && judged.posix === posix) return judged;
   let unread = false;
-  const visit = (words: Word[], depth: number, reading: Reading): boolean => {
+  /** The `$…` that the shell in front writes out in this script before it runs; 'all' for a here-document. 'sum': numbers or a list, no commands. */
+  type Filled = 'all' | Set<string> | 'sum' | undefined;
+  const visit = (typed: Word[], depth: number, reading: Reading, filled?: Filled): boolean => readAs(typed).some((words) => visitForm(words, depth, reading, filled));
+  const visitForm = (words: Word[], depth: number, reading: Reading, filled: Filled): boolean => {
     if (depth > MAX_NESTING) return true;
     const w = commandIndex(words);
     if (w >= words.length) return false;
-    const name = baseName(words[w].value);
+    const lead = words[w];
+    // `$(curl …)` as the command itself, also in `eval "x=1; $(curl …)"`
+    // Not in a sum, where it is a number: `$(( $(cat a) / 2 ))`.
+    if (filled !== 'sum' && lead.subs[0]?.start === 0 && handsOnText(subText(lead), true)) unread = true;
+    // `$CMD` is all there is: in a script that was written out first, it can be any commands. `$PY main.py` is a program's name.
+    if (filled && filled !== 'sum' && isOneExpansion(lead) && (filled === 'all' || filled.has(lead.value.trim())) && withoutRedirects(words.slice(w), ANY_REDIRECT).length === 1) unread = true;
+    const name = baseName(lead.value);
     const args = words.slice(w + 1);
     const script = inlineShellScript(name, args);
     if (script !== null) {
       if (name !== 'eval' && args.some((a) => a.value === script && isOneExpansion(a))) unread = true; // `bash -c "$(curl …)"`
-      return measure(script, depth + 1, reading);
+      // `eval "$(tool init)"` is judged by what stands in it, see `handsOnText`.
+      const out = args.flatMap((a) => (name === 'eval' ? a.vars : a.value === script ? [...a.vars, ...a.subs] : []).map((x) => a.value.slice(x.start, x.end)));
+      return measure(script, depth + 1, reading, out.length > 0 ? new Set(out) : undefined);
     }
+    const code = inlineInterpreterScript(name, args);
+    const at = code === null ? -1 : args.findIndex((a) => a.value === code);
+    if (at !== -1 && args[at].subs.length > 0 && isOneExpansion(args[at]) && args.slice(0, at).every((x) => x.value.startsWith('-')) && handsOnText(subText(args[at]), false)) unread = true; // `python3 -c "$(curl …)"`
     if (name !== 'find') return false;
     for (let i = 0; i < args.length; i++) {
       if (!FIND_EXEC.has(args[i].value)) continue;
@@ -504,22 +559,60 @@ function judge(command: string, posix: boolean): { hard: boolean; unread: boolea
     }
     return false;
   };
-  const measure = (source: string, depth: number, reading: Reading): boolean => {
+  const measure = (source: string, depth: number, reading: Reading, filled?: Filled): boolean => {
     if (depth > MAX_NESTING) return true;
     const { text, bodies } = splitHeredocs(source);
     const { tokens, nested, unread: here } = tokenize(text, posix, reading);
     unread ||= here;
     let words: Word[] = [];
+    let opened = text.includes('((') ? 0 : -1; // `((` starts a sum
+    let list = false; // `X=( … )`
     for (const token of [...tokens, { op: 'end' } as Op]) {
       if ((token as Op).op === undefined) { words.push(token as Word); continue; }
-      if (visit(words, depth, reading)) return true;
+      if (visit(words, depth, reading, list || opened > 1 ? 'sum' : filled)) return true;
+      if ((token as Op).op === '(') list = words.at(-1)?.value.endsWith('=') === true;
+      else if ((token as Op).op === ')') list = false;
+      if (opened !== -1) opened = (token as Op).op === '(' ? (words.length ? 1 : opened + 1) : 0;
       words = [];
     }
-    return nested.some((inner) => measure(inner, depth + 1, reading)) || bodies.some((h) => SHELL_FEEDERS.has(h.feeder) && measure(h.body, depth + 1, reading));
+    return nested.some((inner) => measure(inner, depth + 1, reading, inner[0] === '(' && parenEnd(inner, 0) === inner.length ? 'sum' : undefined)) || bodies.some((h) => SHELL_FEEDERS.has(h.feeder) && measure(h.body, depth + 1, reading, h.filled && h.feeder !== 'ssh' ? 'all' : undefined));
   };
   const hard = command.length > MAX_COMMAND || readingsOf(command).some((reading) => measure(command, 0, reading));
   judged = { command, posix, hard, unread };
   return judged;
+}
+
+/** The command in the first `$(…)` or backticks of a word. */
+const subText = (word: Word): string => word.value.slice(word.subs[0].start, word.subs[0].end).replace(/^(?:\$\(|`)|[)`]$/g, '');
+/** Programs whose output comes from elsewhere or was packed: a download, another computer, base64. */
+const FETCHERS = new Set(['curl', 'wget', 'wget2', 'aria2c', 'http', 'https', 'xh', 'fetch', 'lynx', 'nc', 'ncat', 'netcat', 'socat', 'ssh', 'base64', 'base32', 'xxd', 'uudecode', 'openssl', 'gpg', 'gunzip', 'zcat', 'gzip', 'bzcat', 'xzcat', 'zstdcat']);
+/** Programs that hand on a file's text. They count where they start the line; behind a tool (`tool init | sed …`) its output is what matters. */
+const TEXT_READERS = new Set(['cat', 'bat', 'tac', 'rev', 'sed', 'head', 'tail', 'awk', 'gawk', 'grep', 'cut', 'tr', 'echo', 'printf', 'jq']);
+/**
+ * Is what this command writes a text from elsewhere, which nobody can read beforehand? Asked where that text is about to be run.
+ * WHY not every program: `eval "$(direnv hook bash)"` and `source <(kubectl completion bash)` are how tools set themselves up.
+ * `typedToo`: a here-document counts as well, because its lines are not read as commands.
+ */
+function handsOnText(command: string | Token[], typedToo: boolean): boolean {
+  const tokens = typeof command === 'string' ? cutIntoWords(command, true, 'plain').tokens : command;
+  let words: Word[] = [];
+  let piped = false;
+  for (const token of [...tokens, { op: 'end' } as Op]) {
+    if (token.op === undefined) { words.push(token); continue; }
+    const typed = words;
+    words = [];
+    const found = typed.length > 0 && readAs(typed).some((form) => {
+      const bare = withoutRedirects(form, ANY_REDIRECT);
+      const w = commandIndex(bare);
+      if (w >= bare.length) return bare.length === 0 && namesItsInput(form); // `$(<file)`
+      const name = baseName(bare[w].value);
+      if (name === 'cat' && bare.length === w + 1 && namesItsInput(form) && !typedToo) return false;
+      return FETCHERS.has(name) || (!piped && TEXT_READERS.has(name));
+    });
+    if (found) return true;
+    piped = token.op === '|';
+  }
+  return false;
 }
 
 /** The command's own name, as the shell finds it: `/usr/bin/sudo` → `sudo`. */
@@ -541,7 +634,59 @@ function programName(word: Word, wanted: Iterable<string>): string {
       for (const name of [...wanted, ...SHELL_FEEDERS, 'find', ...Object.keys(WRAPPERS)]) if (namePiecesMatch(pieces, name)) return name;
     }
   }
-  return baseName(word.value);
+  const name = baseName(word.value);
+  // `bash-5.2`, `mksh` and `$SHELL` are read as `bash`, `$(which sh)` as the program it finds.
+  if (/^(?:r?bash|[lm]?ksh|r?ksh|oksh|yash|ash|zsh|dash)(?:-?\d[\d.]*)?$/.test(name) && !SHELL_FEEDERS.has(name)) return 'bash';
+  if (word.vars[0]?.start === 0 && /^\$(?:SHELL|BASH|0)$|^\$\{(?:SHELL|BASH|0)(?::?-[^}]*)?\}$/.test(word.value)) return 'bash';
+  const asked = word.subs[0]?.start === 0 ? /^(?:\$\(|`)\s*(?:which|command -v|type -P)\s+([\w./-]+)\s*[)`]$/.exec(word.value) : null;
+  return asked ? baseName(asked[1]) : name;
+}
+
+/** Programs that start another one, beside WRAPPERS. WHY a list of its own: WRAPPERS replaces what is read, and `strace -o .env x` must still be read
+ *  as typed. These only add a reading. `sub`: the word that makes it start something (`uv run`). `values`: options with a separate value. `skip`: plain
+ *  words in front of the program. `away`: it runs in a container, so it is only looked at for text that comes in. */
+const LAUNCHERS: Record<string, { sub?: string[]; values?: RegExp; skip?: number; away?: true }> = {
+  setsid: {}, unbuffer: {}, busybox: {}, toybox: {}, uvx: {}, rlwrap: {}, winpty: {}, unshare: {}, ltrace: {}, fakeroot: {},
+  strace: { values: /^-[oepPsuEaIbSX]$/ }, caffeinate: { values: /^-[tw]$/ }, chroot: { skip: 1 }, taskset: { skip: 1 }, chrt: { skip: 1 }, flock: { values: /^-[wE]$/, skip: 1 }, arch: {},
+  'systemd-run': { values: /^-[pEuGMHt]$|^--(?:unit|property|setenv|slice|working-directory)$/ },
+  uv: { sub: ['run'], values: /^(?:-p|--(?:with|with-editable|with-requirements|python|extra|group|package|env-file|directory|project|index))$/ },
+  ...Object.fromEntries(['poetry', 'pipenv', 'pdm', 'rye', 'hatch', 'pixi', 'conda', 'mamba', 'micromamba'].map((name) => [name, { sub: ['run'], values: /^(?:-[npCe]|--(?:name|prefix|cwd|environment|directory))$/ }])),
+  bundle: { sub: ['exec'] }, npm: { sub: ['exec', 'x'] }, pnpm: { sub: ['exec', 'dlx'] }, yarn: { sub: ['exec', 'dlx'] }, npx: { values: /^(?:-p|--package)$/ }, bunx: {}, pnpx: {},
+  mise: { sub: ['exec', 'x'] }, direnv: { sub: ['exec'], skip: 1 },
+  ...Object.fromEntries(['docker', 'podman', 'kubectl', 'oc'].map((name) => [name, {
+    sub: ['exec', 'run'], skip: 1, away: true as const,
+    values: /^(?:-[evuwpcnlh]|--(?:env|env-file|volume|mount|user|workdir|name|network|publish|entrypoint|platform|container|namespace|context|index|label|memory|cpus|gpus))$/,
+  }])),
+};
+/** The command a launcher starts, behind the same wrappers: `nice setsid bash` → `nice bash`. */
+function launched(words: Word[], away: boolean): Word[] | null {
+  const w = commandIndex(words);
+  const name = w < words.length ? baseName(words[w].value) : '';
+  const how = Object.hasOwn(LAUNCHERS, name) ? LAUNCHERS[name] : undefined;
+  if (!how || (how.away ?? false) !== away) return null;
+  let k = w + 1;
+  const options = () => { while (k < words.length && words[k].value.startsWith('-') && words[k].value !== '--') k += how.values?.test(words[k].value) ? 2 : 1; };
+  options();
+  if (how.sub) {
+    if (words[k]?.value === 'compose') { k++; options(); }
+    if (!how.sub.includes(words[k]?.value)) return null;
+    k++;
+    options();
+  }
+  if (words[k - 1]?.value === '-m' || words[k - 1]?.value === '--module') return null; // `uv run -m pytest`
+  k += how.skip ?? 0;
+  const dashes = words.findIndex((x, i) => i >= k && x.value === '--');
+  if (words[k]?.value === '--') k++;
+  else if (dashes !== -1 && (name === 'kubectl' || name === 'oc' || name === 'mise')) k = dashes + 1;
+  return k < words.length ? [...words.slice(0, w), ...words.slice(k)] : null;
+}
+/** `env -S "bash -s"`: the text is the command. */
+function splitString(words: Word[]): Word[] | null {
+  const at = words.findIndex((x) => /^(?:-[iv0]*S|--split-string)/.test(x.value));
+  if (at < 1 || at > 12 || !words.slice(0, at).some((x) => baseName(x.value) === 'env')) return null;
+  const glued = words[at].value.replace(/^(?:-[iv0]*S|--split-string=?)/, '');
+  const text = glued || words[at + 1]?.value;
+  return text ? [...cutIntoWords(text, true, 'plain').tokens.filter((t): t is Word => t.op === undefined), ...words.slice(at + (glued ? 1 : 2))] : null;
 }
 
 /** `>` and `<` with the file they name, at the start of a word. Without `input`: not `<<EOF` and `<<<`, which hold text and no file name. */
@@ -583,6 +728,21 @@ export function readAs(words: Word[], wanted: Iterable<string> = []): Word[][] {
     }
     if (spelled !== form) forms.push(spelled);
   }
+  // What a launcher starts is read as well, and so is what that starts (`setsid uv run python`).
+  for (const form of [...forms]) {
+    let inner = form;
+    for (let tries = 0; tries < 64; tries++) {
+      const next = launched(inner, false) ?? splitString(inner);
+      if (!next) break;
+      inner = next;
+      spend(inner.length);
+    }
+    if (inner === form) continue;
+    forms.push(inner);
+    const w = commandIndex(inner);
+    const name = w < inner.length ? programName(inner[w], wanted) : '';
+    if (name !== '' && name !== baseName(inner[w].value)) forms.push([...inner.slice(0, w), plainWord(name), ...inner.slice(w + 1)]);
+  }
   return forms;
 }
 
@@ -604,7 +764,8 @@ const CHECKS_ONLY: Record<string, RegExp> = { node: /^(?:-c|--check)$/, nodejs: 
 const SHELL_VALUES = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
 const SSH_VALUES = /^-[bcDEeFIiJLlmOopQRSWw]$/;
 const STDIN_FILE = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
-const READER_NAMES = ['python3', 'python', 'node', 'perl', 'ruby', 'ssh', ...SHELLS];
+/** The shells first, and `ssh` last: `*h` may be any of them, and a shell here is the strongest reading. */
+const READER_NAMES = [...SHELLS, 'python3', 'python', 'node', 'perl', 'ruby', 'ssh'];
 
 /** `ssh host` and `ssh host bash`: the input runs on the other computer. */
 function farInput(args: string[], depth: number): 'far shell' | 'other' | null {
@@ -613,7 +774,7 @@ function farInput(args: string[], depth: number): 'far shell' | 'other' | null {
     if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
     k += SSH_VALUES.test(args[k]) ? 2 : 1;
   }
-  if (k + 1 >= args.length) return 'far shell';
+  if (k + 1 >= args.length) return args[k]?.startsWith('git@') ? null : 'far shell'; // `ssh -T git@github.com` only says hello
   const there = cutIntoWords(args.slice(k + 1).join(' '), true, 'plain').tokens;
   const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[], depth + 1);
   return run === 'shell' || run === 'far shell' ? 'far shell' : run && 'other';
@@ -641,11 +802,16 @@ function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'code' | '
   if (w >= words.length) {
     const wrapper = names.find((n) => WRAPPER_NAMES.has(n));
     if (wrapper === undefined || wrapper === 'exec' || wrapper === 'command' || wrapper === 'builtin') return null; // `exec 2>&1` runs nothing
+    // Alone, `env`, `time` and `nice` only print, and so does `sudo -v`. (`env -S "bash"` is read in `readAs`.)
+    if (wrapper === 'env' || wrapper === 'time' || wrapper === 'nice' || ((wrapper === 'sudo' || wrapper === 'doas') && before.some((x) => /^-[vlkKV]$/.test(x)))) return null;
     return wrapper === 'parallel' || ((wrapper === 'sudo' || wrapper === 'doas') && before.some((x) => /^-[a-zA-Z]*[si]$|^--(?:shell|login)$/.test(x))) ? 'shell' : 'other';
   }
   const name = baseName(words[w].value);
   const args = words.slice(w + 1).map((x) => x.value);
   spend(4 * words.length);
+  const inside = launched(words, true);
+  if (inside) { const run = runsInput(inside, depth + 1); return run?.endsWith('shell') ? 'far shell' : run && 'other'; } // in a container
+  if (name === 'script' && !args.some((a) => /^(?:-[a-zA-Z]*c|--command)/.test(a)) && args.filter((a) => !a.startsWith('-')).length < 2) return 'shell'; // `script -q /dev/null` starts one
   if (name === 'source' || name === '.') return args[0] !== undefined && STDIN_FILE.test(args[0]) ? 'shell' : null;
   if (name === 'ssh') {
     if (!/^(?:\/.*)?$/.test(words[w].value.slice(0, -4))) return null; // `./ssh` is the person's own script
@@ -674,7 +840,7 @@ function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'code' | '
     if (options.some((a) => /^-[a-z]*n[a-z]*$/.test(a)) && !options.some((a) => a.startsWith('+'))) return null; // `bash -n` only checks the spelling
     if (runner && commands !== -1) return runsEachLine(args[commands + 1] ?? '', before) ? 'shell' : null;
     if (commands === -1 && options.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return 'shell';
-  } else if ((reader !== 'python' && reader !== 'pypy' && options.includes('-v')) || options.includes('-V') || options.includes('--test') || options.some((a) => GLUED_CODE[reader!]?.test(a) || CHECKS_ONLY[reader!]?.test(a))) return null;
+  } else if ((reader !== 'python' && reader !== 'pypy' && options.includes('-v')) || options.some((a) => /^-(?:V+|h)$/.test(a)) || (reader === 'php' && options.some((a) => a === '-m' || a === '-i')) || options.includes('--test') || options.some((a) => GLUED_CODE[reader!]?.test(a) || CHECKS_ONLY[reader!]?.test(a))) return null;
   if (reader === 'php' && args[k] === '--') return runner ? 'other' : 'code'; // `php -- --quiet`: a script never stands there
   if (args[k] === '--' || (isShell && args[k] === '-')) k++; // to a shell a lone `-` only ends its options; to `python3 -` the code comes in
   if (args[k] !== undefined && args[k] !== '-' && !STDIN_FILE.test(args[k])) return null;
@@ -726,13 +892,16 @@ function escapesOut(text: string): string | null {
 /** What `printf` writes, or null when it is more than texts put together. */
 function printed(format: string, values: string[]): string | null {
   const piece = escapesOut(format);
+  let odd = false;
+  const spelled = (value: string): string => { const text = escapesOut(value); odd ||= text === null; return text ?? ''; }; // `%b` writes `\n` out
   if (piece === null || /%(?![%sbq])/.test(piece)) return null;
   const room = 4 * (format.length + values.join(' ').length) + 100;
   let out = '';
   let at = 0;
   do {
     const from = at;
-    out += piece.replace(/%([%sbq])/g, (_, c: string) => (c === '%' ? '%' : values[at++] ?? ''));
+    out += piece.replace(/%([%sbq])/g, (_, c: string) => (c === '%' ? '%' : c === 'b' ? spelled(values[at++] ?? '') : values[at++] ?? ''));
+    if (odd) return null;
     spend(piece.length);
     if (out.length > room) return null; // a long format repeated for many words
     if (at === from) break;
@@ -793,13 +962,13 @@ function pipedIntoShell(rest: string): boolean {
  * `unread`: one of them runs text that cannot be known. An interpreter without a script (`curl … | python3`)
  * counts too, but text typed in the command is left to it: that is no shell command. `python3 -m json.tool` and `node script.js` read data.
  */
-function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread: boolean } {
+function shellInput(tokens: Token[]): { texts: string[]; unread: boolean } {
   const texts: string[] = [];
   let unread = false;
   let words: Word[] = [];
   let fed: ReturnType<typeof writes> | null = null;
   let held = false; // inside `| ( … )` or `| while …; do … done` every command gets the input
-  for (const token of [...tokens, { op: 'end' } as Op]) {
+  for (const [i, token] of [...tokens, { op: 'end' } as Op].entries()) {
     if (token.op === undefined) { words.push(token); continue; }
     const op = token.op;
     const typed = words;
@@ -812,6 +981,15 @@ function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread:
       continue;
     }
     if (fed && KEYWORD_GROUPS.has(typed[0].value)) held = true;
+    // `source <(curl …)`
+    if (op === '(' && typed.at(-1)!.bare?.[0] && /^0?<$/.test(typed.at(-1)!.value) && typed.some((x) => x.value === 'source' || x.value === '.')) {
+      let end = i;
+      while (end < tokens.length && tokens[end].op !== ')') end++;
+      spend(40 * (end - i));
+      if (handsOnText(tokens.slice(i + 1, end), true)) unread = true;
+    }
+    // `curl … | $X`: the variable may well name a shell. With words behind it (`| $JQ .a`) it is a program of its own.
+    if (fed?.texts === null && !held && typed[0].vars.length > 0 && isOneExpansion(typed[0]) && typed.slice(1).every((x) => x.value === '-' || x.value === '-s')) unread = true;
     const runs = readAs(typed, READER_NAMES).map((form) => runsInput(form));
     const shell = runs.includes('shell') || runs.includes('far shell');
     const near = runs.includes('shell') || runs.includes('code');
