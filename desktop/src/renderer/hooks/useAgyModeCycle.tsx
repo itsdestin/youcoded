@@ -5,7 +5,8 @@ import { useFirstTimeGate } from '../components/FirstTimeWarning';
 import { getAgySide, setAgyModePending } from '../state/agy-side-store';
 import { AUTO_SETTLE_MS, applyAgyMode, isLooseAgyMode, nextAgyMode } from '../state/agy-mode';
 
-export function useAgyModeCycle(): { cycle: (sessionId: string) => void; gate: (proceed: () => void, declined?: () => void) => void; dialog: ReactNode } {
+/** `shown` is the chat on screen. */
+export function useAgyModeCycle(shown: string | null): { cycle: (sessionId: string) => void; gate: (proceed: () => void, declined?: () => void) => void; dialog: ReactNode } {
   const { gate, dialog } = useFirstTimeGate('agy-auto');
   /** A loose mode waiting to be switched on. */
   const held = useRef<{ sessionId: string; mode: string; timer: ReturnType<typeof setTimeout> } | null>(null);
@@ -17,7 +18,8 @@ export function useAgyModeCycle(): { cycle: (sessionId: string) => void; gate: (
     setAgyModePending(was.sessionId, false);
     return was;
   }, []);
-  useEffect(() => () => { drop(); }, [drop]);
+  // WHY also when another chat is opened: Auto would come on where nobody is looking. The chip there still says the mode it is really in.
+  useEffect(() => () => { drop(); }, [drop, shown]);
 
   const go = useCallback((sessionId: string, mode: string) => {
     const retry = () => { if (getAgySide(sessionId).modeId !== mode) go(sessionId, mode); };

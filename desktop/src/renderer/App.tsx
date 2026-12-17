@@ -3488,7 +3488,7 @@ function AppInner() {
   const { gate: gateSkip, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
   const { gate: gateSmallModel, dialog: smallModelWarning } = useFirstTimeGate('small-model');
   const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
-  const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle();
+  const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
 
   const cycleNativePermission = useCallback(async () => {
     if (!sessionId) return;

@@ -25,7 +25,8 @@ const press = () => fireEvent.click(chip());
 const settle = () => act(() => { vi.advanceTimersByTime(AUTO_SETTLE_MS); });
 const warning = () => screen.queryByRole('dialog', { name: 'Before you pick Auto' });
 
-function Bar() { const { cycle, dialog } = useAgyModeCycle(); return <><StatusBar {...({ statusData: {}, provider: 'antigravity', sessionId: S, onCyclePermission: () => cycle(S) } as any)} />{dialog}</>; }
+let showChat: (id: string) => void;
+function Bar() { const [shown, setShown] = React.useState(S); showChat = setShown; const { cycle, dialog } = useAgyModeCycle(shown); return <><StatusBar {...({ statusData: {}, provider: 'antigravity', sessionId: S, onCyclePermission: () => cycle(S) } as any)} />{dialog}</>; }
 beforeEach(() => {
   vi.useFakeTimers();
   resetAgySideForTests(); clearChatNotice(S);
@@ -111,6 +112,16 @@ describe('Auto', () => {
     report('plan', [...MODES.filter((m) => m.value !== 'auto'), { value: 'turbo', name: 'Turbo' }]);
     press();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  it('opening another chat during the wait drops it: nothing is switched on out of sight, and coming back does not bring it back', () => {
+    markAcknowledged('agy-auto');
+    report('plan'); press();
+    act(() => { showChat('other-chat'); });
+    expect(getAgySide(S).modePending).toBeFalsy();
+    act(() => { showChat(S); });
+    settle();
     expect(asked).toEqual([]);
   });
 
