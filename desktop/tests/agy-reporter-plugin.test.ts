@@ -209,6 +209,21 @@ describe('AgyReporterPlugin', () => {
     expect(r.installs()).toBe(1); // the first chat's own; none after Remove
   });
 
+  it('a removed plugin stays removed when the state file becomes unreadable during the check, which is then done at the next chat', async () => {
+    const r = rig();
+    await (await r.chat()).remove();
+    const plugin = r.app();
+    let reading: { mockRestore(): void } | undefined;
+    r.agy.whileListing = async () => { reading ??= vi.spyOn(fs.promises, 'readFile').mockRejectedValue(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })); };
+    try { await plugin.beforeChat(); } finally { reading?.mockRestore(); }
+    expect(r.installs()).toBe(1); // the first chat's own
+    expect(r.logs).toHaveLength(1);
+    await plugin.beforeChat();
+    expect(r.count('list')).toBeGreaterThan(2);
+    expect(r.installs()).toBe(1);
+    expect(r.ours()).toBeUndefined();
+  });
+
   it('a garbled state file counts as never asked', async () => {
     const r = rig();
     fs.mkdirSync(r.yc, { recursive: true });

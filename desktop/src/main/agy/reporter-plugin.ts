@@ -213,7 +213,7 @@ export class AgyReporterPlugin {
     const agy = await this.findAgy();
     const tooOld = olderThan(await this.agyVersion(agy), OLDEST_AGY);
     const found = await this.find(agy);
-    const state = await this.readState();
+    const state = await this.readForSaving();
     // We installed it and it is gone, so the person removed it; or they removed it here, whatever we had noted about a version.
     if (!found && (state.version || state.removed)) {
       if (!state.removed) await this.save({ removed: true, paused: undefined });
