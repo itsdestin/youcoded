@@ -50,6 +50,7 @@ import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { joinDrafts, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
+import { NOT_CONNECTED_DRAFT_KEPT } from '../state/not-connected';
 import { reportSendFailure } from '../state/native-send-copy';
 import { raiseCommandNotHere } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
@@ -894,7 +895,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // waits for you to press Send. It is NOT queued — queueing is what let a message the
       // app had already reported as failed run minutes later, after a reconnect.
       if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
 
@@ -1123,7 +1124,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // swallowed by Ink's paste buffer. No renderer-side setTimeout needed.
       // A false return means the connection is down: keep the draft (R2).
       if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return;
       }
       window.claude.session.sendInput(sessionId, val + '\r');
@@ -1461,7 +1462,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   // emptied as if the line had gone through and the words were lost.
                   // Same check, same sentence as the composer's own send path.
                   if (window.claude.session.canSend?.() === false) {
-                    onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+                    onToast?.(NOT_CONNECTED_DRAFT_KEPT);
                     return;
                   }
                   // Terminal mode: send text + Enter directly to PTY.

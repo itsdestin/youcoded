@@ -9,7 +9,8 @@ vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).
 vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('FitAddon'));
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
-import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
+import { dispatchSlashCommand, runsWithoutConnection } from '../src/renderer/state/slash-command-dispatcher';
+import { expandWithAliases, YOUCODED_COMMANDS } from '../src/main/youcoded-commands';
 import { summariseAndContinue } from '../src/renderer/state/native-slash-actions';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
@@ -21,6 +22,15 @@ budgetCpuPerTest();
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const OFFLINE = 'Not connected — try again when you reconnect.';
+
+const withScreen = (canSend: boolean) => {
+  const said: string[] = [];
+  const hear = (e: Event) => said.push((e as CustomEvent).detail.message);
+  window.addEventListener(APP_NOTICE_EVENT, hear);
+  const native = { compact: vi.fn().mockResolvedValue({ ok: true }), continueTurn: vi.fn() };
+  (window as any).claude = { capabilities: {}, session: { canSend: () => canSend }, native };
+  return { said, native, done: () => window.removeEventListener(APP_NOTICE_EVENT, hear) };
+};
 
 describe('the context window in the status bar', () => {
   async function mount(provider: string) {
@@ -57,16 +67,87 @@ describe('the context window in the status bar', () => {
   });
 });
 
-describe('the other ways to ask', () => {
-  const withScreen = (canSend: boolean) => {
-    const said: string[] = [];
-    const hear = (e: Event) => said.push((e as CustomEvent).detail.message);
-    window.addEventListener(APP_NOTICE_EVENT, hear);
-    const native = { compact: vi.fn().mockResolvedValue({ ok: true }), continueTurn: vi.fn() };
-    (window as any).claude = { capabilities: {}, session: { canSend: () => canSend }, native };
-    return { said, native, done: () => window.removeEventListener(APP_NOTICE_EVENT, hear) };
-  };
+// WHY its own block: choosing from the list empties the message box, so "your message is still here" was said over an empty box.
+describe('the command and skill list, while disconnected', () => {
+  const KEPT = 'Not connected — your message is still here. Send it again when you reconnect.';
+  const skill = (id: string, prompt: string) => ({ id, displayName: id, description: `${id} skill`, category: 'work', prompt, source: 'self', type: 'prompt', visibility: 'private' });
+  const box = () => screen.getByPlaceholderText(/Message/) as HTMLTextAreaElement;
 
+  async function mount(provider: string) {
+    const asked: string[] = [];
+    const note = (name: string) => vi.fn(async () => { asked.push(name); return { ok: true, status: 'done' }; });
+    const over = (api: any, with_: Record<string, unknown>) => new Proxy(api, { get: (t, k) => (k in with_ ? with_[k as string] : Reflect.get(t, k)) });
+    let side: ((e: any) => void) | undefined;
+    await mountAgyApp({ sessions: [agySession({ provider })], beforeRender: () => {
+      const { commands, skills, on } = window.claude as any;
+      (window.claude as any).on = over(on, { agySideUpdate: (cb: any) => { side = cb; return () => {}; } });
+      (window.claude as any).commands = over(commands, { list: async () => [...await commands.list(), { name: '/deploy', description: 'A command file', source: 'filesystem', clickable: true }] });
+      (window.claude as any).skills = over(skills, { list: async () => [skill('slash-skill', '/slash-skill'), skill('plain-skill', 'Write a summary')] });
+      window.claude.native = over(window.claude.native, { compact: note('compact'), clear: note('clear'), send: note('send'), invokeSkill: note('skill') });
+      window.claude.session = over(window.claude.session, { canSend: () => false, queue: { action: note('queue') }, control: note('control'), sendInput: () => { asked.push('input'); return false; } });
+    } });
+    await screen.findByPlaceholderText(/Message/);
+    if (provider === 'antigravity') act(() => side!({ sessionId: AGY_ID, update: { kind: 'commands', commands: [{ name: 'review', description: 'Review the code' }, { name: 'goal', description: 'Set a goal', input: { hint: 'the goal' } }] } }));
+    const compass = await screen.findByRole('button', { name: 'Browse skills' }); // kept: a press animates over its label
+    /** Opens the list with the compass button, searches, and presses the card. */
+    const choose = async (card: string) => {
+      fireEvent.click(compass);
+      fireEvent.change(await screen.findByPlaceholderText(/Search/), { target: { value: card.replace('/', '') } });
+      await act(async () => { fireEvent.click(await screen.findByText(card)); });
+    };
+    return { asked, choose };
+  }
+
+  it.each([
+    ['claude', ['/clear', '/compact', '/new', '/deploy', 'slash-skill', 'plain-skill']],
+    ['native', ['/clear', '/compact', '/new', 'slash-skill']],
+    ['antigravity', ['/clear', '/review', 'slash-skill', 'plain-skill']],
+  ])('%s chat: what would be sent is refused, the box keeps what was typed, and the words are true', async (provider, cards) => {
+    const { asked, choose } = await mount(provider);
+    for (const card of cards) {
+      fireEvent.change(box(), { target: { value: '' } });
+      await choose(card);
+      expect(await screen.findByText(OFFLINE), `${card}, empty box`).toBeInTheDocument();
+      expect(screen.queryByText(KEPT)).toBeNull();
+      fireEvent.change(box(), { target: { value: 'half a thought' } });
+      await choose(card);
+      expect(await screen.findByText(KEPT), `${card}, with a draft`).toBeInTheDocument();
+      expect(box().value, card).toBe('half a thought');
+      // Nothing went out, and no bubble claims otherwise.
+      expect(asked, card).toEqual([]);
+      expect(document.querySelector('.user-bubble'), card).toBeNull();
+    }
+  });
+
+  it('a command picked by typing "/" leaves what was typed in the box', async () => {
+    await mount('antigravity');
+    fireEvent.change(box(), { target: { value: '/' } });
+    fireEvent.change(box(), { target: { value: '/cle' } });
+    await act(async () => { fireEvent.click(await screen.findByText('/clear', { selector: 'button *' })); });
+    expect(await screen.findByText(KEPT)).toBeInTheDocument();
+    expect(box().value).toBe('/cle');
+  });
+
+  it('what needs no connection still works: Antigravity\'s commands that only fill the box', async () => {
+    const { choose } = await mount('antigravity');
+    await choose('/goal');
+    expect(box().value).toBe('/goal ');
+    expect(screen.queryByText(OFFLINE)).toBeNull();
+  });
+
+  it('every YouCoded command is sorted by what it does: only one that asks the computer for nothing runs', () => {
+    const screenOnly = withScreen(true);
+    for (const { name } of expandWithAliases(YOUCODED_COMMANDS)) {
+      const any = () => {};
+      const route = dispatchSlashCommand({ raw: name, sessionId: 's', view: 'chat', files: [], dispatch: any, timeline: [], callbacks: { onResumeCommand: any, onOpenPreferences: any, onOpenModelPicker: any, getUsageSnapshot: () => ({}) as any, onToast: any, getSessionState: () => ({ timeline: [], assistantTurns: new Map() }) as any } });
+      const asks = !route.handled || !!route.alsoSendToPty || !!route.nativeAction;
+      expect(runsWithoutConnection(name), name).toBe(!asks);
+    }
+    screenOnly.done();
+  });
+});
+
+describe('the other ways to ask', () => {
   it.each(['/compact', '/compact keep the plan', '/clear', '/reset', '/new'])('%s from the command list or a skill draws nothing and is not passed on', (raw) => {
     const box = withScreen(false);
     const dispatch = vi.fn(); const onToast = vi.fn();

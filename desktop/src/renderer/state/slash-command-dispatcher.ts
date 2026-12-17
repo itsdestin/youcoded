@@ -105,6 +105,11 @@ export type DispatcherResult =
   | { handled: false; rewritten?: string; nativeAction?: NativeSlashAction }
   | { handled: true; alsoSendToPty?: string; nativeAction?: NativeSlashAction };
 
+/** The bare commands this screen carries out by itself (a picker, a card, a copy), so they work while disconnected. Checked against the
+ *  dispatcher below by tests/compact-clear-offline.test.tsx. */
+const SCREEN_ONLY: ReadonlySet<string> = new Set(['/model', '/fast', '/effort', '/copy', '/resume', '/config', '/settings', '/cost', '/usage']);
+export const runsWithoutConnection = (raw: string): boolean => SCREEN_ONLY.has(raw.trim().toLowerCase());
+
 /**
  * Route a slash command through the central dispatcher.
  *

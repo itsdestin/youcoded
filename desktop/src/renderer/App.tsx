@@ -75,7 +75,7 @@ import { useSessionDefaults } from './hooks/useSessionDefaults';
 import { showFirstRunWelcome } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
-import { dispatchSlashCommand, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
+import { dispatchSlashCommand, runsWithoutConnection, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
 import { useStatusBarData, useStatusBarDispatch } from './hooks/useStatusBarProps';
 import { runNativeSlashAction, routeSlashResult } from './state/native-slash-actions';
 import { GameProvider, useGameState, useGameDispatch } from './state/game-context';
@@ -160,6 +160,7 @@ import { useAgyModeCycle } from './hooks/useAgyModeCycle';
 import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
+import { refusedWhileDisconnected } from './state/not-connected';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
 import { forgetNativeStartup } from './state/native-startup-store';
@@ -2642,6 +2643,13 @@ function AppInner() {
     [statusData],
   );
 
+  // Something chosen from the command and skill list that would be sent, while disconnected. WHY before the list empties the message box: what
+  // was typed stays there, so the notice that says so is true, and no bubble is drawn for something that never went out.
+  const listPressRefused = useCallback((): boolean => {
+    const draft = inputBarRef.current?.readDraftPayload();
+    return refusedWhileDisconnected(!!draft && (draft.text.trim() !== '' || draft.attachments.length > 0));
+  }, []);
+
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
       // Defensive: disabled cards should never fire onClick in the UI, but if
@@ -2651,12 +2659,15 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      const isAgy = sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity';
+      const hint = isAgy ? (entry as CommandEntry & { inputHint?: string }).inputHint : undefined;
+      // An Antigravity command with a hint only fills the box; every other one there is sent, even those YouCoded would answer by itself elsewhere.
+      if (!hint && (isAgy || !runsWithoutConnection(entry.name)) && listPressRefused()) return;
       inputBarRef.current?.clear();
 
       // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
       // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
-      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity') {
-        const hint = (entry as CommandEntry & { inputHint?: string }).inputHint;
+      if (isAgy) {
         window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: hint ? `${entry.name} ` : entry.name, send: !hint } }));
         return;
       }
@@ -2702,7 +2713,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
   );
 
   const handleSelectSkill = useCallback(
@@ -2714,6 +2725,7 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      if (!runsWithoutConnection(skill.prompt) && listPressRefused()) return;
       inputBarRef.current?.clear();
 
       // If the skill's prompt is a slash command, route it through the dispatcher
@@ -2765,7 +2777,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
