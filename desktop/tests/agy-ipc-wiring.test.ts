@@ -39,7 +39,7 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); stopConversationStore(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 /** Open one Antigravity chat through session:create. `renames` is every name a screen was told, in order. */
-async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; agyNoticeAccepted?: true } = {}) {
+async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; agyNoticeAccepted?: true; welcomeBack?: unknown } = {}) {
   let publishers!: AgyPublishers;
   vi.spyOn(AgyManager.prototype, 'bindPublishers').mockImplementation((p) => { publishers = p; });
   vi.spyOn(AgyManager.prototype, 'create').mockResolvedValue({ agySessionId: 'agy-own-conversation-id' });
@@ -52,7 +52,7 @@ async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']
   const window: any = { isDestroyed: () => false, webContents: { send: (channel: string, _id: string, name: string) => { if (channel === IPC.SESSION_RENAMED) renames.push(name); if (channel === IPC.STATUS_DATA) statuses.push(_id); } } };
   const skills: any = { configStore: { getPackages: () => ({}) }, install: vi.fn(), installMany: vi.fn(), ensureBundledPluginsInstalled: vi.fn(), ensureMigrated: vi.fn() };
   const ipc = { handle: vi.fn(), on: vi.fn() };
-  registerWithRuntime(registerIpcHandlers, ipc, sessions, window, skills);
+  registerWithRuntime(registerIpcHandlers, ipc, sessions, window, skills, undefined, undefined, undefined, undefined, undefined, undefined, undefined, opts.welcomeBack);
   const call = (channel: string, payload: unknown) => ipc.handle.mock.calls.find((c) => c[0] === channel)![1]({ sender: { id: 1 } }, payload);
   if (opts.agyNoticeAccepted) { // a window is already open and was told that the notice is still needed
     await call(IPC.SESSION_LIST, undefined);
@@ -118,6 +118,16 @@ describe('an Antigravity chat that stays on its own computer', () => {
     const copies = path.join(getConversationStore()!.root(), 'antigravity', 'transcripts');
     expect(fs.existsSync(copies) ? fs.readdirSync(copies, { recursive: true }) : []).toEqual([]);
     expect(fs.readFileSync(local, 'utf8')).toBe('{"type":"user"}\n'); // the chat's own file is left as it was
+  });
+});
+
+describe('Resume on Next Launch', () => {
+  it('remembers an Antigravity chat once it has a message, under its own id, like any other chat', async () => {
+    const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
+    const { publishers } = await openChat({ welcomeBack });
+    publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
+    publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u2', timestamp: Date.now(), data: { text: 'again' } } as never);
+    expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false]]);
   });
 });
 
