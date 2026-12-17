@@ -513,6 +513,39 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
+  it('after a lost sign-in the same chat reconnects with the same tools, and their key still works', async () => {
+    const refused = { dir: 'in' as const, msg: { jsonrpc: '2.0', id: 3, error: { code: -32000, message: 'Authentication required' } } };
+    const release = vi.fn();
+    const r = rig((n, tools) => n === 0 ? [...OPEN, out('session/prompt', 3), refused] : n === 1 ? [out('initialize', 1), res(1), out('authenticate', 2), res(2)]
+      : [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...askTurn([call(realName(tools, 'youcoded'), 'SendUserLink', { links: [{ url: 'https://example.com' }] })])], { accountLocked: false });
+    r.manager.bindAppTools(async (id, cwd) => ({ ...attach(id, cwd), release }));
+    await r.manager.create('yc-1', { cwd: project });
+    expect(await r.manager.send('yc-1', 'hello')).toMatchObject({ signedOut: true });
+    await r.manager.account.signIn();
+    await vi.waitFor(async () => expect((await r.manager.account.status()).state).toBe('signed-in'));
+    void r.manager.send('yc-1', 'hello');
+    await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
+    expect(r.hooks).toEqual([]); // the link tool is still known as YouCoded's own: no card
+    const servers = r.params('session/resume', 2).mcpServers;
+    expect(servers).toEqual(r.params('session/new').mcpServers);
+    expect(r.sent(1).map((m) => m.method)).toEqual(['initialize', 'authenticate']); // the sign-in's own agy gets no tools
+    expect(release).not.toHaveBeenCalled();
+    fs.writeFileSync(path.join(project, 'plain.md'), 'hello');
+    const answers = await ask(servers.find((s: { name: string }) => s.name.startsWith('youcoded-doc-comments')), { method: 'tools/call', params: { name: 'ReadFileComments', arguments: { path: 'plain.md' } } });
+    expect(JSON.stringify(answers[0])).toContain('No comments on plain.md');
+  });
+
+  it('a chat that could not start for want of a sign-in gets a fresh key when it is started again under the same id', async () => {
+    const r = rig((n) => n === 0 ? [out('initialize', 1), res(1), out('session/new', 2), { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } }] : OPEN);
+    await expect(r.manager.create('yc-1', { cwd: project })).rejects.toMatchObject({ code: 'auth-required' });
+    const old = r.attached().token;
+    expect(fs.existsSync(r.params('session/new').mcpServers[0].args[1])).toBe(false);
+    await r.manager.create('yc-1', { cwd: project });
+    const file = r.params('session/new', 1).mcpServers[0].args[1];
+    expect(r.attached().token).not.toBe(old);
+    expect(fs.readFileSync(file, 'utf8')).toContain(r.attached().token);
+  });
+
   it('what crosses to agy holds no tool secret, and the private file goes with the chat', async () => {
     const r = rig(() => OPEN);
     await r.manager.create('yc-1', { cwd: project });

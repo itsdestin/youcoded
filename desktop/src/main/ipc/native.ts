@@ -136,7 +136,7 @@ async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessio
   const result = await handed.answer;
   if (result.status === 'uncertain') throw new Error(result.reason);
   // WHY more than one answer: "no longer running" is untrue when agy is running and is compacting, or turned this one message down.
-  if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : result.refused ? 'refused' as const : 'not-live' as const };
+  if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : result.signedOut ? 'signed-out' as const : result.refused ? 'refused' as const : 'not-live' as const };
   if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
   noteMilestone('first_message');
   return { status: 'sent' as const };

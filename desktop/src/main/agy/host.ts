@@ -94,7 +94,7 @@ export interface AgyHostOptions {
 export type AgySendResult =
   | { status: 'delivered'; steered: boolean }
   | { status: 'uncertain'; reason: string }
-  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy is running and turned this message down. */ refused?: true };
+  | { status: 'not-sent'; reason: string; needsReseed?: true; compacting?: true; /** agy turned this message down. */ refused?: true; /** It did so because nobody is signed in. */ signedOut?: true };
 
 export type AgyCompactionPhase = { phase: 'start'; id: string; startedAt: number } | { phase: 'end'; id: string; outcome: 'cancelled' | 'failed' };
 /** Compact and Clear answer in the built-in assistant's own reason words, so the screen says the same thing for both. */
@@ -155,6 +155,8 @@ export class AgyHost {
   get modelName(): string | undefined { return this.config ? configState(this.config).family.name : undefined; }
   /** How many messages, Compacts and Clears this chat has had: lets a late answer notice that the person has already moved on. */
   get actCount(): number { return this.acts; }
+  /** True while this chat's agy still holds a sign-in the computer no longer has: what it says then proves nothing about the sign-in now. */
+  get outdated(): boolean { return this.stale; }
 
   private newTranslator(): AcpTranslator {
     return new AcpTranslator({ sessionId: this.options.sessionId, ...(this.options.modelId ? { model: this.options.modelId } : {}) });
@@ -381,7 +383,8 @@ export class AgyHost {
     if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
     const client = this.client;
     const sessionId = this.acpSessionId;
-    if (this.state === 'dead' && !client) { adopt(); return { ok: true }; }
+    // WHY also with an old sign-in: the next message starts a new process, and only that one knows which models this account has.
+    if ((this.state === 'dead' && !client) || (this.stale && this.state === 'idle' && this.inFlight === 0)) { adopt(); return { ok: true }; }
     if (!client || !sessionId || this.state === 'starting') return { ok: false, reason: 'Antigravity is still starting this chat. Try again in a moment.' };
     try {
       await send(client, sessionId);
@@ -461,18 +464,14 @@ export class AgyHost {
       // WHY not sent: the person wrote it for a fresh conversation; after a failed Clear it would land in the old one.
       if (!cleared.ok) return { status: 'not-sent', reason: 'The conversation could not be cleared, so the message was not sent.' };
     }
-    // WHY only between turns: a running turn is left to finish on the process it started in. connect() closes the old process first.
-    if (this.stale && this.state === 'idle' && this.inFlight === 0) this.setState('dead');
+    this.dropOldSignIn();
     // WHY transparent: a crashed process is replaced on the user's next message, resuming agy's own memory of the chat.
     if (!this.destroyed && (this.state === 'dead' || this.reviving)) {
       const revived = await this.revive();
       if (!revived.ok) {
         // WHY said in the chat: nothing was sent, so no turn exists to report it; without this the person only saw "not sent".
-        if (revived.refused) {
-          if (isSignedOut(revived.refused)) this.options.onSignedOut?.();
-          this.emit(this.translator.refusal(revived.refused));
-        }
-        return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}) };
+        if (revived.refused) this.emit(this.translator.refusal(revived.refused));
+        return { status: 'not-sent', reason: revived.reason, ...(revived.needsReseed ? { needsReseed: true } : {}), ...(revived.refused ? this.refusedAs(revived.refused) : {}) };
       }
     }
     return this.sendNow(text, attachments);
@@ -517,11 +516,10 @@ export class AgyHost {
             return;
           }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
-          // WHY not when already stale: this process still held the OLD sign-in, so its refusal says nothing about the computer's sign-in now.
-          if (isSignedOut(error) && !this.stale) { this.stale = true; this.options.onSignedOut?.(); }
+          const refusal = this.refusedAs(error);
           // WHY retract: agy refused it, so the line we showed was never part of the conversation.
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
-          pending.settle({ status: 'not-sent', reason: agentWords(error), refused: true });
+          pending.settle({ status: 'not-sent', reason: agentWords(error), ...refusal });
           if (steer) {
             // WHY not promptFailed: the turn this steer tried to join is still running and will finish normally. promptFailed would close
             // the running tool as unfinished and add a session-error for a turn that did not fail (seen with the real agy).
@@ -536,8 +534,22 @@ export class AgyHost {
     });
   }
 
-  /** The computer's Antigravity sign-in changed: the next message between turns goes through a fresh process (see `stale`). */
+  /** The computer's Antigravity sign-in changed: the next message or Compact between turns goes through a fresh process (see `stale`). */
   reconnectForNextMessage(): void { this.stale = true; }
+
+  /** Between turns, let go of a process with an old sign-in; what follows then reopens the conversation as after a crash (connect() closes it). */
+  private dropOldSignIn(): void {
+    // WHY only between turns: a running turn, its open cards and its sub-agents are left to finish on the process they started in.
+    if (this.stale && this.state === 'idle' && this.inFlight === 0) this.setState('dead');
+  }
+
+  /** agy turned a message, a Compact, a Clear or a restart down. The one place that learns "signed out" from an open chat. */
+  private refusedAs(error: unknown): { refused: true; signedOut?: true } {
+    if (!isSignedOut(error)) return { refused: true };
+    // WHY not when already stale: this process still held the OLD sign-in, so its refusal says nothing about the computer's sign-in now.
+    if (!this.stale) { this.stale = true; this.options.onSignedOut?.(); }
+    return { refused: true, signedOut: true };
+  }
 
   /**
    * Compact the conversation by sending agy its own `/compact` (it lists that command). Nothing is written as a user message; the screens
@@ -552,6 +564,7 @@ export class AgyHost {
     if (this.inFlight > 0 || this.compacting || this.clearing || this.reviving) return { ok: false, reason: 'turn-in-flight' };
     if (this.state === 'starting') return { ok: false, reason: 'error', detail: 'This conversation has not finished starting.' };
     if (!this.hasContent) return { ok: false, reason: 'nothing-to-compact' };
+    this.dropOldSignIn();
     // WHY claimed before anything is awaited: a message sent in the same moment must be refused, not slipped in ahead.
     let halt!: (why: 'stopped' | 'limit') => void;
     const halted = new Promise<'stopped' | 'limit'>((resolve) => { halt = resolve; });
@@ -570,7 +583,7 @@ export class AgyHost {
         const revived = await Promise.race([this.revive(), halted]);
         if (revived === 'stopped') return ended('cancelled', 'interrupted');
         if (revived === 'limit') return ended('failed', 'error', COMPACT_UNFINISHED);
-        if (!revived.ok) return ended('failed', 'error', revived.reason);
+        if (!revived.ok) { if (revived.refused) this.offerSignIn(revived.refused); return ended('failed', 'error', revived.reason); }
       }
       const client = this.client;
       const sessionId = this.acpSessionId;
@@ -605,9 +618,9 @@ export class AgyHost {
         const ours = client === this.client;
         this.turnEnded(client, () => this.translator.compactionFailed(error, operation.spoke));
         if (overLimit) return ended('failed', 'error', COMPACT_UNFINISHED);
-        if (isSignedOut(error)) this.options.onSignedOut?.();
+        if (isSignedOut(error)) { if (ours) this.offerSignIn(error, operation.spoke); }
         else if (ours && !(error instanceof AgyProcessError)) this.options.onTurnFailed?.(); // a used-up plan is named here as after a message
-        return ended('failed', 'error', error instanceof Error ? error.message : String(error));
+        return ended('failed', 'error', agentWords(error));
       }
       const { result } = reply;
       if (client !== this.client) return ended('failed', 'error', 'Antigravity stopped before the conversation was compacted.');
@@ -618,6 +631,11 @@ export class AgyHost {
       this.options.onTurnFailed?.();
       return ended('failed', 'error', `Antigravity ended early (${String(result.stopReason)}).`);
     } finally { for (const cancel of cancelTimers) cancel(); this.compacting = null; }
+  }
+
+  /** A Compact or Clear failed. WHY a card of its own when nobody is signed in: "Couldn't compact" alone would not say what to do about it. */
+  private offerSignIn(error: unknown, alreadyShown = false): void {
+    if (this.refusedAs(error).signedOut && !alreadyShown) this.emit(this.translator.refusal(error));
   }
 
   /**
@@ -642,8 +660,8 @@ export class AgyHost {
         this.subagents = this.newSubagents();
         return { ok: true };
       } catch (error) {
-        if (isSignedOut(error)) this.options.onSignedOut?.();
-        return { ok: false, reason: 'error', detail: error instanceof Error ? error.message : String(error) };
+        this.offerSignIn(error);
+        return { ok: false, reason: 'error', detail: agentWords(error) };
       } finally { this.clearing = null; }
     })();
     return this.clearing;

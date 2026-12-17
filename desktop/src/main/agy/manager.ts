@@ -174,8 +174,13 @@ export class AgyManager {
   readonly account = new AgyAccount({
     open: () => this.openHelperClient('__agy-account__'),
     observed: () => this.observed.state,
-    // WHY the failed probe is forgotten on 'ready': the model list that could not be fetched while signed out may be asked for again at once.
-    observe: (state) => { if (state === 'ready') this.probeFailedAt = 0; this.observe(state); },
+    observe: (state) => {
+      this.observe(state);
+      if (state !== 'ready') return;
+      this.probeFailedAt = 0; // WHY: the model list that could not be fetched while signed out may be asked for again at once
+      // WHY only with a chat open and no numbers: accountChanged dropped the old account's, and only a chat shows them (see refreshUsage).
+      if (this.hosts.size > 0 && !this.deps.usage?.current()) this.deps.usage?.refresh();
+    },
     busy: () => this.opening.size > 0 || this.probing !== null,
     accountChanged: () => this.accountChanged(),
     // WHY locked unless told otherwise: forgetting to say so must never let a test copy change the real sign-in.
@@ -185,9 +190,13 @@ export class AgyManager {
 
   /** Signed in or out: whatever belonged to the sign-in that was there before is let go of, everywhere at once. */
   private accountChanged(): void {
+    this.signIn += 1;
     for (const host of this.hosts.values()) host.reconnectForNextMessage();
     this.forgetUsage();
   }
+  /** Which sign-in we are on, and which one the saved model list came from: another account may be offered other models. */
+  private signIn = 0;
+  private listSignIn = 0;
 
   /** The door (ipc-handlers) hands over the real publishers once it has them. */
   bindPublishers(publish: AgyPublishers): void { this.publish = publish; }
@@ -365,7 +374,7 @@ export class AgyManager {
   private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, tools: AgyChatTools, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
       sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}),
-      onTranscriptEvent: (event) => { this.noteAnswered(sessionId, event); this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
+      onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
         if (update.kind === 'title' && !this.takesTitle(sessionId, host.agySessionId)) return;
         this.persistSide(sessionId, opts.cwd, update); this.publish.side(sessionId, update);
@@ -388,7 +397,8 @@ export class AgyManager {
       onTurnFailed: () => { void this.explainUsedUpPlan(sessionId, opts.cwd, host); },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
-      onSetup: (setup, via) => this.onSetup(setup, via),
+      // WHY not from an outdated process: the sign-in changed while it was starting, so its answer is about the one before.
+      onSetup: (setup, via) => { if (!host.outdated) this.onSetup(setup, via); },
       onDrift: (what, data) => this.deps.log?.(`antigravity: ${what}`, { sessionId, ...data }),
       ...(this.deps.reporter ? { openReports: (onReport) => this.deps.reporter!.channel.open(onReport) } : {}),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
@@ -505,24 +515,13 @@ export class AgyManager {
     if (state === 'signed-out' || state === 'not-installed') this.forgetUsage();
   }
 
-  /** What was last observed when each chat's newest message was sent. */
-  private readonly sentUnder = new Map<string, AgyStatus>();
-  /**
-   * A turn that ends normally proves agy is signed in. WHY: a refused message sets `signed-out`, and after signing in again the same chat just
-   * works, with no start or reopen to say so; the model list went on saying "signed out".
-   * WHY only for a message sent since that observation: a turn already running when the sign-out came proves nothing about now.
-   */
-  private noteAnswered(sessionId: string, event: TranscriptEvent): void {
-    if (event.type === 'user-message') this.sentUnder.set(sessionId, this.observed);
-    else if (event.type === 'turn-complete' && event.data.stopReason === 'end_turn' && this.observed.state !== 'ready' && this.sentUnder.get(sessionId) === this.observed) this.observe('ready');
-  }
-
   /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
   status(): AgyStatus { return this.observed; }
 
   /** A successful start/resume: agy answered, so it is signed in and runnable; its answer also names the models it offers. */
   private onSetup(setup: AcpSessionSetup, via: 'new' | 'resume'): void {
     this.observe('ready');
+    this.listSignIn = this.signIn;
     // WHY keepCurrent on a resume: a resumed chat reports ITS last choice, which is not agy's default (the cache's `current`).
     void this.deps.modelCache?.record(setup, { keepCurrent: via === 'resume' }).catch((e) => this.deps.log?.('antigravity model list could not be saved', { error: String(e) }));
   }
@@ -544,7 +543,9 @@ export class AgyManager {
       // once per PROBE_RETRY_MS (counted from the observation or the last probe), and never beside a chat that is starting.
       const s = this.observed;
       const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
-      if (stale && !this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
+      // A list from before the sign-in changed is asked for again by the first read after it (or by the first chat to reconnect).
+      const otherAccount = s.state === 'ready' && this.listSignIn !== this.signIn && !(this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS);
+      if ((stale || otherAccount) && !this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
       return { data: saved, probing: false };
     }
     const failedRecently = this.probeFailedAt && now - this.probeFailedAt < PROBE_RETRY_MS;
@@ -572,11 +573,14 @@ export class AgyManager {
   /** initialize + session/new, record the answer, then close that conversation and the process. Never throws. */
   private async probe(cache: AgyModelCache): Promise<AgyModelCacheData | null> {
     let client: AgyAcpClient | null = null;
+    const signIn = this.signIn;
     try {
       client = await this.openHelperClient('__agy-model-probe__');
       await client.initialize();
       const setup = await client.newSession(os.tmpdir());
+      if (signIn !== this.signIn) return null; // signed in or out meanwhile: this answer is about the sign-in before
       this.observe('ready');
+      this.listSignIn = signIn;
       const data = await cache.record(setup);
       // WHY: an agy that answers with zero models records nothing; without this every picker open would spawn agy again and leave
       // one more empty conversation in its history.
@@ -586,6 +590,7 @@ export class AgyManager {
       await Promise.race([closing, new Promise<void>((resolve) => { const t = setTimeout(resolve, PROBE_CLOSE_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);
       return data;
     } catch (error) {
+      if (signIn !== this.signIn) return null;
       const known = this.createError(error); // records a signed-out answer; every other failure only means "no list yet"
       // WHY not-installed is exempt: a lookup costs nothing, and installing agy should be noticed on the next open, not 5 minutes later.
       if (known.code !== 'not-installed') this.probeFailedAt = (this.deps.now ?? Date.now)();
@@ -686,7 +691,6 @@ export class AgyManager {
     const cwd = storeCwd;
     this.lastAcpId.delete(sessionId);
     this.namedBy.delete(sessionId);
-    this.sentUnder.delete(sessionId);
     if (cwd && this.deps.store) await this.deps.store.flush(cwd, sessionId).catch(() => { /* benign: logged by the write itself on the next read; nothing more to do at close */ });
   }
 

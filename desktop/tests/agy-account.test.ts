@@ -7,8 +7,14 @@ import { AgyAcpClient, buildAgyEnv } from '../src/main/agy/acp-client';
 import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
 import { AgyAccount, accountFailureSentence, agyAccountLocked, type AgyAccountDeps } from '../src/main/agy/account';
 import { AgyManager } from '../src/main/agy/manager';
+import { AgyModelCache } from '../src/main/agy/model-cache';
+import type { AgyReport } from '../src/main/agy/report-channel';
+import { AgyUsageReader } from '../src/main/agy/usage';
+import { findChannel } from '../src/main/ipc/channel-table';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
+import { recordedLines } from './helpers/agy-chat';
+import { agyRigs, err, opened, say, update, type AgyRig } from './helpers/agy-manager-rig';
 
 // The computer's Antigravity sign-in over the fake agy. The cancel, no-browser and signed-out answers are real recordings (agy 1.5.32,
 // keyring blocked, no Google page opened). NOT observed here: `authenticate` succeeding and `logout`; their shapes are the ACP spec's
@@ -343,6 +349,187 @@ describe('a chat that loses its sign-in', () => {
 describe('the browser agy opens', () => {
   it('agy keeps the variables xdg-open picks the browser from (without KDE_SESSION_VERSION Plasma opened nothing)', () => {
     const desktop = { KDE_SESSION_VERSION: '6', KDE_FULL_SESSION: 'true', XAUTHORITY: '/run/x', DESKTOP_SESSION: 'plasma', XDG_CURRENT_DESKTOP: 'KDE' };
-    expect(buildAgyEnv({ ...desktop, SECRET_TOKEN: 'x' })).toEqual(desktop);
+    expect(buildAgyEnv({ ...desktop, GEMINI_API_KEY: 'x', YOUCODED_PROFILE: 'dev' })).toEqual(desktop);
+  });
+});
+
+describe('a sign-in beside everything else a chat can be doing', () => {
+  const { tmp: home, rig: chats } = agyRigs();
+  const UNLOCKED = { accountLocked: false };
+  const reopened = (...rest: Step[]): Step[] => [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...rest];
+  const signIn: Step[] = [out('initialize', 1), res(1), out('authenticate', 2), res(2)];
+  const signOut: Step[] = [out('initialize', 1), res(1, CAN_LOGOUT), out('logout', 2), res(2)];
+  const answered = (id: number, text: string): Step[] => [out('session/prompt', id), say('S', text), res(id, { stopReason: 'end_turn' })];
+  const signedOut = (method: string, id: number): Step[] => [out(method, id), err(id, -32000, 'Authentication required')];
+  const turns = (r: AgyRig, n: number) => vi.waitFor(() => expect(r.types().filter((t) => t === 'turn-complete')).toHaveLength(n));
+  const signInNow = async (r: AgyRig) => { await r.manager.account.signIn(); await vi.waitFor(async () => expect(await r.manager.account.status()).toEqual({ state: 'signed-in' })); };
+  const cards = (r: AgyRig) => r.events.filter((e) => e.type === 'session-error' && (e.data as any).errorCode === 'antigravity-signin-required');
+  const asked = (r: AgyRig, n: number) => methods(r.sent(n));
+  const offering = (id: string) => ({ models: { availableModels: [{ modelId: id, name: id }] } });
+
+  it('the limits, the model list and the open chat all follow: signed out, then in to another account', async () => {
+    const usageAnswer = fs.readFileSync(path.join(REAL, 'usage.json'), 'utf8');
+    let clock = 1_000_000; const waiting: Array<() => void> = [];
+    const run = vi.fn(async () => ({ code: 0, stdout: usageAnswer, stderr: '' }));
+    const usage = new AgyUsageReader({ findAgy: async () => '/bin/agy', run, now: () => clock, later: (fn) => { waiting.push(fn); return () => undefined; } });
+    const modelCache = new AgyModelCache(path.join(home, 'models.json'));
+    const r = chats([opened('S', offering('first')), signOut, signIn, [...opened('P', offering('second')), out('session/close', 3), res(3)], reopened(...answered(3, 'hi'))], { ...UNLOCKED, usage, modelCache, now: () => Date.parse('2026-12-16T22:00:00Z') });
+    const families = async () => (await r.manager.modelsNow()).data?.families.map((f) => f.id);
+    await r.manager.create('c', { cwd: home });
+    await vi.waitFor(() => expect(r.manager.usageForStatus()).not.toBeNull());
+    await vi.waitFor(async () => expect((await modelCache.read())?.families.map((f) => f.id)).toEqual(['first']));
+    expect(await families()).toEqual(['first']);
+
+    await r.manager.account.signOut();
+    expect(r.manager.usageForStatus()).toBeNull();
+    expect(r.manager.status().state).toBe('signed-out');
+
+    await signInNow(r);
+    clock += 60_000; for (const fn of waiting.splice(0)) fn(); // the one read a minute
+    await vi.waitFor(() => expect(r.manager.usageForStatus()).not.toBeNull()); // without waiting for a message
+    expect(run).toHaveBeenCalledTimes(2);
+    await families(); // the first look starts the one question to agy and is not held up by it
+    await vi.waitFor(async () => expect(await families()).toEqual(['second']));
+    expect(r.clients).toHaveLength(4);
+    expect(await r.manager.send('c', 'hello')).toMatchObject({ status: 'delivered' });
+    await turns(r, 1);
+    expect(asked(r, 0)).not.toContain('session/prompt');
+    expect(r.sent(4).find((m) => m.method === 'session/resume')!.params).toMatchObject({ sessionId: 'S' });
+  });
+
+  it('signing in to another account without signing out first drops the old limits at once', async () => {
+    const usageAnswer = fs.readFileSync(path.join(REAL, 'usage.json'), 'utf8'); const waiting: Array<() => void> = [];
+    const usage = new AgyUsageReader({ findAgy: async () => '/bin/agy', run: async () => ({ code: 0, stdout: usageAnswer, stderr: '' }), now: () => 1_000_000, later: (fn) => { waiting.push(fn); return () => undefined; } });
+    const r = chats([opened('S'), signIn], { ...UNLOCKED, usage, now: () => Date.parse('2026-12-16T22:00:00Z') });
+    await r.manager.create('c', { cwd: home });
+    await vi.waitFor(() => expect(r.manager.usageForStatus()).not.toBeNull());
+    await signInNow(r);
+    expect(r.manager.usageForStatus()).toBeNull();
+    expect(waiting).toHaveLength(1); // the new account's are already asked for
+  });
+
+  it('a message added to a turn that is still running joins it, on the agy it started in', async () => {
+    const r = chats([[...opened('S'), out('session/prompt', 3), say('S', 'working'), out('session/prompt', 4), res(4, { stopReason: 'end_turn' }), res(3, { stopReason: 'end_turn' })], signIn], UNLOCKED);
+    await r.manager.create('c', { cwd: home });
+    await r.manager.send('c', 'hello');
+    await signInNow(r);
+    expect(await r.manager.send('c', 'also this')).toEqual({ status: 'delivered', steered: true });
+    await turns(r, 1);
+    expect(r.clients).toHaveLength(2);
+  });
+
+  it('a model list asked for before a sign-out neither says "signed in" afterwards nor is kept', async () => {
+    const modelCache = new AgyModelCache(path.join(home, 'late.json'));
+    const r = chats([[out('initialize', 1), res(1), out('session/new', 2), out('session/cancel'), res(2, { sessionId: 'P', ...offering('old') })], signOut], { ...UNLOCKED, modelCache });
+    const asking = r.manager.models();
+    await vi.waitFor(() => expect(asked(r, 0)).toContain('session/new'));
+    await r.manager.account.signOut();
+    r.clients[0].cancel('P'); // only lets the fake agy give its late answer
+    expect(await asking).toBeNull();
+    expect(r.manager.status().state).toBe('signed-out');
+    expect(await modelCache.read()).toBeNull();
+  });
+
+  it('a model picked after the sign-in changed waits for the new process: the old one may not have it', async () => {
+    const r = chats([opened('S'), signIn, reopened(out('session/set_model', 3), res(3), ...answered(4, 'hi'))], UNLOCKED);
+    await r.manager.create('c', { cwd: home });
+    await signInNow(r);
+    expect(await r.manager.setModel('c', 'second')).toEqual({ status: 'switched' });
+    await r.manager.send('c', 'hello');
+    expect(asked(r, 0)).not.toContain('session/set_model');
+    expect(r.sent(2).find((m) => m.method === 'session/set_model')!.params).toMatchObject({ modelId: 'second' });
+  });
+
+  it('the send answers "signed out", so the box keeps the message and no other sentence hides why; another refusal stays a refusal', async () => {
+    const send = (r: AgyRig) => findChannel('native:send')!.handler({ sessionId: 'c', text: 'look', attachments: [path.join(home, 'notes.txt')] }, { runtime: { agy: r.manager } } as never);
+    fs.writeFileSync(path.join(home, 'notes.txt'), 'x');
+    const refusedRestart = [out('initialize', 1), res(1), ...signedOut('session/resume', 2)] as Step[];
+    const r = chats([[...opened('S'), ...signedOut('session/prompt', 3)], refusedRestart, [out('initialize', 1), res(1), out('session/resume', 2), err(2, -32000, 'This account is not eligible for Antigravity.')]], UNLOCKED);
+    await r.manager.create('c', { cwd: home });
+    expect(await send(r)).toEqual({ status: 'failed', reason: 'signed-out' });
+    expect(await send(r)).toEqual({ status: 'failed', reason: 'signed-out' }); // refused while reopening, before anything was sent
+    expect(cards(r)).toHaveLength(2);
+    expect(r.sides.filter((s) => s.kind === 'message-undelivered')).toHaveLength(1);
+    expect(await send(r)).toEqual({ status: 'failed', reason: 'refused' });
+    expect(cards(r)).toHaveLength(2);
+  });
+
+  it('a Compact and a Clear that are refused offer the sign-in too, and the next one runs in a new process', async () => {
+    const r = chats([[...opened('S'), ...answered(3, 'hi'), ...signedOut('session/prompt', 4)], [out('initialize', 1), res(1), ...signedOut('session/resume', 2)],
+      [out('initialize', 1), res(1), ...signedOut('session/new', 2)], signIn, reopened(out('session/prompt', 3), res(3, { stopReason: 'end_turn' }))], UNLOCKED);
+    await r.manager.create('c', { cwd: home });
+    await r.manager.send('c', 'hello'); await turns(r, 1);
+    expect(await r.manager.compact('c')).toMatchObject({ ok: false, reason: 'error' });
+    expect(cards(r)).toHaveLength(1);
+    expect(r.manager.status().state).toBe('signed-out');
+    expect(await r.manager.compact('c')).toMatchObject({ ok: false }); // refused while reopening
+    expect(cards(r)).toHaveLength(2);
+    expect(await r.manager.clear('c')).toMatchObject({ ok: false });
+    expect(cards(r)).toHaveLength(3);
+    await signInNow(r);
+    expect(await r.manager.compact('c')).toEqual({ ok: true });
+    expect(asked(r, 4)).toEqual(['initialize', 'session/resume', 'session/prompt']);
+    expect(r.events.map((e) => e.type)).not.toContain('context-clear');
+  });
+
+  it('a sign-in during a Compact lets it finish; a refusal of it then is about the old sign-in only', async () => {
+    for (const [end, ok] of [[res(4, { stopReason: 'end_turn' }), true], [err(4, -32000, 'Authentication required'), false]] as const) {
+      const r = chats([[...opened('S'), ...answered(3, 'hi'), out('session/prompt', 4), out('session/cancel'), end], signIn, reopened(...answered(3, 'again'))], UNLOCKED);
+      await r.manager.create('c', { cwd: home });
+      await r.manager.send('c', 'hello'); await turns(r, 1);
+      const compacting = r.manager.compact('c');
+      await vi.waitFor(() => expect(asked(r, 0).filter((m) => m === 'session/prompt')).toHaveLength(2));
+      await signInNow(r);
+      expect(r.clients[0].running).toBe(true);
+      r.clients[0].cancel('S'); // only lets the fake agy end the Compact now
+      expect((await compacting).ok).toBe(ok);
+      expect(r.manager.status().state).toBe('ready');
+      expect(await r.manager.send('c', 'go on')).toMatchObject({ status: 'delivered' });
+      expect(asked(r, 2)).toContain('session/resume');
+    }
+  });
+
+  const permission: Step = { dir: 'in', msg: { jsonrpc: '2.0', id: 'ask', method: 'session/request_permission', params: {
+    sessionId: 'S', toolCall: { toolCallId: 'cmd', kind: 'execute', name: 'run_command', rawInput: { CommandLine: 'ls' } }, options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }] } } };
+  const question: Step = { dir: 'in', msg: { jsonrpc: '2.0', id: 'ask', method: 'elicitation/create', params: { ...recordedLines('ask-accept').find((l) => l.msg.method === 'elicitation/create')!.msg.params as object, sessionId: 'S', toolCallId: 'q' } } };
+  const reply: Step = { dir: 'out', msg: { jsonrpc: '2.0', id: 'ask', result: {} } };
+  it.each([['an approval', permission], ['a question', question]] as const)('%s open while the person signs in stays open and still answers the agy that asked', async (_what, ask) => {
+    const hooks: Array<{ type: string; payload: Record<string, any> }> = [];
+    const r = chats([[...opened('S'), out('session/prompt', 3), ask, reply, say('S', 'done'), res(3, { stopReason: 'end_turn' })], signIn, reopened(...answered(3, 'again'))], UNLOCKED, { hook: (e) => hooks.push(e as never) });
+    await r.manager.create('c', { cwd: home });
+    await r.manager.send('c', 'hello');
+    await vi.waitFor(() => expect(hooks).toHaveLength(1));
+    await signInNow(r);
+    expect(hooks).toHaveLength(1);
+    expect(r.manager.respondPermission(hooks[0].payload._requestId, { decision: { behavior: 'deny' } })).toBe(true);
+    await turns(r, 1);
+    expect(r.sent(0).some((m) => m.id === 'ask')).toBe(true);
+    await r.manager.send('c', 'next'); await turns(r, 2);
+    expect(asked(r, 2)).toContain('session/resume');
+  });
+
+  it('a sub-agent still at work when the turn ended keeps working through the sign-in, and is ended honestly by the message that replaces its agy', async () => {
+    const child = 'd70784cc-0000-4000-8000-000000000001';
+    const launch = ['in_progress', 'completed'].map((status) => update('S', { sessionUpdate: 'tool_call', toolCallId: 'launch', status, kind: 'other', name: 'invoke_subagent', rawInput: { Prompt: 'p', Role: 'Reader', TypeName: 'research' } }));
+    const lines: Array<(r: AgyReport) => void> = [];
+    const plugin = { beforeChat: async () => undefined, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const r = chats([[...opened('S'), out('session/prompt', 3), ...launch, out('session/cancel'), res(3, { stopReason: 'end_turn' })], signIn, reopened(...answered(3, 'again'))],
+      { ...UNLOCKED, reporter: { plugin, channel: { open: async (hear) => { lines.push(hear); return { env: {}, close: () => undefined }; } } } });
+    const statuses = () => r.events.flatMap((e) => (e.type === 'background-task' ? [(e.data as any).backgroundTask.status] : []));
+    await r.manager.create('c', { cwd: home });
+    await r.manager.send('c', 'go');
+    await vi.waitFor(() => expect(r.types()).toContain('tool-result'));
+    lines[0]({ event: 'PostToolUse', root: 'S', conversation: 'S', call: { id: 'launch', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${child}"` });
+    await signInNow(r);
+    expect(statuses()).toEqual([]);
+    expect(r.clients[0].running).toBe(true);
+    r.clients[0].cancel('S'); // only lets the fake agy end the turn now
+    await turns(r, 1);
+    await r.manager.send('c', 'next'); await turns(r, 2);
+    expect(statuses()).toHaveLength(1); // ended once, however it ended
+    expect(lines).toHaveLength(2); // the new process reports on its own line
+    const before = r.events.length;
+    lines[0]({ event: 'PostToolUse', root: 'S', conversation: child, call: { id: 's', name: 'read_file', args: {} }, result: 'x' });
+    expect(r.events).toHaveLength(before);
   });
 });

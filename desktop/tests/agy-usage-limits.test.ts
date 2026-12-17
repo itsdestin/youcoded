@@ -111,9 +111,9 @@ describe('when the limits are read', () => {
 });
 
 describe('a signed-out account', () => {
-  it('is ready again once a message sent after signing in is answered; a turn from before the sign-out says nothing', async () => {
+  it('is ready again once the next message has reopened the refused chat; a turn from before the sign-out says nothing', async () => {
     const r = rig([[...opened('A'), out('session/prompt', 3), out('session/cancel'), ...turnEnd(3)],
-      [...opened('B'), ...signedOut('session/prompt', 3), ...turn(4, 'hi')]]);
+      [...opened('B'), ...signedOut('session/prompt', 3)], [out('initialize', 1), res(1), out('session/resume', 2), res(2, {}), ...turn(3, 'hi')]]);
     await r.manager.create('a', { cwd: tmp });
     await r.manager.create('b', { cwd: tmp });
     const sending = r.manager.send('a', 'long one');
