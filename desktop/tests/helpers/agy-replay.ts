@@ -23,11 +23,12 @@ import { FAKE_AGY } from './agy-acp-harness';
 const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
-export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring',
+export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'sub-deny', 'many-tools', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring',
   'mode-auto', 'mode-auto-mcp', 'mode-accept-edits', 'mode-midturn', 'mode-plan-reply'] as const;
 /** `mode-*` (1.5.32, 2026-12-16): what each mode asks about, a mode changed during a turn, and a plan answered with "Go ahead".
  * `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
- * `cancel`: Stop while a background command and an ordinary one run. */
+ * `cancel`: Stop while a background command and an ordinary one run. `sub-deny`: "No" to one of two sub-agents. `many-tools`: one edit_file
+ * call holding several edits, manage_subagents, schedule, generate_image, manage_task status (both taken from the app: scripts/diag/agy-e2e). */
 export type AgyRecording = (typeof AGY_RECORDINGS)[number];
 /**
  * Recordings of what Antigravity handed a hook script. `hook-sub` was taken during the SAME run as the `h-sub` conversation, and
