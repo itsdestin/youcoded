@@ -808,6 +808,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     const listener = (e: Event) => {
       const d = (e as CustomEvent<{ sessionId: string; text: string; send: boolean }>).detail;
       if (!d || d.sessionId !== sessionId) return;
+      e.preventDefault(); // WHY: tells a button outside the chat (Build new theme) that a message box took it (run-settings-command.ts)
       if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
       if (!(inputRef.current?.value ?? '').trim() && attachmentsRef.current.length === 0) setText(d.text);
     };

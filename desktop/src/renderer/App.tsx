@@ -4815,6 +4815,8 @@ function AppInner() {
             })),
             sendToTerminal: (text) => guardedPtySend(sessionId, text),
             notHere: (cmd) => commandNotHere(sessionId, cmd),
+            // WHY: in an Antigravity chat the command goes through its message box; when that is not on screen nothing was sent, so say so.
+            notSent: (cmd) => setToast(`${cmd} wasn't sent: this chat's message box isn't on screen. Open the chat and try again.`),
           });
         }}
         hasActiveSession={!!sessionId}

@@ -169,6 +169,13 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
     fireEvent.keyDown(box, { key: 'Enter' });
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(S, sent, [], expect.any(String)));
   });
+  // A button outside the chat (Build new theme) must know whether a message box took its command, to say so when none did.
+  it('marks a command it took as taken, and one for another chat as not', () => {
+    mountBox('antigravity', vi.fn().mockResolvedValue({ status: 'sent' }));
+    const ask = (sessionId: string) => { const e = new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: '/goal', send: true }, cancelable: true }); act(() => { window.dispatchEvent(e); }); return e.defaultPrevented; };
+    expect(ask(S)).toBe(true);
+    expect(ask('other')).toBe(false);
+  });
   it('ignores a command chosen for another chat, and does nothing in a Claude Code chat', () => {
     const send = vi.fn();
     const box = mountBox('antigravity', send);

@@ -17,11 +17,15 @@ export interface SettingsCommandDeps {
   sendToTerminal(text: string): boolean;
   /** "/x isn't available here". */
   notHere(command: string): void;
+  /** Antigravity: no message box for this chat took the command (none is on screen), so nothing was sent. */
+  notSent(command: string): void;
 }
 
 export function runSettingsCommand(command: string, deps: SettingsCommandDeps): void {
   if (deps.provider === 'antigravity') {
-    window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId: deps.sessionId, text: command, send: true } }));
+    // WHY cancelable: the chat's message box marks a command it took (InputBar); with none on screen nothing is sent, and the person is told.
+    const taken = !window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId: deps.sessionId, text: command, send: true }, cancelable: true }));
+    if (!taken) deps.notSent(command);
     return;
   }
   if (deps.runThroughDispatcher(command)) return;

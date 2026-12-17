@@ -5,10 +5,11 @@ import { runSettingsCommand, type SettingsCommandDeps } from '../src/renderer/st
 import { AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
 
 const deps = (provider: string, over: Partial<SettingsCommandDeps> = {}): SettingsCommandDeps => ({
-  sessionId: 's1', provider, runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), ...over,
+  sessionId: 's1', provider, runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent: vi.fn(), ...over,
 });
 const heard: unknown[] = [];
-const listen = (e: Event) => heard.push((e as CustomEvent).detail);
+// Stands in for the chat's message box, which marks a command it took (InputBar).
+const listen = (e: Event) => { heard.push((e as CustomEvent).detail); e.preventDefault(); };
 afterEach(() => { window.removeEventListener(AGY_COMMAND_EVENT, listen); heard.length = 0; });
 
 describe('a command button outside the chat', () => {
@@ -18,7 +19,15 @@ describe('a command button outside the chat', () => {
     runSettingsCommand('/theme-builder', d);
     expect(heard).toEqual([{ sessionId: 's1', text: '/theme-builder', send: true }]);
     expect(d.notHere).not.toHaveBeenCalled();
+    expect(d.notSent).not.toHaveBeenCalled();
     expect(d.sendToTerminal).not.toHaveBeenCalled();
+  });
+
+  it('in an Antigravity chat whose message box is not on screen: says it was not sent, instead of doing nothing', () => {
+    const d = deps('antigravity');
+    runSettingsCommand('/theme-builder', d);
+    expect(d.notSent).toHaveBeenCalledWith('/theme-builder');
+    expect(d.notHere).not.toHaveBeenCalled();
   });
 
   it('in a Claude Code chat: through the dispatcher, else typed into its terminal', () => {
