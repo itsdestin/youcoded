@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
+import { AgyProcessError } from '../src/main/agy/acp-types';
 import { parseConfigOptions } from '../src/main/agy/config-options';
 import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyStore } from '../src/main/agy/store';
@@ -45,15 +46,17 @@ function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tm
       const log = path.join(tmp, `sent-${n++}.jsonl`); fs.writeFileSync(log, ''); logs.push(log);
       const client = new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, scripts[Math.min(clients.length, scripts.length - 1)]], env: { AGY_FAKE_CONFIG: '1', AGY_FAKE_LOG: log }, closeGraceMs: 5000 });
       clients.push(client);
+      rigged.beforeUse?.(client);
       return client;
     } }),
   });
   managers.push(manager);
   const configs = () => sides.flatMap((s) => (s.kind === 'config' ? [s as unknown as AgyConfigState] : []));
-  return {
-    manager, store, clients, configs, shown: () => configs().at(-1)?.mode,
+  const rigged = {
+    beforeUse: undefined as ((client: AgyAcpClient) => void) | undefined, manager, store, clients, configs, shown: () => configs().at(-1)?.mode,
     asked: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.params?.configId === 'mode').map((m) => m.params.value),
   };
+  return rigged;
 }
 const saved = async (store: AgyStore) => (await store.locate('yc-1'))?.mode;
 async function chosen(mode: string) {
@@ -81,6 +84,22 @@ describe('choosing a mode', () => {
     expect(r.asked()).toEqual(['auto']);
     expect(r.shown()).toBe('auto');
     expect(await r.manager.setMode('nope', 'plan')).toEqual({ status: 'failed', reason: 'not-live' });
+  });
+
+  it('a chat whose process has ended says it is not running, and nothing is shown as changed', async () => {
+    const r = rig([script('session/new')]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.clients[0].close();
+    expect(await r.manager.setMode('yc-1', 'plan')).toEqual({ status: 'failed', reason: 'not-live' });
+    expect(r.shown()).toBe('default');
+  });
+
+  it('an answer that names another mode is not called a success', async () => {
+    const r = rig([script('session/new')]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    vi.spyOn(r.clients[0], 'setConfigOption').mockResolvedValue({ configOptions: reported('default') });
+    expect(await r.manager.setMode('yc-1', 'plan')).toMatchObject({ status: 'failed', reason: 'error' });
+    expect(r.shown()).toBe('default');
   });
 
   it('follows and saves a mode Antigravity changed by itself', async () => {
@@ -132,6 +151,18 @@ describe('the choice survives', () => {
     await host.start();
     expect(r.asked(1)).toEqual(['auto']);
     expect(r.shown()).toBe('auto');
+  });
+
+  it('a slow answer while reopening does not close the chat: it opens in the real mode, and a late change is followed', async () => {
+    const { store, manager } = await chosen('plan');
+    await manager.destroy('yc-1');
+    const b = rig([script('session/resume', MODES, { sessionUpdate: 'current_mode_update', currentModeId: 'plan' })], store);
+    b.beforeUse = (client) => { vi.spyOn(client, 'setConfigOption').mockRejectedValue(new AgyProcessError('agy did not answer', 'timed-out')); };
+    await b.manager.resume('yc-1');
+    expect(b.shown()).toBe('default');
+    expect(await b.manager.send('yc-1', 'go')).toMatchObject({ status: 'delivered' });
+    await vi.waitFor(() => expect(b.shown()).toBe('plan'));
+    await vi.waitFor(async () => expect(await saved(store)).toBe('plan'));
   });
 
   it('unless Antigravity no longer takes it: the chip shows the real mode, and a later reopen does not jump back', async () => {

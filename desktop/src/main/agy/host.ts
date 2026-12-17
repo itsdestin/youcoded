@@ -354,7 +354,8 @@ export class AgyHost {
 
   /**
    * Put the chat back in the mode the person chose. Called each time an agy conversation is opened behind this chat (new, resumed, reseeded,
-   * or after a Clear), because agy opens every one in Default (recorded). Throws only when the process is gone.
+   * or after a Clear), because agy opens every one in Default (recorded). Throws only when the process is gone: a slow answer must not close the
+   * chat. It opens in the mode agy last reported, and if the change lands late, followMode shows and saves it.
    * WHY the saved mode is given up when agy will not take it: the chip then says what is really on, and a later reopen must not jump from
    * that to a mode that asks less.
    */
@@ -363,7 +364,7 @@ export class AgyHost {
     if (!mode || !this.config?.mode || mode === this.config.mode) return;
     if (this.config.modes.some((m) => m.value === mode)) {
       try { this.noteConfig((await client.setConfigOption(sessionId, 'mode', mode)).configOptions); }
-      catch (error) { if (error instanceof AgyProcessError) throw error; }
+      catch (error) { if (error instanceof AgyProcessError && error.kind !== 'timed-out') throw error; }
     }
     const real = this.config.mode;
     if (real === mode) return;
@@ -401,10 +402,12 @@ export class AgyHost {
    * counts from the next step). Nothing changes on screen until agy's answer says so.
    * WHY refused with no process, unlike a model: the mode decides what runs without asking, so it is never shown on a promise.
    */
-  async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (!this.client) return { ok: false, reason: 'Antigravity is not running for this chat.' };
+  async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string; notRunning?: true }> {
+    if (!this.client) return { ok: false, reason: 'Antigravity is not running for this chat.', notRunning: true };
     if (!this.config?.modes.some((m) => m.value === modeId)) return { ok: false, reason: 'Antigravity does not offer this mode.' };
-    return this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined);
+    const result = await this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined);
+    // WHY: agy can answer without an error and still name another mode. That is not what the person asked for, so it is not called a success.
+    return result.ok && this.config?.mode !== modeId ? { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` } : result;
   }
 
   /** Follow the mode agy says the chat is in. WHY not while opening: agy first reports Default, which would overwrite the saved choice. */

@@ -649,7 +649,9 @@ export class AgyManager {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'failed', reason: 'not-live' };
     const result = await host.setMode(mode);
-    return result.ok ? { status: 'switched' } : { status: 'failed', reason: 'error', detail: result.reason };
+    if (result.ok) return { status: 'switched' };
+    // WHY told apart: "Try again" cannot help a chat whose process has ended; the next message starts it again.
+    return result.notRunning ? { status: 'failed', reason: 'not-live' } : { status: 'failed', reason: 'error', detail: result.reason };
   }
 
   private async saveChoice(sessionId: string, host: AgyHost, patch: { model?: string; effort?: string }): Promise<void> {
