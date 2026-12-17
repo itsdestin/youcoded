@@ -3550,7 +3550,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       next.set(action.sessionId, {
         ...session,
         timeline: appendAbovePending(session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id),
-          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}) }),
+          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}), ...(action.clearsBefore ? { clearsBefore: action.clearsBefore } : {}) }),
       });
       return next;
     }
@@ -3610,7 +3610,10 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         // nothing is destroyed, so a clear the runtime later refuses costs a
         // stray marker rather than a conversation.
         // WHY no marker without an id (sync-fix6): a live native `context-clear` only resets the turn here; the record's `clear` line draws the divider.
-        timeline: id === undefined ? session.timeline : appendAbovePending(session.timeline,
+        // WHY the filter: this line is the answer a clear with a lost connection was waiting for. A line the screen already had is not
+        // (a reconnect may start the chat over and play it again).
+        timeline: id === undefined ? session.timeline : appendAbovePending(
+          session.timeline.filter((e) => e.kind !== 'control-failure' || e.why !== 'unanswered' || e.clearsBefore?.includes(id)),
           { kind: 'system-marker', marker: { id, timestamp: action.timestamp, label: 'Conversation cleared', variant: 'clear' } }),
       });
       return next;

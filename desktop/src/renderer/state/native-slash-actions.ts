@@ -17,7 +17,7 @@ import { getCapabilities } from '../platform';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import type { ChatAction } from './chat-types';
 import type { NativeSlashAction, DispatcherResult } from './slash-command-dispatcher';
-import type { SessionChatState } from './chat-types';
+import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
 import { busyWith, notRunning, NOTHING_TO_COMPACT, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
@@ -124,9 +124,18 @@ export async function runNativeSlashAction(
  */
 async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeActionDeps, 'compactionOperationId'>): Promise<boolean> {
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
+  const clears = () => clearMarkerIds(getSession?.(sessionId)?.timeline ?? []);
+  const clearsBefore = clears();
   try {
     result = await window.claude.native.clear(sessionId);
   } catch (err: any) {
+    // WHY not "Couldn't clear": the request went out and only its answer is missing. The "Conversation cleared" line tells; if it is
+    // not here yet, the card says nobody knows and goes when the line arrives (chat-reducer.ts CLEAR_TIMELINE).
+    if (err?.outcomeUnknown) {
+      if (clears().some((id) => !clearsBefore.includes(id))) return true;
+      dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', why: 'unanswered', clearsBefore });
+      return false;
+    }
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
 

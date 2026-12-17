@@ -79,6 +79,29 @@ describe('Compact and Clear in an Antigravity chat', () => {
     expect(screen.getByText('my first words')).toBeInTheDocument();
   });
 
+  it('a Clear whose answer was lost says nobody knows yet, and the "Conversation cleared" line takes that back', async () => {
+    const box = await mount();
+    act(() => box.live({ sessionId: AGY_ID, kind: 'clear', id: 'clear-old' })); // an earlier one, which a reconnect may play again
+    type('my first words');
+    expect(await screen.findByText('my first words')).toBeInTheDocument();
+    const lost = Object.assign(new Error('Lost the connection before the computer answered.'), { outcomeUnknown: true });
+    box.clear.mockRejectedValue(lost);
+    type('/clear');
+    const unsure = "Your computer didn't answer, so this conversation may or may not have been cleared.";
+    expect(await screen.findByText(unsure)).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't clear this conversation.")).toBeNull();
+    act(() => box.live({ sessionId: AGY_ID, kind: 'clear', id: 'clear-old' }));
+    expect(screen.getByText(unsure)).toBeInTheDocument();
+    act(() => box.live({ sessionId: AGY_ID, kind: 'clear', id: 'clear-new' }));
+    await waitFor(() => expect(screen.queryByText(unsure)).toBeNull());
+    // The line came through and only the answer was lost: it is known to have worked, so nothing is said.
+    box.clear.mockImplementation(async () => { act(() => box.live({ sessionId: AGY_ID, kind: 'clear', id: 'clear-newer' })); await waitFor(() => expect(screen.getAllByText('Conversation cleared')).toHaveLength(3)); throw lost; });
+    type('/clear');
+    await waitFor(() => expect(box.clear).toHaveBeenCalledTimes(2));
+    await act(async () => { await box.clear.mock.results[1].value.catch(() => {}); });
+    expect(screen.queryByText(unsure)).toBeNull();
+  });
+
   it('shows the same Stop button a reply has while it compacts, and Stop reaches agy', async () => {
     const box = await mount();
     const stop = () => screen.queryByRole('button', { name: 'Stop generating' });

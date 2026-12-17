@@ -62,7 +62,10 @@ export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, and it isn
 /** The words on the in-chat card. A reason we recognise gets its own sentence; otherwise the plain line, and the computer's reason (if any) sits under Details. */
 const COMPACT_SUMMARY_FAILED = 'The model couldn’t write a usable summary, so the conversation was left intact. Try again later.';
 const COMPACT_INTERRUPTED = 'Compaction stopped. The conversation was left as it was.';
-export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-failed' | 'interrupted'): string =>
+/** WHY no "connection lost": the same is true when the connection held and the computer was too slow to answer. */
+const CLEAR_UNANSWERED = "Your computer didn't answer, so this conversation may or may not have been cleared.";
+export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-failed' | 'interrupted' | 'unanswered'): string =>
+  why === 'unanswered' ? CLEAR_UNANSWERED :
   why === 'summary-failed' ? COMPACT_SUMMARY_FAILED : why === 'interrupted' ? COMPACT_INTERRUPTED : `Couldn't ${op} this conversation.`;
 
 // ---- A skill that could not run ----

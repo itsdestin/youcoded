@@ -292,11 +292,15 @@ export type TimelineEntry =
   // "Couldn't compact / clear this conversation" card (waiting-notice T4). DATA ONLY: the words and the Try again button are drawn
   // by the renderer from `op`, so the entry holds nothing that cannot be serialised. `detail` is the computer's own reason, shown only
   // folded under "Details". On screen only: it is never written to the record and never copied between screens (serializeChatState).
-  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string };
+  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] };
 
 export type ControlFailureOp = 'compact' | 'clear';
-/** The two compact failures with their own approved sentence; anything else is the plain "Couldn't …" line. */
-export type ControlFailureWhy = 'summary-failed' | 'interrupted';
+/** The two compact failures with their own approved sentence, and `unanswered` (a clear whose answer never came, so nobody can say
+ *  whether it worked); anything else is the plain "Couldn't …" line. */
+export type ControlFailureWhy = 'summary-failed' | 'interrupted' | 'unanswered';
+/** The "Conversation cleared" lines a screen holds. */
+export const clearMarkerIds = (timeline: readonly TimelineEntry[]): string[] =>
+  timeline.flatMap((e) => (e.kind === 'system-marker' && e.marker.variant === 'clear' ? [e.marker.id] : []));
 
 export interface SessionChatState {
   timeline: TimelineEntry[];
@@ -584,7 +588,8 @@ export type ChatAction =
   /** A session is about to be filled from a fresh page (main/session-open.ts): start it over, keeping rows this screen queued. */
   | { type: 'SESSION_FILL_RESET'; sessionId: string }
   /** /compact or /clear failed after it ran: draw the failure card in this chat (replaces an earlier card for the same op). */
-  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string }
+  /** `clearsBefore` (with `unanswered`): the clear lines already there when it was asked for; any other one that arrives is its answer. */
+  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] }
   /** The card's job is over (Try again worked): take it out. */
   | { type: 'CONTROL_FAILURE_CLEARED'; sessionId: string; op: ControlFailureOp }
   /** The computer's record says a turn is in flight and the page-filled copy does not show it. Only turns the indicator on. */
