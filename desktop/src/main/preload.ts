@@ -635,6 +635,10 @@ const PLAYABLE_PUSHES = new Set<string>([
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   // One-core R5-4a: the shared lines and live facts, and a Claude Code session's mode as the host read it.
   'session:live', 'session:permission-mode',
+  // WHY (Antigravity round-2 fault 1): an Antigravity chat's mode, model and context size reach a reloaded or second window ONLY in its fill.
+  // Left off this list, the computer sent them and this window dropped them, so the bar lost the mode (a chat in Auto no longer said so),
+  // the model and the plan limits. tests/preload-session-play.test.ts runs this real file and pins every kept push as playable.
+  'agy:side-update',
 ]);
 
 // ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
