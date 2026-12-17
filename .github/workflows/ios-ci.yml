@@ -37,9 +37,9 @@ on:
         type: boolean
         default: false
       runner:
-        description: 'Explore mode: Mac image (macos-26 has the iOS 26 simulator)'
+        description: 'Explore mode: Mac image (macos-15 with Xcode 26 has the iOS 26 simulator; macos-26 may queue for long)'
         type: string
-        default: 'macos-26'
+        default: 'macos-15'
       ios:
         description: 'Explore mode: iOS version to start on (prefix, e.g. 26 or 27)'
         type: string
@@ -201,6 +201,12 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             ios/runtime/package-lock.json
+      # WHY: macos-15 still has Xcode 26 beside its default; its simulator is the iOS 26 engine we want to see.
+      # Not fatal when absent (macos-26's default is already 26).
+      - name: Use the newest Xcode 26
+        run: |
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -z "$X" ] || sudo xcode-select -s "$X"
       - name: Show the toolchain and the iOS versions this Mac can run
         run: |
           ls /Applications | grep -i xcode || true
