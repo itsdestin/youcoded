@@ -11,7 +11,7 @@
 // floor can decide to fail toward asking with a reason that is true.
 
 import { namePiecesMatch, readPieces } from './wildcard-match';
-import { once, spend } from './work-limit';
+import { once, spend, withinLimit } from './work-limit';
 
 /** One `$NAME` / `${…}` expansion inside a word's value. */
 interface VarSpan {
@@ -39,6 +39,8 @@ export interface Word {
   bare?: boolean[];
   /** A `{…}` list too long to write out stands here as one `*`, and that `*` can also be a leading dot. */
   loose?: boolean;
+  /** Places in `value` where a backslash stood that the shell keeps (`"a\nb"`). Only `echo … | bash` needs to know. */
+  slashes?: number[];
   op?: undefined;
 }
 export interface Op { op: string }
@@ -49,6 +51,8 @@ export interface Tokenized {
   /** The text of every `$(…)` and backtick substitution, to be read as a
    *  command of its own (so `x=$(rm -rf ~)` and `$(<.env)` are still seen). */
   nested: string[];
+  /** A shell in it runs text that nobody can read beforehand (`curl … | bash`). */
+  unread: boolean;
 }
 
 const GLOB_CHARS = new Set(['*', '?', '[']);
@@ -190,10 +194,14 @@ export function readingsOf(command: string): Reading[] {
  *  new word at a `>` or `<` typed against the one before it (`cat .env>x`, `echo a>~/.youcoded/permissions.json`).
  *  'bash-extglob' also takes the wider wildcards (`@(a|b)`) as one `*`; bash knows them only after `extglob` was switched on. */
 export function tokenize(command: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
-  return once(`words ${backslashEscapes} ${reading} ${command}`, () => cutIntoWords(command, backslashEscapes, reading));
+  return once(`words ${backslashEscapes} ${reading} ${command}`, () => {
+    const { tokens, nested } = cutIntoWords(command, backslashEscapes, reading);
+    const { texts, unread } = shellInput(tokens, backslashEscapes);
+    return { tokens, nested: [...nested, ...texts], unread };
+  });
 }
 
-function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Tokenized {
+function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Pick<Tokenized, 'tokens' | 'nested'> {
   const asBash = reading !== 'plain';
   const out: Token[] = [];
   const nested: string[] = [];
@@ -299,7 +307,12 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       i++;
       while (i < command.length && command[i] !== '"') {
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
-        if (command[i] === '\\' && i + 1 < command.length) { push(command[i + 1]); i += 2; continue; }
+        if (command[i] === '\\' && i + 1 < command.length) {
+          if (!'$`"\\\n'.includes(command[i + 1])) (start().slashes ??= []).push(start().value.length);
+          push(command[i + 1]);
+          i += 2;
+          continue;
+        }
         if (command[i] === '$' || command[i] === '`') {
           const next = expansion(i);
           if (next !== -1) { i = next; continue; }
@@ -378,7 +391,9 @@ function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
       const before = line.slice(0, m.index).split(/[;&|(`]|\$\(/).pop() ?? '';
       const words = tokenize(before, true).tokens.filter((t): t is Word => !(t as Op).op);
       const w = commandIndex(words);
-      open = { delimiter: m[2], feeder: w < words.length ? baseName(words[w].value) : '', lines: [] };
+      const name = w < words.length ? baseName(words[w].value) : '';
+      // `cat <<EOF | bash`: the shell is what runs the text.
+      open = { delimiter: m[2], feeder: name === 'cat' && pipedIntoShell(line.slice(m.index + m[0].length)) ? 'bash' : name, lines: [] };
     }
   }
   if (open) bodies.push({ body: open.lines.join('\n'), feeder: open.feeder });
@@ -403,13 +418,18 @@ export const MAX_COMMAND = 131_072;
 /** How deep a command may sit inside others (`$(…)`, `bash -c`, `eval`, `find -exec`). Everyday ones go two or three deep. */
 const MAX_NESTING = 16;
 
-let judged: { command: string; posix: boolean; hard: boolean } | null = null;
+let judged: { command: string; posix: boolean; hard: boolean; unread: boolean } | null = null;
 /**
  * Too long, or commands inside commands too deep, to be read. (How much WORK a command may take is work-limit.ts.)
  * The floors then say nothing, EXCEPT the saved-permissions one, which is asked last and stops with "can't be confirmed".
  */
-export function tooHardToRead(command: string, posix: boolean): boolean {
-  if (judged?.command === command && judged.posix === posix) return judged.hard;
+export const tooHardToRead = (command: string, posix: boolean): boolean => judge(command, posix).hard;
+/** Does a shell run text here that nobody can read beforehand: a download, a file, a variable? */
+export const runsUnreadText = (command: string, posix: boolean): boolean => judge(command, posix).unread;
+
+function judge(command: string, posix: boolean): { hard: boolean; unread: boolean } {
+  if (judged?.command === command && judged.posix === posix) return judged;
+  let unread = false;
   const visit = (words: Word[], depth: number, reading: Reading): boolean => {
     if (depth > MAX_NESTING) return true;
     const w = commandIndex(words);
@@ -417,7 +437,10 @@ export function tooHardToRead(command: string, posix: boolean): boolean {
     const name = baseName(words[w].value);
     const args = words.slice(w + 1);
     const script = inlineShellScript(name, args);
-    if (script !== null) return measure(script, depth + 1, reading);
+    if (script !== null) {
+      if (name !== 'eval' && args.some((a) => a.value === script && isOneExpansion(a))) unread = true; // `bash -c "$(curl …)"`
+      return measure(script, depth + 1, reading);
+    }
     if (name !== 'find') return false;
     for (let i = 0; i < args.length; i++) {
       if (!FIND_EXEC.has(args[i].value)) continue;
@@ -430,7 +453,8 @@ export function tooHardToRead(command: string, posix: boolean): boolean {
   const measure = (source: string, depth: number, reading: Reading): boolean => {
     if (depth > MAX_NESTING) return true;
     const { text, bodies } = splitHeredocs(source);
-    const { tokens, nested } = tokenize(text, posix, reading);
+    const { tokens, nested, unread: here } = tokenize(text, posix, reading);
+    unread ||= here;
     let words: Word[] = [];
     for (const token of [...tokens, { op: 'end' } as Op]) {
       if ((token as Op).op === undefined) { words.push(token as Word); continue; }
@@ -440,8 +464,8 @@ export function tooHardToRead(command: string, posix: boolean): boolean {
     return nested.some((inner) => measure(inner, depth + 1, reading)) || bodies.some((h) => SHELL_FEEDERS.has(h.feeder) && measure(h.body, depth + 1, reading));
   };
   const hard = command.length > MAX_COMMAND || readingsOf(command).some((reading) => measure(command, 0, reading));
-  judged = { command, posix, hard };
-  return hard;
+  judged = { command, posix, hard, unread };
+  return judged;
 }
 
 /** The command's own name, as the shell finds it: `/usr/bin/sudo` → `sudo`. */
@@ -466,26 +490,30 @@ function programName(word: Word, wanted: Iterable<string>): string {
   return baseName(word.value);
 }
 
-/** `>/dev/null rm -rf x` runs rm: the words from the first one that is not a redirect. */
-function afterRedirects(words: Word[]): Word[] {
-  let from = 0;
-  while (from < words.length) {
-    const sign = /^(?:\d+|&)?(?:>>?[|&]?|<>|<(?![<(]))/.exec(words[from].value);
-    if (!sign || !words[from].bare?.[0]) break;
-    from += sign[0] === words[from].value ? 2 : 1; // `> file` is two words
+/** `>` and `<` with the file they name, at the start of a word. Without `input`: not `<<EOF` and `<<<`, which hold text and no file name. */
+const REDIRECT = /^(?:\d+|&)?(?:>>?[|&]?|<>|<(?![<(]))/;
+const ANY_REDIRECT = /^(?:\d+|&)?(?:>>?[|&]?|<>|<<<|<<-?|<&?)/;
+
+/** `>/dev/null rm -rf x` runs rm, and so does `rm >/dev/null -rf x`: the words that are not redirects. */
+function withoutRedirects(words: Word[], sign = REDIRECT): Word[] {
+  const left: Word[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const found = words[i].bare?.[0] ? sign.exec(words[i].value) : null;
+    if (!found) left.push(words[i]);
+    else if (found[0] === words[i].value) i++; // `> file` is two words
   }
-  return from === 0 ? words : words.slice(from);
+  return left.length === words.length ? words : left;
 }
 
 const plainWord = (value: string): Word => ({ value, glob: Array.from({ length: value.length }, () => false), vars: [], subs: [], tilde: false });
 
 /**
- * One command as typed, and as it runs when that is not plain to see: without the redirects in front, and with a program typed as a
+ * One command as typed, and as it runs when that is not plain to see: without its redirects, and with a program typed as a
  * wildcard written out. WHY the typed form stays: each check asks if ANY form makes it ask, so a second look can only add a question.
  */
 export function readAs(words: Word[], wanted: Iterable<string> = []): Word[][] {
   const forms = [words];
-  const bare = afterRedirects(words);
+  const bare = withoutRedirects(words);
   if (bare !== words) forms.push(bare);
   for (const form of [...forms]) {
     let spelled = form;
@@ -499,6 +527,224 @@ export function readAs(words: Word[], wanted: Iterable<string> = []): Word[][] {
   }
   return forms;
 }
+
+/** Programs that run commands from their input when no script is named. */
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'iex', 'invoke-expression']);
+/** Interpreters that run code from their input, under the names they are installed with (`python3.12`). */
+const CODE_READER = /^(python|pypy|ipython|node|nodejs|tsx|ts-node|ruby|irb|perl|php|deno|bun|lua|luajit|osascript|tclsh)[\d.]*$/;
+/** Their options with a separate value: what follows is not the name of a script. */
+const READER_VALUES: Record<string, RegExp> = {
+  python: /^-[WX]$/, pypy: /^-[WX]$/, node: /^(?:-r|-C|--require|--import|--loader|--conditions)$/, nodejs: /^(?:-r|-C|--require|--import|--loader|--conditions)$/, ruby: /^-[IrCE]$/, perl: /^-I$/, php: /^-[dc]$/,
+};
+const SHELL_VALUES = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
+const SSH_VALUES = /^-[bcDEeFIiJLlmOopQRSWw]$/;
+const STDIN_FILE = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
+const READER_NAMES = ['python3', 'python', 'node', 'perl', 'ruby', 'ssh', ...SHELLS];
+
+/**
+ * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'other': as code of another
+ * language, or as arguments. null: it names what it runs. Its redirects are not looked at.
+ */
+function runsInput(typed: Word[]): 'shell' | 'other' | null {
+  const words = withoutRedirects(typed, ANY_REDIRECT);
+  const w = commandIndex(words);
+  const before = words.slice(0, w).map((x) => x.value);
+  const names = before.map(baseName);
+  if (names.includes('command') && before.some((x) => /^-[pvV]*[vV]$/.test(x))) return null; // only asks where a program is
+  if (w >= words.length) {
+    const wrapper = names.find((n) => WRAPPER_NAMES.has(n));
+    if (wrapper === undefined) return null;
+    return wrapper === 'parallel' || ((wrapper === 'sudo' || wrapper === 'doas') && before.some((x) => /^-[a-zA-Z]*[si]$|^--(?:shell|login)$/.test(x))) ? 'shell' : 'other';
+  }
+  const name = baseName(words[w].value);
+  const args = words.slice(w + 1).map((x) => x.value);
+  spend(4 * words.length);
+  if (name === 'source' || name === '.') return args[0] !== undefined && STDIN_FILE.test(args[0]) ? 'shell' : null;
+  if (args.includes('--version') || args.includes('--help')) return null;
+  if (name === 'ssh') {
+    let k = 0;
+    while (k < args.length && args[k].startsWith('-')) {
+      if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
+      k += SSH_VALUES.test(args[k]) ? 2 : 1;
+    }
+    if (k + 1 >= args.length) return 'shell';
+    const there = tokenize(args.slice(k + 1).join(' '), true).tokens;
+    return there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
+  }
+  const isShell = SHELLS.has(name);
+  const reader = isShell ? undefined : CODE_READER.exec(name)?.[1];
+  if (!isShell && reader === undefined) return null;
+  const runner = names.some((n) => INPUT_RUNNERS.has(n));
+  if (isShell) {
+    if (args.some((a) => /^-[a-z]*n[a-z]*$/.test(a)) && !args.some((a) => a.startsWith('+'))) return null; // `bash -n` only checks the spelling
+    const commands = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
+    if (runner && commands !== -1) {
+      // `xargs -I{} sh -c '{}'`: each line that comes in is the command.
+      const at = before.findIndex((x) => /^-I/.test(x));
+      const mark = at === -1 ? '{}' : before[at].slice(2) || before[at + 1];
+      const script = (args[commands + 1] ?? '').replace(/^["'\s]+/, '');
+      return script === '' || script.startsWith(mark) || /^\$[@*0-9]/.test(script) ? 'shell' : null;
+    }
+    if (commands === -1 && args.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return 'shell';
+  } else if (reader !== 'python' && reader !== 'pypy' && args.includes('-v') || args.includes('-V') || args.includes('--test')) return null;
+  const takesValue = isShell ? SHELL_VALUES : READER_VALUES[reader!];
+  let k = 0;
+  if ((reader === 'deno' || reader === 'bun') && args[0] === 'run' && args.length > 1) k++;
+  for (; k < args.length && (args[k].startsWith('-') || (isShell && args[k].startsWith('+'))); k++) {
+    if (args[k] === '-' && !isShell) break; // the code comes in. To a shell a lone `-` only ends its options
+    if (takesValue?.test(args[k])) k++;
+  }
+  if (args[k] !== undefined && args[k] !== '-' && !STDIN_FILE.test(args[k])) return null;
+  return isShell && !runner ? 'shell' : 'other'; // `xargs bash` gets names of files
+}
+
+/** Is the input of this command written in the command itself (`<<EOF`, `<<<`) or a named file? */
+const namesItsInput = (words: Word[]): boolean => words.some((x) => x.bare?.[0] && /^0?<(?!\()/.test(x.value));
+
+/**
+ * One command that runs whatever it is given. WHY it is never remembered: "Always allow" for the `bash` in `echo "ls" | bash` would let any
+ * text through after it.
+ */
+export const runsWhatComesIn = (command: string): boolean => withinLimit(() => {
+  if (incoming?.command === command) return incoming.runs;
+  const runs = readingsOf(command).some((reading) => {
+    const commands: Word[][] = [[]];
+    for (const token of tokenize(splitHeredocs(command).text, true, reading).tokens) { if (token.op === undefined) commands.at(-1)!.push(token); else commands.push([]); }
+    const typed = commands.filter((words) => words.length > 0);
+    return typed.length > 0 && typed.every((words) => readAs(words, READER_NAMES).some((form) => !namesItsInput(words) && runsInput(form) !== null));
+  });
+  incoming = { command, runs };
+  return runs;
+}, () => true);
+let incoming: { command: string; runs: boolean } | null = null;
+
+const isKnown = (word: Word, span: { start: number; end: number }): boolean => /^\$\{?(?:HOME|PWD)\}?$/.test(word.value.slice(span.start, span.end));
+const isPlainText = (word: Word): boolean => word.subs.length === 0 && !word.glob.includes(true) && word.vars.every((v) => isKnown(word, v));
+/** The whole word is one `$(…)` or one variable. */
+const isOneExpansion = (word: Word): boolean => [...word.subs, ...word.vars.filter((v) => !isKnown(word, v))].some((x) => word.value.slice(0, x.start).trim() === '' && word.value.slice(x.end).trim() === '');
+
+/** The word as the shell hands it on, with the backslashes it keeps. */
+function handedOn(word: Word): string {
+  let at = 0;
+  const parts = (word.slashes ?? []).map((i) => { const part = word.value.slice(at, i); at = i; return part; });
+  return [...parts, word.value.slice(at)].join('\\');
+}
+
+const LINE_BREAKS: Record<string, string> = { n: '\n', r: '\n', t: '\t', '\\': '\\', '"': '"', "'": "'" };
+/** `\n` and its like written out; null for the ones that spell other characters. */
+function escapesOut(text: string): string | null {
+  spend(text.length);
+  let odd = false;
+  const out = text.replace(/\\([\s\S]?)/g, (all, c: string) => { if (/[xuU0-9ce]/.test(c)) odd = true; return LINE_BREAKS[c] ?? all; });
+  return odd ? null : out;
+}
+
+/** What `printf` writes, or null when it is more than texts put together. */
+function printed(format: string, values: string[]): string | null {
+  const piece = escapesOut(format);
+  if (piece === null || /%(?![%sbq])/.test(piece)) return null;
+  const room = 4 * (format.length + values.join(' ').length) + 100;
+  let out = '';
+  let at = 0;
+  do {
+    const from = at;
+    out += piece.replace(/%([%sbq])/g, (_, c: string) => (c === '%' ? '%' : values[at++] ?? ''));
+    spend(piece.length);
+    if (out.length > room) return null; // a long format repeated for many words
+    if (at === from) break;
+  } while (at < values.length);
+  return out;
+}
+
+/** The text in `<<< text`, or undefined. */
+function hereString(words: Word[]): Word | undefined {
+  const at = words.findIndex((x) => x.bare?.[0] && /^0?<<</.test(x.value));
+  if (at === -1) return undefined;
+  const from = words[at].value.indexOf('<<<') + 3;
+  return words[at].value.length > from ? wordTail(words[at], from) : words[at + 1];
+}
+
+/** What this command writes, read as commands: every way to read it. null when that cannot be known. `heredoc`: the text stands below. */
+function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean } {
+  const words = withoutRedirects(typed, ANY_REDIRECT);
+  const w = commandIndex(words);
+  const name = w < words.length ? baseName(words[w].value) : '';
+  let args = words.slice(w + 1);
+  if (name === 'cat' && args.length === 0) {
+    const text = hereString(typed);
+    if (text) return { texts: isPlainText(text) ? [handedOn(text)] : null };
+    return typed.some((x) => x.bare?.[0] && /^0?<<(?!<)/.test(x.value)) ? { texts: [], heredoc: true } : { texts: null };
+  }
+  if ((name !== 'echo' && name !== 'printf') || !args.every(isPlainText)) return { texts: null };
+  if (name === 'printf') {
+    if (args[0]?.value === '--') args = args.slice(1);
+    const text = args.length ? printed(handedOn(args[0]), args.slice(1).map(handedOn)) : '';
+    return { texts: text === null ? null : [text] };
+  }
+  let from = 0;
+  while (from < args.length && /^-[neE]+$/.test(args[from].value)) from++;
+  const text = args.slice(from).map(handedOn).join(' ');
+  if (!text.includes('\\')) return { texts: [text] };
+  const spelled = escapesOut(text);
+  // bash writes `\x72` as typed unless told otherwise (`-e`).
+  if (spelled === null) return { texts: args.slice(0, from).some((a) => a.value.includes('e')) ? null : [text] };
+  return { texts: [text, spelled] };
+}
+
+/** Does what stands right of a heredoc's `<<EOF` hand its text to a shell (`| bash`)? */
+function pipedIntoShell(rest: string): boolean {
+  if (!rest.includes('|')) return false;
+  const { tokens } = tokenize(rest, true);
+  const pipe = tokens.findIndex((t) => t.op !== undefined);
+  if (tokens[pipe]?.op !== '|') return false;
+  const after = tokens.slice(pipe + 1);
+  const start = after.findIndex((t) => t.op === undefined);
+  if (start === -1) return false;
+  const end = after.findIndex((t, i) => i > start && t.op !== undefined);
+  return readAs(after.slice(start, end === -1 ? undefined : end) as Word[]).some((form) => runsInput(form) === 'shell');
+}
+
+/**
+ * The texts that shells in this line run from their input (`echo "rm x" | bash`, `bash <<< "rm x"`), to be read like any other command.
+ * `unread`: one of them runs text that cannot be known. WHY only for shells: `python3 -m json.tool` or `node script.js` read data.
+ */
+function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread: boolean } {
+  const texts: string[] = [];
+  let unread = false;
+  let words: Word[] = [];
+  let fed: ReturnType<typeof writes> | null = null;
+  let held = false; // inside `| ( … )` or `| while …; do … done` every command gets the input
+  const take = (input: ReturnType<typeof writes>) => { if (input.texts === null || input.heredoc) unread = true; else texts.push(...input.texts); };
+  for (const token of [...tokens, { op: 'end' } as Op]) {
+    if (token.op === undefined) { words.push(token); continue; }
+    const op = token.op;
+    const typed = words;
+    words = [];
+    if (typed.length === 0) {
+      if (op === '(' && fed) held = true;
+      else if (op === ')') { held = false; fed = null; }
+      else if (op === '|') fed = { texts: null }; // what a group `( … )` wrote
+      else if (op === '\n' && fed?.heredoc) fed = { texts: null }; // the shell stands below the text
+      continue;
+    }
+    if (fed && KEYWORD_GROUPS.has(typed[0].value)) held = true;
+    if (readAs(typed).some((form) => runsInput(form) === 'shell')) {
+      const last = typed.at(-1)!;
+      const own = [...typed].reverse().find((x) => x.bare?.[0] && /^0?<(?!\()/.test(x.value));
+      const text = hereString(typed);
+      if (op === '(' && last.bare?.[0] && /^0?<$/.test(last.value)) unread = true; // `bash <(curl …)`
+      else if (own === undefined) { if (fed) take(fed.heredoc && !held ? { texts: [] } : fed); }
+      else if (text) take({ texts: isPlainText(text) ? [handedOn(text)] : null });
+      else if (!/^0?<</.test(own.value) && (own.value.replace(/^0?</, '') || typed[typed.indexOf(own) + 1]?.value) !== '/dev/null') unread = true; // `bash < x.sh`
+    }
+    if (op === '|') { if (!held) fed = writes(typed); }
+    else if (op === '(') { if (typed.at(-1)!.bare?.[0] && />$/.test(typed.at(-1)!.value)) { fed = { texts: null }; held = true; } } // `tee >(bash)`
+    else if (op === ')' || !held || GROUP_ENDS.has(typed[0].value)) { fed = null; held = false; }
+  }
+  return { texts, unread };
+}
+const KEYWORD_GROUPS = new Set(['{', 'while', 'until', 'for', 'if']);
+const GROUP_ENDS = new Set(['}', 'done', 'fi']);
 
 /**
  * Every single command in a line, written one way: `program argument argument`, also the ones in `$(…)`, `bash -c`, `eval`, a script fed to

@@ -20,7 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   tokenize, expandHome, commandIndex, fromHere, splitHeredocs, inlineShellScript, baseName, readAs, readingsOf,
-  tooHardToRead, wordTail, SHELL_FEEDERS, type Op, type Reading, type Word,
+  runsUnreadText, tooHardToRead, wordTail, SHELL_FEEDERS, type Op, type Reading, type Word,
 } from '../../../shared/shell-words';
 import { homeForms, isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig, PROTECTED_PLACES } from './protected-config';
 import { foldersAfter, onTheWayTo, wildcardPaths, type WildcardPlaces } from './wildcard-path';
@@ -299,7 +299,8 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
     analyse(command, [ctx.shellCwd ?? ctx.cwd], run, found);
     if (found.write) break;
   }
-  return found.write ? 'write' : found.check ? 'check' : null;
+  // A download, a file or a variable handed to a shell could do anything, changing these files included.
+  return found.write ? 'write' : found.check || runsUnreadText(command, process.platform !== 'win32') ? 'check' : null;
 }
 
 /** The floor stop for one tool call, or undefined. WHY here and not in harness-session.ts: that file is

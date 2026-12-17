@@ -5,6 +5,7 @@
 // derivations would eventually disagree, and the disagreement would be a grant
 // that is wider than the sentence describing it — the exact failure this item
 // exists to fix. Same reasoning as subject-glob.ts's own header.
+import { runsWhatComesIn } from './shell-words';
 import { DESTRUCTIVE_DENY_LIST, sameRule } from './permission-types';
 import type { PermissionRule } from './permission-types';
 import { grantAdmitsHostile, ruleMatches } from './subject-glob';
@@ -415,6 +416,7 @@ function scriptRunScope(tokens: string[]): { pattern: string; label: string; lim
 export function bashNoGrantNote(command: string): string | null {
   const tokens = tokenize(command);
   if (tokens.length === 0) return null;
+  if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs whatever it is given, and next time that could be something else.';
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
   return shape && !shape.rememberable(tokens) ? shape.noGrantNote : null;
 }
@@ -437,7 +439,7 @@ function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[
   if (chain) return chainGrantOptions(command, opts.chains === false ? [] : chain);
 
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
-  if (shape && !shape.rememberable(tokens)) return [];
+  if ((shape && !shape.rememberable(tokens)) || runsWhatComesIn(command)) return [];
 
   // The command is stored VERBATIM — never trimmed. permissionSubject hands the
   // engine args.command unchanged, so a trimmed pattern would differ from the

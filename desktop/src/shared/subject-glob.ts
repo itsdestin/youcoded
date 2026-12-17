@@ -11,7 +11,7 @@ import { riskyVariant } from './bash-risky-variants';
 import { readOnlyVerdict } from './safe-readonly-commands';
 import { downloadHostRuleCovers } from './download-host';
 import { folderRuleCovers } from './edit-grants';
-import { singleCommands } from './shell-words';
+import { runsWhatComesIn, singleCommands } from './shell-words';
 import { spend, withinLimit } from './work-limit';
 import { wildcardMatches, wildcardParts } from './wildcard-match';
 
@@ -160,7 +160,9 @@ function covers(rule: PermissionRule, subject: string, context: MatchContext): b
   // case-SENSITIVE — the 'i' flag in subjectMatches is a widening the exact
   // promise cannot afford ('RM -rf /' is not 'rm -rf /' on the platforms Bash
   // runs on). No trimming either: the stored pattern IS the approved command.
-  if (rule.match === 'exact') return rule.pattern !== undefined && subject === rule.pattern;
+  // WHY a saved `bash` covers nothing: it runs whatever the pipe in front of it brings, and that was never what the person said yes to.
+  const anyText = () => rule.tool === 'Bash' && rule.action === 'allow' && rule.pattern !== undefined && runsWhatComesIn(subject);
+  if (rule.match === 'exact') return rule.pattern !== undefined && subject === rule.pattern && !anyText();
   // The built-in read-only list (shared/safe-readonly-commands.ts). Every condition must hold; any doubt = no match,
   // so the mode's blanket rule asks as before.
   if (rule.match === 'safe-readonly') {
@@ -193,6 +195,7 @@ function covers(rule: PermissionRule, subject: string, context: MatchContext): b
       // that start with `*` already look everywhere in the text.
       || (!rule.pattern!.startsWith('*') && commandsOf(subject).some((line) => subjectMatches(line, rule.pattern)))))) return false;
 
+  if (anyText()) return false;
   const pattern = rule.pattern;
   // The safety rules narrow WILDCARD BASH GRANTS only:
   //  * action !== 'allow' — the deny-list is 'ask' and MUST keep crossing
