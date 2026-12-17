@@ -683,9 +683,9 @@ function AppInner() {
   // The wizard handing off is the ONE moment that owes a tour and arms tips —
   // an install that was already set up never sees either uninvited (deck
   // 2026-09-10, Q-11: fresh installs only). See guide-state.ts.
-  // WHY the runtime is read again: this component was already mounted during setup, so its new-chat form still held the default from before
+  // WHY the runtime and model are read again: this component was already mounted during setup, so its new-chat form still held the default from before
   // setup chose one, and an install set up on Antigravity or ChatGPT opened its first chat on Claude Code.
-  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setIsFirstRun(false); }, []);
+  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 

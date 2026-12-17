@@ -99,6 +99,11 @@ export function persistLastBinding(binding: Binding): void {
   try { localStorage.setItem('youcoded-last-binding', JSON.stringify(binding)); } catch { /* storage full/blocked — non-fatal */ }
 }
 
+/** Setup ended on another provider: the remembered model belongs to one that no longer works. */
+export function forgetLastBinding(): void {
+  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* storage blocked — non-fatal */ }
+}
+
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
 // runtime there's nothing to select, so the whole selector hides.
 // WHY a capability read (one-core R4-1): this was `!isAndroid() && !isRemoteMode() && native.supported`, three
@@ -146,8 +151,8 @@ export function defaultRuntime(): Runtime {
 
 // The ONLY writer of the runtime-default key (the ast-grep rule
 // runtime-default-key-single-owner pins that). The
-// first-run completion path calls it with 'native' when setup finished through
-// ChatGPT, or 'antigravity' when it finished on that; nothing else should decide the install-wide default.
+// first-run completion path (remember-setup-choice.ts) calls it with the assistant setup ended on;
+// nothing else should decide the install-wide default.
 export function persistRuntimeDefault(runtime: Runtime): void {
   try { localStorage.setItem('youcoded-runtime-default', runtime); } catch { /* storage full/blocked -- non-fatal */ }
 }

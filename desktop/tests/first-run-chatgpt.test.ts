@@ -620,18 +620,56 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1), { timeout: 4000 });
   });
 
-  it('writes neither key for a completion through Claude (authMode oauth) — existing users see no change', async () => {
+  it.each(['antigravity', 'native', null])('finished through Claude over an earlier default of %s: new chats open on Claude, and no other model is picked', async (earlier) => {
+    if (earlier) localStorage.setItem('youcoded-runtime-default', earlier);
     const { catalog } = stubClaude({
-      state: viewState({ currentStep: 'COMPLETE', authMode: 'oauth', authComplete: true }),
+      // A provider left over from an earlier setup must not win over the login that just finished.
+      state: viewState({ currentStep: 'COMPLETE', authMode: 'oauth', authComplete: true, setupProvider: 'openrouter' }),
       catalog: async () => [{ id: 'gpt-5-codex', providerId: 'chatgpt', label: 'GPT-5 Codex' }],
     });
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
 
-    await waitFor(() => expect(screen.getByText("You're all set")).toBeTruthy());
-    await act(async () => { await Promise.resolve(); });
-    expect(localStorage.getItem('youcoded-runtime-default')).toBeNull();
+    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('claude'));
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
     expect(catalog).not.toHaveBeenCalled();
+  });
+
+  it('finished because Claude Code turned out to be signed in already: new chats open on Claude', async () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'none', authComplete: true }) });
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('claude'));
+  });
+
+  it("drops a remembered model whose provider is not the one setup ended on, even when the new provider's list is not in yet", async () => {
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'gone', modelId: 'old' }));
+    const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'apikey', authComplete: true, setupProvider: 'openai-1' }) });
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(catalog).toHaveBeenCalled());
+    expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
+  });
+
+  const GPT = { runtime: 'native', providerId: 'chatgpt', modelId: 'gpt' };
+  it.each([
+    ['another assistant', { authMode: 'oauth' }, GPT, true],
+    ['another provider', { authMode: 'openrouter', setupProvider: 'openrouter' }, GPT, true],
+    ['a model the provider no longer has', { authMode: 'chatgpt' }, { ...GPT, modelId: 'retired' }, true],
+    ['the choice setup ended on', { authMode: 'chatgpt' }, GPT, false],
+  ] as const)('a saved default model is kept only when it is one setup ended on and still exists: %s', async (_what, ended, startModel, cleared) => {
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authComplete: true, ...ended }), catalog: async () => [{ id: 'gpt', providerId: 'chatgpt' }, { id: 'or', providerId: 'openrouter' }] });
+    const get = vi.fn(async () => ({ model: 'sonnet', startModel })); const set = vi.fn(async () => ({}));
+    (window as any).claude.defaults = { get, set };
+    const told = vi.fn(); window.addEventListener('youcoded:session-defaults-changed', told);
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    if (cleared) {
+      await waitFor(() => expect(told).toHaveBeenCalled());
+      expect(set).toHaveBeenCalledExactlyOnceWith({ startModel: null, startModelLabel: null });
+    } else {
+      await act(async () => { await new Promise<void>((r) => setImmediate(r)); }); // settle
+      expect(set).not.toHaveBeenCalled();
+    }
+    window.removeEventListener('youcoded:session-defaults-changed', told);
   });
 
   it('the wait screen offers Cancel, which asks main to stop the sign-in', async () => {

@@ -16,21 +16,45 @@ vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
 afterEach(cleanup);
 
+/** The real App through a setup that just finished, on a computer that was set up another way before; answers with what its first new chat asks for. */
+async function firstChat(finished: Record<string, unknown>, before: { runtime?: string; binding?: unknown; startModel?: unknown } = {}): Promise<any> {
+  const create = vi.fn(async () => null);
+  await mountAgyApp({ sessions: [], beforeRender: () => {
+    if (before.runtime) localStorage.setItem('youcoded-runtime-default', before.runtime);
+    if (before.binding) localStorage.setItem('youcoded-last-binding', JSON.stringify(before.binding));
+    if (before.startModel) (window as any).__workbenchStore.setState((s: any) => ({ ...s, defaults: { ...s.defaults, startModel: before.startModel } }));
+    const { firstRun, session } = window.claude as any;
+    const state = { currentStep: 'LAUNCH_WIZARD', prerequisites: [], overallProgress: 100, statusMessage: '', authComplete: true, ...finished };
+    (window.claude as any).firstRun = new Proxy(firstRun, { get: (t, k) => (k === 'getState' ? async () => state : Reflect.get(t, k)) });
+    window.claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
+  } });
+  // Setup says it is finished, then hands over to the app by itself.
+  await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
+  const start = /^(Start|Create) session$/;
+  if (!screen.queryByRole('button', { name: start })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
+  await vi.waitFor(() => expect((screen.getByRole('button', { name: start }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: start }));
+  await vi.waitFor(() => expect(create).toHaveBeenCalled());
+  return (create.mock.calls as any[])[0][0];
+}
+const OLD = { providerId: 'gone', modelId: 'retired' };
+
 describe('the first new chat after setup', () => {
   it('finished through Antigravity: the form starts an Antigravity chat, not a Claude Code one', async () => {
-    const create = vi.fn(async () => null);
-    await mountAgyApp({ sessions: [], beforeRender: () => {
-      const { firstRun, session } = window.claude as any;
-      const state = { currentStep: 'LAUNCH_WIZARD', prerequisites: [], overallProgress: 100, statusMessage: '', authMode: 'antigravity', authComplete: true };
-      (window.claude as any).firstRun = new Proxy(firstRun, { get: (t, k) => (k === 'getState' ? async () => state : Reflect.get(t, k)) });
-      window.claude.session = new Proxy(session, { get: (t, k) => (k === 'create' ? create : Reflect.get(t, k)) });
-    } });
-    // Setup says it is finished, then hands over to the app by itself.
-    await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
-    const start = /^(Start|Create) session$/;
-    if (!screen.queryByRole('button', { name: start })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
-    fireEvent.click(await screen.findByRole('button', { name: start }));
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
-    expect((create.mock.calls as any[])[0][0]).toMatchObject({ provider: 'antigravity' });
+    expect(await firstChat({ authMode: 'antigravity' })).toMatchObject({ provider: 'antigravity' });
+  });
+
+  it('finished through Claude on a computer that was set up on Antigravity before: a Claude Code chat', async () => {
+    expect(await firstChat({ authMode: 'oauth' }, { runtime: 'antigravity' })).toMatchObject({ provider: 'claude', model: expect.any(String) });
+  });
+
+  it('finished with an API key while the remembered model belongs to a provider that is gone: the new provider, on a model it has', async () => {
+    const args = await firstChat({ authMode: 'apikey', setupProvider: 'pv-openrouter' }, { binding: OLD });
+    expect(args).toMatchObject({ provider: 'native', binding: { providerId: 'pv-openrouter' } });
+    expect((await window.claude.providers.catalog()).some((m: any) => m.providerId === 'pv-openrouter' && m.id === args.binding.modelId)).toBe(true);
+  });
+
+  it('the saved default model from before setup does not win over what setup ended on', async () => {
+    expect(await firstChat({ authMode: 'oauth' }, { startModel: { runtime: 'native', ...OLD } })).toMatchObject({ provider: 'claude' });
   });
 });
