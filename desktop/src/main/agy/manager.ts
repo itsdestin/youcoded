@@ -92,7 +92,7 @@ export interface AgyManagerDeps {
   modelCache?: AgyModelCache;
   /** Where the last observation is kept between runs (last-state.ts). Absent = nothing is remembered (unit tests of unrelated behaviour). */
   lastStateFile?: string;
-  /** Keeps the user's Claude skills imported into Antigravity (slice 4). Absent = chats start without a sync (unit tests). */
+  /** Keeps the user's Claude skills imported into Antigravity. Absent = chats start without a sync (unit tests). */
   skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'> & Partial<Pick<AgySkillsSync, 'status'>>;
   /** Reads the plan's 5-hour and weekly limits, one for the whole app (usage.ts). Absent = never read (unit tests of unrelated behaviour). */
   usage?: AgyUsageReader;
@@ -592,13 +592,6 @@ export class AgyManager {
     if (!this.probing && this.opening.size === 0) this.probing = this.probe(cache).finally(() => { this.probing = null; });
   }
 
-  /** Like modelsNow, but waits for a probe it started (or one already running). Null = unknown. */
-  async models(): Promise<AgyModelCacheData | null> {
-    const first = await this.modelsNow();
-    if (first.data || !this.probing) return first.data;
-    return this.probing;
-  }
-
   /** A short-lived `agy acp` that belongs to no chat (the model list, the sign-in). Only finding the program can fail here. */
   private async openHelperClient(id: string): Promise<AgyAcpClient> {
     const agyPath = await this.resolveAgy();
@@ -640,8 +633,10 @@ export class AgyManager {
     }
   }
 
-  /** Send one user message. Never throws; an unknown chat answers `not-sent`. */
-  /** `attachments`: pictures and file links that go with the words (agy/attachments.ts); never part of the line the chat shows. */
+  /**
+   * Send one user message. Never throws; an unknown chat answers `not-sent`.
+   * `attachments`: pictures and file links that go with the words (agy/attachments.ts); never part of the line the chat shows.
+   */
   async send(sessionId: string, text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
     const host = this.hosts.get(sessionId);
     if (!host) return { status: 'not-sent', reason: 'This Antigravity chat is not running.' };
@@ -709,9 +704,6 @@ export class AgyManager {
 
   /** permission:respond for an Antigravity card, permission or question (one id never names both). False when the id is not an open Antigravity ask (the caller tries the next router). */
   respondPermission(requestId: string, decision: Record<string, unknown>): boolean { return this.permissions.respond(requestId, decision) || this.questions.respond(requestId, decision); }
-
-  /** Cards still waiting for this chat (a screen that opens later). */
-  pendingPermissionEvents(sessionId: string): HookEvent[] { return [...this.permissions.pendingEventsFor(sessionId), ...this.questions.pendingEventsFor(sessionId)]; }
 
   /** Ask agy to stop the running turn (ACP cancel). False when nothing was running. */
   stop(sessionId: string): boolean {

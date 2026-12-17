@@ -230,10 +230,4 @@ export class AgyPermissions {
 
   /** Is a card of this chat on screen, waiting for the person? */
   cardShown(sessionId: string): boolean { return [...this.open.values()].some((o) => o.sessionId === sessionId && o.shown); }
-
-  /** Cards still waiting, for a screen that opens later. */
-  pendingEventsFor(sessionId: string): HookEvent[] {
-    return [...this.open.values()].filter((o) => o.sessionId === sessionId)
-      .map((o) => this.requestEvent(o));
-  }
 }

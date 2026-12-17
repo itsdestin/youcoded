@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { agyRigs, configOptions, opened, type Step as RigStep } from './helpers/agy-manager-rig';
+import { agyRigs, configOptions, modelsWhenKnown, opened, type Step as RigStep } from './helpers/agy-manager-rig';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -389,7 +389,6 @@ describe('AgyManager permissions', () => {
     expect(r.manager.respondPermission(cardOf('b'), { decision: { behavior: 'allow' } })).toBe(true);
     await vi.waitFor(() => expect(r.sent(1).some((m) => m.id === '1' && m.result)).toBe(true));
     expect(r.sent(0).some((m) => m.id === '1' && m.result)).toBe(false); // chat a's ask is still waiting for ITS card
-    expect(r.manager.pendingPermissionEvents('a')).toHaveLength(1);
     expect(r.manager.respondPermission(cardOf('a'), { decision: { behavior: 'deny' } })).toBe(true);
     await vi.waitFor(() => expect(r.sent(0).find((m) => m.id === '1')?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } }));
   });
@@ -406,7 +405,7 @@ describe('AgyManager permissions', () => {
     await r.manager.send('yc-1', 'go');
     await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
     expect(logs).toContain('agy permission ask failed; answered cancelled');
-    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
   });
 
   it('stop with a card open expires the card and answers agy cancelled', async () => {
@@ -414,7 +413,7 @@ describe('AgyManager permissions', () => {
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
     expect(r.manager.stop('yc-1')).toBe(true);
     expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } });
-    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
     await vi.waitFor(() => expect(answerOf(r)).toEqual({ outcome: { outcome: 'cancelled' } }));
   });
 
@@ -431,7 +430,7 @@ describe('AgyManager permissions', () => {
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.send('yc-1', 'go');
     await vi.waitFor(() => expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: 'agy:yc-1:1' } }));
-    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+    expect(r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' } })).toBe(false); // nothing waits for an answer any more
   });
 
   it('destroy with a card open expires the card and answers agy cancelled', async () => {
@@ -443,7 +442,7 @@ describe('AgyManager permissions', () => {
   });
 });
 
-// ---- persistence and resume (slice 2a-iii): our own lane is the source of truth; the fake agy answers resume/load/new ----
+// ---- persistence and resume: our own lane is the source of truth; the fake agy answers resume/load/new ----
 describe('AgyManager persistence and resume', () => {
   const upd = (kind: string, text: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: kind, content: { type: 'text', text } } } } });
   const fail = (id: number, code: number, message: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', id, error: { code, message } } });
@@ -661,14 +660,14 @@ describe('AgyManager models and status', () => {
   it('with no saved list it probes ONCE (initialize, session/new, close), kills the child, and never probes again', async () => {
     const modelCache = cacheIn();
     const r = rig([probeScript()], { modelCache });
-    const [a, b] = await Promise.all([r.manager.models(), r.manager.models()]);
+    const [a, b] = await Promise.all([modelsWhenKnown(r.manager), modelsWhenKnown(r.manager)]);
     expect(a?.families.map((m) => m.name)).toEqual(['Model One', 'Model Two']);
     expect(b).toEqual(a);
     expect(countNew(r)).toBe(1); // two concurrent asks share one probe
+    await vi.waitFor(() => expect(pidGone(pidOf(r.clients[0]))).toBe(true));
     expect(r.sent().map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/close']);
-    expect(pidGone(pidOf(r.clients[0]))).toBe(true);
     expect(r.manager.status().state).toBe('ready');
-    expect((await r.manager.models())?.current.family).toBe('m-1');
+    expect((await modelsWhenKnown(r.manager))?.current.family).toBe('m-1');
     expect(countNew(r)).toBe(1); // a saved list is never probed over
   });
 
@@ -677,23 +676,23 @@ describe('AgyManager models and status', () => {
       { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } });
     let clock = 1000;
     const r = rig([signedOut], { modelCache: cacheIn(), now: () => clock });
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect(r.manager.status()).toEqual({ state: 'signed-out', at: 1000 });
     clock += 1000;
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect(countNew(r)).toBe(1);
   });
 
   it('another failure (not -32000) never says signed-out', async () => {
     const broken = script(out('initialize', 1), { dir: 'in', msg: { jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'boom' } } });
     const r = rig([broken], { modelCache: cacheIn() });
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect(r.manager.status().state).toBe('unknown');
   });
 
   it('a missing agy is not-installed, and nothing is spawned for it', async () => {
     const r = rig([probeScript()], { modelCache: cacheIn(), resolveCommand: (c) => c });
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect(r.manager.status().state).toBe('not-installed');
     expect(countNew(r)).toBe(0);
   });
@@ -724,14 +723,14 @@ describe('AgyManager.modelsNow', () => {
     const modelCache = new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'quiet-')), 'agy-models.json'));
     const r = rig([], { modelCache });
     expect(await r.manager.savedModels()).toEqual({ data: null, probing: false });
-    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } } as never);
+    await modelCache.record({ sessionId: 'x', configOptions: configOptions('m', 'M') } as never);
     expect((await r.manager.savedModels()).data?.families.map((f) => f.id)).toEqual(['m']);
     expect(r.clients).toHaveLength(0);
   });
 
   it('the first screen that shows Antigravity since the app started checks the sign-in once, behind the saved list', async () => {
     const modelCache = new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'shown-')), 'agy-models.json'));
-    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } } as never);
+    await modelCache.record({ sessionId: 'x', configOptions: configOptions('m', 'M') } as never);
     const r = rig([script(out('initialize', 1), res(1), out('session/list', 2), res(2, { sessions: [] }))], { modelCache });
     expect(r.manager.status().state).toBe('unknown');
     expect(await r.manager.modelsNow()).toMatchObject({ data: { families: [{ id: 'm' }] }, probing: false });
@@ -751,14 +750,14 @@ describe('AgyManager.modelsNow backoff and status decay', () => {
   it('an agy that offers zero models is probed once, not on every picker open', async () => {
     let clock = 1000;
     const r = rig([noModels], { modelCache: new AgyModelCache(path.join(dir(), 'agy-models.json')), now: () => clock });
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect(r.clients).toHaveLength(1);
     clock += 1000;
-    expect(await r.manager.models()).toBeNull();
+    expect(await modelsWhenKnown(r.manager)).toBeNull();
     expect((await r.manager.modelsNow()).probing).toBe(false);
     expect(r.clients).toHaveLength(1); // each extra probe would leave another empty conversation in agy
     clock += 6 * 60_000;
-    await r.manager.models();
+    await modelsWhenKnown(r.manager);
     expect(r.clients).toHaveLength(2); // and it does look again after the backoff
   });
 

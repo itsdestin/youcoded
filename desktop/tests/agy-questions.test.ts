@@ -317,7 +317,7 @@ describe('a question in a chat', () => {
 describe('a question nobody answered', () => {
   const settled = (r: Awaited<ReturnType<typeof asked>>) => {
     expect(r.hooks.at(-1)).toMatchObject({ type: 'PermissionExpired', payload: { _requestId: ID } });
-    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([]);
+    expect(r.manager.respondPermission(ID, { decision: { behavior: 'deny' } })).toBe(false); // nothing waits for an answer any more
     expect(r.tools('tool-result')).toHaveLength(1);
     expect(r.tools('tool-result')[0]).toMatchObject({ isError: true });
   };
@@ -390,7 +390,6 @@ describe('a question nobody answered', () => {
 
   it('a screen that opens while it waits is given the card', async () => {
     const r = await asked(upToQuestion('ask-accept'));
-    expect(r.manager.pendingPermissionEvents('yc-1')).toEqual([expect.objectContaining({ payload: r.card()!.payload })]);
     const records = new SessionRecords();
     records.open('yc-1');
     records.note('yc-1', 'hook:event', r.card()!);

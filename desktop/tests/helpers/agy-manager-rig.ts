@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach } from 'vitest';
+import { afterAll, afterEach, vi } from 'vitest';
 import { AgyAcpClient } from '../../src/main/agy/acp-client';
 import { AgyManager, type AgyManagerDeps, type AgyPublishers } from '../../src/main/agy/manager';
 import type { AgyCompactionPhase, AgyHostOptions } from '../../src/main/agy/host';
@@ -21,6 +21,14 @@ export const say = (sessionId: string, text: string): Step => update(sessionId, 
 export const configOptions = (id = 'gemini-4-neon', name = 'Gemini 4 Neon') => [{ id: 'model', currentValue: id, options: [{ value: id, name }] }];
 /** The start of every process: initialize, then a new conversation called `sessionId`. The next request has id 3. */
 export const opened = (sessionId: string, setup: Record<string, unknown> = {}): Step[] => [out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId, ...setup })];
+
+/** What a screen that shows the model list ends up with: it asks, and where the manager starts agy to find out, waits for that to end. */
+export async function modelsWhenKnown(manager: AgyManager) {
+  const first = await manager.modelsNow();
+  if (!first.probing) return first.data;
+  await vi.waitFor(async () => { if ((await manager.savedModels()).probing) throw new Error('still asking'); }, 5000);
+  return (await manager.savedModels()).data;
+}
 
 export interface AgyRig {
   manager: AgyManager;

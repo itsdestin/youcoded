@@ -14,7 +14,7 @@ import { findChannel } from '../src/main/ipc/channel-table';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 import { recordedLines } from './helpers/agy-chat';
-import { agyRigs, configOptions, err, opened, say, update, type AgyRig } from './helpers/agy-manager-rig';
+import { agyRigs, configOptions, err, modelsWhenKnown, opened, say, update, type AgyRig } from './helpers/agy-manager-rig';
 
 // The computer's Antigravity sign-in over the fake agy. The cancel, no-browser and signed-out answers are real recordings (agy 1.5.32,
 // keyring blocked, no Google page opened). NOT observed here: `authenticate` succeeding and `logout`; their shapes are the ACP spec's
@@ -421,7 +421,7 @@ describe('a sign-in beside everything else a chat can be doing', () => {
   it('a model list asked for before a sign-out neither says "signed in" afterwards nor is kept', async () => {
     const modelCache = new AgyModelCache(path.join(home, 'late.json'));
     const r = chats([[out('initialize', 1), res(1), out('session/new', 2), out('session/cancel'), res(2, { sessionId: 'P', ...offering('old') })], signOut], { ...UNLOCKED, modelCache });
-    const asking = r.manager.models();
+    const asking = modelsWhenKnown(r.manager);
     await vi.waitFor(() => expect(asked(r, 0)).toContain('session/new'));
     await r.manager.account.signOut();
     r.clients[0].cancel('P'); // only lets the fake agy give its late answer

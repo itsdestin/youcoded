@@ -282,10 +282,9 @@ describe('a mode beside what else the chat can be doing', () => {
     await vi.waitFor(() => expect(r.hooks).toHaveLength(1));
     expect(await r.manager.setMode('yc-1', 'auto')).toEqual({ status: 'switched' });
     expect(r.hooks).toHaveLength(1);
-    expect(r.manager.pendingPermissionEvents('yc-1')).toHaveLength(1);
     const answer = () => r.sent().find((m) => m.id === 'q')?.result;
     expect(answer()).toBeUndefined();
-    r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: method === 'elicitation/create' ? 'deny' : 'allow' } });
+    expect(r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: method === 'elicitation/create' ? 'deny' : 'allow' } })).toBe(true);
     await vi.waitFor(() => expect(answer()).toEqual(reply));
   });
 });
