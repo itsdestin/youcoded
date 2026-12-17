@@ -108,6 +108,13 @@ export function takeFirstMessage(tabId: string): HeldMessage | undefined {
   return m;
 }
 
+/** The message waiting for this tab, left where it is. */
+export const peekFirstMessage = (tabId: string): HeldMessage | undefined => byTab.get(tabId);
+/** The tabs with a message waiting to go out (ids joined, so the value only changes when the set does). */
+export function useTabsWithWaitingMessage(): string {
+  return useSyncExternalStore((l) => { tabListeners.add(l); return () => { tabListeners.delete(l); }; }, () => [...byTab.keys()].join('\n'), () => '');
+}
+
 /** Re-render a message box when a message arrives for its tab after it mounted (the restart is async). */
 export function useFirstMessagePending(tabId: string): boolean {
   return useSyncExternalStore(

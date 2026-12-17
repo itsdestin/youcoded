@@ -2,7 +2,7 @@
 // The REAL App: an Antigravity chat that could not start or reopen because nobody is signed in, and what runs again after the sign-in.
 import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 vi.mock('@xterm/xterm', async () => (await import('./helpers/busy-app-probes')).fakeXtermModule());
@@ -10,7 +10,7 @@ vi.mock('@xterm/addon-fit', async () => (await import('./helpers/busy-app-probes
 vi.mock('@xterm/addon-unicode11', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('Unicode11Addon'));
 vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-probes')).fakeAddonModule('WebglAddon'));
 // The header hands App's own "start a chat" to the session list; the tests call that instead of walking the form.
-const seam = vi.hoisted(() => ({ create: null as any, select: null as any, pick: null as any, endSignIn: [] as Array<(end: any) => void> }));
+const seam = vi.hoisted(() => ({ create: null as any, select: null as any, resume: null as any, pick: null as any, endSignIn: [] as Array<(end: any) => void> }));
 vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => {
   const real = await importOriginal<any>(); const Real = real.default;
   return { ...real, default: (props: any) => { seam.create = props.onCreateSession; seam.select = props.onSelectSession; return <Real {...props} />; } };
@@ -19,6 +19,11 @@ vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => {
 vi.mock('../src/renderer/components/model/ModelPicker', async (importOriginal) => ({
   ...(await importOriginal<any>()), default: (props: any) => { seam.pick = props.onSelect; return null; },
 }));
+// The Resume list's own rows are tested in its own file; here it only hands over App's resume.
+vi.mock('../src/renderer/components/ResumeBrowser', async (importOriginal) => {
+  const real = await importOriginal<any>();
+  return { ...real, default: (props: any) => { seam.resume = props.onResume; return null; } };
+});
 // The browser part is tested in agy-sign-in.test.tsx; here each sign-in ends when the test says so.
 vi.mock('../src/renderer/state/provider-sign-in-store', async (importOriginal) => ({
   ...(await importOriginal<any>()), signInAndWait: () => new Promise((resolve) => { seam.endSignIn.push(resolve); }),
@@ -30,6 +35,7 @@ import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
+import SessionRefActions, { requestResume } from '../src/renderer/components/tool-views/SessionRefActions';
 import { openPastChat, resetHeldMessages } from '../src/renderer/state/past-chat-reader';
 
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
@@ -211,7 +217,7 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
   const ID = provider === 'claude' ? 'desk-1' : 'past-1';
   const info = () => ({ ...agySession({ id: ID, name: CHAT.name, cwd: '/past', provider }), ...(provider === 'claude' ? { resumeSessionId: 'past-1' } : {}) });
   const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
-  const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
+  const type = (text: string) => fireEvent.input(box(), { target: { value: text } });
   const send = () => act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
   const shown = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
   const announce = () => act(async () => { push.created(info()); });
@@ -413,7 +419,7 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     expect(sent()).toHaveLength(1);
   });
 
-  it.each([['opens', true], ['is refused', false]])('run again while a different past chat is on screen: that one keeps the screen until the first %s', async (_how, works) => {
+  it.each([['opens', true], ['is refused', false]])('run again while a different past chat is on screen: typing there keeps that one on screen when the first %s', async (_how, works) => {
     await openAndSend();
     await refuse(0);
     act(() => openPastChat({ ...CHAT, sessionId: 'past-2', name: 'Second old chat' }));
@@ -424,11 +430,142 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     await announce();
     await shown('past:past-2');
     expect(box().value).toBe('OTHER words');
-    if (works) { await answer(1); await shown(ID); await waitFor(() => expect(box().value).toBe('FIRST words')); return; }
+    if (works) {
+      await answer(1);
+      await shown('past:past-2');
+      expect(box().value).toBe('OTHER words');
+      await showChat(ID);
+      await waitFor(() => expect(box().value).toBe('FIRST words'));
+      return;
+    }
     await act(async () => { push.destroyed(ID); });
     await act(async () => { calls[1].reject(new Error('It would not start.')); });
     await shown('past:past-2');
     expect(box().value).toBe('OTHER words');
+  });
+});
+
+// Where Resume can be clicked. The chat takes the screen on the announcement, named "Resuming…", unless the person moved on since the click.
+const PLACES = ['a conversation card', 'the side panel', 'the Resume list', 'the past chat itself', 'the model picker'] as const;
+describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _width, isNarrow) => {
+  const ID = provider === 'claude' ? 'desk-1' : 'past-1';
+  const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: provider as any };
+  const ROW = { id: 'past-1', title: 'Old chat', projectSlug: 'p', projectPath: '/past', provider } as any;
+  const info = () => ({ ...agySession({ id: ID, name: 'Resuming…', cwd: '/past', provider }), ...(provider === 'claude' ? { resumeSessionId: 'past-1' } : {}) });
+  const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
+  const onScreen = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
+  const announce = () => act(async () => { push.created(info()); });
+  const answer = (i = 0) => act(async () => { calls[i].resolve(info()); });
+  const pickModel = async () => {
+    await act(async () => { seam.pick({ runtime: 'native', providerId: 'local', modelId: 'm1' }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
+  };
+  const binding = provider === 'native' ? { providerId: 'local', modelId: 'm1' } : undefined;
+  const clicked = async (place: typeof PLACES[number]) => {
+    if (place === 'a conversation card' || place === 'the model picker') {
+      const card = render(<SessionRefActions conversation={ROW} />);
+      await act(async () => { fireEvent.click(within(card.container).getByRole('button', { name: /resume/i })); });
+      if (provider === 'native') await pickModel();
+    } else if (place === 'the side panel') {
+      await act(async () => { requestResume(ROW, { model: undefined, dangerous: false, binding } as any); });
+    } else if (place === 'the Resume list') {
+      await act(async () => { void seam.resume('past-1', 'p', '/past', undefined, false, false, provider, binding, 'Old chat'); });
+    } else {
+      act(() => openPastChat(CHAT));
+      await onScreen('past:past-1');
+      await act(async () => { fireEvent.input(box(), { target: { value: 'FIRST words' } }); });
+      await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+      if (provider === 'native') await pickModel();
+    }
+    await waitFor(() => expect(calls).toHaveLength(1));
+  };
+  // Only a built-in chat has a picker in between.
+  const places = PLACES.filter((p) => p !== 'the model picker' || provider === 'native');
+  // The past chat's own tab is that chat already: it stays, with the message just sent, until the answer.
+  const expected = (place: string) => (place === 'the past chat itself' ? 'past:past-1' : ID);
+  beforeEach(() => { narrow = isNarrow; });
+
+  it.each(places)('%s: it takes the screen on the announcement', async (place) => {
+    await mount();
+    await clicked(place);
+    await announce();
+    await onScreen(expected(place));
+    if (expected(place) === ID) expect(document.body.textContent).toContain('Resuming…');
+    await answer();
+    await onScreen(ID);
+  });
+
+  it.each(places)('%s: after going to another chat it opens without taking the screen', async (place) => {
+    await mount({ sessions: [agySession({ id: 'z-1', name: 'Another', provider: 'native' })] });
+    await act(async () => { seam.select('open-1'); });
+    await clicked(place);
+    await act(async () => { seam.select('z-1'); });
+    await onScreen('z-1');
+    await announce();
+    await answer();
+    await onScreen('z-1');
+    await act(async () => { seam.select(ID); });
+    await onScreen(ID);
+  });
+
+  it.each(places.filter((p) => p !== 'the past chat itself'))('%s: after typing in the chat on screen it opens without taking it', async (place) => {
+    await mount();
+    await clicked(place);
+    fireEvent.input(box(), { target: { value: 'still typing' } });
+    await announce();
+    await onScreen('open-1');
+    await answer();
+    await onScreen('open-1');
+    expect(box().value).toBe('still typing');
+  });
+
+  it('a message sent from the past chat goes out once it has opened, even with another chat on screen', async () => {
+    await mount();
+    await clicked('the past chat itself');
+    await act(async () => { seam.select('open-1'); });
+    await onScreen('open-1');
+    await announce(); await answer();
+    await act(async () => { hook({ type: 'SessionStart', sessionId: ID, payload: {} }); });
+    await waitFor(() => expect(sends.filter((a) => JSON.stringify(a).includes('FIRST'))).toHaveLength(1));
+    expect(JSON.stringify(sends.at(-1))).toContain(ID);
+    await onScreen('open-1');
+    await act(async () => { seam.select(ID); });
+    await onScreen(ID);
+    expect(document.body.textContent!.split('FIRST words')).toHaveLength(2);
+    expect(sends.filter((a) => JSON.stringify(a).includes('FIRST'))).toHaveLength(1);
+  });
+
+  it('gone elsewhere after the announcement: the answer does not bring the chat back', async () => {
+    await mount();
+    await clicked('a conversation card');
+    await announce();
+    await onScreen(ID);
+    await act(async () => { seam.select('open-1'); });
+    await onScreen('open-1');
+    await answer();
+    await onScreen('open-1');
+  });
+
+  // The phone with nothing running: its last past chat is on screen when another one is resumed.
+  it.each([['another past chat', 'past-2'], ['that same past chat', 'past-1']])('from the side panel with %s on screen: it takes the screen, and a refusal gives the typed words back', async (_what, shownId) => {
+    await mount();
+    act(() => openPastChat({ ...CHAT, sessionId: shownId }));
+    await onScreen(`past:${shownId}`);
+    fireEvent.input(box(), { target: { value: 'unsent here' } });
+    await clicked('the side panel');
+    await announce();
+    await onScreen(ID);
+    if (provider === 'claude') { // announced means started: there is no refusal after it
+      await answer();
+      await onScreen(ID);
+      if (shownId === 'past-1') await waitFor(() => expect(box().value).toBe('unsent here'));
+      return;
+    }
+    await act(async () => { push.destroyed(ID); });
+    await act(async () => { calls[0].reject(new Error('It would not start.')); });
+    act(() => openPastChat({ ...CHAT, sessionId: shownId }));
+    await onScreen(`past:${shownId}`);
+    await waitFor(() => expect(box().value).toBe('unsent here'));
   });
 });
 

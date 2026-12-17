@@ -15,6 +15,8 @@ interface FailedChat {
   copy: AgyErrorCopy;
   /** Runs the same start or resume again. */
   retry: () => void;
+  /** The person asked for it, by pressing sign in: the retry itself runs only when the sign-in is done. */
+  pressed?: () => void;
   /** A screen that shows its own failures (the Resume list): answers true when it showed this one. */
   onScreen?: (text: string, action?: NoticeAction) => boolean;
 }
@@ -57,6 +59,7 @@ function signInThenRun(chats: FailedChats): void {
 }
 
 async function signIn(chats: FailedChats): Promise<void> {
+  for (const chat of chats.values()) chat.pressed?.();
   signingIn = chats;
   const waiting = showNeedsYou({
     message: 'Browser opened, please continue to sign in.',
