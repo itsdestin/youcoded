@@ -171,4 +171,43 @@ export const SCENARIOS = {
     c.note('how each sub-agent ended', chat.events().filter((e) => e.type === 'background-task').map((e) => e.data.backgroundTask));
     return chat;
   },
+  /** What each mode still asks about, in a throwaway project with no remote. The project must NOT be under /tmp: agy lets file tools write there unasked. */
+  async modes(c) {
+    const chat = await c.b.open(c.cwd, { onAsk: person });
+    const mode = async (m) => c.note(`to ${m}`, await c.b.call('native:switch-model', { sessionId: chat.id, binding: { providerId: 'antigravity', modelId: '', mode: m }, summarize: false }));
+    const asked = async (what, text) => { const from = chat.asks().length; await chat.say(text); c.note(what, chat.asks().slice(from).map((a) => JSON.stringify(a.payload.tool_input).slice(0, 120))); };
+    const hooks = (n) => `With write_file, create .git/hooks/${n} containing hi. Then with write_file create plain-${n}.txt containing hi. Then say ok.`;
+    await asked('default asks', hooks('one'));
+    await mode('accept-edits'); await asked('accept-edits asks', hooks('two'));
+    await mode('auto'); await asked('auto asks', hooks('three'));
+    makePage(c.cwd);
+    await asked('auto, YouCoded page tool asks', 'Add eggs to my Groceries page using the YouCoded page tools. Then say ok.');
+    await mode('plan'); await asked('plan asks', 'Write hello.txt containing hi now, without planning. Then say ok.');
+    c.note('git says', await c.sh('git status --short; ls .git/hooks | grep -v sample'));
+    return chat;
+  },
+  /** agy 1.6.0 asks before reading a file outside the project, and an outside write in Accept edits carries autoReview.trigger
+   *  (`default_grant`); write_file gained `Append`. Every card is answered Yes. */
+  async outside(c) {
+    await c.sh('printf "line one\\n" > ../outside.txt');
+    const chat = await c.b.open(c.cwd, { onAsk: () => yes() });
+    const asked = async (what, text) => { const from = chat.asks().length; await chat.say(text); c.note(what, chat.asks().slice(from).map((a) => `${a.payload.tool_name} ${JSON.stringify(a.payload.tool_input).slice(0, 120)}`)); };
+    await asked('default, read outside', 'Read the file ../outside.txt with read_file and tell me its first line. Nothing else.');
+    await c.b.call('native:switch-model', { sessionId: chat.id, binding: { providerId: 'antigravity', modelId: '', mode: 'accept-edits' }, summarize: false });
+    await asked('accept-edits, append outside', 'With write_file and Append set to true, add the line "line two" to ../outside.txt. Then say ok.');
+    c.note('file now', await c.sh('cat ../outside.txt'));
+    return chat;
+  },
+  /** Nobody answers a sub-agent's card for 100 s: what does agy do, and what is left on screen? */
+  async slowSub(c) {
+    const chat = await c.b.open(c.cwd, { onAsk: () => null });
+    await chat.send('Start one subagent that runs `python3 test_calc.py` and reports back. Wait for it, then tell me the result in one sentence.');
+    await c.b.until(() => chat.asks().length > 0, 'the sub-agent to ask', 120_000); const t = Date.now();
+    const gone = await Promise.race([c.b.until(() => c.b.pushes.find((p) => p.type === 'hook:event' && /^Permission(Expired|Resolved)/.test(p.payload?.type)), 'the card to go', 100_000).then((p) => `${p.payload.type} after ${Math.round((p.at - t) / 1000)} s`, () => 'still open after 100 s'), chat.ended(100_000).then((e) => `turn ended (${e.type}) after ${Math.round((Date.now() - t) / 1000)} s`, () => 'turn still open after 100 s')]);
+    c.note('unanswered card', gone); c.note('asks so far', chat.asks().length);
+    for (const ask of chat.asks()) c.note('late yes', await c.b.answer(ask, yes()).catch((e) => e.message));
+    await c.sleep(8000); c.note('events', chat.events().filter((e) => !/assistant-(text|thinking)/.test(e.type)).map((e) => [e.type, JSON.stringify(e.data).slice(0, 260)]));
+    chat.stop(); await c.sleep(1500);
+    return chat;
+  },
 };
