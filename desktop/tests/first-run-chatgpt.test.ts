@@ -634,39 +634,90 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     expect(catalog).not.toHaveBeenCalled();
   });
 
-  it('finished because Claude Code turned out to be signed in already: new chats open on Claude', async () => {
-    localStorage.setItem('youcoded-runtime-default', 'antigravity');
-    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'none', authComplete: true }) });
-    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
-    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('claude'));
+  it('finished by itself because Claude Code was signed in already: nobody chose, so every saved choice stays', async () => {
+    localStorage.setItem('youcoded-runtime-default', 'native');
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'chatgpt', modelId: 'gpt' }));
+    // A provider left over from an earlier setup is not a choice made now either.
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'none', authComplete: true, setupProvider: 'openrouter' }) });
+    const set = vi.fn(async () => ({})); const onComplete = vi.fn();
+    (window as any).claude.defaults = { get: async () => ({ startModel: { runtime: 'native', providerId: 'chatgpt', modelId: 'gpt' } }), set };
+    render(React.createElement(FirstRunView, { onComplete }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalled(), { timeout: 4000 });
+    expect(localStorage.getItem('youcoded-runtime-default')).toBe('native');
+    expect(JSON.parse(localStorage.getItem('youcoded-last-binding')!)).toEqual({ providerId: 'chatgpt', modelId: 'gpt' });
+    expect(set).not.toHaveBeenCalled();
   });
 
-  it("drops a remembered model whose provider is not the one setup ended on, even when the new provider's list is not in yet", async () => {
+  const LISTS = {
+    list: async () => [{ id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT', ready: true }, { id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }, { id: 'off', type: 'openai', label: 'Off', ready: false }],
+    catalog: async () => [
+      { id: 'gpt', providerId: 'chatgpt' }, { id: 'gpt-mini', providerId: 'chatgpt' }, { id: 'or', providerId: 'openrouter' }, { id: 'o1', providerId: 'off' },
+      { id: 'gemini', providerId: 'antigravity', agy: { status: 'signed-out' } },
+    ],
+  };
+  const settle = () => act(async () => { await new Promise<void>((r) => setImmediate(r)); });
+  const remembered = () => JSON.parse(localStorage.getItem('youcoded-last-binding') ?? 'null');
+
+  it.each([
+    ['the same provider, not its first model', { providerId: 'chatgpt', modelId: 'gpt-mini' }, 'kept'],
+    ['another provider that still works', { providerId: 'openrouter', modelId: 'or' }, 'kept'],
+    ['a model the same provider no longer has', { providerId: 'chatgpt', modelId: 'retired' }, 'replaced'],
+    ['a provider that is not ready', { providerId: 'off', modelId: 'o1' }, 'replaced'],
+    ['a provider that is gone', { providerId: 'gone', modelId: 'old' }, 'replaced'],
+  ])('signed in to ChatGPT, with a remembered model of %s', async (_what, before, then) => {
+    localStorage.setItem('youcoded-last-binding', JSON.stringify(before));
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }) });
+    Object.assign((window as any).claude.providers, LISTS);
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(localStorage.getItem('youcoded-runtime-default')).toBe('native'));
+    if (then === 'replaced') await waitFor(() => expect(remembered()).toEqual({ providerId: 'chatgpt', modelId: 'gpt' }));
+    else { await settle(); expect(remembered()).toEqual(before); }
+  });
+
+  it("drops a remembered model whose provider is gone, even when the new provider's list is not in yet", async () => {
     localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'gone', modelId: 'old' }));
-    const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'apikey', authComplete: true, setupProvider: 'openai-1' }) });
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'apikey', authComplete: true, setupProvider: 'openai-1' }) });
+    (window as any).claude.providers.list = async () => [{ id: 'openai-1', type: 'openai', label: 'OpenAI', ready: true }];
+    render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
+    await waitFor(() => expect(remembered()).toBeNull());
+  });
+
+  it('lists that cannot be read prove nothing: the remembered model stays', async () => {
+    localStorage.setItem('youcoded-last-binding', JSON.stringify({ providerId: 'openrouter', modelId: 'or' }));
+    const { catalog } = stubClaude({ state: viewState({ currentStep: 'COMPLETE', authMode: 'chatgpt', authComplete: true }), catalog: async () => { throw new Error('not ready'); } });
+    (window as any).claude.providers.list = async () => { throw new Error('not ready'); };
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
     await waitFor(() => expect(catalog).toHaveBeenCalled());
-    expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
+    await settle();
+    expect(remembered()).toEqual({ providerId: 'openrouter', modelId: 'or' });
   });
 
   const GPT = { runtime: 'native', providerId: 'chatgpt', modelId: 'gpt' };
+  const SONNET = { runtime: 'claude', alias: 'sonnet' };
   it.each([
-    ['another assistant', { authMode: 'oauth' }, GPT, true],
-    ['another provider', { authMode: 'openrouter', setupProvider: 'openrouter' }, GPT, true],
-    ['a model the provider no longer has', { authMode: 'chatgpt' }, { ...GPT, modelId: 'retired' }, true],
-    ['the choice setup ended on', { authMode: 'chatgpt' }, GPT, false],
-  ] as const)('a saved default model is kept only when it is one setup ended on and still exists: %s', async (_what, ended, startModel, cleared) => {
-    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authComplete: true, ...ended }), catalog: async () => [{ id: 'gpt', providerId: 'chatgpt' }, { id: 'or', providerId: 'openrouter' }] });
+    ['another assistant that still works', { authMode: 'oauth' }, GPT, 'kept'],
+    ['another provider that still works', { authMode: 'openrouter', setupProvider: 'openrouter' }, GPT, 'kept'],
+    ['the choice setup ended on', { authMode: 'chatgpt' }, GPT, 'kept'],
+    ['a model the provider no longer has', { authMode: 'chatgpt' }, { ...GPT, modelId: 'retired' }, 'cleared'],
+    ['a provider that is not ready', { authMode: 'oauth' }, { ...GPT, providerId: 'off', modelId: 'o1' }, 'cleared'],
+    ['Claude Code, signed out', { authMode: 'chatgpt' }, SONNET, 'cleared', 'signed-out'],
+    ['Claude Code, still signed in', { authMode: 'chatgpt' }, SONNET, 'kept', 'signed-in'],
+    ['Claude Code, when its sign-in cannot be told', { authMode: 'chatgpt' }, SONNET, 'kept', 'unknown'],
+    ['Claude Code, on a screen that cannot ask', { authMode: 'chatgpt' }, SONNET, 'kept'],
+    ['Antigravity, signed out', { authMode: 'oauth' }, { runtime: 'antigravity' }, 'cleared'],
+  ] as const)('a saved default model is cleared only when it no longer works: %s', async (_what, ended, startModel, then, claude?: string) => {
+    stubClaude({ state: viewState({ currentStep: 'COMPLETE', authComplete: true, ...ended }) });
     const get = vi.fn(async () => ({ model: 'sonnet', startModel })); const set = vi.fn(async () => ({}));
-    (window as any).claude.defaults = { get, set };
+    Object.assign((window as any).claude.providers, LISTS);
+    Object.assign((window as any).claude, { defaults: { get, set }, claudeCode: { status: async () => ({ state: claude }) } });
     const told = vi.fn(); window.addEventListener('youcoded:session-defaults-changed', told);
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
     await waitFor(() => expect(get).toHaveBeenCalled());
-    if (cleared) {
+    if (then === 'cleared') {
       await waitFor(() => expect(told).toHaveBeenCalled());
       expect(set).toHaveBeenCalledExactlyOnceWith({ startModel: null, startModelLabel: null });
     } else {
-      await act(async () => { await new Promise<void>((r) => setImmediate(r)); }); // settle
+      await settle();
       expect(set).not.toHaveBeenCalled();
     }
     window.removeEventListener('youcoded:session-defaults-changed', told);

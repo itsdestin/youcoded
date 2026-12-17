@@ -54,7 +54,12 @@ describe('the first new chat after setup', () => {
     expect((await window.claude.providers.catalog()).some((m: any) => m.providerId === 'pv-openrouter' && m.id === args.binding.modelId)).toBe(true);
   });
 
-  it('the saved default model from before setup does not win over what setup ended on', async () => {
+  it('a saved default model that no longer works does not win over what setup ended on', async () => {
     expect(await firstChat({ authMode: 'oauth' }, { startModel: { runtime: 'native', ...OLD } })).toMatchObject({ provider: 'claude' });
+  });
+
+  it('setup that finished by itself leaves a model that still works in place', async () => {
+    const binding = { providerId: 'pv-openrouter', modelId: 'openai/gpt-5' };
+    expect(await firstChat({ authMode: 'none' }, { runtime: 'native', binding })).toMatchObject({ provider: 'native', binding });
   });
 });

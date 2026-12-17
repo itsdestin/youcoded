@@ -123,7 +123,7 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
  * normalisation an unimplemented surface would grey out every Claude model,
  * which is precisely the bug this channel was added to fix.
  */
-function normalize(raw: unknown): ClaudeAccountStatus {
+export function normalizeClaudeStatus(raw: unknown): ClaudeAccountStatus {
   const state = (raw as { state?: unknown } | null)?.state;
   if (state === 'signed-in') return raw as ClaudeAccountStatus;
   if (state === 'signed-out' || state === 'not-installed') return { state };
@@ -149,7 +149,7 @@ export function useClaudeStatus(): { status: ClaudeAccountStatus | null; refresh
     // `refresh: true` only on an explicit re-ask — the first read is happy with
     // main's 60s cache, so mounting three readers costs one subprocess, not three.
     Promise.resolve(api.status(nonce > 0 ? { refresh: true } : undefined))
-      .then((raw: unknown) => { if (alive) setStatus(normalize(raw)); })
+      .then((raw: unknown) => { if (alive) setStatus(normalizeClaudeStatus(raw)); })
       .catch(() => { if (alive) setStatus({ state: 'unknown' }); });
     return () => { alive = false; };
   }, [nonce]);
