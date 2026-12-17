@@ -197,14 +197,15 @@ describe('the chip in a Claude Code session', () => {
   });
 
   it.each([
-    ['antigravity', 'Stopped'], ['claude', 'Stopped — the assistant can pick this back up'], ['native', 'Stopped — the assistant can pick this back up'],
-  ] as const)('a stopped one in a chat of %s reads "%s"', (provider, line) => {
+    ['antigravity', undefined, 'Stopped'], ['antigravity', 'not-run', 'Stopped'],
+    ['claude', undefined, 'Stopped — the assistant can pick this back up'], ['native', undefined, 'Stopped — the assistant can pick this back up'],
+  ] as const)('a stopped one in a chat of %s (%s) reads "%s"', (provider, ending, line) => {
     // Antigravity cannot resume a sub-agent that was stopped or refused. Through the status bar: that is where the chat's provider is known.
     vi.stubGlobal('claude', { tags: { list: async () => [] }, session: { getMeta: async () => ({}) }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} } });
     renderChip([
       toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' }),
       { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: 'r', toolUseId: 'a1', result: '', isError: false, backgroundTaskId: 'a1' },
-      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'e', toolUseId: 'a1', taskIds: ['a1'], status: 'stopped' },
+      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'e', toolUseId: 'a1', taskIds: ['a1'], status: 'stopped', ...(ending ? { ending } : {}) },
     ], <StatusBar statusData={{} as never} provider={provider} sessionId="s1" />);
     fireEvent.click(screen.getByTestId('specialists-chip'));
     expect(screen.getByTestId('specialist-status-line').textContent).toBe(line);

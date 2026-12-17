@@ -5,6 +5,7 @@
 // <task-notification> (transcript-watcher.ts taskNotificationEvents). These
 // helpers keep ToolCallState.ccBackground — the work's real state — in step.
 // Split out of chat-reducer.ts, which calls them from three cases.
+import { AGY_UNHEARD } from '../../shared/agy-subagent-words';
 import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import type { ChatAction, SessionChatState } from './chat-types';
 import { settleCommands, type BackgroundCommand, type BackgroundCommands } from './background-commands';
@@ -68,7 +69,10 @@ export function stopRunningBackground(
   for (const [id, card] of toolCalls) {
     if (card.ccBackground?.status !== 'running' || !which(id)) continue;
     if (out === toolCalls) out = new Map(toolCalls);
-    out.set(id, { ...card, ccBackground: { ...card.ccBackground, status: 'stopped' } });
+    // WHY not "stopped" for this one: an Antigravity sub-agent nobody ever reported on (its task id is still its own call's) may have finished
+    // long before. Claude Code always names its helper, so none of its cards match.
+    const unheard = card.toolName === 'Agent' && card.ccBackground.taskId === id;
+    out.set(id, { ...card, ccBackground: { ...card.ccBackground, ...(unheard ? { status: 'ended', ending: 'unheard', summary: AGY_UNHEARD } : { status: 'stopped' }) } });
   }
   return out;
 }

@@ -9,6 +9,7 @@ import { stampSubagent, type StampableEvent, type TranscriptEvent } from '../../
 import { AcpTranslator } from './acp-translator';
 import { isRecord, type AcpToolCallFields } from './acp-types';
 import type { AgyReport } from './report-channel';
+import { AGY_UNHEARD } from '../../shared/agy-subagent-words';
 
 /** Who asks, when a permission ask comes from a sub-agent (the `specialist` field of a PermissionRequest). */
 export interface AgyAskOwner { childId: string; agentType: string; title: string; parentToolCallId: string }
@@ -362,7 +363,7 @@ export class AgySubagents {
       if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
       return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
     }
-    if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: 'Its steps and results are not shown here.' };
+    if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: AGY_UNHEARD };
     if (unreported) return { status: 'ended', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };
     return plain(ends[0]);
   }
