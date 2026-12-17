@@ -34,10 +34,12 @@ describe('the holder seals its head; the taker waits for it', () => {
     await A.svc.sealHead(CHAT, fin);
     const s = await A.svc.sealOf(CHAT);
     expect(s).toMatchObject({ lines: fin.lines, hash: fin.hash, replyEndLines: 5 });
+    expect(W.logs.filter((l) => /seal-written/.test(l)), 'one INFO line says a seal was written, with counts only').toHaveLength(1);
     await W.until(async () => (await B.svc.sealOf(CHAT))?.entry === s!.entry, 'B hears the seal', 20_000);
     // writing the same head again adds nothing (a move retried three times writes one seal)
     await A.svc.sealHead(CHAT, fin);
     expect((await A.svc.sealOf(CHAT))!.entry).toBe(s!.entry);
+    expect(W.logs.filter((l) => /seal-written/.test(l)), 'the repeat wrote nothing and logged nothing').toHaveLength(1);
   }, 120_000);
 
   it('a move (chip) with no named copy waits for the sealed head and is refused as "checking" while it has not arrived; a Continue-here (offline) never waits', async () => {

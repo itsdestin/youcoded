@@ -1586,6 +1586,8 @@ export class MeshService {
     // the store gives a reply end as the 0-based position of its last line; the seal, like a takeover point, counts lines (+1), and never beyond the head
     const replyEndLines = Math.min(fin.lines, ends.length ? Math.max(...ends) + 1 : 0);
     await ctl.seal(chat, { lease: mv.hostEntry, lines: fin.lines, hash: fin.hash, replyEndLines });
+    // WHY logged (run 18: a run could not confirm a seal was written): INFO, ids cut short and counts only, no chat words
+    this.o.log('seal-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9), lines: fin.lines, replyEndLines });
   }
   /** The seal that counts for the chat's current host entry (control/seal.ts), or null. */
   async sealOf(chat: string): Promise<import('./control/seal').SealInfo | null> { return this.#ctl ? this.#ctl.currentSeal(chat, this.roster.decideView()) : null; }
