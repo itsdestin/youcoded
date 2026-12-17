@@ -21,6 +21,7 @@ import { copyText } from '../components/context-menu/clipboard';
 import { claudeAliasForModelId, type ClaudeAlias } from '../../shared/model-ids';
 import { getCapabilities } from '../platform';
 import { reportFailure } from '../utils/report-failure';
+import { refusedWhileDisconnected } from './not-connected';
 import { attachmentsLeftOut, NO_REPLY_TO_COPY } from '../utils/notice-words';
 
 /** The host keeps a record and draws the shared lines itself (one-core R5-4a): this screen must not draw them as well. */
@@ -155,6 +156,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // and a "Compacted · freed X tokens" marker when done. Completion is
       // detected via transcript-shrink watcher in App.tsx.
       if (!input.sessionId) return { handled: false };
+      // WHY here: the context window, the command list and skills all come through this function, so one check covers them for every kind of chat.
+      if (refusedWhileDisconnected()) return { handled: true };
       if (input.files.length > 0 && input.callbacks.onToast) {
         input.callbacks.onToast(attachmentsLeftOut('/compact'));
       }
@@ -190,6 +193,7 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       // Attachments are incompatible with /clear (contradictory intent) — we
       // warn the user but proceed with the clear since that's the dominant intent.
       if (!input.sessionId) return { handled: false };
+      if (refusedWhileDisconnected()) return { handled: true }; // as /compact above
       if (input.files.length > 0 && input.callbacks.onToast) {
         input.callbacks.onToast(attachmentsLeftOut('/clear'));
       }

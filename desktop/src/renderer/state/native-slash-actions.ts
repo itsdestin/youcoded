@@ -19,6 +19,7 @@ import type { ChatAction } from './chat-types';
 import type { NativeSlashAction, DispatcherResult } from './slash-command-dispatcher';
 import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
+import { refusedWhileDisconnected } from './not-connected';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
 import { busyWith, notRunning, NOTHING_TO_COMPACT, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
@@ -145,6 +146,13 @@ async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeAc
   if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'clear-not-live', notRunning('clear'), getSession); return false; }
   dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', ...(result.detail ? { detail: result.detail } : {}) });
   return false;
+}
+
+/** "Summarise and continue" on the too-long card: compact, then run the model again on what is left. */
+export async function summariseAndContinue(sessionId: string): Promise<void> {
+  if (refusedWhileDisconnected()) return;
+  const result = await window.claude.native.compact(sessionId) as { ok?: boolean } | undefined;
+  if (result?.ok) window.claude.native.continueTurn(sessionId);
 }
 
 /** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */

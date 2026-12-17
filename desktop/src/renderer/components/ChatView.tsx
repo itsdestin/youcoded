@@ -53,6 +53,7 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
+import { summariseAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
 
 /** How long the prepend anchor keeps correcting for late-laying-out content
@@ -1388,7 +1389,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : state.attentionState === 'error' && provider === 'native'
                         ? () => window.claude.native.continueTurn(sessionId)
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void window.claude.native.compact(sessionId).then((r: any) => { if (r?.ok) window.claude.native.continueTurn(sessionId); }); } : undefined}
+                    onSummarise={provider === 'native' ? () => { void summariseAndContinue(sessionId); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'

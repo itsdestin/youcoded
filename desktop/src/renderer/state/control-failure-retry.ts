@@ -5,7 +5,7 @@
 // that fails raises a fresh card in its place (runNativeSlashAction does that itself), so there is never a stale one beside it.
 import type React from 'react';
 import { getCapabilities } from '../platform';
-import { announce } from '../utils/announce';
+import { refusedWhileDisconnected } from './not-connected';
 import type { ChatAction, ControlFailureOp, SessionChatState } from './chat-types';
 import { runNativeSlashAction } from './native-slash-actions';
 
@@ -13,9 +13,7 @@ export async function retryControlFailure(
   sessionId: string, op: ControlFailureOp, dispatch: React.Dispatch<ChatAction>,
   getSession?: (id: string) => SessionChatState | undefined,
 ): Promise<boolean> {
-  // WHY asked first: while disconnected the bridge would hold the request and run it on reconnect, long after the press. A typed /compact
-  // or /clear is refused too. The card stays, so the button is still there afterwards.
-  if (window.claude.session?.canSend?.() === false) { announce('Not connected — try again when you reconnect.'); return false; }
+  if (refusedWhileDisconnected()) return false; // the card stays, so the button is still there afterwards
   // Same as typing /compact: draw the working card first, unless the computer's record draws it for every screen.
   // The card id doubles as the operation id, so a failed retry ends exactly the spinner this retry drew.
   const cardId = `compact-${Date.now()}`;
