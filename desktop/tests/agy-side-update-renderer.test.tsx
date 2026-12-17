@@ -18,6 +18,7 @@ import StatusBar from '../src/renderer/components/StatusBar';
 import CommandDrawer from '../src/renderer/components/CommandDrawer';
 import { makeDraftToken } from '../src/renderer/components/context-menu/compose-ref';
 import InputBar from '../src/renderer/components/InputBar';
+import { runSettingsCommand } from '../src/renderer/state/run-settings-command';
 
 vi.mock('../src/renderer/state/skill-context', () => ({
   useSkills: () => ({ drawerSkills: [], drawerCommands: [{ name: '/clear', description: 'Claude clear', source: 'youcoded', clickable: true }, { name: '/config', description: 'Preferences', source: 'youcoded', clickable: true }], favorites: [], setFavorite: vi.fn(), chips: [], quickChips: [], installed: [], refreshCommands: () => {} }),
@@ -175,6 +176,22 @@ describe('the message box runs an Antigravity command chosen in the drawer', () 
     const ask = (sessionId: string) => { const e = new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: '/goal', send: true }, cancelable: true }); act(() => { window.dispatchEvent(e); }); return e.defaultPrevented; };
     expect(ask(S)).toBe(true);
     expect(ask('other')).toBe(false);
+  });
+  // WHY (2026-12-17): Build new theme goes through runSettingsCommand to this message box; the "wasn't sent" toast must come only when no box
+  // took it, never alongside a real send.
+  it('Build new theme in an Antigravity chat is sent by its box with no toast, and toasts once the box is gone', async () => {
+    const send = vi.fn().mockResolvedValue({ status: 'sent' });
+    mountBox('antigravity', send);
+    const deps = (notSent: ReturnType<typeof vi.fn>) => ({ sessionId: S, provider: 'antigravity', runThroughDispatcher: vi.fn(() => false), sendToTerminal: vi.fn(() => true), notHere: vi.fn(), notSent });
+    const first = vi.fn();
+    act(() => runSettingsCommand('/theme-builder', deps(first)));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(S, '/theme-builder', [], expect.any(String)));
+    expect(first).not.toHaveBeenCalled();
+    cleanup();
+    const second = vi.fn();
+    runSettingsCommand('/theme-builder', deps(second));
+    expect(second).toHaveBeenCalledWith('/theme-builder');
+    expect(send).toHaveBeenCalledTimes(1);
   });
   it('ignores a command chosen for another chat, and does nothing in a Claude Code chat', () => {
     const send = vi.fn();

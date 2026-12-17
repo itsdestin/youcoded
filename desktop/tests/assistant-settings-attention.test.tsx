@@ -18,6 +18,7 @@ import '@testing-library/jest-dom/vitest';
 import AssistantSettingsRow from '../src/renderer/components/assistant-settings/AssistantSettings';
 import { startChoice, startSummary } from '../src/renderer/components/assistant-settings/pages';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
 const DEFAULTS = { skipPermissions: false, model: 'sonnet', projectFolder: '' };
 
@@ -206,6 +207,12 @@ describe('Assistant settings — the default model offers Antigravity where it i
     expect(button.textContent).not.toContain('gemini-4-carbon');
   });
 
+  it('signed out, names the model an Antigravity default with no model chosen starts on, from the saved list', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Neon · Google'));
+  });
+
   it('with no list of Antigravity models known, says Antigravity rather than the id', async () => {
     await openSettings(async () => ({ state: 'signed-out' }), { defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
     const button = screen.getByRole('button', { name: 'Model' });
@@ -222,6 +229,38 @@ describe('Assistant settings — the default model offers Antigravity where it i
       startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
       startModelLabel: { provider: 'Google', model: 'Gemini 4 Carbon' },
     }));
+  });
+
+  // WHY (2026-12-17, combining round 2): the same model name can come from Antigravity and from a cloud provider; each pick must save its own
+  // provider, and the closed picker must name the one saved, not the other.
+  it('beside a cloud provider and Claude, each model with the same name keeps its own provider when picked', async () => {
+    const onDefaultsChange = vi.fn();
+    const asked = vi.fn(async () => ({ state: 'signed-in' }));
+    const cloud = { id: 'or-1', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true };
+    const cloudRow = { id: 'google/gemini-4-carbon', providerId: 'or-1', label: 'Gemini 4 Carbon' };
+    stub({
+      capabilities: DESKTOP_WINDOW_CAPABILITIES, // a desktop window runs cloud models itself, so the picker lists them
+      native: { supported: true },
+      providers: { list: async () => [cloud], catalog: async () => [cloudRow, ...agyRows] },
+      antigravity: { status: asked },
+    });
+    const view = render(<AssistantSettingsRow defaults={{ ...DEFAULTS, startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } as any} onDefaultsChange={onDefaultsChange} />);
+    fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
+    await screen.findByText('Default model');
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
+    fireEvent.click(button);
+    expect((await screen.findAllByRole('button', { name: /Sonnet/ })).length).toBeGreaterThan(0);
+    fireEvent.change(await screen.findByLabelText('Search all models'), { target: { value: 'Carbon' } }); // a cloud model outside the recommended set
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Gemini 4 Carbon/ })).toHaveLength(2));
+    const [agyPick, cloudPick] = ['Google', 'OpenRouter'].map((source) => screen.getAllByRole('button', { name: /^Gemini 4 Carbon/ }).find((b) => b.textContent!.includes(source))!);
+    expect(agyPick).toBeTruthy(); expect(cloudPick).toBeTruthy();
+    fireEvent.click(cloudPick);
+    expect(onDefaultsChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      startModel: expect.objectContaining({ runtime: 'native', providerId: 'or-1', modelId: 'google/gemini-4-carbon' }),
+      startModelLabel: expect.objectContaining({ model: 'Gemini 4 Carbon' }),
+    }));
+    view.unmount();
   });
 
   it('lists none when Antigravity is not set up', async () => {
