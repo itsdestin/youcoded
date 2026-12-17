@@ -23,8 +23,8 @@ import { findStays, freeBytesNear } from './fetch-place';
 import { surveyFolder, type Survey } from './survey';
 import { CarrierGit } from './git-run';
 import {
-  FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
-  beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
+  FETCH_CHUNK_BYTES, FETCH_CHUNK_LEGACY, FETCH_CHUNK_MAX, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_WORKING, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
+  beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, parseWorkingBody, probeBody, workingBody,
   type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
 } from './fetch-wire';
 
@@ -147,11 +147,16 @@ export class FetchHolder {
     this.send(sender, kind, body);
   }
 
+  /** WHY (slow holder): a repeat of a question that is still being worked out (no answer in memory yet) is answered with "still working", so the asker keeps waiting instead of giving up on a slow computer. Sent only while the work is really running. */
+  private stillWorking(sender: string, id: string): void {
+    if (this.#answers.has(`${sender}:${id}`)) return;
+    this.send(sender, KIND_FETCH_WORKING, workingBody({ id }));
+  }
   private async probe(sender: string, b: { id: string; chat: string }): Promise<void> {
-    if (this.repeat(sender, b.id, KIND_FETCH_INFO)) return;
+    if (this.repeat(sender, b.id, KIND_FETCH_INFO)) { this.stillWorking(sender, b.id); return; }
     // WHY joined (fourth live run, E3): a person's popup asks again every few seconds with a NEW id while the holder, just started and busy, is still working out the first answer; each ask started the same slow work again (up to the limit of four, then "busy"). A repeat ask for the same chat from the same device now waits for the work in flight and is answered by it.
     const ck = `${sender}:${b.chat}`; const flying = this.#probing.get(ck);
-    if (flying) { flying.ids.add(b.id); return; }
+    if (flying) { flying.ids.add(b.id); this.stillWorking(sender, b.id); return; }
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     if (this.#running.size >= 4) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'busy' })); return; }
     this.#probing.set(ck, { orig: b.id, ids: new Set() });
@@ -511,6 +516,8 @@ export interface ClientOptions {
   /** The piece size a new copy asks for (default FETCH_CHUNK_BYTES, 768 KiB). Tests that count pieces in the earlier size set 256 KiB. */
   chunkBytes?: number;
   askWaitMs?: number; askTries?: number;
+  /** The most an ask keeps waiting while the holder says it is still working (default 2 minutes; the holder's own limit for a question is 60 s). */
+  askMaxMs?: number;
   /** The most time a holder gets to prepare a copy (the whole history is cut into one file). */
   prepareMs?: number;
   /** How long a piece may be missing before it is asked for again, and how many times; and how many pieces are asked for at once. */
@@ -527,6 +534,7 @@ export type DownloadResult = { ok: true } | { ok: false; reason: 'cut' | 'cancel
 export class FetchClient {
   readonly #o: ClientOptions;
   readonly #infos = new Map<string, (b: InfoBody) => void>();
+  readonly #alive = new Set<string>();   // `${holder}:${id}` of questions the holder said it is still working on, since the last look
   readonly #heads = new Map<string, (b: HeadBody) => void>();
   readonly #chunks = new Map<string, (index: number, bytes: Buffer) => void>();
   constructor(o: ClientOptions) { this.#o = o; }
@@ -535,6 +543,7 @@ export class FetchClient {
     const kind = f.header.kind; const from = f.header.from.toString('hex');
     // WHY the answer is matched on the sender as well as the id: a different device must not be able to answer for the one that was asked
     if (kind === KIND_FETCH_INFO) { const b = parseInfoBody(f.body); this.#infos.get(`${from}:${b.id}`)?.(b); }
+    else if (kind === KIND_FETCH_WORKING) { const b = parseWorkingBody(f.body); if (this.#infos.has(`${from}:${b.id}`)) this.#alive.add(`${from}:${b.id}`); }
     else if (kind === KIND_FETCH_HEAD) { const b = parseHeadBody(f.body); this.#heads.get(`${from}:${b.id}`)?.(b); }
     else if (kind === KIND_FETCH_CHUNK) { const b = parseChunkBody(f.body); this.#chunks.get(`${from}:${b.id}`)?.(b.index, b.bytes); }
   }
@@ -548,18 +557,21 @@ export class FetchClient {
     let answer: InfoBody | null = null;
     this.#infos.set(key, (b) => { answer = b; });
     try {
-      let unsent = 0;
+      let unsent = 0; const started = Date.now(); const cap = this.#o.askMaxMs ?? 120_000;
       for (let i = 0; i < tries && !answer; i++) {
         if (signal?.aborted) break;
         if (!this.send(to, KIND_FETCH_PROBE, probeBody({ id, chat }))) { if (++unsent >= 2) return { ok: false, reason: 'offline' }; }
         const until = Date.now() + wait;
         while (!answer && Date.now() < until && !signal?.aborted) await sleep(Math.min(25, until - Date.now()), signal);
+        // WHY (slow holder, a phone or a big project): "still working" during this wait proves the holder is alive, so this try does not count toward giving up, up to the cap.
+        // Nobody answering still ends after the usual number of tries.
+        if (!answer && this.#alive.delete(key) && Date.now() - started < cap) i--;
       }
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as InfoBody | null;
       if (!a) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'no-answer' }; }
       return a.ok ? { ok: true, info: a } : { ok: false, reason: a.reason ?? 'error', ...(a.why ? { why: a.why } : {}) };
-    } finally { this.#infos.delete(key); }
+    } finally { this.#infos.delete(key); this.#alive.delete(key); }
   }
 
   /** The piece size a new copy asks for. */

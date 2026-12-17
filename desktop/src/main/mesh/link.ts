@@ -888,6 +888,7 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'fetch.head': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
   'fetch.get': { durable: false, heal: 'live, the downloader asks again for a piece that did not come' },
   'fetch.chunk': { durable: false, heal: 'live, sent again when the downloader asks for the piece again' },
+  'fetch.working': { durable: false, heal: 'live, sent again each time the asker repeats a question the holder is still working on' },
   'fetch.end': { durable: false, heal: 'live, the holder also removes a copy nobody asks for within 90 s' },
   // move-chat.ts: the asker repeats the SAME request id when no answer comes, then checks the control log; the person can also press again
   'move.ask': { durable: false, heal: 'live, the asker repeats it with the same id, then checks the control log' },

@@ -16,7 +16,9 @@ export const KIND_FETCH_HEAD = 'fetch.head';
 export const KIND_FETCH_GET = 'fetch.get';
 export const KIND_FETCH_CHUNK = 'fetch.chunk';
 export const KIND_FETCH_END = 'fetch.end';
-export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END]);
+// WHY (slow holders): a holder that is still working out an answer tells the asker so each time the question is repeated, so the asker keeps waiting instead of giving up on a phone or a big project. Older builds ignore the kind.
+export const KIND_FETCH_WORKING = 'fetch.working';
+export const FETCH_KINDS: ReadonlySet<string> = new Set([KIND_FETCH_PROBE, KIND_FETCH_INFO, KIND_FETCH_BEGIN, KIND_FETCH_HEAD, KIND_FETCH_GET, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_WORKING]);
 
 /** One piece. WHY 256 KiB: a sealed frame must stay well under the relay's 1 MiB, and a smaller piece means a cancel or a lost piece costs little. */
 export const FETCH_CHUNK_LEGACY = 256 * 1024;
@@ -127,6 +129,11 @@ export function parseChunkBody(body: unknown): ChunkBody {
     const bytes = asBytes(m.bytes, 'bytes'); if (bytes.length === 0 || bytes.length > FETCH_CHUNK_MAX) throw new RangeError('chunk size');
     return { id: text(m.id, 'id', ID, 64), index: asUint(m.index, 'index', MAX_PARTS), bytes };
   }) as ChunkBody;
+}
+export interface WorkingBody { id: string }
+export const workingBody = (b: WorkingBody): CborValue => ({ id: b.id });
+export function parseWorkingBody(body: unknown): WorkingBody {
+  return guard(() => { const m = asMap(body, 'working'); onlyKeys(m, ['id'], 'working'); return { id: text(m.id, 'id', ID, 64) }; }) as WorkingBody;
 }
 export interface EndBody { id: string }
 export const endBody = (b: EndBody): CborValue => ({ id: b.id });

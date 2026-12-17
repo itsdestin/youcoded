@@ -123,3 +123,35 @@ describe('the question "do you have this chat\'s project" asks the share guard t
     expect(ok.ok).toBe(true);
   }, 60_000);
 });
+
+// A holder that is alive but slow (a big project on a slow computer, a phone): the asker must not give up while the holder is demonstrably working.
+// Scaled down: 4 tries x 100 ms stands in for the real 4 x 6 s; the holder's check takes 1.5 s, far longer than that.
+describe('a holder that is alive but slow', () => {
+  const slowRig = async (clientOpts: Record<string, unknown>) => {
+    let release: () => void = () => undefined; const gate = new Promise<void>((res) => { release = res; });
+    const r = await rig({ clientOpts: { askWaitMs: 100, askTries: 4, ...clientOpts }, holderPort: { heldRefusal: async () => { await gate; return null; } } });
+    r.world.write('A', 'a.txt', 'x');
+    return { r, release };
+  };
+  it('the asker keeps waiting while the holder says it is still working, and gets the real answer', async () => {
+    const { r, release } = await slowRig({});
+    const p = r.client.ask(A_HEX, CHAT);
+    setTimeout(release, 1500);            // the holder finishes long after the plain 4 x 100 ms would have run out
+    expect((await p).ok).toBe(true);
+  });
+  it('it still gives up in the usual time when nobody answers (no "still working" ever arrives)', async () => {
+    const r = await rig({ clientOpts: { askWaitMs: 100, askTries: 4 } }); r.world.write('A', 'a.txt', 'x');
+    r.drop.push(() => true);              // every frame is lost: silence, not slowness
+    const t0 = performance.now();
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-answer' });
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+  it('and it has an upper bound: a holder that says "working" forever is given up on after the cap', async () => {
+    const { r, release } = await slowRig({ askMaxMs: 600 });
+    const t0 = performance.now();
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-answer' });
+    expect(performance.now() - t0).toBeLessThan(5000);
+    release();
+    await vi.waitFor(() => expect(r.holder.active()).toBe(0));
+  });
+});
