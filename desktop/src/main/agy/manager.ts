@@ -40,6 +40,9 @@ import type { HookEvent, TranscriptEvent } from '../../shared/types';
  * handshake failure is `start-failed` with agy's own words, never a guessed cause. `not-installed` = no `agy` on this
  * computer's PATH (found before anything is spawned). `no-saved-chat` = resume found no saved copy of the chat in our lane.
  */
+/** The file is there and may be run. */
+const runnable = (file: string): Promise<boolean> => fs.promises.access(file, fs.constants.X_OK).then(() => true, () => false);
+
 export class AgyCreateError extends Error {
   constructor(readonly code: AgyErrorCode, message: string, readonly detail = '') {
     super(message);
@@ -242,16 +245,25 @@ export class AgyManager {
   has(sessionId: string): boolean { return this.hosts.has(sessionId); }
 
   /**
-   * Find `agy` ONCE (a failed lookup is not cached, so installing it later works without a restart).
+   * Find `agy`. The PATH search is done once; after that each use only checks that the program found is still there and runnable, and looks
+   * again when it is not. WHY: Antigravity removed, moved or reinstalled while the app runs must read "not installed", or be found in its new
+   * place, without a restart (a failed lookup is not remembered either).
    * WHY an absolute path handed to every host: the client then never repeats the PATH search per chat.
    */
   private resolveAgy(): Promise<string> {
-    this.agyPath ??= (async () => {
+    const known = this.agyPath;
+    if (known) {
+      return known.then(async (found) => {
+        if (await runnable(found)) return found;
+        if (this.agyPath === known) this.agyPath = null;
+        return this.resolveAgy();
+      });
+    }
+    this.agyPath = (async () => {
       const found = (this.deps.resolveCommand ?? resolveOnPath)('agy');
       // resolveCommand answers the bare name when nothing was found.
       if (!path.isAbsolute(found)) throw new AgyCreateError('not-installed', 'Antigravity (agy) is not installed on this computer.');
-      try { await fs.promises.access(found, fs.constants.X_OK); }
-      catch { throw new AgyCreateError('not-installed', 'Antigravity (agy) was found but cannot be run.', found); }
+      if (!await runnable(found)) throw new AgyCreateError('not-installed', 'Antigravity (agy) was found but cannot be run.', found);
       return found;
     })().catch((error) => {
       this.agyPath = null;
@@ -320,9 +332,9 @@ export class AgyManager {
   }
 
   private async createChat(sessionId: string, opts: AgyCreateOptions, tools: (cwd: string) => Promise<AgyChatTools>): Promise<{ agySessionId: string | null }> {
-    const agyPath = await this.resolveAgy();
+    await this.resolveAgy();
     await this.syncSkills();
-    const host = this.makeHost(sessionId, opts, agyPath, await tools(opts.cwd));
+    const host = this.makeHost(sessionId, opts, await tools(opts.cwd));
     // WHY registered before start(): destroy()/destroyAll() during the (slow) handshake must find and close it.
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, opts.cwd);
@@ -353,7 +365,7 @@ export class AgyManager {
     const store = this.deps.store;
     const saved = store ? await store.locate(sessionId) : null;
     if (!store || !saved) throw new AgyCreateError('no-saved-chat', 'YouCoded has no saved copy of this Antigravity chat.');
-    const agyPath = await this.resolveAgy();
+    await this.resolveAgy();
     await this.syncSkills();
     const modelId = opts.modelId ?? saved.model;
     // WHY the level is independent of the family: a person can choose only a level on agy's default family; resume re-applies just that.
@@ -361,7 +373,7 @@ export class AgyManager {
     const create: AgyCreateOptions = { cwd: saved.cwd, ...(modelId ? { modelId } : {}), ...(effort ? { effort } : {}), ...(saved.mode ? { mode: saved.mode } : {}) };
     const said = buildReseed(await store.readEvents(saved.cwd, sessionId));
     // WHY the saved chat's own folder: the comment tools are confined to the folder the chat really runs in.
-    const host = this.makeHost(sessionId, create, agyPath, await tools(saved.cwd), said !== null);
+    const host = this.makeHost(sessionId, create, await tools(saved.cwd), said !== null);
     this.hosts.set(sessionId, host);
     this.cwds.set(sessionId, saved.cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
@@ -396,9 +408,10 @@ export class AgyManager {
    * every event the screen sees (the user's own line, streamed text, tools, turn ends) is written first, so what a restart
    * reads back is what was shown. A write failure is logged, never thrown: the chat must keep working.
    */
-  private makeHost(sessionId: string, opts: AgyCreateOptions, agyPath: string, tools: AgyChatTools, hadMessages = false): AgyHost {
+  private makeHost(sessionId: string, opts: AgyCreateOptions, tools: AgyChatTools, hadMessages = false): AgyHost {
     const host: AgyHost = new AgyHost({
-      sessionId, cwd: opts.cwd, agyPath, tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
+      // WHY looked up at each start of agy, not once for the chat: an open chat whose agy was reinstalled elsewhere goes on with the new one.
+      sessionId, cwd: opts.cwd, agyPath: () => this.resolveAgy(), tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
       onModeChange: (mode) => { void this.saving('mode', this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }), sessionId); },
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
@@ -525,6 +538,7 @@ export class AgyManager {
     const message = agentWords(error);
     // WHY by the process error's own kind: `spawn-failed` = the OS refused to start it; `exited` = it ran and left. Anything else agy ANSWERED, in its own words.
     if (error instanceof AgyProcessError) {
+      if (error.kind === 'spawn-failed') this.agyPath = null; // WHY: what was found may no longer be the program; look again next time
       if (error.kind === 'folder-missing') return new AgyCreateError('folder-missing', message);
       return new AgyCreateError(error.kind === 'spawn-failed' ? 'spawn-failed' : error.kind === 'exited' ? 'crashed-on-start' : 'start-failed', message, error.stderrTail);
     }

@@ -616,6 +616,27 @@ describe('AgyManager persistence and resume', () => {
     await expect(missing.manager.create('yc-3', { cwd: tmp })).rejects.toMatchObject({ code: 'spawn-failed' });
   });
 
+  it('Antigravity removed, moved or reinstalled while the app runs is found again, by new chats and by an open one', async () => {
+    const { store } = newStore();
+    const program = (name: string) => { const file = path.join(tmp, name); fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 }); return file; };
+    let where = program('agy-old');
+    const used: unknown[] = [];
+    const scripts = [freshChat(), resumedChat()];
+    const r = rig([], { store, resolveCommand: () => where, hostOptions: () => ({ clientFactory: (o) => { used.push(o.binaryPath); return new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, scripts[used.length - 1]], closeGraceMs: 5000 }); } }) });
+    await r.manager.create('yc-1', { cwd: tmp });
+    expect(used).toEqual([where]);
+    fs.rmSync(where);
+    where = path.join(tmp, 'agy-gone');
+    expect(await r.manager.findAgy()).toBeNull();
+    expect(r.manager.status().state).toBe('not-installed');
+    where = program('agy-new');
+    expect(await r.manager.findAgy()).toBe(where);
+    // The open chat's agy ends; its next message starts the one that is there now.
+    await (r.manager as unknown as { hosts: Map<string, { client: AgyAcpClient }> }).hosts.get('yc-1')!.client.close();
+    expect(await r.manager.send('yc-1', 'still there?')).toMatchObject({ status: 'delivered' });
+    expect(used).toEqual([path.join(tmp, 'agy-old'), where]);
+  });
+
   it('a project folder that is gone is named, when the chat is reopened and when an open chat needs a new agy; putting it back is enough', async () => {
     const { store } = newStore();
     const cwd = fs.mkdtempSync(path.join(tmp, 'project-'));

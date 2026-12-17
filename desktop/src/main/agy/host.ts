@@ -51,8 +51,8 @@ export interface AgyHostOptions {
   modeId?: string;
   /** agy confirmed another mode for this chat (the person chose it, or agy changed it itself). Not called while a chat is opening. */
   onModeChange?: (modeId: string) => void;
-  /** Path to `agy`; resolved by the caller. Default: the client's own default (`agy` through the app's PATH lookup). */
-  agyPath?: string;
+  /** The `agy` program, or how to find it (asked each time a process starts). Default: the client's own (`agy` through the app's PATH lookup). */
+  agyPath?: string | (() => Promise<string>);
   resolveCommand?: (command: string) => string;
   /** Extra client options (arguments, env, timeouts) — used by tests to run the fake. */
   clientOptions?: Partial<AgyClientOptions>;
@@ -229,8 +229,9 @@ export class AgyHost {
     const reports = await this.options.openReports?.((r) => { if (this.reports === reports && r.root === this.acpSessionId) this.subagents.report(r); }).catch(() => null /* benign: the chat runs without the extra reports */) ?? null;
     if (this.destroyed) { reports?.close(); throw new AgyProcessError('This Antigravity chat was closed.', 'not-running'); }
     this.reports = reports;
+    const { agyPath } = this.options;
     const clientOptions: AgyClientOptions = {
-      cwd: this.options.cwd, binaryPath: this.options.agyPath, resolveCommand: this.options.resolveCommand, ...this.options.clientOptions,
+      cwd: this.options.cwd, binaryPath: typeof agyPath === 'function' ? await agyPath() : agyPath, resolveCommand: this.options.resolveCommand, ...this.options.clientOptions,
       ...(reports ? { env: { ...this.options.clientOptions?.env, ...reports.env } } : {}),
     };
     const client = this.options.clientFactory ? this.options.clientFactory(clientOptions) : new AgyAcpClient(clientOptions);
