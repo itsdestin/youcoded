@@ -1098,6 +1098,7 @@ export type ChatAction =
       status: Exclude<import('../../shared/types').CcBackgroundRun['status'], 'running'>;
       summary?: string;
       result?: string;
+      ending?: import('../../shared/types').CcBackgroundRun['ending'];
       parentAgentToolUseId?: string;
     }
   | {

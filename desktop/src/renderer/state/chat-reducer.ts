@@ -2200,8 +2200,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
             ...(patch ? { structuredPatch: patch } : {}),
             ...(bg ? { ccBackground: bg } : {}),
             // The receipt names the helper; the card knows it before the
-            // helper's first line binds (and even if it never does).
-            ...(bg && existing.toolName === 'Agent' && !existing.agentId ? { agentId: action.backgroundTaskId } : {}),
+            // helper's first line binds (and even if it never does). An Antigravity call that
+            // cannot name its helper yet carries its own id, which is nobody's name.
+            ...(bg && existing.toolName === 'Agent' && !existing.agentId && action.backgroundTaskId !== action.toolUseId ? { agentId: action.backgroundTaskId } : {}),
           });
           if (action.resumedTaskId) toolCalls = reopenResumedHelper(session, toolCalls, action.toolUseId, action.resumedTaskId);
           // The background-command list (Bash / Monitor only — helpers have the Subagents chip).

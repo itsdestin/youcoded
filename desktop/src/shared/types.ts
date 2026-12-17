@@ -290,6 +290,8 @@ export interface CcBackgroundRun {
   status: CcBackgroundStatus;
   summary?: string;
   result?: string;
+  /** Antigravity only, with 'stopped': what is known of a sub-agent nobody called finished. `summary` says it in words (agy/subagents.ts). */
+  ending?: 'not-run' | 'partly-run' | 'no-report';
   /** A Bash command's exit code (read from the notice's summary text). */
   exitCode?: number;
   /** When the end was read (epoch ms) — the background-command list shows it. */

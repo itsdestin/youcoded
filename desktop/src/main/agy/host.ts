@@ -110,7 +110,7 @@ interface PendingSend { text: string; uuid: string; steer: boolean; settle: (res
 export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false; needsReseed: true; reason: string };
 
 /** One of agy's own requests, still waiting for the person. Each kind has its own "nobody answered" reply (see cancelAsks). */
-type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; options: AcpPermissionOption[] } | { kind: 'question'; toolUseId: string });
+type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; options: AcpPermissionOption[]; toolUseId: string } | { kind: 'question'; toolUseId: string });
 
 export class AgyHost {
   private inFlight = 0;
@@ -843,7 +843,7 @@ export class AgyHost {
       // WHY from agy's own message, not the translated card: the card's server name is for reading; only the real one proves whose tool it is.
       if (mcpCall) (ask.ask as AgyPermissionAsk).mcpCall = mcpCall;
       // WHY register before emitting: a callback may answer synchronously.
-      this.asks.set(ask.ask.requestId, { kind: 'permission', options: params.options ?? [], resolve });
+      this.asks.set(ask.ask.requestId, { kind: 'permission', options: params.options ?? [], toolUseId: ask.ask.toolUseId, resolve });
       this.emit(translation);
     });
   }
@@ -894,6 +894,8 @@ export class AgyHost {
     if (ask?.kind !== 'permission') return false;
     this.asks.delete(requestId);
     const offered = ask.options.some((o) => o.optionId === optionId);
+    // Only the person ever picks this option: an ask that closes by itself is answered 'cancelled'.
+    if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) this.subagents.refused(ask.toolUseId);
     ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : permissionResult(ask.options, 'cancel'));
     return true;
   }

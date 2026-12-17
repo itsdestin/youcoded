@@ -258,6 +258,7 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         status: ev.data.backgroundTask.status,
         summary: ev.data.backgroundTask.summary,
         result: ev.data.backgroundTask.result,
+        ending: ev.data.backgroundTask.ending,
         exitCode: ev.data.backgroundTask.exitCode,
         parentAgentToolUseId: ev.data.parentAgentToolUseId,
       } as ChatAction];

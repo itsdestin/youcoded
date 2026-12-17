@@ -27,6 +27,7 @@ export class Chat {
   asks: ToolCallState[] = [];
   events: TranscriptEvent[] = [];
   private n = 0;
+  private readonly asked = new Map<unknown, string>();
   readonly translator = new AcpTranslator({ sessionId: S, now: () => 5, newUuid: () => `u${++this.n}`, model: 'm' });
   /** How an ask for one of YouCoded's own tools is judged (agy/app-tools.ts). Default: none of them is ours. */
   judge: NonNullable<AgyPermissionDeps['appTools']>['judge'] = () => null;
@@ -47,6 +48,7 @@ export class Chat {
     const { events, side } = this.translator.permissionRequest(id, params as never);
     this.apply(events);
     const before = this.published.length;
+    for (const s of side) if (s.kind === 'permission') this.asked.set(id, s.ask.toolUseId);
     for (const s of side) if (s.kind === 'permission') await this.permissions.onAsk(S, { ...s.ask, specialist: this.subagents.ownerOf(s.ask.toolUseId) });
     const event = this.published[before];
     this.state = chatReducer(this.state, hookEventToAction(event)!);
@@ -71,6 +73,7 @@ export class Chat {
       if (dir === 'out' && msg.method === 'session/prompt') { prompts.add(msg.id); this.translator.beginPrompt(); }
       else if (dir === 'out' && msg.result && msg.id !== undefined) {
         this.state = chatReducer(this.state, { type: 'PERMISSION_RESPONDED', sessionId: S, requestId: `agy:${S}:${msg.id}` } as never);
+        if ((msg.result as { outcome?: { optionId?: string } }).outcome?.optionId === 'deny') this.subagents.refused(this.asked.get(msg.id)!); // as the host does
       } else if (dir !== 'in') continue;
       else if (msg.method === 'session/update') this.apply(this.translator.update(msg.params as never).events);
       else if (msg.method === 'session/request_permission') await this.ask(msg.id!, msg.params);

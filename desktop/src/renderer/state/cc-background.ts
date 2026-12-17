@@ -128,6 +128,7 @@ export function applyBackgroundTaskEnd(
     status: action.status,
     ...(action.summary ? { summary: action.summary } : {}),
     ...(action.result ? { result: action.result } : {}),
+    ...(action.ending ? { ending: action.ending } : {}),
     ...(action.exitCode !== undefined ? { exitCode: action.exitCode } : {}),
     ...(endedAt ? { endedAt } : {}),
   };

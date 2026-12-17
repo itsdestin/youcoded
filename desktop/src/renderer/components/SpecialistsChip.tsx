@@ -11,6 +11,9 @@ import BrailleSpinner from './BrailleSpinner';
 import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
+import { endedTag } from '../utils/tool-outcome';
+
+const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * Specialists 1c — the status-bar chip (spec §6 "attention, not vigilance")
@@ -157,7 +160,7 @@ function StatusPill({ h }: { h: HelperView }) {
   // passes only on the three dark themes. Do not "fix" this back to
   // text-green-400 — re-measure first.
   if (h.run.status === 'running') return <Pill tone="ok" className="gap-1"><BrailleSpinner size="xs" />{h.run.stale ? 'May be stuck' : 'Working'}</Pill>;
-  if (h.run.status === 'interrupted') return <Pill tone="neutral" className="gap-1"><StoppedIcon className="w-3 h-3" />Stopped</Pill>;
+  if (h.run.status === 'interrupted') return <Pill tone="neutral" className="gap-1"><StoppedIcon className="w-3 h-3" />{sentence(endedTag(h.tool.ccBackground))}</Pill>;
   // Fix: `danger` was never a real token (no --color-danger anywhere in globals.css,
   // confirmed by building the stylesheet and finding zero `danger` output) — this
   // pill rendered with NO color at all. `destructive` is the app's real semantic

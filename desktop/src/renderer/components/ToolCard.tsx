@@ -43,6 +43,7 @@ import { describeChatsearchCall, COPY } from '../../shared/chatsearch-refs';
 import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-user-link';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
+import { endedTag } from '../utils/tool-outcome';
 import { mayReplaceFile, toolActionLabel } from '../utils/tool-group-summary';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
@@ -1570,7 +1571,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         <Tooltip text="No activity for a while — may be stuck"><span className="shrink-0"><Pill tone="warning">May be stuck</Pill></span></Tooltip>
       )}
       {runIcon === 'stopped' && (
-        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">stopped</span>
+        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
       )}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">

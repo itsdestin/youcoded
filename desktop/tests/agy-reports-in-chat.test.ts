@@ -31,6 +31,7 @@ async function chat(over: { open?: () => Promise<never>; skills?: AgyManagerDeps
       toolCall: { sessionUpdate: 'tool_call', toolCallId: `${CHILD}:x`, name: 'run_command', kind: 'execute', title: 'ls', rawInput: { CommandLine: 'ls' } },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] } } },
     { dir: 'out', msg: { jsonrpc: '2.0', id: '1' } },
+    update({ sessionUpdate: 'tool_call_update', toolCallId: `${CHILD}:x`, name: 'run_command', kind: 'execute', status: 'failed', rawInput: { CommandLine: 'ls' } }), answer(3, { stopReason: 'end_turn' }), answer(4, { stopReason: 'end_turn' }),
   ].map((l) => JSON.stringify(l)).join('\n') + '\n');
   const beforeChat = vi.fn(over.beforeChat ?? (async () => undefined));
   const plugin = over.plugin?.(dir) ?? { beforeChat, accept: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
@@ -131,4 +132,16 @@ it('checks the reporter plugin before the skills import', async () => {
   const order: string[] = [];
   await chat({ beforeChat: async () => { order.push('reporter'); }, skills: { beforeChat: async () => { order.push('skills'); return { ran: false, reason: 'timeout' }; }, noteSkillsChanged: () => undefined } });
   expect(order).toEqual(['reporter', 'skills']);
+});
+
+it('a sub-agent whose only step got a No from the person reads not run, also when it says it has ended', async () => {
+  const c = await chat();
+  await c.hook(c.started);
+  void c.manager.send('A', 'and?');
+  await vi.waitFor(() => expect(c.hooks).toHaveLength(1));
+  c.manager.respondPermission(c.hooks[0].payload._requestId as string, { decision: { behavior: 'deny' } });
+  await vi.waitFor(() => expect(c.events.some((e) => e.type === 'turn-complete')).toBe(true));
+  await c.hook({ hookEventName: 'Stop', conversationId: CHILD, fullyIdle: true, terminationReason: 'NO_TOOL_CALL' });
+  for (const e of c.events) if (e.type === 'background-task') expect(e.data.backgroundTask).toMatchObject({ status: 'stopped', ending: 'not-run' });
+  expect(c.ends().length).toBeGreaterThan(0);
 });

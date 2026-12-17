@@ -391,3 +391,20 @@ describe('one edit call with several changes in a file', () => {
     for (const part of ['first old', 'second old', 'not found']) expect(container.textContent).toContain(part);
   });
 });
+
+describe('a sub-agent\'s card once it is over', () => {
+  const card = (ccBackground: object) => ({ toolUseId: 'c', toolName: 'Agent', input: { description: 'Line counter', prompt: 'p', subagent_type: 'research' }, status: 'complete', response: '', ccBackground: { taskId: 'c', status: 'stopped', ...ccBackground } }) as unknown as ToolCallState;
+  it.each([
+    [{ ending: 'not-run', summary: 'Not run: you said No.' }, 'not run'],
+    [{ ending: 'partly-run', summary: 'You said No to one of its steps.' }, 'partly run'],
+    [{ ending: 'no-report', summary: 'Ended without a report.' }, 'no report'],
+    [{ ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' }, 'end unknown'],
+    [{}, 'stopped'],
+  ])('says what is known: %j', (bg, tag) => {
+    const { container } = render(<ChatProvider><ToolCard tool={card(bg)} sessionId={S} /></ChatProvider>);
+    expect(screen.getByText(tag)).toBeInTheDocument();
+    fireEvent.click(container.querySelector('button')!);
+    if ('summary' in bg) expect(screen.getByText(bg.summary as string)).toBeInTheDocument();
+    expect(container.textContent!.includes('Report')).toBe('result' in bg); // why it ended is not its report
+  });
+});

@@ -149,7 +149,7 @@ it('a real run where one sub-agent waits for approval while the other works: the
     openReports: async (onReport) => { hear = onReport; return { env: {}, close: () => undefined }; },
     onTranscriptEvent: (e) => {
       events.push(e);
-      if (e.type !== 'tool-result' || e.data.backgroundTaskId) return;
+      if (e.type !== 'tool-result' || (e.data.backgroundTaskId && e.data.backgroundTaskId !== e.data.toolUseId)) return; // not the one a report adds
       if (!e.data.parentAgentToolUseId && ++launched === 2) until(askedAt);
       else if (marks.length) until(Infinity); // the approved command has finished
     },
@@ -256,7 +256,7 @@ describe('nothing keeps running after its chat', () => {
   it('the turn ends normally but the last reports are lost', () => {
     const r = running();
     r.acp('turn-complete', { stopReason: 'end_turn' });
-    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'completed' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Ended without a report.' });
     expect(steps(r.card(README_CALL))).toEqual(['Bash:complete']);
   });
 
@@ -274,6 +274,89 @@ describe('nothing keeps running after its chat', () => {
     const events = r.out.map((e) => (e.type === 'tool-use' && e.data.toolUseId === README_CALL ? { ...e, data: { ...e.data, toolName: 'Agent' } } as TranscriptEvent : e));
     const page = chatReducer(state, { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events, cursor: null, hasMore: false, reconcileInterrupted: true });
     expect(page.get(SID)!.toolCalls.get(README_CALL)!.ccBackground).toMatchObject({ status: 'stopped' });
+  });
+});
+
+describe('a sub-agent is called finished only when it was told so', () => {
+  const step = (id: string, over: Partial<AgyReport> = {}): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: README, call: { id, name: 'run_command', args: { CommandLine: 'ls' } }, result: 'fine', ...over });
+  const stop = (): AgyReport => ({ event: 'Stop', root: 'R', conversation: README, idle: true, reason: 'NO_TOOL_CALL' });
+  const says = (text: string) => step('say', { call: { id: 'say', name: 'send_message', args: { Recipient: 'R', Message: text } } });
+  /** One step of the sub-agent that asked and got No. */
+  const refused = () => {
+    const r = tracker();
+    r.launch(README_CALL);
+    r.t.report(started(README_CALL));
+    r.acp('tool-use', { toolUseId: `${README}:c1`, toolName: 'Bash', toolInput: {} });
+    r.t.refused(`${README}:c1`);
+    r.acp('tool-result', { toolUseId: `${README}:c1`, toolResult: 'user denied permission', isError: true });
+    return r;
+  };
+  const endTurn = (r: ReturnType<typeof tracker>) => r.acp('turn-complete', { stopReason: 'end_turn' });
+
+  it('with no reports at all it works until the turn ends, and then ended without a report', () => {
+    const r = tracker();
+    r.launch(README_CALL);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'running' });
+    endTurn(r);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Ended without a report.' });
+    r.acp('user-message', { text: 'next' }); endTurn(r);
+    expect(r.ends()).toHaveLength(1); // said once
+  });
+
+  it('a launch that failed is a failed card, not one at work', () => {
+    const r = tracker();
+    r.acp('tool-use', { toolUseId: 'c', toolName: 'Agent', toolInput: {} });
+    r.acp('tool-result', { toolUseId: 'c', toolResult: 'no', isError: true });
+    endTurn(r);
+    expect(r.card('c')).toMatchObject({ status: 'failed' });
+    expect(r.ends()).toEqual([]);
+  });
+
+  it('a report that comes after the turn corrects it, and it can be woken again', () => {
+    const r = tracker();
+    r.launch(README_CALL); endTurn(r);
+    r.t.report(started(README_CALL)); r.t.report(stop());
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'completed' });
+    expect(r.card(README_CALL).ccBackground!.ending).toBeUndefined();
+    r.acp('user-message', { text: 'ask it more' });
+    r.acp('tool-use', { toolUseId: 'm', toolName: 'SendMessage', toolInput: {} });
+    r.acp('tool-result', { toolUseId: 'm', toolResult: '', isError: false });
+    r.t.report({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id: 'm', name: 'send_message', args: { Recipient: README, Message: 'more' } }, result: 'sent' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'running' });
+  });
+
+  it('stopped with the turn it just reads stopped', () => {
+    const r = tracker();
+    r.launch(README_CALL); r.acp('user-interrupt', {});
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped' });
+    expect(r.card(README_CALL).ccBackground!.ending).toBeUndefined();
+  });
+
+  it('its message came and its end did not: no finished mark, and its words stay', () => {
+    const r = tracker();
+    r.launch(README_CALL); r.t.report(started(README_CALL)); r.t.report(says('2 lines')); endTurn(r);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' });
+  });
+
+  it.each([['its end was reported', [stop]], ['its end was not', []]])('refused the only thing it asked for: not run (%s)', (_name, after) => {
+    const r = refused();
+    for (const report of after) r.t.report(report());
+    endTurn(r);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' });
+  });
+
+  it('refused one step and did others: not called finished, and not called not run', () => {
+    const r = refused();
+    r.t.report(step('c2')); r.t.report(says('done what I could')); r.t.report(stop());
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'partly-run', summary: 'You said No to one of its steps.', result: 'done what I could' });
+  });
+
+  it('as recorded, with a No and no reports: neither card is called finished', async () => {
+    const chat = new Chat();
+    await chat.play(recordedLines('sub-deny'));
+    const cards = chat.named('Agent');
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(card.ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report' });
   });
 });
 

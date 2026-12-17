@@ -926,7 +926,8 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // A CC background helper's report is the <result> of its end notice; until
   // then there is none — the receipt ("Async agent launched… internal ID, do
   // not mention to user") is Claude Code's note to the model, never a report.
-  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' ? undefined : ccBg.summary)) : undefined;
+  // Why an Antigravity sub-agent is not called finished is the app's own line (`ending`), never its report.
+  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' || ccBg.ending ? undefined : ccBg.summary)) : undefined;
   // A report the host marks as an earlier run's is shown as such, not as this run's outcome.
   const stale = !!run && specialistFacts(run).reportStale;
   const report = tool.specialistReport
@@ -974,6 +975,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
         </AgentSection>
       )}
       {children}
+      {ccBg?.ending && <div className="text-xs text-fg-muted">{ccBg.summary}</div>}
       {report && !hideLaunchAck && (
         <AgentSection title={report.title} defaultOpen={true} {...acc('report')}>
           <div className="text-sm text-fg-dim">

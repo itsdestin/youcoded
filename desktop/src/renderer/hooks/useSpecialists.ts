@@ -263,7 +263,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         asks.map(a => a.requestId ?? a.passwordAsk?.requestId).join('+'),
         tool.status, tool.response?.length ?? '', tool.specialistReport ? tool.specialistReport.status + tool.specialistReport.text.length : '',
         // A1: a CC helper's state changes with ONLY this record (receipt → notice), nothing else on the card.
-        tool.ccBackground?.status ?? '',
+        `${tool.ccBackground?.status ?? ''}${tool.ccBackground?.ending ?? ''}`,
       ].join(':'));
     }
     // B6 (audit): a run whose card is not loaded (an older history page, or a
