@@ -30,17 +30,38 @@ on:
       - 'desktop/package-lock.json'
       - '.github/workflows/ios-ci.yml'
   workflow_dispatch:
+    # HAND-RUN ONLY: "explore" swaps the usual build-and-test job for the exploration job at the bottom of this file.
+    inputs:
+      explore:
+        description: 'Explore mode: build our test copy and drive it in a simulator, reading plans from branch ios-explore-in'
+        type: boolean
+        default: false
+      runner:
+        description: 'Explore mode: Mac image (macos-26 has the iOS 26 simulator)'
+        type: string
+        default: 'macos-26'
+      ios:
+        description: 'Explore mode: iOS version to start on (prefix, e.g. 26 or 27)'
+        type: string
+        default: '26'
+      device:
+        description: 'Explore mode: first phone model'
+        type: string
+        default: 'iPhone 17 Pro Max'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-ci-${{ github.ref }}
+  # WHY the explore flag is in the name: an exploration run must not cancel, or be cancelled by, the normal job.
+  group: ios-ci-${{ github.ref }}-${{ inputs.explore }}
   cancel-in-progress: true
 
 jobs:
   simulator:
     name: Build and start in a simulator
+    # WHY: an explore run does not also do the normal build. Push and pull_request runs have no inputs, so this is true.
+    if: ${{ !inputs.explore }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -150,5 +171,72 @@ jobs:
           path: |
             ${{ runner.temp }}/ios-shots
             ${{ runner.temp }}/ios-logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # HAND-RUN ONLY (workflow_dispatch with explore=true). Never signs anything and never touches the `macos-signing`
+  # environment. Builds OUR test copy (the cable tools, DevCable.swift) for the simulator, starts it on a fresh
+  # install and then keeps answering "plans" (ios/explore/explore.py) read from the branch ios-explore-in, putting
+  # the pictures on the branch ios-explore-out as it goes. For looking at the app on a given iOS version with no phone.
+  explore:
+    name: Explore the app in a simulator
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.explore }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 240
+    # WHY write access here only: the results branch is written by this job. Nothing else in the file gets it.
+    permissions:
+      contents: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # OUR copy, with the test tools; it never leaves this runner.
+      YOUCODED_IOS_TOOLS: '1'
+      YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            ios/runtime/package-lock.json
+      - name: Show the toolchain and the iOS versions this Mac can run
+        run: |
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes | grep -i iphone
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the page, the backend bundle and the Xcode project
+        run: bash ios/build-resources.sh
+      # WHY signed "to run locally" (identity "-"): same reason as the normal job (the Keychain needs some signature).
+      - name: Build the app for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/YouCoded.xcodeproj -scheme YouCoded -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tail -30
+          ls -d "$RUNNER_TEMP"/DerivedData/Build/Products/Debug-iphonesimulator/*.app
+      # WHY a worktree of a results branch: explore.py copies each plan's results into it and pushes (push-results.sh).
+      - name: Prepare the in and out branches
+        run: |
+          git fetch -q origin ios-explore-out
+          git worktree add "$RUNNER_TEMP/outwt" FETCH_HEAD
+          git -C "$RUNNER_TEMP/outwt" checkout -q -B ios-explore-out
+      - name: Start the app and answer plans
+        env:
+          EXPLORE_OUT: ${{ runner.temp }}/explore-out
+          EXPLORE_OUTWT: ${{ runner.temp }}/outwt
+        run: |
+          APP="$(ls -d "$RUNNER_TEMP"/DerivedData/Build/Products/Debug-iphonesimulator/*.app | head -1)"
+          python3 ios/explore/explore.py "$APP" "$EXPLORE_OUT" "${{ inputs.ios }}" "${{ inputs.device }}"
+      - name: Upload everything the run saw
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: ios-explore-run
+          path: ${{ runner.temp }}/explore-out
           if-no-files-found: warn
           retention-days: 7
