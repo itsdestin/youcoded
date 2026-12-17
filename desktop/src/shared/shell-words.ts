@@ -594,6 +594,13 @@ const CODE_READER = /^(python|pypy|ipython|node|nodejs|tsx|ts-node|ruby|irb|perl
 const READER_VALUES: Record<string, RegExp> = {
   python: /^-[WX]$/, pypy: /^-[WX]$/, node: /^(?:-r|-C|--require|--import|--loader|--conditions)$/, nodejs: /^(?:-r|-C|--require|--import|--loader|--conditions)$/, ruby: /^-[IrCE]$/, perl: /^-I$/, php: /^-[dc]$/,
 };
+/** Their options with the code or module typed against them (`perl -ne'print'`, `python3 -mjson.tool`). */
+const GLUED_CODE: Record<string, RegExp> = {
+  python: /^-[bBdEhiIOqsSuvx]*[cm]./, pypy: /^-[bBdEhiIOqsSuvx]*[cm]./, node: /^(?:-(?:e|p|pe)(?!e$).|--(?:eval|print)=)/, nodejs: /^(?:-(?:e|p|pe)(?!e$).|--(?:eval|print)=)/,
+  perl: /^-[nplaisw0-9]*[eE]./, ruby: /^-[nplaisw0-9]*e./, php: /^-r./, lua: /^-e./, osascript: /^-e./,
+};
+/** Options that only check the spelling and run nothing. WHY not perl's `-c`: it still runs the `BEGIN` parts. */
+const CHECKS_ONLY: Record<string, RegExp> = { node: /^(?:-c|--check)$/, nodejs: /^(?:-c|--check)$/, ruby: /^-c$/, php: /^-l$/ };
 const SHELL_VALUES = /^(?:[-+][a-zA-Z]*[oO]|--rcfile|--init-file)$/;
 const SSH_VALUES = /^-[bcDEeFIiJLlmOopQRSWw]$/;
 const STDIN_FILE = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
@@ -609,7 +616,7 @@ function farInput(args: string[], depth: number): 'far shell' | 'other' | null {
   if (k + 1 >= args.length) return 'far shell';
   const there = cutIntoWords(args.slice(k + 1).join(' '), true, 'plain').tokens;
   const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[], depth + 1);
-  return run === 'shell' || run === 'far shell' ? 'far shell' : run;
+  return run === 'shell' || run === 'far shell' ? 'far shell' : run && 'other';
 }
 
 /** `xargs -I{} sh -c '{}'`: is each line that comes in the command itself? `before`: the words in front of the shell. */
@@ -621,10 +628,10 @@ function runsEachLine(script: string, before: string[]): boolean {
 }
 
 /**
- * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'other': as code of another
- * language, or as arguments. 'far shell': as commands on another computer. null: it names what it runs. Its redirects are not looked at.
+ * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'code': as code of another
+ * language. 'other': as arguments, or not here. 'far shell': as commands on another computer. null: it names what it runs. Its redirects are not looked at.
  */
-function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'other' | null {
+function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'code' | 'other' | null {
   if (depth > MAX_NESTING) return 'shell';
   const words = withoutRedirects(typed, ANY_REDIRECT);
   const w = commandIndex(words);
@@ -667,10 +674,11 @@ function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'other' | 
     if (options.some((a) => /^-[a-z]*n[a-z]*$/.test(a)) && !options.some((a) => a.startsWith('+'))) return null; // `bash -n` only checks the spelling
     if (runner && commands !== -1) return runsEachLine(args[commands + 1] ?? '', before) ? 'shell' : null;
     if (commands === -1 && options.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return 'shell';
-  } else if ((reader !== 'python' && reader !== 'pypy' && options.includes('-v')) || options.includes('-V') || options.includes('--test')) return null;
+  } else if ((reader !== 'python' && reader !== 'pypy' && options.includes('-v')) || options.includes('-V') || options.includes('--test') || options.some((a) => GLUED_CODE[reader!]?.test(a) || CHECKS_ONLY[reader!]?.test(a))) return null;
+  if (reader === 'php' && args[k] === '--') return runner ? 'other' : 'code'; // `php -- --quiet`: a script never stands there
   if (args[k] === '--' || (isShell && args[k] === '-')) k++; // to a shell a lone `-` only ends its options; to `python3 -` the code comes in
   if (args[k] !== undefined && args[k] !== '-' && !STDIN_FILE.test(args[k])) return null;
-  return isShell && !runner ? 'shell' : 'other'; // `xargs bash` gets names of files
+  return runner ? 'other' : isShell ? 'shell' : 'code'; // `xargs bash` gets names of files
 }
 
 /** Is the input of this command written in the command itself (`<<EOF`, `<<<`) or a named file? */
@@ -740,8 +748,8 @@ function hereString(words: Word[]): Word | undefined {
   return words[at].value.length > from ? wordTail(words[at], from) : words[at + 1];
 }
 
-/** What this command writes, read as commands: every way to read it. null when that cannot be known. `heredoc`: the text stands below. */
-function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean } {
+/** What this command writes, read as commands: every way to read it. null when that cannot be known. `heredoc`: the text stands below. `typed`: it stands in the command, only spelled in a way that is not worked out. */
+function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean; typed?: boolean } {
   const words = withoutRedirects(typed, ANY_REDIRECT);
   const w = commandIndex(words);
   const name = w < words.length ? baseName(words[w].value) : '';
@@ -755,7 +763,7 @@ function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean } {
   if (name === 'printf') {
     if (args[0]?.value === '--') args = args.slice(1);
     const text = args.length ? printed(handedOn(args[0]), args.slice(1).map(handedOn)) : '';
-    return { texts: text === null ? null : [text] };
+    return text === null ? { texts: null, typed: true } : { texts: [text] };
   }
   let from = 0;
   while (from < args.length && /^-[neE]+$/.test(args[from].value)) from++;
@@ -763,7 +771,7 @@ function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean } {
   if (!text.includes('\\')) return { texts: [text] };
   const spelled = escapesOut(text);
   // bash writes `\x72` as typed unless told otherwise (`-e`).
-  if (spelled === null) return { texts: args.slice(0, from).some((a) => a.value.includes('e')) ? null : [text] };
+  if (spelled === null) return args.slice(0, from).some((a) => a.value.includes('e')) ? { texts: null, typed: true } : { texts: [text] };
   return { texts: [text, spelled] };
 }
 
@@ -782,7 +790,8 @@ function pipedIntoShell(rest: string): boolean {
 
 /**
  * The texts that shells in this line run from their input (`echo "rm x" | bash`, `bash <<< "rm x"`), to be read like any other command.
- * `unread`: one of them runs text that cannot be known. WHY only for shells: `python3 -m json.tool` or `node script.js` read data.
+ * `unread`: one of them runs text that cannot be known. An interpreter without a script (`curl … | python3`)
+ * counts too, but text typed in the command is left to it: that is no shell command. `python3 -m json.tool` and `node script.js` read data.
  */
 function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread: boolean } {
   const texts: string[] = [];
@@ -803,12 +812,17 @@ function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread:
       continue;
     }
     if (fed && KEYWORD_GROUPS.has(typed[0].value)) held = true;
-    const runs = readAs(typed).map((form) => runsInput(form));
-    const near = runs.includes('shell');
-    if (near || runs.includes('far shell')) {
+    const runs = readAs(typed, READER_NAMES).map((form) => runsInput(form));
+    const shell = runs.includes('shell') || runs.includes('far shell');
+    const near = runs.includes('shell') || runs.includes('code');
+    if (near || shell) {
       // WHY only for a shell on this computer: the files these checks protect are here. What can be read is read either way.
       const cannotKnow = () => { if (near) unread = true; };
-      const take = (input: ReturnType<typeof writes>) => { if (input.texts === null || input.heredoc) cannotKnow(); else texts.push(...input.texts); };
+      const take = (input: ReturnType<typeof writes>) => {
+        if (!shell) { if (input.texts === null && !input.typed) cannotKnow(); } // code of another language, not commands to read
+        else if (input.texts === null || input.heredoc) cannotKnow();
+        else texts.push(...input.texts);
+      };
       const last = typed.at(-1)!;
       const own = [...typed].reverse().find((x) => x.bare?.[0] && /^0?<(?!\()/.test(x.value));
       const text = hereString(typed);
