@@ -287,7 +287,17 @@ interface TurnCompleteData extends SubagentStamp {
   usage?: TranscriptUsage;
 }
 
+/** Claude Code only: what its own compaction boundary line recorded. */
+export interface CompactBoundary {
+  trigger: 'auto' | 'manual';
+  tokensBefore?: number;
+  tokensAfter?: number;
+}
+
 interface CompactSummaryData extends SubagentStamp {
+  /** Claude Code only: present when the summary followed a boundary line, which proves a real compaction (typed or
+   *  automatic). Absent on a summary with no boundary, which draws no divider by itself. */
+  boundary?: CompactBoundary;
   /** Optional host operation correlation; absent on old/automatic summaries. Not a durable checkpoint identity. */
   operationId?: string;
   /** CC source provenance: zero means its JSONL timestamp was absent/invalid.
