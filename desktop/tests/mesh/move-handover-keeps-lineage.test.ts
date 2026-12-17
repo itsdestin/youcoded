@@ -200,8 +200,11 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     expect(B.svc.leftoverSessionsOf(CHAT)).toEqual([STRAY_B]);
     // the Resume list hides a leftover only while it holds nothing the chat's own file lacks (review): both are plain prefixes now; after the person resumes one and writes a NEW message in it, it is shown again
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a plain older copy is hidden').toEqual([STRAY_A]);
-    fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), JSON.stringify({ type: 'user', uuid: 'new-in-leftover', message: { role: 'user', content: 'written after the move' }, sessionId: STRAY_A }) + '\n');
-    expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover with a new message is not hidden').toEqual([]);
+    // run 18: the cut-off turn of a stopped prompt (the prompt, its partial reply, the interrupt line) is dropped by a move on purpose and kept in the older file; that is not "a message the chat lacks"
+    fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([prompt(SESSION, 'stopped'), cc.block('partial', null), cc.interrupt()]));
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'a stopped turn after the last finished reply does not show the old file as a second chat').toEqual([STRAY_A]);
+    fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([prompt(SESSION, 'typed after the move'), reply(SESSION, 'answered'), cc.turnDuration()]));
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover with a new FINISHED turn is not hidden').toEqual([]);
     for (const D of [A, B]) {
       const shown = (await D.svc.chatList()).map((r) => r.chatId).sort();
       expect(shown, 'the chat and the real fork, not the placed leftovers').toEqual([CHAT, `claude-code:${FORK}`].sort());

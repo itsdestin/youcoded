@@ -88,6 +88,7 @@ import { RelayClient } from './relay-client';
 import { RosterStore } from './roster-store';
 import { DeviceSeen } from './device-seen';
 import fs from 'fs';
+import { analyseLine, replyEndStep, type ReplyState } from './store/classify';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
@@ -2184,9 +2185,23 @@ export class MeshService {
   async hideableLeftoversOf(chat: string): Promise<string[]> {
     const ids = this.leftoverSessionsOf(chat); const now = this.#boundFile.get(chat);
     if (ids.length === 0 || !now) return ids;
-    const uuids = async (f: string): Promise<Set<string>> => { const out = new Set<string>(); try { for (const l of (await fs.promises.readFile(f, 'utf8')).split('\n')) { if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue; try { const u = (JSON.parse(l) as { uuid?: string }).uuid; if (u) out.add(u); } catch { /* benign: a half-written last line holds no message yet */ } } } catch { /* benign: an unreadable file is judged by the caller */ } return out; };
-    const chatUuids = await uuids(now); const out: string[] = [];
-    for (const id of ids) { const f = this.#aliasFile.get(id); if (!f) { out.push(id); continue; } const mine = await uuids(f); let extra = false; for (const u of mine) if (!chatUuids.has(u)) { extra = true; break; } if (!extra) out.push(id); }
+    // WHY only up to the last FINISHED reply of an older file (two-computer run 18): the cut-off tail after it (a stopped prompt, its partial reply, the interrupt line) is the turn a move drops on purpose; it is kept in the
+    // store, and showing that file as a second copy of the chat would make a duplicate row out of it. New messages the person wrote in a resumed old file are finished turns and count.
+    const uuids = async (f: string, finishedOnly: boolean): Promise<Set<string>> => {
+      const out = new Set<string>(); const found: Array<{ uuid: string; n: number }> = []; let end = -1; let rs: ReplyState | null = null; let n = 0;
+      try {
+        for (const l of (await fs.promises.readFile(f, 'utf8')).split('\n')) {
+          if (!l) continue; const at = n++;
+          const info = analyseLine('claude-code', Buffer.from(l)); const step = replyEndStep('claude-code', rs, info, at); rs = step.rs; for (const c of step.confirmed) end = Math.max(end, c);
+          if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
+          try { const u = (JSON.parse(l) as { uuid?: string }).uuid; if (u) found.push({ uuid: u, n: at }); } catch { /* benign: a half-written last line holds no message yet */ }
+        }
+      } catch { /* benign: an unreadable file is judged by the caller */ }
+      for (const x of found) if (!finishedOnly || x.n <= end) out.add(x.uuid);
+      return out;
+    };
+    const chatUuids = await uuids(now, false); const out: string[] = [];
+    for (const id of ids) { const f = this.#aliasFile.get(id); if (!f) { out.push(id); continue; } const mine = await uuids(f, true); let extra = false; for (const u of mine) if (!chatUuids.has(u)) { extra = true; break; } if (!extra) out.push(id); }
     return out;
   }
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
