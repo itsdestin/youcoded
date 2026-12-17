@@ -546,6 +546,16 @@ describe('helpers, check-backs and background tasks', () => {
     expect(openedText({ ...card, response: 'two at work' })).toContain('two at work');
   });
 
+  // No known call reaches these with empty arguments; each has something to show, so it must open if one ever does.
+  it.each<[string, Partial<ToolCallState>]>([
+    ['a helper\'s report without a run record', { toolName: 'Task', specialistReport: { status: 'completed', text: 'the report' } as any }],
+    ['a command with a run record', { toolName: 'Bash', shellRun: { shellId: 's1', status: 'completed', exitCode: 0 } as any }],
+    ['a failed launch with a background record', { toolName: 'Agent', status: 'failed', ccBackground: { taskId: 't', status: 'stopped', summary: 'never ran' } }],
+  ])('%s opens although it was given nothing', (_name, over) => {
+    draw({ toolUseId: 'x', toolName: 'Bash', input: {}, status: 'complete', ...over } as ToolCallState);
+    expect(screen.queryByTestId('tool-card-chevron')).not.toBeNull();
+  });
+
   it('a check-back lists its condition too', async () => {
     const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'schedule', kind: 'other', rawInput: { DurationSeconds: 30, Prompt: 'look', TimerCondition: 'abc' } }), options: [] });
     expect(draw(card)).toContain('"TimerCondition": "abc"');

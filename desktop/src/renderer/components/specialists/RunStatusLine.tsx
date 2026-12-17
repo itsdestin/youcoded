@@ -15,7 +15,7 @@ export function RunStatusLine({ run, report, elapsedUnknown = false, canResume =
    *  and the status bar's rule is that a value we do not have renders nothing
    *  rather than a fabricated one. */
   elapsedUnknown?: boolean;
-  /** False for Antigravity, which cannot take a stopped sub-agent up again: the line then does not offer it. */
+  /** False for Antigravity, where taking a stopped sub-agent up again is not known to work: the line then does not offer it. */
   canResume?: boolean;
 }) {
   const now = useSecondsTick(run.status === 'running' && !elapsedUnknown);

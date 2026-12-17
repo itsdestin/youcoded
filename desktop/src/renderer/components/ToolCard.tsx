@@ -1509,7 +1509,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A non-tool ask has nothing to expand: a plain header line like a compact skill's, with the normal border.
   // A call that is over with no arguments, result or error (Antigravity's "Check on helpers") has nothing to expand either.
   const nothingInside = (tool.status === 'complete' || tool.status === 'failed') && !Object.keys(tool.input ?? {}).length
-    && !tool.response && !tool.error && !tool.structuredPatch && !tool.subagentSegments?.length && !run && !ccBg;
+    && !tool.response && !tool.error && !tool.structuredPatch && !tool.subagentSegments?.length
+    && !tool.specialistRun && !tool.specialistReport && !tool.shellRun && !tool.ccBackground;
   const staticHeader = isCompactSkill || !!ask || nothingInside;
   // Same helper the header label and the body use, so all three agree.
   const isChatsearch = !!describeChatsearchCall(tool);
