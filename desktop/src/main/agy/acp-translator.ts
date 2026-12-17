@@ -21,7 +21,8 @@ import { planCard } from './plan-file';
 import { commandOutput, namedToolShape, rawInputOf, savedImagePath, unknownToolShape, wasTerminated, withOthers } from './tool-shapes';
 
 /** agy's own words when it gave up waiting for an answer to an approval (seen on 1.6.0: "... timed out waiting for user response after 60s"). */
-const UNANSWERED = /permission prompt for action .* timed out waiting for user response/i;
+// WHY anchored, and read from agy's own `rawOutput` only: a command's output that quotes these words ran, and must not be called "Not run".
+const UNANSWERED = /^permission check failed\b[\s\S]*timed out waiting for user response/i;
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
 interface AgyPermissionAsk {
@@ -211,6 +212,8 @@ export class AcpTranslator {
   private readonly known = new Set<string>();
   /** Question cards already asking something: a second question never takes one over. */
   private readonly asked = new Set<string>();
+  /** Steps agy asked permission for. WHY: only such a step can have gone unanswered (finish). */
+  private readonly permissionAsked = new Set<string>();
   /** This turn's task list: every `update_steps` call of a turn redraws one card (its first call's id), not a new card each time. */
   private stepsCard: string | null = null;
   private readonly stepsCalls = new Map<string, string>();
@@ -399,6 +402,7 @@ export class AcpTranslator {
     // WHY never a card already asking a question: its buttons answer that question, and renaming it would take them away.
     if (opened && opened.toolName !== toolName && !this.asked.has(opened.toolUseId)) { opened.toolName = toolName; events.push(this.event('tool-use', { toolUseId: opened.toolUseId, toolName, toolInput })); }
     const checkAs = checkedAs(call, toolName);
+    this.permissionAsked.add(opened?.toolUseId ?? call.toolCallId);
     const ask: AgyPermissionAsk = {
       requestId: `agy:${this.options.sessionId}:${requestId}`, toolUseId: opened?.toolUseId ?? call.toolCallId, toolName,
       toolInput: { ...toolInput, ...(call.rawInput !== undefined ? { rawInput: call.rawInput } : {}) }, shownInput: toolInput,
@@ -500,7 +504,7 @@ export class AcpTranslator {
     const { exitCode } = output;
     // WHY replaced: agy 1.6.0 fails a step whose approval nobody answered within 60 s, in a long technical paragraph meant for the model
     // (recording v160-sub-timeout). The person is told plainly that the time ran out; nothing ran, so there is no output to lose.
-    const text = failed && UNANSWERED.test(`${said}\n${typeof call.rawOutput === 'string' ? call.rawOutput : ''}`) ? AGY_NO_ANSWER : output.text;
+    const text = failed && this.permissionAsked.has(toolUseId) && typeof call.rawOutput === 'string' && UNANSWERED.test(call.rawOutput) ? AGY_NO_ANSWER : output.text;
     if (tool.after === 'background') {
       // The launch was already answered at the end of its turn; this is how the command itself ended.
       // WHY a wordless failure is "stopped": that is all agy says at first about a command it ended on Stop; one that failed by itself has a code.

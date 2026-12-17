@@ -136,6 +136,18 @@ describe('AcpTranslator endings the host must tell apart', () => {
     expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.filter((e) => e.type === 'session-error')).toHaveLength(1);
   });
 
+  // Only Antigravity's own report on a step it asked about says nobody answered; a command's own output that happens to quote it ran.
+  it('says "no answer came in time" only for a step it asked about, from Antigravity\'s own report, never from a command\'s output', () => {
+    const words = "permission check failed for unsandboxed \"x\": Permission prompt for action 'command' on target 'x' timed out waiting for user response after 60s";
+    const finished = (tr: AcpTranslator, id: string, rawOutput: unknown, content: string) => tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', kind: 'execute', rawOutput, content: [{ type: 'content', content: { type: 'text', text: content } }] })).events.find((e) => e.type === 'tool-result')!.data as { toolResult: string };
+    const start = (tr: AcpTranslator, id: string) => tr.update(note({ sessionUpdate: 'tool_call', toolCallId: id, name: 'run_command', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'x' } }));
+    const ran = make(); start(ran, 'c1');
+    expect(finished(ran, 'c1', `exit 1\n${words}`, `exit 1\n${words}`).toolResult).not.toBe('Not run: no answer came in time.');
+    const asked = (id: string) => { const tr = make(); start(tr, id); tr.permissionRequest(1, { sessionId: 's', toolCall: { toolCallId: id, name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'x' } }, options: [] } as never); return tr; };
+    expect(finished(asked('c2'), 'c2', `output: ${words}`, words).toolResult).not.toBe('Not run: no answer came in time.');
+    expect(finished(asked('c3'), 'c3', words, words).toolResult).toBe('Not run: no answer came in time.');
+  });
+
   it('says a crash in plain words: never a signal\'s name, and what to do next', () => {
     const told = (info: { code: number | null; signal: NodeJS.Signals | null }) => make().processExited(info).events.map((e) => (e.data as { text: string }).text);
     expect(told({ code: null, signal: 'SIGKILL' })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
