@@ -403,6 +403,7 @@ describe('setupIsUsable', () => {
     return {
       isSignedIn: vi.fn(() => over.signedIn === true),
       hasUsableProvider: vi.fn(async () => over.ready === true),
+      antigravitySignedInLastTime: vi.fn(async () => false),
       detectAuth: vi.fn(async () => ({ installed: over.claude === true })),
     };
   }

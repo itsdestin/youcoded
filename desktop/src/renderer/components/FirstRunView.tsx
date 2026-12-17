@@ -12,7 +12,9 @@ import { ApiKeySetup } from './first-run/ApiKeySetup';
 import { LocalModelSetup } from './first-run/LocalModelSetup';
 import type { KeyService } from './first-run/recognise-key';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
-import { getCapabilities } from '../platform';
+import { deviceNoun, getCapabilities } from '../platform';
+import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
+import type { AgyAccountStatus } from '../../shared/agy-account-types';
 
 // The ChatGPT kill switch (design §6): main sets `chatgpt.supported` false
 // under YOUCODED_CHATGPT=0, and the button must vanish with it — a button whose
@@ -22,6 +24,25 @@ import { getCapabilities } from '../platform';
 // screen (desktop or Android local) can finish the browser callback.
 function isChatGptSupported(): boolean {
   return (window as any).claude?.chatgpt?.supported === true && getCapabilities().openExternal;
+}
+
+/**
+ * This computer's Antigravity, for the sign-in choices: null where the app cannot run it (the settings card hides on the same test).
+ * Asked when the choices are on screen, so agy is never started before the window; and again when the person comes back from Google's
+ * install page (the settings card does the same).
+ */
+function useAntigravityOffer(): AgyAccountStatus['state'] | null {
+  const api = (window as any).claude?.antigravity as { status(o?: { refresh?: boolean }): Promise<AgyAccountStatus> } | undefined;
+  const shown = !!api && deviceNoun() !== 'phone' && getCapabilities().openExternal;
+  const [state, setState] = useState<AgyAccountStatus['state']>('unknown');
+  const look = useCallback(() => { void api?.status({ refresh: true }).then((s) => setState(s.state), () => setState('unknown')); }, [api]);
+  useEffect(() => { if (shown) look(); }, [shown, look]);
+  useEffect(() => {
+    if (state !== 'not-installed') return;
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [state, look]);
+  return shown ? state : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -51,6 +72,7 @@ function AuthScreen({
   onOAuth,
   onChatGpt,
   onOpenRouter,
+  onAntigravity,
   onApiKey,
   onCancel,
   offline,
@@ -66,6 +88,8 @@ function AuthScreen({
   // 2026-08-31-openrouter-connection-trust-design.md §3.5). Review
   // 2026-09-05 P-5: it belongs on this screen beside the other two plans.
   onOpenRouter: () => void;
+  // Antigravity's own Google sign-in (or go straight on when it is signed in already).
+  onAntigravity: () => void;
   // F-1/F-2: any key the app supports, run on YouCoded's own assistant.
   onApiKey: (key: string, service: KeyService) => void;
   // S-1: Claude Code installs after "Log in with Claude", not before the screen.
@@ -74,6 +98,7 @@ function AuthScreen({
   // pressing a sign-in button meant restarting the app.
   onCancel: () => void;
 }) {
+  const antigravity = useAntigravityOffer();
   const [localOpen, setLocalOpen] = useState(authMode === 'local');
   // Round 3 review (A-7): the API key opens its own page, like Use a local model.
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
@@ -112,8 +137,8 @@ function AuthScreen({
     );
   }
 
-  if (authMode === 'oauth' || authMode === 'chatgpt' || authMode === 'openrouter') {
-    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : 'Claude';
+  if (authMode === 'oauth' || authMode === 'chatgpt' || authMode === 'openrouter' || authMode === 'antigravity') {
+    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : authMode === 'antigravity' ? 'Antigravity' : 'Claude';
     return (
       <div className={card}>
         <div className="flex items-center justify-center gap-2 text-sm text-fg-dim">
@@ -130,12 +155,16 @@ function AuthScreen({
     if (w === 'claude') onOAuth();
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
+    else if (w === 'antigravity') {
+      if (antigravity === 'not-installed') void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
+      else onAntigravity();
+    }
     else if (w === 'local') setLocalOpen(true);
     else setKeyOpen(true);
   };
   return (
     <div className="w-full flex flex-col gap-3">
-      <SignInChoices chatGpt={isChatGptSupported()} onPick={pick} offline={offline} lastWay={lastWay} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} onPick={pick} offline={offline} lastWay={lastWay} />
       {/* WHY the backup warning is gone from here (deck first-run-4 P4-2, Destin: "remove
           the copy at the bottom about backups. this is a weird place for that warning").
           The line about changing it later takes its place. */}
@@ -270,6 +299,12 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
   useEffect(() => {
     if (!state || seededChatGpt.current) return;
     const done = state.currentStep === 'LAUNCH_WIZARD' || state.currentStep === 'COMPLETE';
+    if (done && state.authMode === 'antigravity') {
+      // No model is seeded: Antigravity starts a chat on its own default, and the saved one belongs to YouCoded's own assistant.
+      seededChatGpt.current = true;
+      persistRuntimeDefault('antigravity');
+      return;
+    }
     const providerId = state.authMode === 'chatgpt' ? 'chatgpt' : state.setupProvider;
     if (!done || !providerId) return;
     seededChatGpt.current = true;
@@ -312,6 +347,10 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
 
   const handleOpenRouter = useCallback(() => {
     (window as any).claude.firstRun.startAuth('openrouter');
+  }, []);
+
+  const handleAntigravity = useCallback(() => {
+    (window as any).claude.firstRun.startAuth('antigravity');
   }, []);
 
   // F-2: the service travels with the key, because a key now runs on YouCoded's
@@ -378,6 +417,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onOAuth={handleOAuth}
                 onChatGpt={handleChatGpt}
                 onOpenRouter={handleOpenRouter}
+                onAntigravity={handleAntigravity}
                 onApiKey={handleApiKey}
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}

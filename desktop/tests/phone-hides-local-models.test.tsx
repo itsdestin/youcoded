@@ -10,13 +10,13 @@ afterEach(() => { delete (window as any).__PLATFORM__; });
 describe('first-run provider choice on a phone', () => {
   it('offers the free local-model row on a computer', () => {
     (window as any).__PLATFORM__ = 'electron';
-    render(<SignInChoices chatGpt onPick={() => {}} />);
+    render(<SignInChoices antigravity={null} chatGpt onPick={() => {}} />);
     expect(screen.getByText('Free, on this computer')).toBeTruthy();
   });
   it('in the Android app shows it as "Coming soon", and pressing it opens nothing', () => {
     (window as any).__PLATFORM__ = 'android';
     const onPick = vi.fn();
-    render(<SignInChoices chatGpt onPick={onPick} />);
+    render(<SignInChoices antigravity={null} chatGpt onPick={onPick} />);
     expect(screen.queryByText('Free, on this computer')).toBeNull();
     const row = screen.getByText('Free on this phone').closest('[aria-disabled="true"]')!;
     expect(row).toBeTruthy();

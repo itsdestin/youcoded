@@ -24,9 +24,10 @@ export interface FirstRunState {
   // 'chatgpt': the Sign-in-with-ChatGPT browser round-trip is in flight
   // (design 2026-09-04). 'oauth' stays Claude's, unrenamed, because main and
   // the Android bridge both write the literal.
+  // 'antigravity': Antigravity's own Google sign-in is open, or setup finished on it.
   // 'local': the run-a-model-on-this-computer setup is open (design
   // 2026-09-14-first-run-local-models, Q-1/Q-2) — no account, no browser.
-  authMode: 'none' | 'oauth' | 'apikey' | 'chatgpt' | 'openrouter' | 'local';
+  authMode: 'none' | 'oauth' | 'apikey' | 'chatgpt' | 'openrouter' | 'antigravity' | 'local';
   /** Whether auth completed successfully */
   authComplete: boolean;
   /** The native provider setup finished on (first-run local models, 2026-09-14):

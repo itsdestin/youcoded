@@ -138,7 +138,8 @@ function isNativeSupported(): boolean {
 // which opens Assistant settings (ModelPicker, P-3).
 export function defaultRuntime(): Runtime {
   try {
-    if (localStorage.getItem('youcoded-runtime-default') === 'native') return 'native';
+    const saved = localStorage.getItem('youcoded-runtime-default');
+    if (saved === 'native' || saved === 'antigravity') return saved;
   } catch { /* storage blocked -- fall through to the base state */ }
   return 'claude';
 }
@@ -146,7 +147,7 @@ export function defaultRuntime(): Runtime {
 // The ONLY writer of the runtime-default key (the ast-grep rule
 // runtime-default-key-single-owner pins that). The
 // first-run completion path calls it with 'native' when setup finished through
-// ChatGPT; nothing else should decide the install-wide default.
+// ChatGPT, or 'antigravity' when it finished on that; nothing else should decide the install-wide default.
 export function persistRuntimeDefault(runtime: Runtime): void {
   try { localStorage.setItem('youcoded-runtime-default', runtime); } catch { /* storage full/blocked -- non-fatal */ }
 }

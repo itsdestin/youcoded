@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
 import { deviceNoun } from '../../platform';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
  * The sign-in step, explained (first-run deck L-3, Destin 2026-10-04: "walk the users
@@ -14,7 +15,7 @@ import { deviceNoun } from '../../platform';
  * and buttons on a second page. The all-open cards (A) and the table (C) were not picked.
  */
 
-export type WayIn = 'claude' | 'chatgpt' | 'openrouter' | 'local' | 'apikey';
+export type WayIn = 'claude' | 'chatgpt' | 'antigravity' | 'openrouter' | 'local' | 'apikey';
 
 type FactKind = 'cost' | 'privacy' | 'good';
 interface Group {
@@ -23,7 +24,8 @@ interface Group {
   badge: string;
   summary: string;
   facts: { kind: FactKind; text: string }[];
-  ways: { id: WayIn; label: string }[];
+  /** `note`: a line under the buttons about this one. */
+  ways: { id: WayIn; label: string; note?: string }[];
   /** Shown but not pressable: the row's line under the title says why. */
   unavailable?: boolean;
 }
@@ -31,19 +33,26 @@ interface Group {
 // WHY these words: every fact is something the user can check for themselves, and none
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
-function groups(chatGpt: boolean): Group[] {
+/** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
+function antigravityWay(state: AgyAccountStatus['state']): Group['ways'][number] {
+  if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
+  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
+  return { id: 'antigravity', label: 'Log in with Antigravity' };
+}
+
+function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null): Group[] {
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: 'Use your Claude or ChatGPT subscription.',
+      summary: antigravity ? 'Use your Claude, ChatGPT or Google subscription.' : 'Use your Claude or ChatGPT subscription.',
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: 'Messages go to Anthropic or OpenAI, as in their own apps.' },
+        { kind: 'privacy', text: antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : [])],
+      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity)] : [])],
     },
     {
       id: 'payg',
@@ -88,6 +97,7 @@ function WayIcon({ id }: { id: WayIn }) {
   // the single-colour marks (OpenAI, OpenRouter) in the page's ink.
   if (id === 'claude') return <span style={{ color: '#D97757' }}><ProviderIcon icon="claude" size={18} /></span>;
   if (id === 'chatgpt') return <ProviderIcon icon="openai" size={18} />;
+  if (id === 'antigravity') return <span style={{ color: 'var(--brand-antigravity)' }}><ProviderIcon icon="antigravity" size={18} /></span>;
   if (id === 'openrouter') return <ProviderIcon icon="openrouter" size={18} />;
   if (id === 'apikey') {
     return (
@@ -131,6 +141,7 @@ function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick:
           <span className="flex-1 text-left">{w.label}</span>
         </Button>
       ))}
+      {ways.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
     </div>
   );
 }
@@ -180,7 +191,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         </div>
       ) : (
         <button key={x.id} type="button" onClick={() => setOpen(x.id)} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg">
+          <span className={`flex ${x.ways.length > 2 ? '-space-x-3' : '-space-x-1'} shrink-0 w-12 justify-center text-fg`}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
@@ -196,7 +207,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   );
 }
 
-export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+export function SignInChoices({ chatGpt, antigravity, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
   // WHY the local-model row cannot be opened on a phone: the phone cannot run a model yet (the old page spun on
   // "Checking this computer…" forever, 2026-11-01 test, #11), so it shows as "Coming soon" instead (2026-11-25).
   // A phone paired to a computer is not 'phone' here, so that case is unchanged.
@@ -204,7 +215,7 @@ export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: 
   // app's address never carries it, so it always opens on the three rows.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
   const phone = deviceNoun() === 'phone';
-  const list = groups(chatGpt).map((g) => (g.id === 'local' && phone
+  const list = groups(chatGpt, antigravity).map((g) => (g.id === 'local' && phone
     ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
     : g));
   return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;

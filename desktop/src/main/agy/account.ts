@@ -76,7 +76,7 @@ export interface AgyAccountDeps {
 
 export class AgyAccount {
   /** Set from the press until the sign-in ends. Its identity is the attempt: whatever finds another value here is stale and stops. */
-  private attempt: { client: AgyAcpClient | null; opened: Promise<boolean> } | null = null;
+  private attempt: { client: AgyAcpClient | null; opened: Promise<boolean>; ended: Promise<void>; end: () => void } | null = null;
   private failure: string | null = null;
   private checking: Promise<void> | null = null;
   private signingOut: Promise<boolean> | null = null;
@@ -101,7 +101,9 @@ export class AgyAccount {
     // WHY joined: a second chat, window or press waits for the same page instead of opening another.
     if (this.attempt) return this.attempt.opened;
     this.failure = null;
-    const attempt: NonNullable<AgyAccount['attempt']> = { client: null, opened: Promise.resolve(true) };
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => { end = resolve; });
+    const attempt: NonNullable<AgyAccount['attempt']> = { client: null, opened: Promise.resolve(true), ended, end };
     this.attempt = attempt;
     attempt.opened = this.start(attempt);
     return attempt.opened;
@@ -121,6 +123,7 @@ export class AgyAccount {
       await client?.close();
       if (this.attempt !== attempt) return true; // cancelled meanwhile: the person already left
       this.attempt = null;
+      attempt.end();
       this.deps.log?.('antigravity sign-in could not start', { error: describe(error) });
       throw error instanceof NotInstalled ? error : new Error(accountFailureSentence(error));
     }
@@ -150,16 +153,26 @@ export class AgyAccount {
       this.failure = failure;
       // WHY the chats too: one that was not refused yet still runs on the old sign-in and would ask for this all over again.
       if (!failure) { this.deps.accountChanged(); this.deps.observe('ready'); }
+      attempt.end();
     }
     // Closing the pipe is also what ends agy's own local page (measured: the request is cancelled and its ports close).
     await client.close();
   }
 
+  /** How the open sign-in ended (the welcome screen waits for it, as for the other sign-ins). With none open: how the last one did. */
+  async waitForSignIn(): Promise<'signed-in' | 'cancelled' | { error: string }> {
+    await this.attempt?.ended;
+    if (this.failure) return { error: this.failure };
+    return this.deps.observed() === 'ready' ? 'signed-in' : 'cancelled';
+  }
+
   /** Stop an open sign-in. Always true (nothing open is fine). */
   async cancelSignIn(): Promise<boolean> {
-    const client = this.attempt?.client;
+    const attempt = this.attempt;
+    const client = attempt?.client;
     this.attempt = null;
     this.failure = null;
+    attempt?.end();
     await client?.close();
     return true;
   }

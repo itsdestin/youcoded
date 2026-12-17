@@ -18,6 +18,7 @@ import type { AgyErrorCode } from '../../shared/agy-errors';
 import type { AgyNotice } from '../../shared/agy-notice';
 import { AgyProcessError, agentWords, isSignedOut } from './acp-types';
 import { AgyAcpClient, type AgyClientOptions } from './acp-client';
+import { AgyLastState } from './last-state';
 import { AgyAccount } from './account';
 import { AgyPermissions, type AgyPermissionDeps } from './permissions';
 import { AgyQuestions } from './questions';
@@ -89,6 +90,8 @@ export interface AgyManagerDeps {
   orphanGroups?: AgyOrphanGroups;
   /** Where the models agy offered are kept between runs. Absent = no cache (unit tests of unrelated behaviour). */
   modelCache?: AgyModelCache;
+  /** Where the last observation is kept between runs (last-state.ts). Absent = nothing is remembered (unit tests of unrelated behaviour). */
+  lastStateFile?: string;
   /** Keeps the user's Claude skills imported into Antigravity (slice 4). Absent = chats start without a sync (unit tests). */
   skills?: Pick<AgySkillsSync, 'beforeChat' | 'noteSkillsChanged'> & Partial<Pick<AgySkillsSync, 'status'>>;
   /** Reads the plan's 5-hour and weekly limits, one for the whole app (usage.ts). Absent = never read (unit tests of unrelated behaviour). */
@@ -112,6 +115,8 @@ export interface AgyStatus { state: AgyStatusState; at: number }
 
 /** One probe at most this often when it keeps failing, so a signed-out agy is not spawned again by every picker open. */
 const PROBE_RETRY_MS = 5 * 60_000;
+/** Long enough for the first screen to be up before agy is started to ask. */
+const RECHECK_AFTER_LAUNCH_MS = 5000;
 /** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
 const PROBE_CLOSE_WAIT_MS = 2000;
 
@@ -129,6 +134,7 @@ export class AgyManager {
   private readonly appTools: AgyAppTools;
   private agyPath: Promise<string> | null = null;
   private observed: AgyStatus = { state: 'unknown', at: 0 };
+  private readonly lastState: AgyLastState | null;
   private probing: Promise<AgyModelCacheData | null> | null = null;
   private probeFailedAt = 0;
   /**
@@ -140,6 +146,7 @@ export class AgyManager {
   private publish: AgyPublishers;
 
   constructor(private readonly deps: AgyManagerDeps) {
+    this.lastState = deps.lastStateFile ? new AgyLastState(deps.lastStateFile, deps.log) : null;
     this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
     if (deps.usage) deps.usage.onChange = () => this.publish.usage?.();
     this.appTools = new AgyAppTools({ dataDir: deps.dataDir, log: deps.log });
@@ -524,12 +531,23 @@ export class AgyManager {
 
   private observe(state: AgyStatusState): void {
     this.observed = { state, at: (this.deps.now ?? Date.now)() };
+    if (state !== 'unknown') this.lastState?.note(state);
     // WHY: the limits belong to the account that just went away; leaving them up would describe nobody.
     if (state === 'signed-out' || state === 'not-installed') this.forgetUsage();
   }
 
   /** What we last observed about Antigravity (see AgyStatus). Never inferred, never read from agy's credential files. */
   status(): AgyStatus { return this.observed; }
+
+  /**
+   * The launch check: was this computer signed in when the app last heard? Reads our own small file, so it never waits for agy. After a yes,
+   * agy is asked again once the app is up; a sign-out made elsewhere is then known (cards, Settings) and the next launch acts on it.
+   */
+  async signedInLastTime(): Promise<boolean> {
+    const known = await this.lastState?.signedIn() ?? false;
+    if (known) setTimeout(() => { void this.account.status(true); }, RECHECK_AFTER_LAUNCH_MS).unref?.();
+    return known;
+  }
 
   /** A successful start/resume: agy answered, so it is signed in and runnable; its answer also names the models it offers. */
   private onSetup(setup: AcpSessionSetup, via: 'new' | 'resume'): void {

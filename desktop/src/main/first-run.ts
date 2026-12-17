@@ -77,6 +77,11 @@ export interface OpenRouterSignInAuth {
   cancelSignIn(): Promise<boolean>;
 }
 
+/** The same of this computer's Antigravity account (agy/account.ts), which can also say it is signed in already. */
+export interface AntigravitySignInAuth extends OpenRouterSignInAuth {
+  status(refresh?: boolean): Promise<{ state: 'signed-in' | 'signed-out' | 'not-installed' | 'unknown' }>;
+}
+
 // The wizard's ChatGPT sign-in window (design §9.1, review R2-11): a first
 // ChatGPT sign-in on a fresh machine is an email code or 2FA away, and this
 // screen has no Cancel — so 5 minutes (Claude's too, since 2026-11-25), not the Settings
@@ -139,12 +144,12 @@ export function markSetupCompleted(): void {
  * WHY it is a separate, injectable function rather than three `||`s inside
  * main.ts: this branch removed the wizard's Skip link, so answering `false`
  * locks the user out of their own app until they sign in — and the answer has
- * to be right for FOUR kinds of install, not just Claude's. Kept out here it
+ * to be right for FIVE kinds of install, not just Claude's. Kept out here it
  * can be tested with all three inputs faked; inside main.ts it could not be
  * tested at all, and a silent revert to the Claude-only question would lock a
  * ChatGPT-only install out on every launch with nothing green on the screen.
  *
- * ORDER IS LOAD-BEARING: the two local reads first, the `claude auth status`
+ * ORDER IS LOAD-BEARING: the local reads first, the `claude auth status`
  * subprocess last, so a signed-in ChatGPT account never pays for a spawn.
  */
 export async function setupIsUsable(io: {
@@ -154,11 +159,15 @@ export async function setupIsUsable(io: {
   isSignedIn: () => boolean;
   /** Any `ready` provider row — an OpenRouter key, a local model, etc. */
   hasUsableProvider: () => Promise<boolean>;
+  /** Antigravity was signed in when the app last heard. Reads our own file: agy is never started to decide a launch. */
+  antigravitySignedInLastTime: () => Promise<boolean>;
   /** `claude auth status`. Reports not-installed on any throw. */
   detectAuth: () => Promise<{ installed: boolean }>;
 }): Promise<boolean> {
   if (io.isSignedIn()) return true;
   if (await io.hasUsableProvider()) return true;
+  // WHY before Claude's: it is one small file read, and Claude's answer costs a program start.
+  if (await io.antigravitySignedInLastTime()) return true;
   return (await io.detectAuth()).installed;
 }
 
@@ -785,24 +794,47 @@ export class FirstRunManager extends EventEmitter {
     const round = ++this.authRound;
     this.updateState({ authMode: 'openrouter', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     if (await this.stoppedForNoInternet(round)) return;
+    // setupProvider makes OpenRouter the default for new sessions
+    // (FirstRunView reads it on completion), like the API-key path.
+    await this.browserRound(round, 'openrouter', 'OpenRouter', auth, { authMode: 'openrouter', setupProvider: 'openrouter' });
+  }
+
+  /** "Log in with Antigravity" / "Use Antigravity". Antigravity keeps its own sign-in, so one made earlier (or in a terminal) finishes setup
+   *  at once; otherwise it opens Google's page itself and this waits. Never sees a token. */
+  async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
+    const round = ++this.authRound;
+    this.updateState({ authMode: 'antigravity', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
+    const finished = { authMode: 'antigravity' as const };
+    if ((await auth.status()).state === 'signed-in') { if (round === this.authRound) this.finishNativeSetup(finished); return; }
+    if (await this.stoppedForNoInternet(round)) return;
+    // WHY asked once more: the screen may not have heard yet that this computer is signed in, and a second sign-in page would be for nothing.
+    const now = await auth.status(true);
+    if (round !== this.authRound) return; // the person pressed Cancel meanwhile
+    if (now.state === 'signed-in') { this.finishNativeSetup(finished); return; }
+    await this.browserRound(round, 'antigravity', 'Antigravity', auth, finished);
+  }
+
+  /** One browser sign-in from the welcome screen: open it, wait for its end, then finish setup or put the buttons back with one line. */
+  private async browserRound(round: number, step: 'openrouter' | 'antigravity', name: string, auth: OpenRouterSignInAuth, finished: Partial<FirstRunState>): Promise<void> {
+    // WHY before the page is open: Antigravity takes a moment to open it, and a Cancel in that moment must stop it too.
+    this.activeSignIn = auth;
     try {
       await auth.signIn({ timeoutMs: CHATGPT_FIRST_RUN_TIMEOUT_MS });
     } catch (err) {
+      if (round !== this.authRound) return;
+      this.activeSignIn = null;
       const detail = err instanceof Error ? err.message : String(err);
-      log('ERROR', 'first-run', 'OpenRouter sign-in could not start', { detail });
+      log('ERROR', 'first-run', `${name} sign-in could not start`, { detail });
       this.updateState({ authMode: 'none', lastError: detail });
-      this.noteSetupFailure('openrouter');
+      this.noteSetupFailure(step);
       return;
     }
-    this.activeSignIn = auth;
     const outcome = await auth.waitForSignIn();
     if (round !== this.authRound) return; // the person pressed Cancel; the buttons are already back
     this.activeSignIn = null;
     if (outcome === 'signed-in') {
-      log('INFO', 'first-run', 'OpenRouter sign-in succeeded');
-      // setupProvider makes OpenRouter the default for new sessions
-      // (FirstRunView reads it on completion), like the API-key path.
-      this.finishNativeSetup({ authMode: 'openrouter', setupProvider: 'openrouter' });
+      log('INFO', 'first-run', `${name} sign-in succeeded`);
+      this.finishNativeSetup(finished);
       return;
     }
     // No failed 'auth' row, same reason as handleNativeApiKey: that would offer
@@ -812,15 +844,15 @@ export class FirstRunManager extends EventEmitter {
       outcome === 'timed-out' ? 'Sign-in timed out. Try again?'
       : outcome === 'cancelled' ? 'Sign-in was cancelled.'
       : outcome.error;
-    log('WARN', 'first-run', 'OpenRouter sign-in did not complete', { reason: lastError });
+    log('WARN', 'first-run', `${name} sign-in did not complete`, { reason: lastError });
     this.updateState({ authMode: 'none', lastError });
-    this.noteSetupFailure(outcome === 'cancelled' ? 'cancelled' : 'openrouter');
+    this.noteSetupFailure(outcome === 'cancelled' ? 'cancelled' : step);
   }
 
   /** The wait screen's Cancel: back to the sign-in choices, with no error line. */
   async cancelAuth(): Promise<void> {
     const mode = this.state.authMode;
-    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter') return;
+    if (mode !== 'oauth' && mode !== 'chatgpt' && mode !== 'openrouter' && mode !== 'antigravity') return;
     this.authRound++;
     const signIn = this.activeSignIn;
     this.activeSignIn = null;

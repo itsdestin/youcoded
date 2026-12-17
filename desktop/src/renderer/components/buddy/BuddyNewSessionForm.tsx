@@ -64,7 +64,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // Runtime + native binding, exactly as both main-window forms do it. `active`
   // is true because this component only exists while its form is open — the
   // main forms pass their own open-flag because their state outlives the form.
-  const [runtime, setRuntime] = useState<Runtime>(() => defaultRuntime());
+  // WHY 'native' for an install set up on Antigravity: this form cannot start Antigravity chats, and must not start a Claude one nobody chose.
+  // With no other model set up, Create stays off and the picker offers the others.
+  const [runtime, setRuntime] = useState<Runtime>(() => { const saved = defaultRuntime(); return saved === 'antigravity' ? 'native' : saved; });
   const [binding, setBinding] = useState<Binding | null>(() => loadLastBinding());
   const nb = useNativeBinding({ active: true, runtime, binding, setBinding });
   const { preset, setPreset } = usePreset({ active: true, cwd });

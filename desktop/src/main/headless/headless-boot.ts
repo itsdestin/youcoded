@@ -272,7 +272,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       check ??= (async () => {
         try {
           const { detectAuth } = require('../prerequisite-installer');
-          if (await setupIsUsable({ isSignedIn: () => chatgptAuth.isSignedIn(), hasUsableProvider: ipcWiring.hasUsableProvider, detectAuth })) return { currentStep: 'COMPLETE' };
+          if (await setupIsUsable({ isSignedIn: () => chatgptAuth.isSignedIn(), hasUsableProvider: ipcWiring.hasUsableProvider, antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(), detectAuth })) return { currentStep: 'COMPLETE' };
           markSetupCompleted();
           late = new FirstRunManager();
           late.forceStep('AUTHENTICATE');

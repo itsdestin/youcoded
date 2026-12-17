@@ -533,3 +533,62 @@ describe('a sign-in beside everything else a chat can be doing', () => {
     expect(r.events).toHaveLength(before);
   });
 });
+
+describe('what the app last knew, kept between runs', () => {
+  const file = () => path.join(tmp, `last-${counter++}.json`);
+  const run = (lastState: string, fixture: string) => {
+    const s = spawner([fixture]);
+    const manager = new AgyManager({ resolveCommand: () => process.execPath, hostOptions: () => ({ clientFactory: (o) => s.make(o) }), lastStateFile: lastState });
+    managers.push(manager);
+    return { ...s, manager };
+  };
+  const saved = (f: string, state: string) => vi.waitFor(() => expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toEqual({ state }));
+
+  it('a computer signed in last time counts as signed in at the next start, without waiting for agy', async () => {
+    const f = file();
+    await run(f, listOk()).manager.account.status(true);
+    await saved(f, 'ready');
+    const next = run(f, listOk());
+    expect(await next.manager.signedInLastTime()).toBe(true);
+    expect(next.made).toHaveLength(0); // the answer came from the file
+  });
+
+  it('asks agy again a little later, so a sign-out made elsewhere is known at the start after that', async () => {
+    const f = file();
+    fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const r = run(f, listSignedOut());
+      const status = vi.spyOn(r.manager.account, 'status').mockResolvedValue({ state: 'signed-in' });
+      expect(await r.manager.signedInLastTime()).toBe(true);
+      expect(status).not.toHaveBeenCalled();
+      vi.runOnlyPendingTimers();
+      expect(status).toHaveBeenCalledExactlyOnceWith(true);
+    } finally { vi.useRealTimers(); }
+    await run(f, listSignedOut()).manager.account.status(true);
+    await saved(f, 'signed-out');
+    expect(await run(f, listOk()).manager.signedInLastTime()).toBe(false);
+  });
+
+  it.each(['', '{"state":"unknown"}', 'null', '{torn'])('nothing usable on disk (%s) is "not known", never "signed in"', async (content) => {
+    const f = file();
+    if (content) fs.writeFileSync(f, content);
+    expect(await run(f, listOk()).manager.signedInLastTime()).toBe(false);
+  });
+});
+
+describe('waiting for the sign-in to end (the welcome screen)', () => {
+  it('says how it ended: signed in, cancelled, or the reason', async () => {
+    const ok = rig([signInOk()]);
+    await ok.account.signIn();
+    expect(await ok.account.waitForSignIn()).toBe('signed-in');
+    const left = rig([signInWaits()]);
+    await left.account.signIn();
+    const ended = left.account.waitForSignIn();
+    await left.account.cancelSignIn();
+    expect(await ended).toBe('cancelled');
+    const refused = rig([script(out('initialize', 1), res(1), out('authenticate', 2), fail(2, -32000, 'no browser is available'))]);
+    await refused.account.signIn();
+    expect(await refused.account.waitForSignIn()).toEqual({ error: "Antigravity couldn't open a browser on this computer." });
+  });
+});

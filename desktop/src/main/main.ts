@@ -1137,6 +1137,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             const usable = await setupIsUsable({
               isSignedIn: () => chatgptAuth!.isSignedIn(),
               hasUsableProvider,
+              antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
               detectAuth,
             });
             if (usable) return { currentStep: 'COMPLETE' };
