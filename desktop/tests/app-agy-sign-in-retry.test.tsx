@@ -217,6 +217,16 @@ describe('the very first chat: the notice, then the sign-in, then the chat', () 
       await sentOnce();
     });
 
+    it('its bubble stays up while the computer has not answered the send yet', async () => {
+      await written();
+      const send = vi.fn(() => new Promise(() => {}));
+      (window.claude as any).native = proxied((window.claude as any).native, { send });
+      await goOn();
+      await opens(1);
+      await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(document.querySelector('[data-chat-session-id="past-1"]')!.textContent).toContain('FIRST words');
+    });
+
     it('the notice, then the sign-in: the message waits unsent in that chat, and one Send delivers it once', async () => {
       await written();
       await goOn();
