@@ -803,7 +803,10 @@ export class AgyHost {
       const params = n.params as unknown as AcpSessionNotification;
       translation = this.translator.update('toolCallId' in u ? { ...params, update: withShownServerName(params.update as AcpToolCallFields, this.options.tools) as AcpSessionNotification['update'] } : params);
     } catch { this.drift('unusable update', u.sessionUpdate, u.name); return; }
-    for (const side of translation.side) if (side.kind === 'unknown') this.drift('unknown update', side.updateKind, u.name);
+    for (const side of translation.side) {
+      if (side.kind === 'unknown') this.drift('unknown update', side.updateKind, u.name);
+      else if (side.kind === 'unshown') this.drift('unshown content', side.blockType, side.updateKind);
+    }
     this.emit(translation);
   }
 
@@ -825,7 +828,7 @@ export class AgyHost {
         const specialist = this.subagents.ownerOf(side.ask.toolUseId);
         this.options.onPermissionRequest?.(specialist ? { ...side.ask, specialist } : side.ask);
       }
-      else if (side.kind !== 'unknown') this.options.onSideUpdate?.(side); // an unknown one was noted in the log (onNotification)
+      else if (side.kind !== 'unknown' && side.kind !== 'unshown') this.options.onSideUpdate?.(side); // those two were noted in the log (onNotification)
     }
   }
 

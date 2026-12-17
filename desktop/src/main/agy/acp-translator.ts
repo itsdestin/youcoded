@@ -42,7 +42,9 @@ type TranslatedSide =
   | { kind: 'title'; title: string }
   | { kind: 'permission'; ask: AgyPermissionAsk }
   /** An update kind this build does not know. Carried (never dropped silently, never crashed on) so drift is visible. */
-  | { kind: 'unknown'; updateKind: string };
+  | { kind: 'unknown'; updateKind: string }
+  /** A part of a reply, thought or tool result that is not text (a picture, a sound, a link to a file): not drawn, so noted in the log by type. */
+  | { kind: 'unshown'; updateKind: string; blockType: string };
 
 export interface AcpTranslation { events: TranscriptEvent[]; side: TranslatedSide[] }
 
@@ -75,6 +77,14 @@ const EMPTY: AcpTranslation = { events: [], side: [] };
 /** Text of a content block, or '' for a kind we cannot show as text (image, audio, unknown). */
 function blockText(block: AcpContentBlock | undefined): string {
   return block && block.type === 'text' && typeof (block as { text?: unknown }).text === 'string' ? (block as { text: string }).text : '';
+}
+
+/**
+ * The parts of an update that blockText drops, as log notes, by type only (never their content). WHY: agy may start sending pictures or
+ * files in a reply; the plan's rule is that nothing it sends vanishes without a trace. No recording holds such a part yet.
+ */
+function unshownParts(updateKind: string, blocks: Array<AcpContentBlock | undefined>): TranslatedSide[] {
+  return blocks.filter((b) => b && b.type !== 'text').map((b) => ({ kind: 'unshown', updateKind, blockType: String(b!.type) }));
 }
 
 function str(value: unknown): string | undefined { return typeof value === 'string' && value !== '' ? value : undefined; }
@@ -327,13 +337,13 @@ export class AcpTranslator {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = blockText((u as { content: AcpContentBlock }).content);
-        if (!text) return EMPTY;
+        if (!text) return { events: [], side: unshownParts(u.sessionUpdate, [(u as { content: AcpContentBlock }).content]) };
         const partId = str((u as { messageId?: unknown }).messageId) ?? `text-${this.turn}`;
         return { events: [this.event('assistant-text', { text, partId })], side: [] };
       }
       case 'agent_thought_chunk': {
         const text = blockText((u as { content: AcpContentBlock }).content);
-        if (!text) return EMPTY;
+        if (!text) return { events: [], side: unshownParts(u.sessionUpdate, [(u as { content: AcpContentBlock }).content]) };
         // WHY a prefix: a thought and the reply it precedes can carry the same step id; one part id would merge them.
         const partId = `thought:${str((u as { messageId?: unknown }).messageId) ?? this.turn}`;
         return { events: [this.event('assistant-thinking', { text, partId })], side: [] };
@@ -341,10 +351,13 @@ export class AcpTranslator {
       case 'user_message_chunk': {
         // Only seen while replaying a loaded conversation; live user messages are emitted by us at send time.
         const text = blockText((u as { content: AcpContentBlock }).content);
-        return text ? { events: [this.event('user-message', { text })], side: [] } : EMPTY;
+        return text ? { events: [this.event('user-message', { text })], side: [] } : { events: [], side: unshownParts(u.sessionUpdate, [(u as { content: AcpContentBlock }).content]) };
       }
       case 'tool_call':
-      case 'tool_call_update': return { events: this.toolUpdate(u as AcpToolCallFields), side: [] };
+      case 'tool_call_update': {
+        const blocks = ((u as AcpToolCallFields).content ?? []).map((c) => (c.type === 'content' ? (c as { content?: AcpContentBlock }).content : undefined));
+        return { events: this.toolUpdate(u as AcpToolCallFields), side: unshownParts(u.sessionUpdate, blocks) };
+      }
       case 'session_info_update': {
         const title = str((u as { title?: unknown }).title);
         return title ? { events: [], side: [{ kind: 'title', title }] } : EMPTY;

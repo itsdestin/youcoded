@@ -47,6 +47,22 @@ describe('messages this build does not know', () => {
     expect((await run([strange, strange])).log).toEqual([['unknown update', { type: 'hologram_chunk', tool: 'projector' }]]);
   });
 
+  it('logs a part of a reply, a thought or a tool result it cannot show, by its type only', async () => {
+    const picture = { type: 'image', mimeType: 'image/png', data: SECRET };
+    const { log } = await run([
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'm0', content: picture }),
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'm0', content: picture }),
+      update({ sessionUpdate: 'agent_thought_chunk', messageId: 'm0', content: { type: 'audio', data: SECRET } }),
+      update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'look', kind: 'read', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'seen' } }, { type: 'content', content: { type: 'resource_link', uri: SECRET } }] }),
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'm0', content: { type: 'text', text: '' } }),
+    ]);
+    expect(log).toEqual([
+      ['unshown content', { type: 'image', tool: 'agent_message_chunk' }],
+      ['unshown content', { type: 'audio', tool: 'agent_thought_chunk' }],
+      ['unshown content', { type: 'resource_link', tool: 'tool_call' }],
+    ]);
+  });
+
   it('logs unknown notifications and unusable updates', async () => {
     const { log } = await run([incoming({ method: 'session/telepathy', params: { text: SECRET } }), update(SECRET), incoming({ method: 'session/update' }), update({ sessionUpdate: 'tool_call', toolCallId: 'x', name: 'odd', content: 5, locations: SECRET, status: 'completed' })]);
     expect(log).toContainEqual(['unknown notification', { type: 'session/telepathy' }]);
