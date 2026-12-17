@@ -10,7 +10,17 @@ import type { StructuredPatchHunk } from '../../../shared/types';
 
 /** jsdiff → the reducer's StructuredPatchHunk shape (same fields; keep explicit). */
 export function toHunks(oldText: string, newText: string, filePath: string): StructuredPatchHunk[] {
-  return structuredPatch(filePath, filePath, oldText, newText).hunks.map((h) => ({
+  return plainHunks(structuredPatch(filePath, filePath, oldText, newText).hunks);
+}
+
+/** The same, or null once more than `maxChanged` lines differ. WHY: an unlimited comparison of two big unlike files takes minutes. */
+export function toHunksWithin(oldText: string, newText: string, filePath: string, maxChanged: number): StructuredPatchHunk[] | null {
+  const patch = structuredPatch(filePath, filePath, oldText, newText, undefined, undefined, { maxEditLength: maxChanged });
+  return patch ? plainHunks(patch.hunks) : null;
+}
+
+function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
+  return hunks.map((h) => ({
     oldStart: h.oldStart,
     oldLines: h.oldLines,
     newStart: h.newStart,

@@ -7,6 +7,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { toolShape } from '../src/main/agy/acp-translator';
+import { changedLines } from '../src/main/agy/changed-lines';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { ChatProvider } from '../src/renderer/state/chat-context';
@@ -298,5 +299,52 @@ describe('a question beside the other card rules', () => {
     draw(chat.cards()[0]);
     expect(screen.getByText('Blue')).toBeInTheDocument();
     expect(screen.queryByTestId('tool-card-body')).toBeNull();
+  });
+});
+
+describe('a finished edit', () => {
+  const edit = (oldText: string | undefined, newText: string, name = 'edit_file') => {
+    const chat = new Chat();
+    const rawInput = name === 'edit_file' ? { Path: '/w/a.txt', Target: 'x', Replacement: 'y' } : { Path: '/w/a.txt', Content: newText };
+    chat.tell({ name, kind: 'edit', status: 'completed', rawInput, content: [{ type: 'diff', path: '/w/a.txt', ...(oldText === undefined ? {} : { oldText }), newText }] as never });
+    const { linesAdded, linesRemoved } = chat.state.get(S)!.totals;
+    return { patch: chat.cards()[0].structuredPatch!, counted: [linesAdded, linesRemoved] };
+  };
+  const numbered = (n: number, word = 'line') => Array.from({ length: n }, (_, i) => `${word} ${i + 1}`);
+
+  it('shows the changed lines with a few around them, at their real place in the file, and counts only those', () => {
+    const before = numbered(100);
+    const after = before.with(49, 'changed');
+    const { patch, counted } = edit(`${before.join('\n')}\n`, `${after.join('\n')}\n`);
+    expect(patch).toHaveLength(1);
+    expect(patch[0]).toMatchObject({ oldStart: 46, newStart: 46 });
+    expect(patch[0].lines).toEqual([' line 46', ' line 47', ' line 48', ' line 49', '-line 50', '+changed', ' line 51', ' line 52', ' line 53', ' line 54']);
+    expect(counted).toEqual([1, 1]);
+  });
+
+  it('the recorded edits count what really changed', async () => {
+    const totals = (await played('many-tools')).state.get(S)!.totals;
+    expect([totals.linesAdded, totals.linesRemoved]).toEqual([3, 2]); // two lines of README.md, and notes.txt with one
+  });
+
+  it('a file without a last line break, or with Windows line ends, does not read as changed there', () => {
+    expect(edit('a\r\nb\r\n', 'a\nc').patch[0].lines).toEqual([' a', '-b', '+c']);
+  });
+
+  it('a new file is all added', () => {
+    expect(edit(undefined, 'a\nb\n', 'write_file')).toMatchObject({ patch: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+a', '+b'] }], counted: [2, 0] });
+  });
+
+  it('a very large file rewritten from top to bottom does not hold up the app, and its unchanged ends stay out', () => {
+    const before = ['top', ...numbered(60_000), 'end'].join('\n');
+    const after = ['top', ...numbered(60_000, 'row'), 'end'].join('\n');
+    const start = process.cpuUsage();
+    const patch = changedLines(before, after, '/w/a.txt');
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(2_000); // CPU time; an unlimited comparison takes minutes
+    expect(patch).toHaveLength(1);
+    expect(patch[0].lines.slice(0, 2)).toEqual([' top', '-line 1']);
+    expect(patch[0].lines.at(-1)).toBe(' end');
+    expect(patch[0]).toMatchObject({ oldStart: 1, oldLines: 60_002, newStart: 1, newLines: 60_002 });
   });
 });

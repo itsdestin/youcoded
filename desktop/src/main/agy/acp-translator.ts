@@ -6,13 +6,14 @@
 //   side   — everything ACP says that is NOT a transcript line (title, usage, command list, mode, plan,
 //            permission asks); slice 2 routes these to the naming, status bar, drawer and permission-card paths.
 import { randomUUID } from 'node:crypto';
-import type { StructuredPatchHunk, TranscriptEvent, TranscriptUsage } from '../../shared/types';
+import type { TranscriptEvent, TranscriptUsage } from '../../shared/types';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
 import {
   AgyProcessError, agentWords, isRecord, isSignedOut,
   type AcpCommand, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionOutcome, type AcpPermissionRequest,
   type AcpPlanEntry, type AcpPromptResult, type AcpSessionNotification, type AcpToolCallFields, type AcpToolContent, type AcpTurnUsage,
 } from './acp-types';
+import { changedLines } from './changed-lines';
 import { QUESTION_TOOL, cardQuestions, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
 import { planCard } from './plan-file';
 import { commandOutput, namedToolShape, rawInputOf, savedImagePath, unknownToolShape, wasTerminated, withOthers } from './tool-shapes';
@@ -146,18 +147,6 @@ function checkedAs(call: AcpToolCallFields, toolName: string): AgyPermissionAsk[
   const raw = rawInputOf(call);
   const path = str(raw.Path) ?? str(raw.path) ?? str(raw.AbsolutePath) ?? str(raw.TargetFile) ?? str(call.locations?.[0]?.path) ?? '';
   return { toolName: call.kind === 'edit' ? 'Edit' : 'Read', toolInput: { file_path: path } };
-}
-
-/** A whole-file diff as one hunk. agy's diff content carries the new text (and old text when it has it). */
-function patchOf(diff: Extract<AcpToolContent, { type: 'diff' }>): StructuredPatchHunk[] {
-  const split = (text: string) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'));
-  const before = typeof diff.oldText === 'string' ? split(diff.oldText) : [];
-  const after = split(diff.newText);
-  return [{
-    oldStart: before.length ? 1 : 0, oldLines: before.length,
-    newStart: after.length ? 1 : 0, newLines: after.length,
-    lines: [...before.map((l) => `-${l}`), ...after.map((l) => `+${l}`)],
-  }];
 }
 
 function resultText(call: AcpToolCallFields): string {
@@ -474,7 +463,7 @@ export class AcpTranslator {
       toolUseId, toolName, toolResult: text || (diff ? `Wrote ${diff.path}` : ''),
       // WHY the exit code too: agy calls a command that ran "completed" even when it failed.
       isError: failed || (exitCode !== undefined && exitCode !== 0),
-      ...(diff ? { structuredPatch: patchOf(diff) } : {}),
+      ...(diff ? { structuredPatch: changedLines(typeof diff.oldText === 'string' ? diff.oldText : undefined, diff.newText, diff.path) } : {}),
     });
     if (!image) return [result];
     // WHY a SendUserFile pair: that is the app's card for a file made for the person, and it draws a picture as a picture.

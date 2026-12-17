@@ -31,7 +31,7 @@ describe('AcpTranslator', () => {
       tr.update(note({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', kind: 'edit', content: [{ type: 'diff', path: '/p/a.txt', oldText: 'one\ntwo\n', newText: 'one\nTWO\n' }] })),
     ].flatMap((t) => t.events);
     expect(out[0]).toMatchObject({ type: 'tool-use', data: { toolName: 'Edit', toolInput: { file_path: '/p/a.txt' } } });
-    expect(out[1].data).toMatchObject({ toolName: 'Edit', isError: false, structuredPatch: [{ oldLines: 2, newLines: 2, lines: ['-one', '-two', '+one', '+TWO'] }] });
+    expect(out[1].data).toMatchObject({ toolName: 'Edit', isError: false, structuredPatch: [{ oldLines: 2, newLines: 2, lines: [' one', '-two', '+TWO'] }] });
   });
 
   it('maps tool kinds to the tool names our cards already draw, and keeps unknown tools labelled', () => {
