@@ -387,7 +387,7 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     const child = 'd70784cc-0000-4000-8000-000000000001';
     let names!: AgyChatTools; let hear!: (r: AgyReport) => void;
     const launch = { sessionUpdate: 'tool_call', toolCallId: 'launch', name: 'invoke_subagent', kind: 'other', rawInput: { Prompt: 'p', Role: 'Reader', TypeName: 'research' } };
-    const controls = { beforeChat: async () => undefined, setAccepted: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const controls = { beforeChat: async () => undefined, accept: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
     const r = rig((_n, tools) => { names = tools; const comments = realName(tools, 'youcoded-doc-comments'); return [...OPEN, out('session/prompt', 3),
       { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: launch } } },
       { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { ...launch, sessionUpdate: 'tool_call_update', status: 'completed' } } } },

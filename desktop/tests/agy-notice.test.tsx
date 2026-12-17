@@ -116,6 +116,36 @@ describe('asking', () => {
   });
 });
 
+describe("Google's terms", () => {
+  const openExternal = vi.fn(async () => undefined);
+  const follow = () => { (window as any).claude.shell = { openExternal }; fireEvent.click(screen.getByRole('button', { name: "Google's terms" })); expect(openExternal).toHaveBeenCalledExactlyOnceWith('https://antigravity.google/terms'); };
+
+  it('open from the notice, which stays up', async () => {
+    render(<AgyNoticeDialog />);
+    act(() => noteAgyNotice({ needed: true, plugin: true }));
+    void createWithAgyNotice(chat()).catch(() => undefined);
+    await tick();
+    follow();
+    expect(dialog()).not.toBeNull();
+    expect(create).not.toHaveBeenCalled();
+    await press('Cancel');
+  });
+
+  it('open from the Settings card, on a connected phone too', async () => {
+    (window as any).claude.capabilities = REMOTE_SCREEN_CAPABILITIES;
+    render(<AntigravityBlock />);
+    await tick();
+    fireEvent.click(screen.getByRole('button', { name: 'About Antigravity' }));
+    follow();
+  });
+
+  it("open from an Antigravity chat's Context info", () => {
+    render(<ThemeProvider><ContextPopup open onClose={() => {}} sessionId="s" contextPercent={50} usedTokens={1} windowTokens={2} provider="antigravity" contextSize={undefined} onDispatch={() => {}} /></ThemeProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'What is this?' }));
+    follow();
+  });
+});
+
 describe('the words afterwards', () => {
   const info = (provider: 'antigravity' | 'claude') => render(
     <ThemeProvider><ContextPopup open onClose={() => {}} sessionId="s" contextPercent={50} usedTokens={1} windowTokens={2} provider={provider} contextSize={undefined} onDispatch={() => {}} /></ThemeProvider>,
@@ -178,6 +208,24 @@ describe('the plugin on the Settings card', () => {
     await press('Remove');
     expect(container).toHaveTextContent("The plugin couldn't be removed. agy plugin uninstall: no room");
     expect(container).toHaveTextContent('YouCoded plugin added');
+  });
+
+  it('before the computer has said anything, the card asks it, and the words name the plugin', async () => {
+    const { container } = render(<AntigravityBlock />);
+    expect(container).not.toHaveTextContent('plugin added');
+    await tick();
+    expect(container).toHaveTextContent('YouCoded plugin added');
+    fireEvent.click(screen.getByRole('button', { name: 'About Antigravity' }));
+    for (const words of agyNoticeWords(true)) expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  it('on Windows the same card, not told yet, learns that there is no plugin', async () => {
+    plugin = { accepted: false, installed: false, enabled: false, notHere: true };
+    const { container } = render(<AntigravityBlock />);
+    await tick();
+    expect(container).not.toHaveTextContent('plugin');
+    fireEvent.click(screen.getByRole('button', { name: 'About Antigravity' }));
+    expect(document.body).not.toHaveTextContent('small plugin');
   });
 
   it('is not shown where YouCoded adds none (Windows), nor on a connected phone or browser', async () => {

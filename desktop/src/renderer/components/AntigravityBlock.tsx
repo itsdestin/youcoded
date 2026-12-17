@@ -8,6 +8,7 @@ import { cancelSignIn, resetSignIn, startSignIn, useSignInPhase } from '../state
 import { useScreenOpen } from '../shoot-mode';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { agyNoticeWords } from '../../shared/agy-notice';
+import { AgyTermsLink } from './AgyTermsLink';
 import { AgyPluginRow } from './AgyPluginRow';
 import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
@@ -28,7 +29,7 @@ export function AntigravityBlock() {
   const signIn = useSignInPhase('antigravity');
   const [status, setStatus] = useState<AgyAccountStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const noticeNamesPlugin = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
+  const pluginHere = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useScreenOpen('settings/assistant/cloud/antigravity/sign-out', () => setSignOutOpen(true));
@@ -94,7 +95,8 @@ export function AntigravityBlock() {
             <>
               <p>Antigravity is Google's AI agent. YouCoded runs it for your Antigravity chats, using your Google account's plan.</p>
               <p>You sign in on Google's page in your browser. Antigravity keeps the sign-in; YouCoded never sees it.</p>
-              {agyNoticeWords(noticeNamesPlugin).map((words) => <p key={words}>{words}</p>)}
+              {agyNoticeWords(pluginHere).map((words) => <p key={words}>{words}</p>)}
+              <p><AgyTermsLink /></p>
             </>
           ),
         }}
@@ -113,8 +115,8 @@ export function AntigravityBlock() {
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
         ) : null}
       >
-        {/* WHY only where the notice names it: on Windows YouCoded adds none, so there is nothing to show or remove. */}
-        {canSignIn && noticeNamesPlugin && status && !missing && <AgyPluginRow />}
+        {/* WHY not where YouCoded adds none (Windows): nothing to show or remove. Not heard yet: the row asks the computer itself. */}
+        {canSignIn && pluginHere !== false && status && !missing && <AgyPluginRow />}
       </ProviderRow>
       {/* WHY asked first, unlike ChatGPT's Sign out: that one forgets a sign-in only YouCoded had. Antigravity keeps ONE sign-in for the
           computer, so this reaches outside the app (Google's docs: it clears the saved sign-in). Same small window as Claude Code's. */}

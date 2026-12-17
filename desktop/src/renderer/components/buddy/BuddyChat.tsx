@@ -8,7 +8,7 @@ import { ArtifactProvider, createArtifactStore } from '../../state/ArtifactConte
 import { useAttentionSummary } from '../../hooks/useAttentionSummary';
 import { useSessionDefaults } from '../../hooks/useSessionDefaults';
 import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
-import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
+import { AgyNoticeDeclined, createWithAgyNotice, type StartAnswer } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { useBuddyFeed } from './useBuddyFeed';
@@ -109,13 +109,15 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return m;
   }, [summary]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => {
+  const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> => {
     const info = await createWithAgyNotice(buildSessionCreateArgs({
       // WHY three named arms (was: native, else Claude): the buddy form offers claude/native only (map §3.7), but a stray 'antigravity' must start
       // an Antigravity chat or nothing, never a Claude one.
       name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
-    })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return null; throw e; }); // Cancel on the notice: no chat, no error
+    })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return 'declined' as const; throw e; });
+    if (info === 'declined') return 'declined'; // Cancel on the notice: no chat, no error, and the form comes back
     if (info?.id) select(info.id);
+    return undefined;
   }, [select]);
   const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
   // Resuming happens in the main window's Resume browser — the buddy has no room for it.

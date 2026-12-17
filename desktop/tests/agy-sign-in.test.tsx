@@ -32,7 +32,7 @@ beforeEach(() => {
     capabilities: DESKTOP_WINDOW_CAPABILITIES,
     network: { check: async () => ({ online }) },
     shell: { openExternal },
-    antigravity: { status: vi.fn(async () => status), signIn, cancelSignIn: cancel, signOut },
+    antigravity: { pluginStatus: async () => null, status: vi.fn(async () => status), signIn, cancelSignIn: cancel, signOut },
   };
 });
 afterEach(() => { cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); resetFloatingNotices(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });

@@ -45,7 +45,7 @@ import type { MenuEntry } from './context-menu/build-menu';
 import { SkipPermissionsCaption } from './SkipPermissionsCaption';
 import { useFirstTimeGate } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
-import { gateAgyNotice } from '../state/agy-notice';
+import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
 
@@ -154,7 +154,7 @@ interface Props {
   sessions: SessionEntry[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
+  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void | Promise<StartAnswer>;
   // WHY (2026-09-07): name is optional so the confirm prompt can show a real
   // session name for a "sessions in other windows" row — that session isn't
   // in the `sessions` array App.tsx uses to look names up by id.
@@ -948,7 +948,7 @@ export default function SessionStrip({
       // Persisted inside `proceed`, not before the gate: a cancelled create
       // should leave no trace, and "last used" is a trace.
       if (nativeBinding) persistLastBinding(nativeBinding);
-      onCreateSession(
+      const started = onCreateSession(
         newCwd,
         // Hidden for native (see the gate on the toggle), so a value left over
         // from an earlier Claude pick must not ride along into the create.
@@ -969,6 +969,15 @@ export default function SessionStrip({
       // ChatGPT-only install's default would last one session (review R2-3).
       setRuntime(defaultRuntime());
       if (defaultStartModel) applyModelChoice(defaultStartModel);
+      // WHY not openNewForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was filled in.
+      if (runtime === 'antigravity') {
+        void Promise.resolve(started).then((answer) => {
+          if (answer !== 'declined') return;
+          setNewCwd(newCwd); setDangerous(dangerous); setNewModel(newModel); setLaunchInNewWindow(launchInNewWindow);
+          applyModelChoice({ runtime, modelId: agyModel });
+          setShowNewForm(true); setMenuOpen(true);
+        });
+      }
     };
     // First session on a small model gets the once-only explainer (spec §5).
     // The catalog row supplies the label and, for a local model, the file size

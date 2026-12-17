@@ -27,7 +27,7 @@ export interface FirstTimeWarningProps {
   kind: WarningKind;
   open: boolean;
   /** Replaces the kind's own paragraphs, where they depend on the computer (Antigravity). */
-  body?: string[];
+  body?: ReactNode[];
   onCancel: () => void;
   onContinue: () => void;
 }

@@ -151,12 +151,9 @@ export class AgyReporterPlugin {
 
   constructor(private readonly opts: AgyReporterPluginOptions) { this.stateFile = path.join(opts.youcodedDir, REPORTER_STATE_FILE); }
 
-  /**
-   * The person's answer to the first-use notice. `true` takes effect as the next chat starts. `false` undoes an install that is running,
-   * and leaves one that has finished (see `remove`).
-   */
-  async setAccepted(accepted: boolean): Promise<void> {
-    await this.save(this.platformReady() ? { accepted } : { acceptedWithoutPlugin: accepted });
+  /** The person accepted the first-use notice. It takes effect as the next chat starts. */
+  async accept(): Promise<void> {
+    await this.save(this.platformReady() ? { accepted: true } : { acceptedWithoutPlugin: true });
     this.checked = null;
   }
 
@@ -168,6 +165,7 @@ export class AgyReporterPlugin {
   }
 
   async status(): Promise<AgyReporterStatus> {
+    if (!this.platformReady()) return { accepted: false, installed: false, enabled: false, notHere: true };
     const accepted = !!(await this.readState()).accepted;
     try {
       const found = await this.inTurn(async () => this.find(await this.findAgy()));
@@ -182,8 +180,7 @@ export class AgyReporterPlugin {
     return this.acting(async () => {
       const agy = await this.findAgy();
       if (olderThan(await this.agyVersion(agy), OLDEST_AGY)) return { ok: false, reason: 'old-antigravity' };
-      if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' }; // taken back while this waited its turn
-      if (!await this.put(agy)) return { ok: false, reason: 'not-accepted' };
+      await this.put(agy);
       await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // measured: installing over a disabled copy leaves it disabled
       return { ok: true };
     });
@@ -235,9 +232,7 @@ export class AgyReporterPlugin {
       await this.save({ version: String(found.version ?? ''), removed: undefined });
       return;
     }
-    // WHY asked again: agy can take seconds to answer the questions above, and consent can be taken back meanwhile.
-    if ((!current || off) && !(await this.readState()).accepted) return;
-    if (!current && !await this.put(agy)) return;
+    if (!current) await this.put(agy);
     if (off) await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // we had switched it off ourselves
     await this.save({ version: current ? String(found.version ?? '') : REPORTER_VERSION, removed: undefined, paused: undefined });
   }
@@ -267,22 +262,14 @@ export class AgyReporterPlugin {
     return (plugins as Array<Listed | null>).find((p) => p?.name === REPORTER_PLUGIN) ?? undefined;
   }
 
-  /** Installs our files. False = the consent was taken back meanwhile, and they are gone again. */
-  private async put(agy: string): Promise<boolean> {
+  private async put(agy: string): Promise<void> {
     const stage = await createStage(this.opts.youcodedDir, REPORTER_PLUGIN);
     try {
       await fs.promises.mkdir(stage.dir, { recursive: true });
       for (const [name, text] of Object.entries(reporterFiles(this.opts.platform ?? process.platform))) await fs.promises.writeFile(path.join(stage.dir, name), text);
       await this.must(agy, ['plugin', 'install', stage.dir]);
     } finally { await removeStage(this.opts.youcodedDir, stage.holder); }
-    if (!(await this.readState()).accepted) {
-      await this.must(agy, ['plugin', 'uninstall', REPORTER_PLUGIN]);
-      // WHY no version is kept: an installed version that is gone reads as "the person removed it", and accepting again must bring it.
-      await this.save({ version: undefined, removed: undefined, paused: undefined });
-      return false;
-    }
     await this.save({ version: REPORTER_VERSION, removed: undefined, paused: undefined });
-    return true;
   }
 
   private async acting(action: () => Promise<AgyReporterResult>): Promise<AgyReporterResult> {
@@ -311,21 +298,29 @@ export class AgyReporterPlugin {
     return (this.opts.run ?? runAgyPlugin)(agy, [...(this.opts.argsPrefix ?? []), ...args], env, this.opts.homeDir, COMMAND_TIMEOUT_MS);
   }
 
-  private async readState(): Promise<ReporterState> {
+  /** A file that cannot be read for now reads as "not accepted": nothing is installed, and the notice is asked. */
+  private readState(): Promise<ReporterState> { return this.readForSaving().catch(() => ({})); }
+
+  /**
+   * WHY only a missing or garbled file counts as empty: a save writes the whole file, so taking any other read error for "empty" would
+   * forget that the person removed the plugin. Such a save fails instead, and its caller says so.
+   */
+  private async readForSaving(): Promise<ReporterState> {
+    const text = await fs.promises.readFile(this.stateFile, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return ''; throw error; });
     try {
-      const raw: unknown = JSON.parse(await fs.promises.readFile(this.stateFile, 'utf8'));
+      const raw: unknown = JSON.parse(text);
       if (!isRecord(raw)) return {};
       return {
         ...(raw.accepted === true ? { accepted: true } : {}), ...(raw.acceptedWithoutPlugin === true ? { acceptedWithoutPlugin: true } : {}),
         ...(typeof raw.version === 'string' ? { version: raw.version } : {}),
         ...(raw.removed === true ? { removed: true } : {}), ...(raw.paused === true ? { paused: true } : {}),
       };
-    } catch { return {}; /* benign: no file = never asked, never installed */ }
+    } catch { return {}; /* benign: no file, or not ours = never asked, never installed */ }
   }
 
   /** WHY only the changed parts, one save at a time: an acceptance given while a check runs must not be lost to that check's own note. */
   private save(change: Partial<ReporterState>): Promise<void> {
-    const saved = this.saving.then(async () => atomicWrite(this.stateFile, JSON.stringify({ ...(await this.readState()), ...change })));
+    const saved = this.saving.then(async () => atomicWrite(this.stateFile, JSON.stringify({ ...(await this.readForSaving()), ...change })));
     this.saving = saved.catch(() => undefined /* benign: whoever saved gets the error */);
     return saved;
   }

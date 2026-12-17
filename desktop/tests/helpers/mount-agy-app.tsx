@@ -20,7 +20,7 @@ export function agySession(over: Record<string, unknown> = {}) {
   return { id: AGY_ID, name: 'Antigravity chat', cwd: '/tmp/agy', permissionMode: 'normal', skipPermissions: false, status: 'active', createdAt: Date.now(), provider: 'antigravity', ...over };
 }
 
-export async function mountAgyApp(opts: { sessions?: unknown[]; beforeRender?: () => void } = {}): Promise<void> {
+export async function mountAgyApp(opts: { sessions?: unknown[]; beforeRender?: () => void; /** the buddy's chat window instead of the main one */ buddy?: boolean } = {}): Promise<void> {
   for (const name of ['localStorage', 'sessionStorage'] as const) {
     const store = memoryStorage();
     Object.defineProperty(window, name, { value: store, configurable: true, writable: true });
@@ -32,11 +32,11 @@ export async function mountAgyApp(opts: { sessions?: unknown[]; beforeRender?: (
   HTMLCanvasElement.prototype.getContext = (() => null) as any;
   delete (window as any).claude;
   delete (window as any).__workbenchStore;
-  window.history.pushState({}, '', '/?scenario=default');
+  window.history.pushState({}, '', `/?scenario=default${opts.buddy ? '&view=buddy-chat' : ''}`);
   installMock();
   (window as any).__workbenchStore.setState((s: any) => ({ ...s, sessions: opts.sessions ?? [agySession()] }));
   opts.beforeRender?.();
-  const { default: App } = await import('../../src/renderer/App');
+  const App: React.ComponentType = opts.buddy ? (await import('../../src/renderer/components/buddy/BuddyChatApp')).BuddyChatApp : (await import('../../src/renderer/App')).default;
   document.getElementById('root')?.remove();
   const root = document.createElement('div');
   root.id = 'root';

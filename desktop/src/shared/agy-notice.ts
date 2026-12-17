@@ -8,20 +8,23 @@ export interface AgyNotice {
   plugin: boolean;
 }
 
+/** Google's own page of terms, linked wherever the words below are shown. */
+export const AGY_TERMS_PAGE = 'https://antigravity.google/terms';
+
 export const AGY_NOTICE_TITLE = 'About Antigravity chats';
 
 /**
- * The notice, one sentence or two per paragraph. WHY "may read them": Google's Antigravity terms (read 2026-12-16) say "Google employees and
+ * The notice, one sentence or two per paragraph. `plugin` undefined = the computer has not said yet: then the plugin is named. WHY "may read them": Google's Antigravity terms (read 2026-12-16) say "Google employees and
  * contractors may access, view, review and use Interactions". "People working for Google" covers both. Check the terms again before changing it.
  */
-export function agyNoticeWords(plugin: boolean): string[] {
+export function agyNoticeWords(plugin: boolean | undefined): string[] {
   return [
     "Antigravity chats go to Google, under Google's terms. People working for Google may read them.",
-    ...(plugin ? ['YouCoded adds a small plugin to Antigravity that reports progress back to YouCoded.'] : []),
+    ...(plugin !== false ? ['YouCoded adds a small plugin to Antigravity that reports progress back to YouCoded.'] : []),
   ];
 }
 
 /** `installed` / `enabled` are null when Antigravity could not be asked: "unknown" must not read as "not installed". */
-export interface AgyReporterStatus { accepted: boolean; installed: boolean | null; enabled: boolean | null }
+export interface AgyReporterStatus { accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (Windows) */ notHere?: true }
 /** `detail` is what went wrong in Antigravity's own words, or ours when it never ran. */
 export type AgyReporterResult = { ok: true } | { ok: false; reason: 'not-accepted' | 'not-on-windows' | 'old-antigravity' | 'failed'; detail?: string };

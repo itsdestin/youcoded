@@ -4,6 +4,7 @@ import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, Segmen
 import type { ContextMode } from '../../shared/context-preferences';
 import type { SessionContext } from '../../shared/types';
 import { AGY_NOTICE_TITLE, agyNoticeWords } from '../../shared/agy-notice';
+import { AgyTermsLink } from './AgyTermsLink';
 import { getAgyNotice } from '../state/agy-notice';
 import { useEscClose } from '../hooks/use-esc-close';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
@@ -261,7 +262,7 @@ export default function ContextPopup({
           <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={[
             CONTEXT_INFO_SIZE, ...CONTEXT_INFO_SECTIONS,
             // The first-use notice stays findable here, in the same words (Destin, Q-6: "once, then in info").
-            ...(provider === 'antigravity' ? [{ heading: AGY_NOTICE_TITLE, paragraphs: agyNoticeWords(getAgyNotice().plugin) }] : []),
+            ...(provider === 'antigravity' ? [{ heading: AGY_NOTICE_TITLE, paragraphs: agyNoticeWords(getAgyNotice().plugin), link: <AgyTermsLink /> }] : []),
           ]} />
         ) : (
           // Card #342 approved design (deck round 10): one "Session management" card — the

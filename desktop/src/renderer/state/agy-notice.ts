@@ -1,7 +1,8 @@
 // agy-notice.ts — the notice before this computer's first Antigravity chat, for every screen of this window.
 //
 // The computer decides whether it is needed and remembers the answer; this only asks. Two ways lead to the question:
-//   - a new-chat form asks BEFORE it closes (gateAgyNotice), so Cancel leaves the form as it was filled in;
+//   - a new-chat form asks BEFORE it closes (gateAgyNotice), so Cancel leaves the form as it was filled in. Where this window has not
+//     heard from the computer yet, the form has closed by then: its start answers 'declined' and the form puts itself back;
 //   - every start and reopening goes through createWithAgyNotice, which also asks when the computer itself refuses. That covers a screen
 //     that had not heard from the computer yet, and one that reopens a chat without a form.
 // WHY a tiny store and not React state in App: the buddy window, the forms and App's own start all share one open question (floating-notices.ts
@@ -10,13 +11,17 @@ import { parseAgyError } from '../../shared/agy-errors';
 import type { AgyNotice } from '../../shared/agy-notice';
 import type { SessionCreateArgs } from '../../shared/session-create-args';
 
+/** What a "start a chat" hands back to the form that asked, when the person pressed Cancel on the notice: the form comes back as it was filled in. */
+export type StartAnswer = 'declined' | undefined;
+
 /** The person pressed Cancel: no chat was started and nothing is wrong. Callers go back to where they were, without an error. */
 export class AgyNoticeDeclined extends Error {
   constructor() { super('The notice about Antigravity chats was not accepted.'); this.name = 'AgyNoticeDeclined'; }
 }
 
-interface State extends AgyNotice { asking: boolean }
-const START: State = { needed: false, plugin: false, asking: false };
+/** `plugin` undefined = not heard yet. WHY not false: the words would leave out a plugin that is there. */
+interface State { needed: boolean; plugin: boolean | undefined; asking: boolean }
+const START: State = { needed: false, plugin: undefined, asking: false };
 let state = START;
 /** Accepted here and not yet told to the computer: it rides on the next start (session:create). */
 let accepted = false;
@@ -34,6 +39,9 @@ export function noteAgyNotice(notice: AgyNotice | null | undefined): void {
   const needed = notice.needed && !accepted;
   if (needed !== state.needed || notice.plugin !== state.plugin) set({ needed, plugin: notice.plugin });
 }
+
+/** The settings card asked the computer directly; that can be long before the next status:data says the same. */
+export function noteAgyPluginHere(plugin: boolean): void { if (plugin !== state.plugin) set({ plugin }); }
 
 /** Show the notice and wait for the answer. Several chats waiting at once share one question. */
 function ask(): Promise<boolean> {

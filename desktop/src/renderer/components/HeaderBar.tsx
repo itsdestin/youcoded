@@ -1,4 +1,5 @@
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
+import type { StartAnswer } from '../state/agy-notice';
 import BrowserHeaderButton from './browser/BrowserHeaderButton';
 import React, { useRef, useLayoutEffect, useEffect, useState } from 'react';
 import { GamepadIcon } from './Icons';
@@ -240,7 +241,7 @@ interface Props {
   // Passed straight through to SessionStrip — the trailing `preset?` (native
   // harness preset id) must be in the type or a forwarding drift goes unnoticed
   // (bivariance lets a shorter signature compile). Matches SessionStrip's prop.
-  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: import('./RuntimeBinding').Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
+  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: import('./RuntimeBinding').Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void | Promise<StartAnswer>;
   onCloseSession: (id: string, name?: string) => void;
   viewMode: 'chat' | 'terminal';
   onToggleView: (mode: 'chat' | 'terminal') => void;

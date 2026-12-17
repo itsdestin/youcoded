@@ -81,7 +81,7 @@ describe('the first-use notice', () => {
   const plugin = (accepted: boolean) => {
     const p = {
       accepted, beforeChat: vi.fn(async () => undefined), status: vi.fn(), install: vi.fn(), remove: vi.fn(),
-      setAccepted: vi.fn(async (yes: boolean) => { p.accepted = yes; }), notice: async () => ({ needed: !p.accepted, plugin: true }),
+      accept: vi.fn(async () => { p.accepted = true; }), notice: async () => ({ needed: !p.accepted, plugin: true }),
     };
     return p;
   };
@@ -97,15 +97,7 @@ describe('the first-use notice', () => {
     await r.manager.requireNotice(true);
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.create('yc-2', { cwd: tmp });
-    expect(p.setAccepted).toHaveBeenCalledOnce();
-  });
-
-  it('is asked for as things are now: taken back, the next chat is refused again', async () => {
-    const p = plugin(true);
-    const r = rig([S1], { reporter: { plugin: p, channel } });
-    await r.manager.requireNotice();
-    await p.setAccepted(false);
-    await expect(r.manager.requireNotice()).rejects.toMatchObject({ code: 'notice-required' });
+    expect(p.accept).toHaveBeenCalledOnce();
   });
 });
 

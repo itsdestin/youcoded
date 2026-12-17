@@ -155,7 +155,7 @@ import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { useAgyModeCycle } from './hooks/useAgyModeCycle';
-import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice } from './state/agy-notice';
+import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
@@ -2903,7 +2903,7 @@ function AppInner() {
     return () => setGlobalShortcutsBlocked(false);
   }, [artifactState.pageViewOpen, artifactState.pagesViewOpen, settingsOpen, pageCreate]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
+  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
@@ -2940,7 +2940,7 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen — that is the "it just reset" Destin saw.
       setStartingSession(false);
-      if (err instanceof AgyNoticeDeclined) return; // the person's own Cancel: no chat, and no error
+      if (err instanceof AgyNoticeDeclined) return 'declined'; // the person's own Cancel: no chat, no error, and the form that asked comes back
       // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
       // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
       // signed out ...) must still not vanish silently behind a chat that is already open.
@@ -4535,7 +4535,7 @@ function AppInner() {
                         });
                         const proceed = () => {
                         if (binding) persistLastBinding(binding);
-                        createSession(
+                        const started = createSession(
                           welcomeCwd,
                           // Hidden for native (see the gate above), so a value left
                           // over from an earlier Claude pick must not ride along.
@@ -4553,6 +4553,13 @@ function AppInner() {
                         // top, or it too would survive exactly one conversation.
                         setWelcomeRuntime(defaultRuntime());
                         if (sessionDefaults.startModel) applyWelcomeModelChoice(sessionDefaults.startModel);
+                        // WHY not openWelcomeForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was
+                        // filled in (the folder and the other fields were never reset). Not over a chat that opened meanwhile.
+                        if (welcomeRuntime === 'antigravity') void started.then((answer) => {
+                          if (answer !== 'declined' || sessionsRef.current.length > 0) return;
+                          applyWelcomeModelChoice({ runtime: 'antigravity', modelId: welcomeAgyModel });
+                          setWelcomeFormOpen(true);
+                        });
                         };
                         if (small) gateSmallModel(proceed); else if (welcomeRuntime === 'antigravity') gateAgyNotice(proceed); else proceed();
                       }}

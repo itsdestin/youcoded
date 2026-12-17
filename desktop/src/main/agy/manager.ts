@@ -76,7 +76,7 @@ export interface AgyPublishers {
 }
 
 /** Accepting, checking, installing and removing the reporter plugin, for the app's notice and settings. */
-export type AgyReporterControls = Pick<AgyReporterPlugin, 'setAccepted' | 'notice' | 'status' | 'install' | 'remove'>;
+export type AgyReporterControls = Pick<AgyReporterPlugin, 'accept' | 'notice' | 'status' | 'install' | 'remove'>;
 
 export interface AgyManagerDeps {
   /** Optional at construction: createRuntime builds the manager before the door that owns the real publishers exists; `bindPublishers` fills them in. */
@@ -258,7 +258,7 @@ export class AgyManager {
   /** Claude's enabled skills changed: bring Antigravity's copy up to date (a no-op until an Antigravity chat has ever started). */
   noteSkillsChanged(): void { this.deps.skills?.noteSkillsChanged(); }
 
-  /** For the app's notice and settings. Nothing is installed until `setAccepted(true)` has been called once. */
+  /** For the app's notice and settings. Nothing is installed until `accept()` has been called once. */
   get reporterPlugin(): AgyReporterControls | null { return this.deps.reporter?.plugin ?? null; }
 
   /** The first-use notice as every screen needs it (status:data carries it). Reads one small file. */
@@ -269,7 +269,7 @@ export class AgyManager {
    * this chat (the computer's own, a phone's or a browser's): it counts for the computer from here on.
    */
   async requireNotice(acceptedNow = false): Promise<void> {
-    if (acceptedNow) await this.deps.reporter?.plugin.setAccepted(true);
+    if (acceptedNow) await this.deps.reporter?.plugin.accept();
     const { needed, plugin } = await this.notice();
     if (needed) throw new AgyCreateError('notice-required', 'The notice about Antigravity chats has not been accepted on this computer.', plugin ? 'plugin' : '');
   }

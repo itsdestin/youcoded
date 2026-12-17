@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyReporterPlugin, REPORTER_PLUGIN, REPORTER_STATE_FILE, REPORTER_VERSION, reporterFiles } from '../src/main/agy/reporter-plugin';
 import { runAgyPlugin, type AgyRunner } from '../src/main/agy/plugin-runner';
 import { removeDir, tempDir } from './helpers/agy-reports';
@@ -42,7 +42,7 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
   /** A fresh run of the app that starts one chat. */
   const chat = async () => {
     const plugin = app();
-    if (opts.accepted !== false) await plugin.setAccepted(true);
+    if (opts.accepted !== false) await plugin.accept();
     await plugin.beforeChat();
     return plugin;
   };
@@ -73,7 +73,7 @@ describe('AgyReporterPlugin', () => {
     expect(r.calls).toEqual([]);
     expect(await plugin.install()).toEqual({ ok: false, reason: 'not-accepted' });
     expect(r.calls).toEqual([]);
-    await plugin.setAccepted(true);
+    await plugin.accept();
     await plugin.beforeChat();
     expect(r.installs()).toBe(1);
   });
@@ -164,7 +164,7 @@ describe('AgyReporterPlugin', () => {
   it.each([['nothing was installed yet', []], ['a copy we have no note of is there', [ours()]]])('stays out after the person removed it, also when %s', async (_name, listed) => {
     const r = rig(listed);
     const plugin = r.app();
-    await plugin.setAccepted(true);
+    await plugin.accept();
     expect(await plugin.remove()).toEqual({ ok: true });
     await plugin.beforeChat();
     await r.chat();
@@ -172,58 +172,10 @@ describe('AgyReporterPlugin', () => {
     expect(r.agy.listed).toEqual([]);
   });
 
-  it.each([['not there', []], ['older', [ours({ version: '0.9.0' })]]])('a consent taken back while a check runs stops the install (our copy is %s)', async (_name, listed) => {
-    const r = rig(listed);
-    const plugin = r.app();
-    await plugin.setAccepted(true);
-    r.agy.whileListing = () => plugin.setAccepted(false);
-    await plugin.beforeChat();
-    expect(r.installs()).toBe(0);
-    r.agy.whileListing = async () => undefined;
-    await plugin.setAccepted(true);
-    await plugin.beforeChat();
-    expect(r.installs()).toBe(1);
-  });
-
-  it('a consent taken back while an install from the app waits its turn stops it', async () => {
-    const r = rig();
-    const plugin = r.app();
-    await plugin.setAccepted(true);
-    let listed!: () => void;
-    const listing = new Promise<void>((resolve) => { listed = resolve; });
-    let go!: () => void;
-    r.agy.whileListing = () => { listed(); return new Promise<void>((resolve) => { go = resolve; }); };
-    const status = plugin.status(); // holds the turn
-    await listing;
-    const install = plugin.install();
-    await new Promise((resolve) => { setImmediate(resolve); });
-    await plugin.setAccepted(false);
-    go();
-    await status;
-    expect(await install).toEqual({ ok: false, reason: 'not-accepted' });
-    expect(r.installs()).toBe(0);
-  });
-
-  it.each(['at a chat start', 'from the app'])('a consent taken back while the install itself runs removes the plugin when it finishes (%s)', async (from) => {
-    const r = rig([other]);
-    const plugin = r.app();
-    await plugin.setAccepted(true);
-    r.agy.whileInstalling = () => plugin.setAccepted(false);
-    if (from === 'at a chat start') await plugin.beforeChat();
-    else expect(await plugin.install()).toEqual({ ok: false, reason: 'not-accepted' });
-    expect(r.installs()).toBe(1);
-    expect(r.agy.listed).toEqual([other]);
-    // Not "the person removed it": accepting again brings it.
-    r.agy.whileInstalling = async () => undefined;
-    await plugin.setAccepted(true);
-    await plugin.beforeChat();
-    expect(r.ours()).toBeTruthy();
-  });
-
   it('a Remove pressed while an install runs removes it when that finishes, and it stays out', async () => {
     const r = rig();
     const plugin = r.app();
-    await plugin.setAccepted(true);
+    await plugin.accept();
     let removed!: ReturnType<typeof plugin.remove>;
     r.agy.whileInstalling = async () => { removed = plugin.remove(); };
     await plugin.beforeChat();
@@ -236,8 +188,39 @@ describe('AgyReporterPlugin', () => {
   it('the notice is needed until it is accepted, also in the next run of the app, and needs no Antigravity to say so', async () => {
     const r = rig();
     expect(await r.app().notice()).toEqual({ needed: true, plugin: true });
-    await r.app().setAccepted(true);
+    await r.app().accept();
     expect(await r.app().notice()).toEqual({ needed: false, plugin: true });
+    expect(r.calls).toEqual([]);
+  });
+
+  it('a state file that cannot be read for a moment is never written over, so a removed plugin stays removed', async () => {
+    const r = rig();
+    await (await r.chat()).remove();
+    const kept = r.state();
+    const plugin = r.app();
+    const reading = vi.spyOn(fs.promises, 'readFile').mockRejectedValue(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }));
+    try {
+      expect((await plugin.notice()).needed).toBe(true);
+      await expect(plugin.accept()).rejects.toThrow('EIO');
+    } finally { reading.mockRestore(); }
+    expect(r.state()).toEqual(kept);
+    await plugin.accept(); // one failed save does not block the next
+    await plugin.beforeChat();
+    expect(r.installs()).toBe(1); // the first chat's own; none after Remove
+  });
+
+  it('a garbled state file counts as never asked', async () => {
+    const r = rig();
+    fs.mkdirSync(r.yc, { recursive: true });
+    fs.writeFileSync(path.join(r.yc, REPORTER_STATE_FILE), '{"accepted":tr');
+    expect((await r.app().notice()).needed).toBe(true);
+    await r.app().accept();
+    expect(r.state()).toEqual({ accepted: true });
+  });
+
+  it('on Windows the status says YouCoded adds none here, and asks no Antigravity', async () => {
+    const r = rig([], { platform: 'win32' });
+    expect(await r.app().status()).toMatchObject({ installed: false, notHere: true });
     expect(r.calls).toEqual([]);
   });
 
@@ -252,7 +235,7 @@ describe('AgyReporterPlugin', () => {
     const r = rig([], { platform: 'win32' });
     const plugin = r.app();
     expect(await plugin.notice()).toEqual({ needed: true, plugin: false });
-    await plugin.setAccepted(true);
+    await plugin.accept();
     expect(await plugin.notice()).toEqual({ needed: false, plugin: false });
     expect(r.state()).toEqual({ acceptedWithoutPlugin: true });
   });
@@ -294,14 +277,14 @@ describe('AgyReporterPlugin', () => {
 
   it('does not hold a chat back when agy does not answer', async () => {
     const plugin = rig().app(() => new Promise(() => undefined));
-    await plugin.setAccepted(true);
+    await plugin.accept();
     await plugin.beforeChat(1);
   });
 
   it('refuses the real home in a test', async () => {
     const calls: unknown[] = [];
     const plugin = new AgyReporterPlugin({ resolveAgy: async () => '/bin/agy', youcodedDir: rig().yc, homeDir: os.userInfo().homedir, platform: 'linux', run: async (...a) => { calls.push(a); return { code: 0, stdout: '[]', stderr: '' }; } });
-    await plugin.setAccepted(true);
+    await plugin.accept();
     await plugin.beforeChat();
     await plugin.install(); await plugin.remove(); await plugin.status();
     expect(calls).toEqual([]);

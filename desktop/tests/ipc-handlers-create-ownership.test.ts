@@ -170,6 +170,10 @@ vi.mock('../src/main/harness/native-session-host', () => {
 });
 
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { REPORTER_STATE_FILE } from '../src/main/agy/reporter-plugin';
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { IPC } from '../src/shared/types';
@@ -347,6 +351,19 @@ describe('session:create — an Antigravity chat and the first-use notice', () =
     await expect(runSessionCreate(agyOpts)).rejects.toThrow(/agy-error:notice-required: .*\nplugin$/s);
     expect(rec.sends.filter((s) => s.channel === IPC.SESSION_CREATED)).toEqual([]);
     expect(rec.order).toEqual([]);
+  });
+
+  it('Continue gets past the refusal, and the computer remembers it', async () => {
+    const stateFile = path.join(os.homedir(), '.youcoded', REPORTER_STATE_FILE);
+    fs.rmSync(stateFile, { force: true });
+    // Stops where the session would be made: past the notice, before any `agy` could run.
+    const managerExtras = { createSession: vi.fn(() => { throw new Error('past the notice'); }) };
+    const agyOpts = { provider: 'antigravity', cwd: '/tmp', name: 'New chat', skipPermissions: false };
+    try {
+      await expect(runSessionCreate({ ...agyOpts, agyNoticeAccepted: true }, 2, [], managerExtras)).rejects.toThrow('past the notice');
+      expect(JSON.parse(fs.readFileSync(stateFile, 'utf8'))).toEqual(process.platform === 'win32' ? { acceptedWithoutPlugin: true } : { accepted: true });
+      await expect(runSessionCreate(agyOpts, 2, [], managerExtras)).rejects.toThrow('past the notice'); // the next chat, without the yes
+    } finally { fs.rmSync(stateFile, { force: true }); }
   });
 });
 

@@ -22,6 +22,7 @@ import { formatAgyError } from '../src/shared/agy-errors';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
+import { addToStoredDraft, readComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { openPastChat } from '../src/renderer/state/past-chat-reader';
 
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
@@ -39,8 +40,8 @@ afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (w
 
 const proxied = (target: any, over: Record<string, unknown>) => new Proxy(target, { get: (t, k) => (k in over ? over[k as string] : Reflect.get(t, k)) });
 /** `create` answers as main does: refused until some start carries the acceptance, which then counts for every later one. */
-const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Open chat' })]) => {
-  await mountAgyApp({ sessions, beforeRender: () => {
+const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Open chat' })], buddy = false) => {
+  await mountAgyApp({ sessions, buddy, beforeRender: () => {
     const c = window.claude as any;
     c.session = proxied(c.session, { create: async (args: any) => {
       calls.push(args);
@@ -56,6 +57,23 @@ const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Op
 const notice = () => screen.findByRole('dialog', { name: AGY_NOTICE_TITLE });
 const answer = async (name: string) => { fireEvent.click(within(await notice()).getByRole('button', { name })); await act(async () => {}); };
 const start = () => act(async () => { void seam.create('/agy', false, 'm1', 'antigravity'); });
+const PICKED = { name: 'Thesis', path: '/home/you/projects/thesis' };
+const folder = () => screen.getByText('Project folder').parentElement!.querySelector('button')!;
+/** Another folder and an Antigravity model, in whichever new-chat form is open. Returns its start button. */
+const fillIn = async () => {
+  await screen.findByText('Project folder');
+  fireEvent.click(folder());
+  fireEvent.click(await screen.findByText(PICKED.path));
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Gemini 4 Neon/ }))[0]);
+  const go = () => screen.getByRole('button', { name: /^(Create|Start) session$/ });
+  await waitFor(() => expect(go()).toBeEnabled());
+  return go;
+};
+const filledIn = async () => {
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent('Gemini 4 Neon'));
+  expect(folder()).toHaveTextContent(PICKED.name);
+};
 const nothingOpened = () => { expect(getFloatingNotices().needsYou).toEqual([]); expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull(); };
 
 it.each([['told beforehand', true], ['not told yet', null]])('a new chat (the screen was %s): Cancel starts nothing and shows no error; a later Continue starts it, and later chats are not asked', async (_name, told) => {
@@ -74,37 +92,53 @@ it.each([['told beforehand', true], ['not told yet', null]])('a new chat (the sc
   nothingOpened();
 });
 
-it.each([['told beforehand', true], ['not told yet', null]])('the welcome form (%s): Cancel leaves no error; asked beforehand, the form stays as filled in', async (_name, told) => {
+// Not told yet = every app launch until the first status push, and every reloaded window.
+it.each([['told beforehand', true], ['not told yet', null]])('the welcome form (%s): Cancel brings the form back as it was filled in, with no error', async (_name, told) => {
   pushed = told;
   await mount([]);
   fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
-  fireEvent.click((await screen.findAllByRole('button', { name: /^Gemini 4 Neon/ }))[0]);
-  const go = () => screen.queryByRole('button', { name: /^(Create|Start) session$/ });
-  await waitFor(() => expect(go()).toBeEnabled());
-  fireEvent.click(go()!);
+  const go = await fillIn();
+  fireEvent.click(go());
   await answer('Cancel');
   expect(calls.filter((c) => c.agyNoticeAccepted)).toEqual([]);
-  expect(document.body.textContent).not.toMatch(/Try again|Starting/);
   nothingOpened();
-  if (!told) return;
-  expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent(/Gemini 4/);
-  fireEvent.click(go()!);
+  await filledIn();
+  expect(document.body.textContent).not.toMatch(/Try again|Starting/);
+  fireEvent.click(go());
   await answer('Continue');
-  await waitFor(() => expect(calls.at(-1)).toMatchObject({ provider: 'antigravity', agyNoticeAccepted: true }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true }));
+});
+
+// The buddy's window never hears beforehand: only the main one listens to the status push.
+it.each([['the main window, told beforehand', true, false], ['the main window, not told yet', null, false], ["the buddy's window", null, true]])("the session strip's form (%s): Cancel brings it back as it was filled in, and the open chat keeps its words and files", async (_name, told, buddy) => {
+  pushed = told;
+  await mount(undefined, buddy);
+  act(() => addToStoredDraft('open-1', { text: 'HALF written', attachments: ['/p/notes.txt'] }));
+  fireEvent.click(await screen.findByLabelText('All sessions'));
+  fireEvent.click(await screen.findByText('New session'));
+  const go = await fillIn();
+  fireEvent.click(go());
+  await answer('Cancel');
+  nothingOpened();
+  await filledIn();
+  expect(readComposerDraft('composer:open-1')).toMatchObject({ text: 'HALF written', attachments: ['/p/notes.txt'] });
+  fireEvent.click(go());
+  await answer('Continue');
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true }));
 });
 
 describe('a past chat written to', () => {
   const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' as const };
   const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
-  it('Cancel gives the words back and sends nothing; Continue reopens the chat', async () => {
+  it('Cancel gives the words and files back and sends nothing; Continue reopens the chat', async () => {
     await mount();
-    act(() => openPastChat(CHAT));
+    act(() => { addToStoredDraft('past:past-1', { text: '', attachments: ['/p/notes.txt'] }); openPastChat(CHAT); });
     await waitFor(() => expect(document.querySelector('[data-chat-session-id="past:past-1"]:not([aria-hidden="true"])')).not.toBeNull());
     fireEvent.change(box(), { target: { value: 'FIRST words' } });
     await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
     await answer('Cancel');
     await waitFor(() => expect(box().value).toBe('FIRST words'));
+    expect(document.body.textContent).toContain('notes.txt');
     nothingOpened();
     expect(needed).toBe(true);
     await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });

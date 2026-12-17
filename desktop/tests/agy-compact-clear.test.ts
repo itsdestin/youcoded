@@ -470,7 +470,7 @@ describe('Compact, Clear and Stop beside a running sub-agent', () => {
   const step = (root: string, id = 's1'): AgyReport => ({ event: 'PostToolUse', root, conversation: CHILD, call: { id, name: 'read_file', args: { Path: '/a' } }, result: 'x' });
   const withReports = (scripts: Step[][], host: Parameters<typeof rig>[3] = {}, publish: Parameters<typeof rig>[2] = {}) => {
     const lines: Array<(r: AgyReport) => void> = [];
-    const plugin = { beforeChat: async () => undefined, setAccepted: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const plugin = { beforeChat: async () => undefined, accept: vi.fn(), notice: async () => ({ needed: false, plugin: true }), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
     const r = rig(scripts, { reporter: { plugin, channel: { open: async (hear) => { lines.push(hear); return { env: {}, close: () => undefined }; } } } }, publish, host);
     return { r, lines, launched: () => vi.waitFor(() => expect(r.types()).toContain('tool-result')),
       ends: () => r.events.flatMap((e) => (e.type === 'background-task' ? [e.data.backgroundTask.status] : [])), steps: () => r.events.filter((e) => e.type === 'tool-use' && (e.data as { parentAgentToolUseId?: string }).parentAgentToolUseId).length };

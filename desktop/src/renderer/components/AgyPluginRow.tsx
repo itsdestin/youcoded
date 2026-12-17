@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, FieldError, SettingRow } from './ui';
+import { noteAgyPluginHere } from '../state/agy-notice';
 import type { AgyReporterResult, AgyReporterStatus } from '../../shared/agy-notice';
 
 // YouCoded's optional plugin inside Antigravity, on the Antigravity settings card: is it there, put it back, remove it.
@@ -25,7 +26,11 @@ export function AgyPluginRow() {
   const [plugin, setPlugin] = useState<AgyReporterStatus | null | undefined>(undefined);
   const [working, setWorking] = useState<'add' | 'remove' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => { setPlugin(await api()?.pluginStatus().catch(() => null) ?? null); }, []);
+  const refresh = useCallback(async () => {
+    const said = await api()?.pluginStatus().catch(() => null) ?? null;
+    setPlugin(said);
+    if (said) noteAgyPluginHere(!said.notHere); // the words beside this row then match it
+  }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const run = async (verb: 'add' | 'remove') => {
@@ -55,6 +60,7 @@ export function AgyPluginRow() {
     button = { label: plugin.installed ? 'Switch on' : 'Add', verb: 'add' };
   }
   const press = button;
+  if (plugin?.notHere) return null;
   return (
     <>
       <SettingRow
