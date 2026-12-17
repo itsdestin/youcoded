@@ -61,12 +61,8 @@ export interface AgyClientOptions {
   maxLineBytes?: number;
   /** After close() ends stdin, how long the program may take to exit before it is killed. Default 2000 ms. */
   closeGraceMs?: number;
-  /** After the kill, the longest close() still waits for the exit before it gives up and resolves anyway. Default 3000 ms. */
-  closeHardCapMs?: number;
   /** How long a startup call (initialize, session/new, resume, load, a setting) may wait for agy's answer. Default 60000 ms. A prompt never times out. */
   handshakeTimeoutMs?: number;
-  /** After the process exits, how long to wait for its remaining stdout before reporting the exit. Default 250 ms. */
-  exitDrainMs?: number;
   /** Crash backstop: told the child's process group at spawn and when it ends (see orphan-groups.ts). Absent = none. */
   groups?: AgyGroupRecorder;
 }
@@ -84,13 +80,17 @@ export type AgyRequestHandler = (request: AgyAgentRequest) => unknown | Promise<
 
 const METHOD_NOT_FOUND = -32601;
 const INTERNAL_ERROR = -32603;
+/** After close() killed the program, the longest it still waits for the exit before it resolves anyway. */
+const CLOSE_HARD_CAP_MS = 3000;
+/** After the process exits, how long to wait for its remaining stdout before reporting the exit. */
+const EXIT_DRAIN_MS = 250;
 
 /**
  * A narrow ACP stdio client: newline-delimited JSON-RPC 2.0 to ONE `agy acp` process (one per chat).
  * WHY narrow: Antigravity owns its agent loop, tools and sandbox; this module only speaks its documented protocol
  * and never touches its credentials or files (Terms §6; investigation 03-the-map.md §7).
  *
- * Events: 'notification' (AgyNotification), 'exit' (AgyExit), 'stderr' (chunk text), 'protocol-error' (Error).
+ * Events: 'notification' (AgyNotification), 'exit' (AgyExit), 'protocol-error' (Error).
  * No event is named 'error', so an unlistened one can never throw out of the emitter.
  */
 export class AgyAcpClient extends EventEmitter {
@@ -105,8 +105,6 @@ export class AgyAcpClient extends EventEmitter {
   private readonly stderrLimit: number;
   private readonly maxLineBytes: number;
   private readonly closeGraceMs: number;
-  private readonly exitDrainMs: number;
-  private readonly closeHardCapMs: number;
   private readonly handshakeTimeoutMs: number;
   private readonly groups: AgyGroupRecorder | undefined;
   private requestHandler: AgyRequestHandler | null = null;
@@ -119,8 +117,6 @@ export class AgyAcpClient extends EventEmitter {
     this.stderrLimit = options.stderrLimit ?? 16_384;
     this.maxLineBytes = options.maxLineBytes ?? 32 * 1024 * 1024;
     this.closeGraceMs = options.closeGraceMs ?? 2000;
-    this.exitDrainMs = options.exitDrainMs ?? 250;
-    this.closeHardCapMs = options.closeHardCapMs ?? 3000;
     this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 60_000;
     this.groups = options.groups;
     // WHY resolve here: a bare 'agy' fails on Windows when it is a .cmd shim; other spawn sites go through the same
@@ -144,9 +140,7 @@ export class AgyAcpClient extends EventEmitter {
       this.consume(this.decoder.write(chunk));
     });
     this.child.stderr.on('data', (chunk: Buffer) => {
-      const text = this.errDecoder.write(chunk);
-      this.stderr = (this.stderr + text).slice(-this.stderrLimit);
-      this.emit('stderr', text);
+      this.stderr = (this.stderr + this.errDecoder.write(chunk)).slice(-this.stderrLimit);
     });
     // WHY: a write to a process that already died raises EPIPE on stdin; unhandled it would crash main.
     this.child.stdin.on('error', () => { /* benign: the exit handler reports the death and fails pending requests */ });
@@ -158,7 +152,7 @@ export class AgyAcpClient extends EventEmitter {
     this.child.once('exit', (code, signal) => {
       const done = () => this.finish(code, signal, new AgyProcessError(`agy ACP exited (${code ?? signal ?? 'unknown'})`, 'exited', this.stderr));
       if (this.child.stdout.destroyed || this.child.stdout.readableEnded) { done(); return; }
-      const timer = setTimeout(done, this.exitDrainMs);
+      const timer = setTimeout(done, EXIT_DRAIN_MS);
       (timer as { unref?: () => void }).unref?.();
       this.child.stdout.once('close', () => { clearTimeout(timer); done(); });
     });
@@ -263,7 +257,7 @@ export class AgyAcpClient extends EventEmitter {
     let hardCap: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       this.killTree();
-      hardCap = setTimeout(() => this.finish(null, null, new AgyProcessError('agy did not exit after it was killed', 'exited', this.stderr)), this.closeHardCapMs);
+      hardCap = setTimeout(() => this.finish(null, null, new AgyProcessError('agy did not exit after it was killed', 'exited', this.stderr)), CLOSE_HARD_CAP_MS);
       (hardCap as { unref?: () => void }).unref?.();
     }, this.closeGraceMs);
     (timer as { unref?: () => void }).unref?.();
