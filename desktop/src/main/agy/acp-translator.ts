@@ -95,6 +95,8 @@ function severalEdits(list: unknown): { edits: Array<{ old_string: string; new_s
   if (!Array.isArray(list) || !list.length) return null;
   const edits = list.map((e) => (isRecord(e) && typeof e.Target === 'string' && typeof e.Replacement === 'string' ? { old_string: e.Target, new_string: e.Replacement } : null));
   if (!edits.every((e) => e !== null)) return null;
+  // WHY raw when a change may name a file of its own (not seen so far): it would be drawn, and checked, as a change to the call's file.
+  if (list.some((e) => Object.keys(e as object).some((key) => /path|file|uri|url|folder|dir/i.test(key)))) return null;
   return { edits, whole: list.every((e) => Object.keys(e as object).every((key) => key === 'Target' || key === 'Replacement')) };
 }
 

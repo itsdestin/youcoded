@@ -402,6 +402,7 @@ describe('one edit call with several changes in a file', () => {
   });
 
   it.each([
+    ['a change that names a file', [Edits[0], { Target: 'x', Replacement: 'y', Path: '/q/b.ts' }]], ['one that names it in another way', [{ Target: 'x', Replacement: 'y', OtherFile: 'b.ts' }]],
     ['no changes', []], ['a change without its new text', [Edits[0], { Target: 'x' }]], ['a change that is not one', ['rm x']], ['no list', 'rm x'],
   ])('%s: the raw arguments', async (_what, odd) => {
     expect(await ask({ Path: '/w/a.ts', Edits: odd })).toMatchObject({ toolName: 'edit_file', input: { Path: '/w/a.ts', Edits: odd } });
