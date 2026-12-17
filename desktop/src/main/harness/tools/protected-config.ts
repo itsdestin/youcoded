@@ -43,6 +43,11 @@ const USERDATA_DATA = new Set([
   'provider-health.json', 'provider-catalog-cache.json', 'curated-models-cache.json', 'gguf-headers-cache.json',
   'buddy-positions.json',
 ]);
+/** The same files and folders as lists of names, for judging what a wildcard could stand for (wildcard-path.ts). The data names are left
+ *  to the plain check, which runs on whatever comes out. */
+export const PROTECTED_PLACES: readonly string[][] = [
+  ...[YOUCODED_DIR, ...USERDATA_DIRS, ...HOME_PROTECTED_DIRS, ...HOME_PROTECTED_FILES].map((p) => p.split('/')), ['.git', 'hooks'], ['.git', 'config'],
+];
 const isYoucodedData = (seg: string): boolean => YOUCODED_DATA.has(seg) || seg.startsWith('repair-');
 const isUserdataData = (seg: string): boolean => USERDATA_DATA.has(seg);
 
@@ -71,6 +76,8 @@ function isProtectedConfigCanonical(canonical: string, homes: string[]): boolean
   return false;
 }
 
+const END_OF_PATH = /["'\s)`;&|<>$,]/g;
+
 /** The text form of the same rule, for places that only have text to look at (an interpreter script, a heredoc,
  *  an argument we cannot resolve): does it name a protected control file or folder? Data names under the two
  *  guarded roots do not count, so `python3 … ~/.youcoded/sessions/…` is not a mention. */
@@ -81,12 +88,20 @@ export function mentionsProtectedConfig(text: string): boolean {
     [/(?<![\w-])(?:\.config[\\/]youcoded|library[\\/]application support[\\/]youcoded|appdata[\\/]roaming[\\/]youcoded)(?![\w])/g, isUserdataData],
   ];
   for (const [re, isData] of roots) {
+    let end = -1;
+    let lastUp = -1;
     for (const m of lower.matchAll(re)) {
-      const rest = lower.slice(m.index! + m[0].length);
-      if (!/^[\\/]/.test(rest)) return true; // the folder itself, or a quote/space/comma after it
-      const tail = rest.slice(1).split(/["'\s)`;&|<>$,]/)[0];
-      const segs = tail.split(/[\\/]/);
-      if (segs[0] === '' || !isData(segs[0]) || segs.includes('..')) return true;
+      const from = m.index! + m[0].length;
+      if (!/[\\/]/.test(lower[from] ?? '')) return true; // the folder itself, or a quote/space/comma after it
+      if (from >= end) {
+        // WHY once per path and not once per match: one path that names the folder thousands of times was read to its end each time.
+        END_OF_PATH.lastIndex = from;
+        end = END_OF_PATH.exec(lower)?.index ?? lower.length;
+        const ups = [...lower.slice(from, end).matchAll(/[\\/]\.\.(?![^\\/])/g)];
+        lastUp = ups.length > 0 ? from + ups[ups.length - 1].index! : -1;
+      }
+      const name = /^[^\\/]*/.exec(lower.slice(from + 1, Math.min(end, from + 200)))![0];
+      if (name === '' || !isData(name) || lastUp >= from) return true;
     }
   }
   return /(?:^|[\s"'=:\/\\])(?:\.claude[\/\\](?:settings(?:\.local)?\.json|hooks\b)|\.git[\/\\](?:hooks\b|config\b))/.test(lower);
@@ -94,11 +109,12 @@ export function mentionsProtectedConfig(text: string): boolean {
 
 /** Is this absolute directory itself a guarded control folder (not a data folder inside one)? A command that
  *  runs from there could open a control file by its bare name. */
-export function isProtectedConfigDir(absDir: string, cwd: string): boolean {
-  return isProtectedConfigCanonical(canonicalize(absDir, cwd), homeForms(cwd));
+export function isProtectedConfigDir(absDir: string, cwd: string, homes = homeForms(cwd)): boolean {
+  return isProtectedConfigCanonical(canonicalize(absDir, cwd), homes);
 }
 
-function homeForms(cwd: string): string[] {
+/** The home folder as set and as it really is. A command with many words asks once and passes it on: finding it waits for the disk. */
+export function homeForms(cwd: string): string[] {
   const forms = new Set([canonicalize(os.homedir(), cwd)]);
   const real = realpathNearestSync(os.homedir());
   if (real) forms.add(canonicalize(real, cwd));
@@ -109,8 +125,7 @@ function homeForms(cwd: string): string[] {
  *  it really leads (a link in the project pointing at ~/.youcoded/permissions.json counts).
  *  `followLinks: false` skips the link lookup (a filesystem call) for a path that is only being
  *  looked at, never a write target. */
-export function isProtectedConfigPath(rawPath: string, cwd: string, followLinks = true): boolean {
-  const homes = homeForms(cwd);
+export function isProtectedConfigPath(rawPath: string, cwd: string, followLinks = true, homes = homeForms(cwd)): boolean {
   const typed = canonicalize(rawPath, cwd);
   if (isProtectedConfigCanonical(typed, homes)) return true;
   if (!followLinks) return false;

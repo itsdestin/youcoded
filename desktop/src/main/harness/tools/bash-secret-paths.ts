@@ -36,8 +36,13 @@
 // a script file) passes by construction. Same posture as guards.ts.
 import * as os from 'os';
 import * as path from 'path';
-import { checkPathGuard, toPosix } from './guards';
+import { secretPathCheck, toPosix } from './guards';
+import { CREDENTIAL_PLACES } from './credential-paths';
+import { wildcardPaths, type WildcardPlaces } from './wildcard-path';
+import { cost, namePiecesMatch, type NamePiece } from '../../../shared/wildcard-match';
+import { SENSITIVE_BASENAMES, SENSITIVE_SEGMENTS, SENSITIVE_SUBPATHS } from '../../../shared/artifacts/editable-path-policy';
 import {
+  readingsOf, tooHardToRead, wordTail, FIND_EXEC, type Reading,
   tokenize, expandHome, commandIndex, splitHeredocs, inlineShellScript, inlineInterpreterScript, baseName,
   SHELL_FEEDERS, INTERPRETERS, type Op, type Word,
 } from './shell-words';
@@ -80,8 +85,6 @@ const READ_REDIRECT = /^\d*<(?![<&])/;
 
 /** Commands that run another command on names they read from their input. */
 const INPUT_RUNNERS = new Set(['xargs', 'parallel']);
-/** find actions that run a command, ended by `;` or `+`. */
-const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 /** find actions that WRITE the listing to a file (the value is written, not read). */
 const FIND_WRITE = new Set(['-fprint', '-fprint0', '-fprintf', '-fls']);
 const FIND_NAME = new Set(['-name', '-iname']);
@@ -96,46 +99,40 @@ const GREP_VALUE_FLAGS = new Set(['-e', '--regexp', '-m', '--max-count', '-A', '
 const GIT_NAME_ONLY = new Set(['add', 'rm', 'mv', 'check-ignore', 'check-attr', 'ls-files', 'update-index', 'restore', 'reset']);
 /** git subcommands that print a blob named `rev:path` (review N3). */
 const GIT_SHOWS_BLOB = new Set(['show', 'cat-file', 'archive', 'grep']);
-/** Secret file names and paths a find pattern is tested against, to tell
- *  `-name '*.ts'` (can never match one) from `-name '.env*'` (can). */
-const SECRET_NAME_SAMPLES = ['.env', '.env.local', '.env.production', '.envrc', '.netrc', '_netrc', '.credentials.json', '.git-credentials', '.pgpass'];
-const SECRET_PATH_SAMPLES = [...SECRET_NAME_SAMPLES, '.ssh/id_rsa', '.ssh/config', '.aws/credentials', '.gnupg/secring.gpg', '.config/gh/hosts.yml'];
+const pathNames = (p: string): string[] => p.split('/').filter((name) => name !== '');
+const DOTENV_NAMES = ['.env', '.envrc', '.env.local', '.env.production'];
+/** Secret file names and paths a find pattern is tested against, to tell `-name '*.ts'` (can never match one) from `-name '.env*'` (can).
+ *  Built from the lists the file tools refuse by, so the two cannot drift. The made-up name stands for "any .pem file". */
+const SECRET_NAME_SAMPLES = [
+  ...DOTENV_NAMES, ...SENSITIVE_BASENAMES, ...CREDENTIAL_PLACES.names, ...CREDENTIAL_PLACES.keyNames, ...CREDENTIAL_PLACES.keyEndings.map((e) => `zq9${e}`),
+];
+const SECRET_PATH_SAMPLES = [...SECRET_NAME_SAMPLES, '.ssh/id_rsa', '.ssh/config', '.aws/credentials', '.gnupg/secring.gpg', '.config/gh/hosts.yml', ...CREDENTIAL_PLACES.homePaths];
 
-/** fnmatch-style glob → regex source (`*`, `?`, `[…]`). `isGlob(i)` says
- *  which characters are unquoted globs; `slashSafe` keeps `*`/`?` inside one
- *  path segment (shell globbing), otherwise they cross `/` (find -path). */
-function globSource(pattern: string, isGlob: (i: number) => boolean = () => true, slashSafe = false): string {
-  let rx = '';
-  const any = slashSafe ? '[^/]' : '.';
+/** Where a wildcard could be standing for a secret. WHY `letters: 2` for names without a leading dot: `*a` fits `id_rsa`, and says nothing. */
+const ANYWHERE: NonNullable<WildcardPlaces['anywhere']> = [
+  ...[...SENSITIVE_SEGMENTS].map((name) => ({ place: [name] })),
+  ...SENSITIVE_SUBPATHS.map((p) => ({ place: pathNames(p) })),
+  ...[...DOTENV_NAMES, ...SENSITIVE_BASENAMES, ...CREDENTIAL_PLACES.names].map((name) => ({ place: [name], last: true, letters: name[0] === '.' ? 0 : 2 })),
+  ...CREDENTIAL_PLACES.keyNames.map((name) => ({ place: [name], last: true, letters: 2 })),
+  // The app's own files are refused under home whatever folder they are in. WHY most of the name: `*.json` and `*marketplace*` are everyday.
+  ...CREDENTIAL_PLACES.appNames.map((name) => ({ place: [name], last: true, letters: Math.ceil(name.replace(/[^a-z0-9]/g, '').length * 0.7) })),
+];
+/** Beyond this many words looked up on disk, the command asks. Each lookup waits for the disk on the app's main thread. */
+const MAX_LOOKUPS = 10_000;
+
+/** A find pattern as pieces. `*` and `?` match any character, a leading dot and `/` included. */
+function findPieces(pattern: string): NamePiece[] {
+  const pieces: NamePiece[] = [];
+  const lastClose = pattern.lastIndexOf(']');
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
-    if (!isGlob(i) && '*?['.includes(c)) { rx += `\\${c}`; continue; }
-    // Shell globbing never matches a leading dot with `*`, `?` or `[…]`:
-    // `rm *` does not reach `.env`, only `.*` / `.e*` do.
-    if (slashSafe && '*?['.includes(c) && (i === 0 || pattern[i - 1] === '/')) rx += '(?!\\.)';
-    if (c === '*') rx += `${any}*`;
-    else if (c === '?') rx += any;
-    else if (c === '[') {
-      const close = pattern.indexOf(']', i + 1);
-      if (close === -1) { rx += '\\['; continue; }
-      // WHY the validity check: the command text is the model's, so `[z-a]` or
-      // `[qmp_capabilities,query-name]` (an out-of-order range) reached
-      // new RegExp() and threw "Range out of order" out of the permission check,
-      // killing the turn with the call unanswered (2026-10-20). A bracket whose
-      // class JavaScript cannot compile is matched literally instead — bash
-      // itself matches nothing for such a class, so this can only over-match.
-      const cls = `[${pattern.slice(i + 1, close).replace(/^!/, '^').replace(/\\/g, '\\\\')}]`;
-      let compiles = true;
-      try { new RegExp(cls); } catch { compiles = false; }
-      if (!compiles) { rx += '\\['; continue; }
-      rx += cls;
-      i = close;
-    } else rx += c.replace(/[.+^${}()|\\]/g, '\\$&');
+    const close = c === '[' && i < lastClose ? pattern.indexOf(']', i + (pattern[i + 1] === '!' || pattern[i + 1] === '^' ? 3 : 2)) : -1;
+    if (c === '*') pieces.push({ star: true });
+    else if (c === '?') pieces.push({ any: true });
+    else if (close !== -1) { pieces.push({ set: pattern.slice(i + 1, close) }); i = close; }
+    else { if (c === '\\' && i + 1 < pattern.length) i++; pieces.push({ lit: pattern[i] }); } // find's own quoting: `\.env` is `.env`
   }
-  return rx;
-}
-function globRegex(pattern: string, caseless: boolean): RegExp {
-  return new RegExp(`^${globSource(pattern)}$`, caseless ? 'i' : '');
+  return pieces;
 }
 
 const plainWord = (value: string): Word => ({ value, glob: [...value].map(() => false), vars: [], subs: [], tilde: value.startsWith('~') });
@@ -157,40 +154,56 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
   const base = ctx.shellCwd ?? ctx.cwd;
   const sure = (p: string): SecretHit => ({ path: p, kind: 'secret-path' });
   const maybe = (p: string): SecretHit => ({ path: p, kind: 'secret-maybe' });
+  // WHY null and not an ask: the saved-permissions floor answers for a command nobody can read (shell-words.ts tooHardToRead).
+  if (tooHardToRead(command, !win)) return null;
 
+  const guarded = secretPathCheck(ctx.cwd);
+  const looked = new Map<string, boolean>();
+  let tooMany = false;
   const isSecret = (raw: string, tilde: boolean): boolean => {
     if (!raw || raw.includes('://')) return false;
     const expanded = expandHome(raw, tilde, home);
     const abs = path.resolve(base, expanded);
-    if (checkPathGuard(abs, ctx.cwd).kind !== 'deny') return false;
-    return !DOTENV_TEMPLATE.test(path.basename(abs));
+    let secret = looked.get(abs);
+    if (secret === undefined) {
+      if (looked.size >= MAX_LOOKUPS) { tooMany = true; return false; }
+      cost.steps += 10;
+      secret = guarded(abs) && !DOTENV_TEMPLATE.test(path.basename(abs));
+      looked.set(abs, secret);
+    }
+    return secret;
   };
 
-  /** A word with unquoted glob characters (`.env*`, `~/.ss?/id_rsa`): could
-   *  the shell expand it to a secret file? Tested against sample secret paths
-   *  under the current folder and the home folder (review N5). */
+  const namesIn = (folder: string) => pathNames(win ? toPosix(folder) : folder);
+  const homeNames = namesIn(home);
+  const places: WildcardPlaces = {
+    anywhere: ANYWHERE,
+    fixed: [...CREDENTIAL_PLACES.homePaths, ...CREDENTIAL_PLACES.appPaths].map((p) => [...homeNames, ...pathNames(p)]),
+    // `cat *` right in the shell's folder or in home has always asked, because of this name.
+    files: [homeNames, namesIn(base)].map((folder) => [...folder, '_netrc']),
+    endings: CREDENTIAL_PLACES.keyEndings,
+    beginnings: ['.env.', ...CREDENTIAL_PLACES.keyNames],
+  };
+  const dotglob = /dotglob|GLOBIGNORE/.test(command);
+  const wildWords = new Map<string, boolean>();
+  /** A word with a wildcard (`.env*`, `~/.ss?/id_rsa`): could the shell turn it into a secret file? Each plain path it could stand for is
+   *  judged like a typed one (wildcard-path.ts). */
   const globCouldMatch = (word: Word): boolean => {
     if (!word.glob.includes(true)) return false;
-    const v = word.value;
-    const tildeHome = word.tilde && (v === '~' || v.startsWith('~/'));
-    const rel = tildeHome ? v.slice(2) : v;
-    const offset = tildeHome ? 2 : 0;
-    // WHY toPosix on both sides: the pattern is a shell glob, spelled with `/`,
-    // but on Windows `home`/`base` and `path.join` use `\`. Comparing the two
-    // spellings never matched, so `cat .env*` ran without asking on Windows
-    // (and bash-secret-paths.test.ts failed only on Windows CI). One spelling
-    // for both keeps `*`/`?` confined to a segment on every platform.
-    const prefix = tildeHome ? `${toPosix(home)}/` : v.startsWith('/') ? '' : `${toPosix(base)}/`;
-    const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const rx = new RegExp(`^${esc(prefix)}${globSource(rel, (i) => word.glob[i + offset], true)}$`);
-    for (const root of [base, home]) {
-      for (const sample of SECRET_PATH_SAMPLES) {
-        const candidate = path.join(root, sample);
-        if (rx.test(toPosix(candidate)) && isSecret(candidate, false)) return true;
-      }
+    const key = JSON.stringify([word.value, word.glob.map(Number).join(''), word.tilde]);
+    let could = wildWords.get(key);
+    if (could === undefined) {
+      if (wildWords.size >= MAX_LOOKUPS / 10) { tooMany = true; return false; }
+      const named = wildcardPaths(word, base, home, places, dotglob);
+      // A browser keeps its passwords some folders below its own: the folder may be typed and only the file a wildcard.
+      const inBrowser = [word.value, ...named].some((p) => CREDENTIAL_PLACES.browserRoots.some((root) => p.toLowerCase().includes(root)));
+      const deeper = inBrowser ? wildcardPaths(word, base, home, { anywhere: CREDENTIAL_PLACES.browserNames.map((name) => ({ place: [name], last: true })) }, dotglob) : [];
+      could = [...named, ...deeper].some((p) => isSecret(p, false));
+      wildWords.set(key, could);
     }
-    return false;
+    return could;
   };
+  const wordSecret = (word: Word): SecretHit | null => (isSecret(word.value, word.tilde) ? sure(word.value) : globCouldMatch(word) ? maybe(word.value) : null);
 
   /** For a find command: a secret its `{}` could stand for, or null when its
    *  filters provably match none. Filters it cannot judge (no name filter,
@@ -198,7 +211,10 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
   const findSecretMatch = (args: Word[]): SecretHit | null => {
     const starts: string[] = [];
     let i = 0;
-    for (; i < args.length && !/^[-(!]/.test(args[i].value); i++) starts.push(args[i].value);
+    for (; i < args.length && !/^[-(!]/.test(args[i].value); i++) {
+      if (globCouldMatch(args[i])) return maybe(args[i].value);
+      starts.push(args[i].value);
+    }
     if (starts.length === 0) starts.push('.');
     for (const s of starts) if (isSecret(s, s.startsWith('~'))) return sure(s);
     let filtered = false;
@@ -209,11 +225,14 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
       if (/^-i?regex$/.test(flag)) { unjudgeable = true; continue; }
       if (value === undefined || !(FIND_NAME.has(flag) || FIND_PATH.has(flag))) continue;
       filtered = true;
-      const rx = globRegex(value, flag.startsWith('-i'));
+      const pieces = findPieces(value);
+      const lower = flag.startsWith('-i');
+      // A pattern that minds capitals cannot match these names when it holds a typed capital.
+      if (!lower && pieces.some((p) => 'lit' in p && /[A-Z]/.test(p.lit))) continue;
       const samples = FIND_NAME.has(flag) ? SECRET_NAME_SAMPLES : SECRET_PATH_SAMPLES;
       for (const sample of samples) {
         const subject = FIND_NAME.has(flag) ? sample : `./${sample}`;
-        if (!rx.test(subject)) continue;
+        if (!namePiecesMatch(pieces, subject)) continue;
         const candidate = path.join(starts[0], sample);
         if (isSecret(candidate, candidate.startsWith('~'))) return value === sample ? sure(candidate) : maybe(candidate);
       }
@@ -231,7 +250,10 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
     const name = baseName(words[w].value);
     const args = words.slice(w + 1);
     if (name === 'find') return findSecretMatch(args);
-    for (const a of args) if (!a.value.startsWith('-') && isSecret(a.value, a.tilde)) return sure(a.value);
+    for (const a of args) {
+      const hit = a.value.startsWith('-') ? null : wordSecret(a);
+      if (hit) return hit;
+    }
     return null;
   };
 
@@ -244,7 +266,7 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
     return null;
   };
 
-  const commandHits = (words: Word[], piped: SecretHit | null = null): SecretHit | null => {
+  const commandHits = (words: Word[], reading: Reading, piped: SecretHit | null = null): SecretHit | null => {
     const w = commandIndex(words);
     // Assignments before the command (`AWS_SHARED_CREDENTIALS_FILE=~/.aws/credentials aws …`).
     for (const a of words.slice(0, w)) {
@@ -264,7 +286,7 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
     if (runner && piped && !METADATA_ONLY.has(name) && !TEXT_COMMANDS.has(name)) return piped;
     if (METADATA_ONLY.has(name)) return null;
     const shellScript = inlineShellScript(name, args);
-    if (shellScript !== null) return analyse(shellScript);
+    if (shellScript !== null) return analyse(shellScript, reading);
     const interpreterScript = inlineInterpreterScript(name, args);
     if (interpreterScript !== null) {
       const hit = scriptNamesSecret(interpreterScript);
@@ -283,7 +305,7 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
           const v = args[i].value;
           sub.push(v.includes('{}') ? plainWord(v.split('{}').join(match ? match.path : 'found-file')) : args[i]);
         }
-        const hit = sub.length ? commandHits(sub) : null;
+        const hit = sub.length ? commandHits(sub, reading) : null;
         if (hit) return match && match.kind === 'secret-maybe' && hit.path === match.path ? match : hit;
       }
       return null;
@@ -328,12 +350,12 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
       if (read) {
         raw = raw.slice(read[0].length);
         if (raw === '') { skipNext = 'read'; return; } // the next word is read, whatever the command
-        push(raw, raw.startsWith('~'));
+        push(raw, raw.startsWith('~'), wordTail(word, read[0].length));
         return;
       }
       // `cat<.env` with no spaces: what follows the `<` is read.
       const lt = raw.indexOf('<');
-      if (lt > 0 && raw[lt + 1] !== '<') push(raw.slice(lt + 1), raw[lt + 1] === '~');
+      if (lt > 0 && raw[lt + 1] !== '<') push(raw.slice(lt + 1), raw[lt + 1] === '~', wordTail(word, lt + 1));
       if (index < 0) { push(raw, word.tilde, word); return; }
       if (TEXT_COMMANDS.has(name) || (WRITE_ALL.has(name) && !raw.startsWith('-'))) return;
       if (DEST_LAST.has(name) && index === lastPlain && index > 0) return;
@@ -354,33 +376,37 @@ export function secretPathVerdict(command: string, ctx: SecretPathContext): Secr
     return null;
   };
 
-  function analyse(source: string): SecretHit | null {
+  function analyse(source: string, reading: Reading): SecretHit | null {
     // Heredoc bodies are text, unless a shell runs them or an interpreter
     // reads them as its script.
     const { text, bodies } = splitHeredocs(source);
-    const { tokens, nested } = tokenize(text, !win);
+    const { tokens, nested } = tokenize(text, !win, reading);
     let words: Word[] = [];
     // What the command on the left of a `|` names, for the one on its right.
     let piped: SecretHit | null = null;
     for (const tok of [...tokens, { op: 'end' } as Op]) {
       const op = (tok as Op).op;
       if (!op) { words.push(tok as Word); continue; }
-      const hit = words.length ? commandHits(words, piped) : null;
+      const hit = words.length ? commandHits(words, reading, piped) : null;
       if (hit) return hit;
       piped = op === '|' && words.length ? namesSecret(words) : null;
       words = [];
     }
     for (const inner of nested) {
-      const hit = analyse(inner);
+      const hit = analyse(inner, reading);
       if (hit) return hit;
     }
     for (const h of bodies) {
-      const hit = SHELL_FEEDERS.has(h.feeder) ? analyse(h.body)
+      const hit = SHELL_FEEDERS.has(h.feeder) ? analyse(h.body, reading)
         : INTERPRETERS.has(h.feeder) ? scriptNamesSecret(h.body) : null;
       if (hit) return hit;
     }
     return null;
   }
 
-  return analyse(command);
+  for (const reading of readingsOf(command)) {
+    const hit = analyse(command, reading);
+    if (hit) return hit;
+  }
+  return tooMany ? maybe('') : null;
 }

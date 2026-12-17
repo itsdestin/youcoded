@@ -18,8 +18,10 @@
 // "os.execvp('pkexec', …)"` still reaches polkit — the honest limit of a floor
 // that reads shell syntax, not a sandbox.
 import {
-  tokenize, commandIndex, inlineShellScript, baseName, splitHeredocs, SHELL_FEEDERS, WRAPPERS, type Op, type Word,
+  tokenize, commandIndex, inlineShellScript, baseName, splitHeredocs, SHELL_FEEDERS, WRAPPERS, FIND_EXEC, readingsOf, tooHardToRead,
+  type Op, type Reading, type Word,
 } from './shell-words';
+import { wildcardProgram } from './wildcard-path';
 
 export interface AdminCommandContext {
   /** Injected for tests; defaults to the running platform. Windows has neither
@@ -31,11 +33,6 @@ export interface AdminCommandContext {
 const REFUSE_WORDS = new Set(['doas', 'su', 'pkexec', 'run0']);
 /** The set commandIndex must STOP at rather than skip past (see file header). */
 const STOP_WORDS = new Set(['sudo', ...REFUSE_WORDS]);
-/** `find`'s own actions that run an arbitrary command (review T1-2): the same
- *  shape bash-secret-paths.ts already recurses into for its own threat model.
- *  Ended by a bare `;` or `+`. */
-const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
-
 export type AdminVerdict =
   | { kind: 'admin'; word: 'sudo' }
   | { kind: 'refuse'; word: 'doas' | 'su' | 'pkexec' | 'run0' };
@@ -85,28 +82,31 @@ export function refuseMessage(word: 'doas' | 'su' | 'pkexec' | 'run0'): string {
  *  subshells, `bash -c`/`sh -c` scripts, `eval`, and `$(…)`/backtick
  *  substitutions. Null when the command runs none of the five words. */
 export function adminCommandVerdict(command: string, ctx?: AdminCommandContext): AdminVerdict | null {
-  const analyse = (source: string): AdminVerdict | null => {
+  // WHY null: a command nobody can read is stopped by the saved-permissions floor instead (shell-words.ts tooHardToRead).
+  if (tooHardToRead(command, tokenizePosix(ctx))) return null;
+  const analyse = (source: string, reading: Reading): AdminVerdict | null => {
     // Heredoc bodies are text unless a shell runs them (review T1-1, same
     // idiom as rm-target.ts/bash-secret-paths.ts): `cat <<EOF\nsudo x\nEOF`
     // never runs sudo — `sudo x` there is just a line `cat` will write out.
     const { text, bodies } = splitHeredocs(source);
-    const { tokens, nested } = tokenize(text, tokenizePosix(ctx));
+    const { tokens, nested } = tokenize(text, tokenizePosix(ctx), reading);
     let words: Word[] = [];
     const verdictForCmd = (cmd: Word[]): AdminVerdict | null => {
       if (cmd.length === 0) return null;
       const w = commandIndex(cmd, STOP_WORDS);
       if (w >= cmd.length) return null;
-      const name = baseName(cmd[w].value);
+      // `/usr/bin/sud?` runs sudo: a wildcard that could spell one of these names counts as it.
+      const name = wildcardProgram(cmd[w], STOP_WORDS) ?? baseName(cmd[w].value);
       const verdict = verdictForWord(name);
       if (verdict) return verdict;
       const args = cmd.slice(w + 1);
       // `bash -c 'sudo x'`, `sh -c -- '…'`, `eval "sudo x"`: the script is a
       // command line of its own (same idiom as the other two floors).
       const script = inlineShellScript(name, args);
-      if (script !== null) return analyse(script);
+      if (script !== null) return analyse(script, reading);
       // `find … -exec sudo … \;` / `-execdir`/`-ok`/`-okdir` (review T1-2):
       // find runs the command that follows as its own process, the same shape
-      // bash-secret-paths.ts already recurses into for FIND_EXEC.
+      // bash-secret-paths.ts already recurses into.
       if (name === 'find') {
         for (let i = 0; i < args.length; i++) {
           if (!FIND_EXEC.has(args[i].value)) continue;
@@ -134,20 +134,24 @@ export function adminCommandVerdict(command: string, ctx?: AdminCommandContext):
     // `$(sudo cat f)` / `` `sudo cat f` ``: substitutions run as commands of
     // their own, wherever they sit in the line.
     for (const inner of nested) {
-      const why = analyse(inner);
+      const why = analyse(inner, reading);
       if (why) return why;
     }
     // A heredoc fed to a shell (`bash <<EOF`) runs its body as commands; any
     // other feeder (`cat > install.sh <<EOF`) only writes it as text.
     for (const h of bodies) {
       if (!SHELL_FEEDERS.has(h.feeder)) continue;
-      const why = analyse(h.body);
+      const why = analyse(h.body, reading);
       if (why) return why;
     }
     return null;
   };
 
-  return analyse(command);
+  for (const reading of readingsOf(command)) {
+    const verdict = analyse(command, reading);
+    if (verdict) return verdict;
+  }
+  return null;
 }
 
 /** The shared flag-skip loop behind both `visibleSudoLines` (a `sudo` word
@@ -220,6 +224,7 @@ export function displayCommandFromSudoArgv(sudoArgv: string[]): string {
  *  hardcoded to POSIX regardless of platform. */
 export function visibleSudoLines(command: string, ctx?: AdminCommandContext): string[][] {
   const lines: string[][] = [];
+  if (tooHardToRead(command, tokenizePosix(ctx))) return lines;
 
   const pushSudoLine = (rest: Word[]): void => {
     const argv = stripSudoOptionsFromArgv(rest.map((w) => w.value));

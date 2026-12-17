@@ -10,6 +10,8 @@
 // something (a variable's value, a command's output) it RECORDS that, so each
 // floor can decide to fail toward asking with a reason that is true.
 
+import { cost } from '../../../shared/wildcard-match';
+
 /** One `$NAME` / `${…}` expansion inside a word's value. */
 interface VarSpan {
   /** Offsets into Word.value (end exclusive). The value keeps the raw text. */
@@ -32,6 +34,10 @@ export interface Word {
   subs: Array<{ start: number; end: number }>;
   /** The word starts with an unquoted `~`. */
   tilde: boolean;
+  /** Per character of `value`: true where it was typed without quotes or a backslash. Absent = treat as all true. */
+  bare?: boolean[];
+  /** A `{…}` list too long to write out stands here as one `*`, and that `*` can also be a leading dot. */
+  loose?: boolean;
   op?: undefined;
 }
 export interface Op { op: string }
@@ -69,14 +75,130 @@ function closeParen(s: string, open: number): number {
   return s.length;
 }
 
-export function tokenize(command: string, backslashEscapes: boolean): Tokenized {
+/** `$'…'` from its opening quote: the text bash reads there, and the index after the closing quote. */
+function ansiQuoted(s: string, open: number): { text: string; next: number } {
+  const plain: Record<string, string> = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+  let text = '';
+  let i = open + 1;
+  while (i < s.length && s[i] !== "'") {
+    if (s[i] !== '\\' || i + 1 >= s.length) { text += s[i++]; continue; }
+    const code = /^(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8}))/.exec(s.slice(i + 1, i + 10));
+    if (code) {
+      const point = code[1] ? parseInt(code[1], 8) : parseInt(code[2] ?? code[3] ?? code[4], 16);
+      text += point <= 0x10ffff ? String.fromCodePoint(point) : '';
+      i += 1 + code[0].length;
+    } else { text += plain[s[i + 1]] ?? s[i + 1]; i += 2; }
+  }
+  return { text, next: i + 1 };
+}
+
+/** Most words one `{…}` word is written out as. Past it the list is read as "anything". */
+const MAX_BRACE_WORDS = 256;
+
+/** `{a,b}` and `{1..3}` written out as the shell does: one word becomes several. `room` is how many characters may still be written. */
+function expandBraces(word: Word, room: { left: number }): Word[] {
+  const bare = word.bare ?? [];
+  if (!bare.some((b, i) => b && word.value[i] === '{')) return [word];
+  // A word being built is a list of places in the original (so quotes and variables stay known) and new characters from a range.
+  type Item = number | string;
+  const is = (item: Item, c: string) => typeof item === 'number' && bare[item] && word.value[item] === c;
+  interface Group { start: number; end: number; commas: number[] }
+  /** Closed groups in the order they close; with `first`, only the first. */
+  const groups = (items: Item[], first: boolean): Group[] => {
+    const open: Group[] = [];
+    const found: Group[] = [];
+    for (let i = 0; i < items.length; i++) {
+      cost.steps++;
+      if (is(items[i], '{')) open.push({ start: i, end: -1, commas: [] });
+      else if (is(items[i], ',')) open.at(-1)?.commas.push(i);
+      else if (is(items[i], '}') && open.length > 0) {
+        const group = { ...open.pop()!, end: i };
+        if (group.commas.length === 0 && range(items.slice(group.start + 1, Math.min(i, group.start + 40))) === null) continue;
+        if (first) return [group];
+        while (found.length > 0 && found.at(-1)!.start > group.start) found.pop(); // only the outermost
+        found.push(group);
+      }
+    }
+    return found;
+  };
+  const range = (items: Item[]): string[] | null => {
+    const text = items.map((x) => (typeof x === 'number' ? word.value[x] : x)).join('');
+    const m = /^(-?\d{1,9}|[A-Za-z])\.\.(-?\d{1,9}|[A-Za-z])(?:\.\.-?\d{1,9})?$/.exec(text);
+    if (!m || /\d/.test(m[1]) !== /\d/.test(m[2])) return null;
+    const numbers = /\d/.test(m[1]);
+    const [a, b] = numbers ? [+m[1], +m[2]] : [m[1].charCodeAt(0), m[2].charCodeAt(0)];
+    const low = Math.min(a, b);
+    // WHY only the ends of a long run of numbers: `for i in {1..1000}` is everyday, and the numbers between them name nothing new.
+    if (numbers && Math.abs(a - b) > 64) return [String(a), String(b)];
+    return Array.from({ length: Math.abs(a - b) + 1 }, (_, i) => (numbers ? String(low + i) : String.fromCharCode(low + i)));
+  };
+  const built = (items: Item[], loose: boolean): Word => {
+    const place = new Map<number, number>();
+    items.forEach((x, i) => { if (typeof x === 'number') place.set(x, i); });
+    const value = items.map((x) => (typeof x === 'number' ? word.value[x] : x)).join('');
+    const moved = <T extends { start: number; end: number }>(spans: T[]): T[] => spans.filter((s) => place.has(s.start))
+      .map((s) => ({ ...s, start: place.get(s.start)!, end: place.get(s.start)! + s.end - s.start }));
+    return {
+      value, vars: moved(word.vars), subs: moved(word.subs), tilde: value[0] === '~' && typeof items[0] === 'number' && bare[items[0]],
+      glob: items.map((x) => (typeof x === 'number' ? word.glob[x] : x === '*')), bare: items.map((x) => typeof x !== 'number' || bare[x]),
+      ...(loose ? { loose: true } : {}),
+    };
+  };
+  const all: Item[] = Array.from({ length: word.value.length }, (_, i) => i);
+  const open: Item[][] = [all];
+  const done: Item[][] = [];
+  while (open.length > 0) {
+    const items = open.shift()!;
+    room.left -= items.length;
+    const [group] = groups(items, true);
+    if (!group) { done.push(items); continue; }
+    const cuts = [group.start, ...group.commas, group.end];
+    const numbers = group.commas.length > 0 ? null : range(items.slice(group.start + 1, group.end))!;
+    const count = numbers?.length ?? group.commas.length + 1;
+    room.left -= (items.length - (group.end - group.start)) * count; // what stands around the list is copied for each choice
+    if (done.length + open.length + count > MAX_BRACE_WORDS || room.left < 0) {
+      const stars: Item[] = [];
+      let from = 0;
+      const outer = groups(all, false);
+      for (const g of [...outer, { start: all.length, end: all.length }]) {
+        for (let i = from; i < g.start; i++) stars.push(i);
+        if (g.start < all.length) stars.push('*');
+        from = g.end + 1;
+      }
+      return [built(stars, true)];
+    }
+    const choices: Item[][] = numbers?.map((text) => [...text]) ?? cuts.slice(1).map((cut, i) => items.slice(cuts[i] + 1, cut));
+    open.unshift(...choices.map((choice) => [...items.slice(0, group.start), ...choice, ...items.slice(group.end + 1)]));
+  }
+  return done.filter((items) => items.length > 0).map((items) => built(items, false));
+}
+
+/**
+ * The ways to read one command. Could the shell find other words in it than `tokenize` gives at first? Then it is read a second time.
+ * WHY twice and not just the better way: the second reading can only add a question. Whatever was asked about before still is.
+ */
+export type Reading = 'plain' | 'bash' | 'bash-extglob';
+export function readingsOf(command: string): Reading[] {
+  if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
+  return /\{|\$['"]|\\\r?\n|\S[<>]/.test(command) ? ['plain', 'bash'] : ['plain'];
+}
+
+/** 'bash' also reads `$'…'` and `$"…"`, joins lines split with a backslash, writes out `{a,b}` lists, and starts a
+ *  new word at a `>` or `<` typed against the one before it (`cat .env>x`, `echo a>~/.youcoded/permissions.json`).
+ *  'bash-extglob' also takes the wider wildcards (`@(a|b)`) as one `*`; bash knows them only after `extglob` was switched on. */
+export function tokenize(command: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
+  const asBash = reading !== 'plain';
   const out: Token[] = [];
   const nested: string[] = [];
   let cur: Word | null = null;
-  const start = (): Word => (cur ??= { value: '', glob: [], vars: [], subs: [], tilde: false });
-  const push = (ch: string, isGlob = false) => { const w = start(); w.value += ch; w.glob.push(isGlob); };
-  const pushRaw = (text: string) => { for (const ch of text) push(ch); };
-  const end = () => { if (cur) out.push(cur); cur = null; };
+  const room = { left: 3 * command.length + 4000 };
+  let sign = false; // the word so far is a redirect sign (`2>`), with no file name yet
+  const start = (): Word => (cur ??= { value: '', glob: [], vars: [], subs: [], tilde: false, bare: [] });
+  const push = (ch: string, isGlob = false, bare = false) => { const w = start(); w.value += ch; w.glob.push(isGlob); w.bare!.push(bare); sign = false; };
+  // WHY by position and not `for…of`: an emoji is two places in `value`, and `glob` must have one entry for each.
+  const pushRaw = (text: string) => { for (let k = 0; k < text.length; k++) push(text[k]); };
+  const end = () => { if (cur) { if (asBash) out.push(...expandBraces(cur, room)); else out.push(cur); } cur = null; };
+  cost.steps += command.length;
 
   /** Read an expansion starting at `$` or a backtick at index i; append its
    *  raw text to the current word and record it. Returns the index after it,
@@ -128,10 +250,31 @@ export function tokenize(command: string, backslashEscapes: boolean): Tokenized 
     if (c === '&' || c === '|') {
       // `2>&1` / `&>file` keep their `&` inside the word; only a separator splits.
       const prev = command[i - 1];
-      if (c === '&' && (prev === '>' || prev === '<' || command[i + 1] === '>')) { push(c); i++; continue; }
+      if (c === '&' && (prev === '>' || prev === '<' || command[i + 1] === '>')) {
+        if (asBash && prev !== '>' && prev !== '<') end();
+        push(c, false, true);
+        i++;
+        continue;
+      }
       end();
       const two = command.slice(i, i + 2);
       if (two === '&&' || two === '||') { out.push({ op: two }); i += 2; } else { out.push({ op: c }); i++; }
+      continue;
+    }
+    if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
+    if (asBash && c === '$' && command[i + 1] === "'") {
+      start();
+      const { text, next } = ansiQuoted(command, i + 1);
+      pushRaw(text);
+      i = next;
+      continue;
+    }
+    if (asBash && c === '$' && command[i + 1] === '"') { i++; continue; }
+    if (reading === 'bash-extglob' && command[i + 1] === '(' && /[?*+@!]/.test(c)) {
+      const stop = closeParen(command, i + 1);
+      push('*', true, true);
+      if (/[(|]\./.test(command.slice(i + 1, stop))) cur!.loose = true; // a dot typed inside counts as typed
+      i = stop;
       continue;
     }
     // Backslash escapes are POSIX; on Windows it is the path separator
@@ -148,6 +291,7 @@ export function tokenize(command: string, backslashEscapes: boolean): Tokenized 
       start();
       i++;
       while (i < command.length && command[i] !== '"') {
+        if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
         if (command[i] === '\\' && i + 1 < command.length) { push(command[i + 1]); i += 2; continue; }
         if (command[i] === '$' || command[i] === '`') {
           const next = expansion(i);
@@ -172,8 +316,16 @@ export function tokenize(command: string, backslashEscapes: boolean): Tokenized 
       i = nl === -1 ? command.length : nl;
       continue;
     }
+    if (asBash && (c === '>' || c === '<')) {
+      const typed = (cur as Word | null)?.value;
+      if (typed !== undefined && !sign && !/^(?:\d+|&)$/.test(typed)) end(); // the `2` of `2>` belongs to the sign
+      push(c, false, true);
+      sign = true;
+      i++;
+      continue;
+    }
     if (c === '~' && !cur) start().tilde = true;
-    push(c, GLOB_CHARS.has(c));
+    push(c, GLOB_CHARS.has(c), true);
     i++;
   }
   end();
@@ -221,6 +373,69 @@ export function splitHeredocs(text: string): { text: string; bodies: HeredocBody
   return { text: out.join('\n'), bodies };
 }
 
+/** The rest of a word from character `from` on, as a word of its own (`<.env` → `.env`). */
+export function wordTail(word: Word, from: number): Word {
+  const moved = <T extends { start: number; end: number }>(spans: T[]): T[] => spans.filter((s) => s.start >= from).map((s) => ({ ...s, start: s.start - from, end: s.end - from }));
+  return { ...word, value: word.value.slice(from), glob: word.glob.slice(from), bare: word.bare?.slice(from), vars: moved(word.vars), subs: moved(word.subs), tilde: word.value[from] === '~' };
+}
+
+/** find's actions that run a command, ended by `;` or `+`. */
+export const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+
+/**
+ * A longer command is not read. WHY this number: Linux cannot start one at all (a single argument may hold 131,072 bytes), so no command
+ * that could have run asks because of it.
+ */
+export const MAX_COMMAND = 131_072;
+/** How deep a command may sit inside others (`$(…)`, `bash -c`, `eval`, `find -exec`). Everyday ones go two or three deep. */
+const MAX_NESTING = 16;
+/** Characters read in all, counting the inside of each `$(…)` again at every level. */
+const MAX_READ = 4 * MAX_COMMAND;
+
+let judged: { command: string; posix: boolean; hard: boolean } | null = null;
+/**
+ * Too long, or commands inside commands too deep, for the checks to read in a moment. Each level is read again from inside, so thousands of
+ * them took seconds or ended in an error that left the chat without an answer.
+ * The floors then say nothing, EXCEPT the saved-permissions one, which every caller asks last and which stops with "can't be confirmed".
+ */
+export function tooHardToRead(command: string, posix: boolean): boolean {
+  if (judged?.command === command && judged.posix === posix) return judged.hard;
+  let read = 0;
+  const visit = (words: Word[], depth: number, reading: Reading): boolean => {
+    if (depth > MAX_NESTING) return true;
+    const w = commandIndex(words);
+    if (w >= words.length) return false;
+    const name = baseName(words[w].value);
+    const args = words.slice(w + 1);
+    const script = inlineShellScript(name, args);
+    if (script !== null) return measure(script, depth + 1, reading);
+    if (name !== 'find') return false;
+    for (let i = 0; i < args.length; i++) {
+      if (!FIND_EXEC.has(args[i].value)) continue;
+      const from = ++i;
+      while (i < args.length && args[i].value !== ';' && args[i].value !== '+') i++;
+      if (visit(args.slice(from, i), depth + 1, reading)) return true;
+    }
+    return false;
+  };
+  const measure = (source: string, depth: number, reading: Reading): boolean => {
+    read += source.length;
+    if (depth > MAX_NESTING || read > MAX_READ) return true;
+    const { text, bodies } = splitHeredocs(source);
+    const { tokens, nested } = tokenize(text, posix, reading);
+    let words: Word[] = [];
+    for (const token of [...tokens, { op: 'end' } as Op]) {
+      if ((token as Op).op === undefined) { words.push(token as Word); continue; }
+      if (visit(words, depth, reading)) return true;
+      words = [];
+    }
+    return nested.some((inner) => measure(inner, depth + 1, reading)) || bodies.some((h) => SHELL_FEEDERS.has(h.feeder) && measure(h.body, depth + 1, reading));
+  };
+  const hard = command.length > MAX_COMMAND || readingsOf(command).some((reading) => { read = 0; return measure(command, 0, reading); });
+  judged = { command, posix, hard };
+  return hard;
+}
+
 /** The command's own name, as the shell finds it: `/usr/bin/sudo` → `sudo`. */
 export function baseName(value: string): string {
   return (value.split(/[\\/]/).pop() ?? value).toLowerCase().replace(/\.exe$/, '');
@@ -262,6 +477,9 @@ export function expandHome(value: string, tilde: boolean, home: string): string 
   if (m) return home + value.slice(m[0].length);
   return value;
 }
+
+/** A folder a chain of `cd`s leads to, or null when the path is longer than any real one (each `cd a` makes the next lookup longer). */
+export const knownFolder = (folder: string | null): string | null => (folder !== null && folder.length > 4096 ? null : folder);
 
 /** Leading shell keywords and grouping words that are not the command itself:
  *  `if x; then rm …`, `for …; do rm …`, `{ rm …; }`, `! rm …`.

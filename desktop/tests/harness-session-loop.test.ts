@@ -1798,6 +1798,16 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
+    it.each([
+      'cp evil.json ~/.youcode?/permissions.json', // a wildcard that could be the protected folder
+      `ls ${'$('.repeat(5000)}`, // commands inside commands, too deep to read: this ended the turn with an error before anyone was asked
+    ])('a command that could change a protected file asks with the check card, even with a saved allow: %#', async (command) => {
+      const { askUser, remembered } = await run(command, async () => ALLOW);
+      expect(askUser).toHaveBeenCalledTimes(1);
+      expect(askUser.mock.calls[0][0]).toMatchObject({ denyListed: true, floorStop: 'protected-config-check' });
+      expect(remembered).toEqual([]);
+    });
+
     it('a read of the assistant\'s own chat history, chained and piped, does not ask', async () => {
       const { askUser, ran } = await run('cd ~/.youcoded/sessions; ls -lat | head -5 2>/dev/null', async () => ALLOW);
       expect(askUser).not.toHaveBeenCalled();

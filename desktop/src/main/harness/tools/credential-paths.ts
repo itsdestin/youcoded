@@ -94,6 +94,21 @@ const KEY_NAME_PREFIXES: readonly string[] = ['id_rsa', 'id_ed25519', 'id_ecdsa'
 /** Key and certificate bundles. (`.key` is left to the phone list: Apple Keynote files share it.) */
 const ASSISTANT_KEY_EXTENSIONS = ['.pem', '.p12', '.pfx', '.kdbx'];
 
+/** The same lists, for judging what a wildcard in a command could stand for (bash-secret-paths.ts). Home-relative unless said otherwise. */
+export const CREDENTIAL_PLACES = {
+  homePaths: [...HOME_FILES, ...HOME_DIR_PREFIXES, ...BROWSER_ROOTS].map((p) => p.replace(/\/$/, '')),
+  browserRoots: BROWSER_ROOTS,
+  browserNames: [...BROWSER_CRED_BASENAMES],
+  /** Secret in any folder. */
+  names: SECRET_ANYWHERE_BASENAMES,
+  keyNames: KEY_NAME_PREFIXES,
+  keyEndings: ASSISTANT_KEY_EXTENSIONS,
+  /** The app's own secret files, in the folders it keeps them in. */
+  appPaths: ['.config/youcoded', 'library/application support/youcoded', 'appdata/roaming/youcoded', '.claude']
+    .flatMap((dir) => [...APP_SECRET_BASENAMES, 'youcoded-remote.json', '.remote-devices.json'].map((name) => `${dir}/${name}`)),
+  appNames: [...APP_SECRET_BASENAMES, 'youcoded-remote.json', '.remote-devices.json'],
+} as const;
+
 /**
  * True when `canonical` (a canonicalize()'d absolute path — forward slashes,
  * `..` resolved) is a pure-credential file. `home` is the same-canonicalized

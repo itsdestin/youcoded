@@ -1,9 +1,8 @@
 import { DESTRUCTIVE_DENY_LIST, type PermissionDecision } from '../../shared/permission-types';
 import { ruleMatches } from '../../shared/subject-glob';
-import { baseName, commandIndex, INTERPRETERS, SHELL_FEEDERS, splitHeredocs, tokenize, type Word } from './tools/shell-words';
+import { baseName, commandIndex, FIND_EXEC, INTERPRETERS, SHELL_FEEDERS, splitHeredocs, tokenize, type Word } from './tools/shell-words';
 
 const SUDO = new Set(['sudo']);
-const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
 /** WHY: a broad admin grant covers a sudo command, not everything a shell can
  * chain onto it. Use the existing shell reader, not whitespace-dependent globs,

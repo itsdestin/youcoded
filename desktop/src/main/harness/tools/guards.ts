@@ -235,12 +235,17 @@ export function workspaceMatchFor(
  *  target) resolves through its nearest EXISTING ancestor, so a link in the middle of the path is
  *  still followed. Returns null when nothing can be resolved. (Same technique as
  *  main/phone-read-deny.ts, which does it async for the phone door.) */
-export function realpathNearestSync(abs: string): string | null {
+export function realpathNearestSync(abs: string, folders?: Map<string, string>): string | null {
   let probe = path.resolve(abs);
   const suffix: string[] = [];
   for (let i = 0; i < 64; i++) {
+    // `folders` remembers where each folder really is, for a caller with thousands of names in the same few folders.
+    const known = suffix.length > 0 ? folders?.get(probe) : undefined;
+    if (known !== undefined) return path.join(known, ...suffix);
     try {
-      return path.join(fs.realpathSync.native(probe), ...suffix);
+      const real = fs.realpathSync.native(probe);
+      if (suffix.length > 0) folders?.set(probe, real);
+      return path.join(real, ...suffix);
     } catch (err: any) {
       if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') return null;
       // A DANGLING link (its target does not exist yet) is still a doorway: Write would create the
@@ -265,8 +270,30 @@ export type GuardVerdict =
   | { kind: 'deny'; reason: string }
   | { kind: 'external'; canonicalPath: string };
 
+/** The home folder as set, and with links resolved. */
+function homeFolders(cwd: string): Set<string> {
+  const homes = new Set([canonicalize(os.homedir(), cwd)]);
+  const realHome = realpathNearestSync(os.homedir());
+  if (realHome) homes.add(canonicalize(realHome, cwd));
+  return homes;
+}
+
+/** checkPathGuard's secret half alone, for a command with many words. WHY: one word used to take six trips to the disk, and a command with
+ *  20,000 of them held the app for over a second. The home folder is looked up once here, and the workspace checks are left out. */
+export function secretPathCheck(cwd: string): (rawPath: string) => boolean {
+  const homes = homeFolders(cwd);
+  const folders = new Map<string, string>();
+  return (rawPath) => {
+    const canonical = canonicalize(rawPath, cwd);
+    if (secretDenyReason(rawPath, canonical, cwd, homes)) return true;
+    const realAbs = realpathNearestSync(resolveP(rawPath, cwd), folders);
+    const real = realAbs ? canonicalize(realAbs, cwd) : null;
+    return real !== null && real !== canonical && secretDenyReason(rawPath, real, cwd, homes) !== null;
+  };
+}
+
 /** The secret deny, applied to ONE spelling of a path (the typed one, or its real location). */
-function secretDenyReason(rawPath: string, canonical: string, cwd: string): string | null {
+function secretDenyReason(rawPath: string, canonical: string, cwd: string, homes = homeFolders(cwd)): string | null {
   // isSensitivePath already covers .ssh/.gnupg/.aws segments, credential
   // basenames, .config/gh, and (as of Phase 2) dotenv files.
   if (isSensitivePath(canonical)) {
@@ -276,9 +303,6 @@ function secretDenyReason(rawPath: string, canonical: string, cwd: string): stri
   // relatively — redundant with isSensitivePath's segment check, but keeps the
   // guard's intent legible and survives any future narrowing of that set.
   // Both spellings of home (as set, and with symlinks resolved) are checked.
-  const homes = new Set([canonicalize(os.homedir(), cwd)]);
-  const realHome = realpathNearestSync(os.homedir());
-  if (realHome) homes.add(canonicalize(realHome, cwd));
   for (const home of homes) {
     for (const secretDir of [`${home}/.ssh`, `${home}/.gnupg`, `${home}/.aws`]) {
       if (isUnderRoot(canonical, secretDir)) {
