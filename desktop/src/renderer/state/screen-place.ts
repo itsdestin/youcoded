@@ -28,6 +28,27 @@ export function countTyping(ignored: () => boolean): () => void {
   return () => { window.removeEventListener('input', onType, true); window.removeEventListener('keydown', onType, true); };
 }
 
+// Chats started from this window: going to one is the person moving on; a chat that appears by itself (one started on a phone) is not.
+// WHY two lists: the announcement names no asker, and may come before the answer that names the chat, or after it.
+const starting = new Set<object>();
+const started = new Set<string>();
+/** Wrap every start the person makes in this window, other than a Resume. */
+export function startedHere<T>(start: Promise<T>): Promise<T> {
+  const token = {};
+  starting.add(token);
+  Promise.resolve(start).then((info: any) => {
+    const id = info?.id ?? info?.sessionId;
+    if (starting.delete(token) && id) started.add(id); // not announced yet
+  }, () => { starting.delete(token); });
+  return start;
+}
+/** Is the chat just announced one of those? Each start stands for one announcement. */
+export function wasStartedHere(id: string): boolean {
+  if (started.delete(id)) return true;
+  const [waiting] = starting;
+  return waiting !== undefined && starting.delete(waiting);
+}
+
 export const placeNow = (current: string | null): ScreenPlace => ({ at: current, typed });
 
 /** `own`: the tabs of the chat being reopened; being there, or typing there, is not elsewhere.

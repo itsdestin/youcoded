@@ -15,8 +15,9 @@ interface FailedChat {
   copy: AgyErrorCopy;
   /** Runs the same start or resume again. */
   retry: () => void;
-  /** The person asked for it, by pressing sign in: the retry itself runs only when the sign-in is done. */
-  pressed?: () => void;
+  /** Called when the sign-in that carries this chat on begins (the person's own press): answers what to run if that sign-in works. WHY an
+   *  answer and not something remembered: whatever the press stands for ends with its sign-in, however that one ends. */
+  pressed?: () => () => void;
   /** A screen that shows its own failures (the Resume list): answers true when it showed this one. */
   onScreen?: (text: string, action?: NoticeAction) => boolean;
 }
@@ -24,8 +25,9 @@ interface FailedChat {
 type FailedChats = Map<string, FailedChat>;
 
 const notices = new Map<string, { id: number; chats: FailedChats }>();
-/** The chats the open sign-in will carry on with; null = none is open from a notice. */
-let signingIn: FailedChats | null = null;
+/** The chats the open sign-in will carry on with, each with what to run; null = none is open from a notice. */
+let signingIn: Map<string, { chat: FailedChat; run: () => void }> | null = null;
+const carryOn = (key: string, chat: FailedChat) => { signingIn!.set(key, { chat, run: chat.pressed?.() ?? chat.retry }); };
 let starts = 0;
 
 const isShowing = (id: number) => getFloatingNotices().needsYou.some((n) => n.id === id);
@@ -49,18 +51,18 @@ export function reportAgyFailure(chat: FailedChat, key = `start-${++starts}`): v
   // A phone or browser connected to the computer cannot finish the sign-in: the copy says where, and Try again stays.
   const canSignIn = copy.code === 'auth-required' && getCapabilities().openExternal;
   // A sign-in is open already: this chat waits for the same one.
-  if (canSignIn && signingIn) { signingIn.set(key, chat); return; }
+  if (canSignIn && signingIn) { carryOn(key, chat); return; }
   show(agyNoticeText(copy), canSignIn ? 'Sign in with Google' : copy.canRetry ? 'Try again' : null, key, chat, canSignIn ? signInThenRun : runAll);
 }
 
 function signInThenRun(chats: FailedChats): void {
-  if (signingIn) { for (const [key, chat] of chats) signingIn.set(key, chat); return; }
-  void signIn(chats);
+  const open = signingIn !== null;
+  signingIn ??= new Map();
+  for (const [key, chat] of chats) carryOn(key, chat);
+  if (!open) void signIn(signingIn);
 }
 
-async function signIn(chats: FailedChats): Promise<void> {
-  for (const chat of chats.values()) chat.pressed?.();
-  signingIn = chats;
+async function signIn(carried: NonNullable<typeof signingIn>): Promise<void> {
   const waiting = showNeedsYou({
     message: 'Browser opened, please continue to sign in.',
     action: { label: 'Cancel', onClick: () => { closeNeedsYou(waiting); cancelSignIn('antigravity'); } },
@@ -68,8 +70,8 @@ async function signIn(chats: FailedChats): Promise<void> {
   const end = await signInAndWait('antigravity');
   signingIn = null;
   closeNeedsYou(waiting);
-  if (end.phase === 'signed-in') { runAll(chats); return; }
-  for (const [key, chat] of chats) {
+  if (end.phase === 'signed-in') { for (const { run } of carried.values()) run(); return; }
+  for (const [key, { chat }] of carried) {
     if (end.phase === 'offline') show('No internet connection. Connect, then try again.', 'Try again', key, chat, signInThenRun, 'error');
     else if (end.phase === 'failed') show(`Signing in failed. ${end.message}`, 'Try again', key, chat, signInThenRun, 'error');
     // Cancelled: back to where it was, so the person can start again without setting the chat up anew.

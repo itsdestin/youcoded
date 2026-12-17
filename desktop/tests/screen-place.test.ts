@@ -1,12 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { countTyping, movedOn, placeNow } from '../src/renderer/state/screen-place';
+import { countTyping, movedOn, placeNow, startedHere, wasStartedHere } from '../src/renderer/state/screen-place';
 
 const all = () => true;
 let stop = () => {};
 afterEach(() => { stop(); document.body.innerHTML = ''; });
 const field = (html: string) => { document.body.innerHTML = html; return document.body.firstElementChild as HTMLElement; };
 const raise = (el: HTMLElement, e: Event) => el.dispatchEvent(e);
+
+describe('was the announced chat started in this window', () => {
+  it('yes whether it is announced before or after the answer, and each start stands for one chat', async () => {
+    let answer!: (info: unknown) => void;
+    const start = startedHere(new Promise((r) => { answer = r; }));
+    expect(wasStartedHere('mine')).toBe(true);
+    expect(wasStartedHere('from-a-phone')).toBe(false);
+    answer({ id: 'mine' }); await start;
+    expect(wasStartedHere('from-a-phone')).toBe(false);
+    await startedHere(Promise.resolve({ id: 'quick' }));
+    await startedHere(Promise.resolve({ sessionId: 'terminal' }));
+    expect(wasStartedHere('from-a-phone')).toBe(false);
+    expect(wasStartedHere('quick')).toBe(true);
+    expect(wasStartedHere('terminal')).toBe(true);
+  });
+  it('a start that was refused stands for nothing', async () => {
+    const start = startedHere(Promise.reject(new Error('no')));
+    await expect(start).rejects.toThrow('no');
+    expect(wasStartedHere('from-a-phone')).toBe(false);
+  });
+});
 
 describe('has the person moved on since clicking Resume', () => {
   it('another chat on screen counts; the reopening chat itself, or one the app closed, does not', () => {

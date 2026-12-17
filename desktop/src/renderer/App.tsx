@@ -10,7 +10,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { applyCloseChoices } from './state/close-prompt-writes';
 import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
-import { countTyping, movedOn, placeNow, type ScreenPlace } from './state/screen-place';
+import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
@@ -360,8 +360,9 @@ function AppInner() {
   /** Did the person go elsewhere since they asked for this reopening? `sessionTab`: the tab it opens in. */
   const leftSince = (from: ScreenPlace, conversation: string, sessionTab: string): boolean => movedOn(from, openSessionIdRef.current,
     [sessionTab, pastTabId(conversation)], (id) => isPastTabId(id) || sessionsRef.current.some((s) => s.id === id));
-  /** The app itself changed the screen, for a chat that opened: whoever was waiting there has not moved on. */
-  const screenMoved = (from: string | null, to: string): void => { for (const place of reopeningRef.current.values()) if (place.at === from) place.at = to; };
+  /** The app itself changed the screen, for a chat that opened: whoever had not moved on still has not. WHY not "was on the screen it left":
+   *  two can open in one moment, before the first is drawn. */
+  const screenMoved = (to: string): void => { for (const [conversation, place] of reopeningRef.current) if (!leftSince(place, conversation, conversation)) place.at = to; };
   // Conversations whose waiting message came back from a reload, and the open chat it went to (null: not open yet).
   const recoveredRef = useRef<Map<string, string | null> | null>(null);
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
@@ -1350,12 +1351,15 @@ function AppInner() {
       const shown = !asked || (mayTakeScreen() && !batchHoldsScreen && !leftSince(asked, conversation, info.id) && !(onItsPastChat && hasFirstMessage(conversation)));
       if (asked) unansweredRef.current.set(info.id, { conversation, shown });
       // The words left in its past chat come along with the screen; a refusal takes them back (destroyedHandler).
-      if (asked && shown) { moveWords(pastTabId(conversation), info.id); screenMoved(openSessionIdRef.current, info.id); }
+      if (asked && shown) { moveWords(pastTabId(conversation), info.id); screenMoved(info.id); }
+      const mine = wasStartedHere(info.id);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
         deferredCreatedRef.current.set(info.id, info);
       else {
+        // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
+        if (!asked && !mine && mayTakeScreen() && !batchHoldsScreen && !sessionsRef.current.some((s) => s.id === info.id)) screenMoved(info.id);
         // WHY here, not inside the updater below: updaters run at the next
         // render and must be pure, so a dispatch in there landed AFTER a
         // resume's first page (which then had no chat state to land in) and
@@ -3066,8 +3070,6 @@ function AppInner() {
   const [resumeNotice, setResumeNotice] = useState<ScreenNoticeData | null>(null);
   const [handoffNote, setHandoffNote] = useState<{ tabId: string; text: string } | null>(null);
   const resumeScreenOpenRef = useRef(false);
-  // Where the person was when they pressed sign in for a chat that then reopens by itself.
-  const pressedAtRef = useRef(new Map<string, ScreenPlace>());
   const handleResumeRef = useRef<((...a: any[]) => Promise<boolean>) | null>(null);
   const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; retryLabel?: string; stay?: boolean; durationMs?: number } = {}) => {
     if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry, retryLabel: o.retryLabel }); return; }
@@ -3075,7 +3077,7 @@ function AppInner() {
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
-  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false): Promise<boolean> => {
+  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false, askedAt?: ScreenPlace): Promise<boolean> => {
     const cwd = projectPath;
 
     // Native-harness resume. Task 6 / Destin's ruling: NEVER auto-launch a
@@ -3089,8 +3091,8 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
-    const askedFrom = pressedAtRef.current.get(claudeSessionId) ?? placeNow(openSessionIdRef.current);
-    pressedAtRef.current.delete(claudeSessionId);
+    // askedAt: a sign-in carries this on, and was pressed there. Only that sign-in hands it over, so any other click is a click of its own.
+    const askedFrom = askedAt ?? placeNow(openSessionIdRef.current);
     reopeningRef.current.set(claudeSessionId, askedFrom);
     // A past chat on screen is the one being reopened: it stays until the answer, and the new session takes its place (adoptPast).
     if (pastTabRef.current?.chat.sessionId === claudeSessionId && !pastTabRef.current.resuming) {
@@ -3160,7 +3162,7 @@ function AppInner() {
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
       const takeScreen = !!info && !leftSince(askedFrom, claudeSessionId, info.id);
-      if (info && takeScreen) screenMoved(openSessionIdRef.current, info.id);
+      if (info && takeScreen) screenMoved(info.id);
       if (info) adoptPastRef.current(info, claudeSessionId);
       if (info) adoptCreatedSession(info, recovering, takeScreen);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
@@ -3176,17 +3178,17 @@ function AppInner() {
       const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      const again = () => {
+      const again = (at?: ScreenPlace) => {
         if (reopeningRef.current.has(claudeSessionId)) return; // already reopening: that one is enough, and carries its message
-        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering);
+        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering, at);
       };
       // An Antigravity failure picks its own button: sign in (then this same resume), try again, or none (no-saved-chat can never succeed).
-      if (agy) reportAgyFailure({ copy: agy, retry: again, pressed: () => { pressedAtRef.current.set(claudeSessionId, placeNow(openSessionIdRef.current)); }, onScreen: (text, action) => {
+      if (agy) reportAgyFailure({ copy: agy, retry: () => again(), pressed: () => { const at = placeNow(openSessionIdRef.current); return () => again(at); }, onScreen: (text, action) => {
         if (!resumeScreenOpenRef.current) return false;
         raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
         return true;
       } }, claudeSessionId);
-      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: again });
+      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: () => again() });
       return null;
     }).then((info) => {
       // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.

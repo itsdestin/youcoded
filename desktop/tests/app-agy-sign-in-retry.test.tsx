@@ -286,6 +286,7 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     type('SECOND words');
     await send();
     expect(box().value).toBe('SECOND words');
+    expect(await screen.findByText('This conversation is not ready to send yet. Your message is still here.')).toBeInTheDocument();
     await opens(0);
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0]).toContain('FIRST words');
@@ -318,8 +319,8 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
 
   it('refused while a different chat is on screen: the words wait in the past chat', async () => {
     await openAndSend();
-    await act(async () => { push.created(agySession({ id: 'z-1', name: 'Another', provider: 'native' })); });
-    await shown('z-1');
+    await act(async () => { seam.select('open-1'); });
+    await shown('open-1');
     await refuse(0);
     expect(box().value).toBe('');
     act(() => openPastChat(CHAT));
@@ -461,7 +462,7 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
   };
   const binding = provider === 'native' ? { providerId: 'local', modelId: 'm1' } : undefined;
-  const clicked = async (place: typeof PLACES[number]) => {
+  const clicked = async (place: typeof PLACES[number], upTo = 1) => {
     if (place === 'a conversation card' || place === 'the model picker') {
       const card = render(<SessionRefActions conversation={ROW} />);
       await act(async () => { fireEvent.click(within(card.container).getByRole('button', { name: /resume/i })); });
@@ -477,7 +478,7 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
       await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
       if (provider === 'native') await pickModel();
     }
-    await waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(calls).toHaveLength(upTo));
   };
   // Only a built-in chat has a picker in between.
   const places = PLACES.filter((p) => p !== 'the model picker' || provider === 'native');
@@ -544,6 +545,99 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
     await onScreen('open-1');
     await answer();
     await onScreen('open-1');
+  });
+
+  // Every way an attempt ends without the chat opening. Whatever was remembered for it ends too: a later click is a click of its own.
+  const refuse = async (i: number, error: Error) => {
+    if (provider !== 'claude') { await announce(); await act(async () => { push.destroyed(ID); }); }
+    await act(async () => { calls[i].reject(error); });
+  };
+  const signInEnds = async (phase: any) => { await refuse(0, signedOut()); await pressSignIn(); await end(0, phase); };
+  const takeOver = (held: boolean) => { const c = window.claude as any; c.syncSpaces = proxied(c.syncSpaces, { leaseQuery: async () => ({ held, self: false, device: 'Desk' }) }); };
+  const endings: Record<string, () => Promise<void>> = {
+    'the start was refused': () => refuse(0, new Error('It would not start.')),
+    'the chat was closed while it was opening': async () => {
+      await announce();
+      await act(async () => { push.destroyed(ID); });
+      await act(async () => { calls[0].reject(new Error('Closed.')); });
+    },
+    ...(provider !== 'antigravity' ? {} : {
+      'the sign-in was cancelled': () => signInEnds({ phase: 'idle' }),
+      'the sign-in failed': () => signInEnds({ phase: 'failed', message: 'It said no.' }),
+      'the sign-in timed out': () => signInEnds({ phase: 'failed', message: 'It took too long.' }),
+      'the connection was down at the sign-in': () => signInEnds({ phase: 'offline' }),
+      'the sign-in worked and the start was refused after it': async () => {
+        await signInEnds({ phase: 'signed-in' });
+        await waitFor(() => expect(calls).toHaveLength(2));
+        await refuse(1, signedOut());
+      },
+    }),
+  };
+  it.each(Object.keys(endings))('%s, then much later from another chat: the new click takes the screen', async (ending) => {
+    await mount({ sessions: [agySession({ id: 'z-1', name: 'Another', provider: 'native' })] });
+    await act(async () => { seam.select('open-1'); });
+    await clicked('a conversation card');
+    await endings[ending]();
+    const before = calls.length;
+    await act(async () => { seam.select('z-1'); });
+    await onScreen('z-1');
+    fireEvent.input(box(), { target: { value: 'typed here' } });
+    await clicked('the side panel', before + 1);
+    await announce();
+    await onScreen(ID);
+    await answer(before);
+    await onScreen(ID);
+  });
+
+  it('the question about another computer was declined, then much later from another chat: the new click takes the screen', async () => {
+    await mount({ sessions: [agySession({ id: 'z-1', name: 'Another', provider: 'native' })] });
+    await act(async () => { seam.select('open-1'); });
+    takeOver(true);
+    await act(async () => { requestResume(ROW, { dangerous: false, binding } as any); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Never mind' }));
+    await act(async () => {});
+    takeOver(false);
+    await act(async () => { seam.select('z-1'); });
+    await onScreen('z-1');
+    fireEvent.input(box(), { target: { value: 'typed here' } });
+    await clicked('the side panel');
+    await announce();
+    await onScreen(ID);
+  });
+
+  const elsewhere = agySession({ id: 'phone-1', name: 'From the phone', provider: 'native' });
+  it('a chat that appears by itself meanwhile does not count as moving on', async () => {
+    await mount();
+    await clicked('a conversation card');
+    await act(async () => { push.created(elsewhere); });
+    await onScreen('phone-1');
+    await announce();
+    await onScreen(ID);
+    await answer();
+    await onScreen(ID);
+  });
+
+  it('two that appear in the same moment do not count either', async () => {
+    await mount();
+    await clicked('a conversation card');
+    await act(async () => { push.created(elsewhere); push.created({ ...elsewhere, id: 'phone-2' }); });
+    await onScreen('phone-2');
+    await announce();
+    await onScreen(ID);
+  });
+
+  it('a new chat the person starts here meanwhile does count', async () => {
+    await mount();
+    await clicked('a conversation card');
+    await start('/new', 'antigravity');
+    const fresh = agySession({ id: 'new-1', name: 'New one' });
+    await act(async () => { push.created(fresh); });
+    await onScreen('new-1');
+    await announce();
+    await onScreen('new-1');
+    await act(async () => { calls[1].resolve(fresh); });
+    await answer();
+    await onScreen('new-1');
   });
 
   // The phone with nothing running: its last past chat is on screen when another one is resumed.

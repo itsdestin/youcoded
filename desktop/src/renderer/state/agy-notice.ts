@@ -10,6 +10,7 @@
 import { parseAgyError } from '../../shared/agy-errors';
 import type { AgyNotice } from '../../shared/agy-notice';
 import type { SessionCreateArgs } from '../../shared/session-create-args';
+import { startedHere } from './screen-place';
 
 /** What a "start a chat" hands back to the form that asked, when the person pressed Cancel on the notice: the form comes back as it was filled in. */
 export type StartAnswer = 'declined' | undefined;
@@ -66,13 +67,20 @@ export function gateAgyNotice(proceed: () => void, o: { onShow?: () => void; onS
   void ask().then((ok) => { o.onSettle?.(); if (ok) proceed(); });
 }
 
+/** The start itself. WHY a new chat is marked here, and not around createWithAgyNotice: the notice can stay open for minutes, and a chat that
+ *  appears by itself meanwhile (one started on a phone) would be taken for this one. A reopening is not marked: App knows those itself. */
+const create = (args: SessionCreateArgs & { agyNoticeAccepted?: boolean }): Promise<any> => {
+  const start: Promise<any> = window.claude.session.create(args);
+  return args.resumeSessionId ? start : startedHere(start);
+};
+
 /** Start or reopen a chat. Anything but Antigravity goes straight through. Throws AgyNoticeDeclined after Cancel. */
 export async function createWithAgyNotice(args: SessionCreateArgs): Promise<any> {
-  if (args.provider !== 'antigravity') return window.claude.session.create(args);
+  if (args.provider !== 'antigravity') return create(args);
   for (;;) {
     if (state.needed && !await ask()) throw new AgyNoticeDeclined();
     try {
-      return await window.claude.session.create(accepted ? { ...args, agyNoticeAccepted: true } : args);
+      return await create(accepted ? { ...args, agyNoticeAccepted: true } : args);
     } catch (error) {
       const refused = parseAgyError(error instanceof Error ? error.message : String(error ?? ''));
       if (refused?.code !== 'notice-required') throw error;

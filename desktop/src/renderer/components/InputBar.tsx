@@ -35,6 +35,7 @@ import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
 import StopButton from './StopButton';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { SEND_HELD_BACK } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
@@ -830,7 +831,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         if (!outgoing) return true;
         const sendId = newSendId();
         // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
-        if (!onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId })) return false;
+        if (!onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId })) {
+          onToast?.(SEND_HELD_BACK.initializing);
+          return false;
+        }
         // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
         dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
         return true;

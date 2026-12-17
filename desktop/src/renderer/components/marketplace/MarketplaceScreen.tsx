@@ -36,6 +36,7 @@ import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 // (type and detail page: IntegrationDetailOverlay.tsx since the 2026-10-04 redesign).
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
 import { announceFailed } from '../../utils/announce';
+import { startedHere } from '../../state/screen-place'; // a chat started here counts as going to it (screen-place.ts)
 
 // Integration icons live in the marketplace repo at integrations/icons/,
 // referenced via raw.githubusercontent.com. Pre-built once at module scope
@@ -211,12 +212,12 @@ export default function MarketplaceScreen({
     // Card #134 round 4: a refused/failed create used to do nothing — the marketplace stayed as it was with no word. Only a real
     // failure speaks: a result without an id, or a rejection.
     try {
-      const info = await (window as any).claude.session.create({
+      const info = await startedHere<any>((window as any).claude.session.create({
         name: `Set up ${displayName}`,
         cwd: "",
         skipPermissions: false,
         model: "claude-sonnet-4-6",
-      });
+      }));
       if (info?.id) onExit();
       else announceFailed('open a setup session', (info as { error?: unknown } | undefined)?.error);
     } catch (e) {
