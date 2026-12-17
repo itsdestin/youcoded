@@ -17,6 +17,8 @@
 //
 // EXACT grants never reach this module: they match one string byte for byte.
 
+import { spend } from './work-limit';
+
 export type RiskKind =
   | 'sends-data'      // curl/wget that upload or POST
   | 'setup-scripts'   // package installs that run the packages' own scripts
@@ -31,7 +33,7 @@ function plain(token: string): string {
 }
 
 /** Split on whitespace keeping quoted runs together (same shape as the tokenizer in
- *  bash-grant-shapes, kept separate so this module imports nothing). */
+ *  bash-grant-shapes, kept separate so this module reads no other one). */
 function words(command: string): string[] {
   return (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(plain);
 }
@@ -250,6 +252,7 @@ function hasExpansion(subject: string): boolean {
  *  `pattern` (the grant's own text) is accepted for callers that have it; no rule
  *  needs it today. */
 export function riskyVariant(subject: string, _pattern?: string): RiskKind | null {
+  spend(2 * subject.length);
   const list = words(subject);
   if (list.length === 0) return null;
   // Leading `FOO=1 cmd`: the grant never named the variable, and variables such as

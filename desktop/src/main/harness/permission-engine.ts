@@ -10,6 +10,7 @@
 // allow" flow persists only allow rules); a future feature persisting remembered
 // ask/deny rules must revisit this consequence-warning logic.
 import { ruleMatches, type MatchContext } from '../../shared/subject-glob';
+import { withinLimit, type Allowance } from '../../shared/work-limit';
 import { downloadHostVerdict } from '../../shared/download-host';
 import type { PermissionDecision, PermissionRule } from '../../shared/permission-types';
 
@@ -20,7 +21,11 @@ export interface PermissionLayers {
   rememberedRules: PermissionRule[];
 }
 
-export function decidePermission(
+/** `work`: what the checks of this same command have used so far. Nothing left = the person is asked, with the warning (work-limit.ts). */
+export const decidePermission = (tool: string, subject: string | undefined, layers: PermissionLayers, context?: MatchContext, work?: Allowance): PermissionDecision =>
+  withinLimit(() => decideByRules(tool, subject, layers, context), () => ({ action: 'ask', denyListed: true }), work);
+
+function decideByRules(
   tool: string,
   subject: string | undefined,
   layers: PermissionLayers,
@@ -67,12 +72,13 @@ export function decidePermission(
 export function decideChainParts(
   parts: Array<{ text: string; context: MatchContext; free?: boolean }>,
   layers: PermissionLayers,
+  work?: Allowance,
 ): PermissionDecision | null {
   let judged = 0;
   for (const part of parts) {
     if (part.free) continue;
     judged++;
-    if (decidePermission('Bash', part.text, layers, { ...part.context, chainPart: true }).action !== 'allow') return null;
+    if (decidePermission('Bash', part.text, layers, { ...part.context, chainPart: true }, work).action !== 'allow') return null;
   }
   // A chain made only of free steps (`cd a && cd b`) is not worth a verdict of its own: it grants nothing to remember.
   return judged > 0 ? { action: 'allow', denyListed: false } : null;

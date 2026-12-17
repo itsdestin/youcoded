@@ -1815,7 +1815,8 @@ describe('NativeSessionHost', () => {
       // create(), so a wiring-time snapshot would report 'ask' — this pins the
       // read-at-ask-time behavior.
       const bashFactory = async () => scriptedModel([
-        stream(toolCallChunk('c1', 'Bash', { command: 'git push origin master' }), finishChunk('tool-calls')),
+        // On its own line and with more than one space: spelled like this, a push ran here with no card at all (2026-12-16).
+        stream(toolCallChunk('c1', 'Bash', { command: 'git add .\ngit   push origin master' }), finishChunk('tool-calls')),
         stream(...textChunks('t', 'done'), finishChunk('stop')),
       ]) as any;
       const p = new NativeSessionHost(

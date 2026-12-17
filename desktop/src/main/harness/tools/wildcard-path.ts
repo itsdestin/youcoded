@@ -7,11 +7,13 @@
 // WHAT COUNTS: a wildcard says something about the name it could match: a typed dot (`.e*`), or letters (`*.pem`, `id_*`). `cat *` or
 // `src/*` names nothing, so it is not read as naming every secret there is. It is not looked up on disk, for the same reason the plain
 // check is not: the answer must not change between the question and the run.
-import { namePiecesMatch, type NamePiece } from '../../../shared/wildcard-match';
-import { expandHome, type Word } from './shell-words';
+import { namePiecesMatch, readPieces, type NamePiece } from '../../../shared/wildcard-match';
+import * as path from 'node:path';
+import { expandHome, fromHere, knownFolder, type Word } from '../../../shared/shell-words';
+import { spend } from '../../../shared/work-limit';
 
 /** A list of names one below the other: `['.git', 'config']`. */
-type Place = readonly string[];
+export type Place = readonly string[];
 
 export interface WildcardPlaces {
   /** Anywhere in the word. `last`: only as its end. `letters`: how many typed letters and digits it takes to count. */
@@ -20,6 +22,8 @@ export interface WildcardPlaces {
   fixed?: readonly Place[];
   /** The same for single files: not for a word that ends in a slash, which only fits folders. */
   files?: readonly Place[];
+  /** Files that count only somewhere below these folders (a browser's passwords). Folder and file may both hold the wildcard. */
+  inside?: { folders: readonly Place[]; names: readonly string[] };
   /** Any file whose name ends this way (`.pem`). */
   endings?: readonly string[];
   /** Any file whose name starts this way (`id_rsa`), once three of its characters are typed. */
@@ -31,22 +35,7 @@ interface Segment { text: string; pieces: NamePiece[]; wild: boolean; /** Typed 
 const isWild = (piece: NamePiece): boolean => !('lit' in piece);
 
 function segment(text: string, glob: readonly boolean[], bare: readonly boolean[] | undefined): Segment {
-  const closes = (i: number) => text[i] === ']' && (bare?.[i] ?? true);
-  let lastClose = text.length - 1;
-  while (lastClose >= 0 && !closes(lastClose)) lastClose--;
-  const pieces: NamePiece[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (glob[i] && c === '*') pieces.push({ star: true });
-    else if (glob[i] && c === '?') pieces.push({ any: true });
-    else if (glob[i] && c === '[' && lastClose > i + 1) {
-      let end = i + (text[i + 1] === '!' || text[i + 1] === '^' ? 2 : 1) + 1; // a `]` right at the start is one of the characters
-      while (end <= lastClose && !closes(end)) end++;
-      if (end > lastClose) { pieces.push({ lit: c }); continue; }
-      pieces.push({ set: text.slice(i + 1, end) });
-      i = end;
-    } else pieces.push({ lit: c });
-  }
+  const pieces = readPieces(text, glob, bare);
   return {
     text, pieces, wild: pieces.some(isWild), dot: 'lit' in (pieces[0] ?? {}) && text[0] === '.',
     letters: pieces.filter((p) => 'lit' in p && /[\p{L}\p{N}]/u.test(p.lit)).length,
@@ -56,10 +45,12 @@ function segment(text: string, glob: readonly boolean[], bare: readonly boolean[
 /** The word cut at its slashes, `.` and `..` worked out, from the top of the disk when that is known. */
 function segmentsOf(word: Word, base: string | null, home: string): { list: Segment[]; fromTop: boolean } {
   const slash = process.platform === 'win32' ? /[\\/]/ : /\//;
-  const full = expandHome(word.value, word.tilde, home);
+  const here = fromHere(word.value, word.tilde);
+  const full = expandHome(here, word.tilde, home);
   const added = full.length - word.value.length;
+  spend(4 * full.length + 20);
   // The home folder replaced the start of the word: those characters are no wildcards.
-  const kept = full === word.value ? 0 : home.length;
+  const kept = full === word.value ? 0 : here === word.value ? home.length : 1;
   const flag = (flags: readonly boolean[] | undefined, i: number, or: boolean) => (i < kept ? or : flags?.[i - added] ?? or);
   const list: Segment[] = [];
   const add = (text: string, glob: boolean[], bare: boolean[] | undefined) => {
@@ -96,15 +87,19 @@ function couldBe(seg: Segment, name: string, dots: Dots): boolean {
 export function wildcardPaths(word: Word, base: string | null, home: string, places: WildcardPlaces, dotglob = false): string[] {
   if (!word.glob.includes(true)) return [];
   const dots: Dots = word.loose ? 'yes' : dotglob || process.platform === 'win32' ? 'near-letters' : 'no';
+  // With the whole folder known, `~/*/permissions.json` says enough once `*` may be a dot name.
+  const fullDots: Dots = dots === 'no' ? 'no' : 'yes';
   const { list, fromTop } = segmentsOf(word, base, home);
   const found = new Set<string>();
   const spell = (segs: Segment[], at: number, names: Place): void => {
+    spend(5 * segs.length);
     found.add((fromTop && !/^[A-Za-z]:$/.test(segs[0]?.text ?? '') ? '/' : '') + [...segs.slice(0, at).map((s) => s.text), ...names, ...segs.slice(at + names.length).map((s) => s.text)].join('/'));
   };
   /** `letters` null: a full path. */
   const fits = (segs: Segment[], at: number, place: Place, letters: number | null): boolean => {
     const here = segs.slice(at, at + place.length);
-    return here.some((s) => s.wild) && here.every((s, i) => couldBe(s, place[i], dots))
+    spend(10);
+    return here.some((s) => s.wild) && here.every((s, i) => couldBe(s, place[i], letters === null ? fullDots : dots))
       && (dots === 'yes' || letters === null || (letters > 0 ? here.reduce((n, s) => n + s.letters, 0) >= letters : here.some((s) => s.letters > 0 || s.dot)));
   };
   // `**` can also stand for no folder at all.
@@ -119,7 +114,14 @@ export function wildcardPaths(word: Word, base: string | null, home: string, pla
     }
     if (fromTop) for (const place of [...(places.fixed ?? []), ...(folder ? [] : places.files ?? [])]) if (place.length <= segs.length && fits(segs, 0, place, null)) spell(segs, 0, place);
     const end = segs.at(-1);
-    if (!end?.wild || folder) continue;
+    if (folder || end === undefined) continue;
+    if (fromTop && places.inside) for (const place of places.inside.folders) {
+      const below = segs.slice(0, place.length);
+      if (segs.length <= place.length || !(end.wild || below.some((s) => s.wild)) || !below.every((s, i) => couldBe(s, place[i], fullDots))) continue;
+      const name = places.inside.names.find((n) => couldBe(end, n, fullDots));
+      if (name !== undefined) spell([...place.map((text) => ({ ...end, text })), ...segs.slice(place.length)], segs.length - 1, [name]);
+    }
+    if (!end.wild) continue;
     const dot = end.pieces.map((p) => 'lit' in p && p.lit === '.').lastIndexOf(true);
     for (const ending of places.endings ?? []) {
       // From the last typed dot (`*.p?m`), or the last few characters when the dot itself is a wildcard (`server?pem`).
@@ -131,6 +133,21 @@ export function wildcardPaths(word: Word, base: string | null, home: string, pla
   return [...found];
 }
 
+/** These places and every folder on the way to one: `cd ~/.claud?` protects nothing yet, but the next relative name may. */
+/** Worked out once per check, not once per `cd`. */
+export const onTheWayTo = (places: readonly Place[]): Place[] =>
+  [...new Map(places.flatMap((place) => place.map((_, i) => [place.slice(0, i + 1).join('/'), place.slice(0, i + 1)] as const))).values()];
+
+/** The folders `cd` may lead to from any of `from` (none = unknown): the path as typed, and what a wildcard in it could stand for. */
+export function foldersAfter(dest: Word, from: readonly string[], home: string, places: WildcardPlaces, dotglob: boolean, P: path.PlatformPath = path): string[] {
+  const typed = expandHome(fromHere(dest.value, dest.tilde), dest.tilde, home);
+  if (/[$`]/.test(typed)) return [];
+  const bases = P.isAbsolute(typed) ? ['/'] : from;
+  for (const base of bases) spend(60 + (base.length + typed.length) / 2);
+  const all = bases.flatMap((base) => [P.resolve(base, typed), ...wildcardPaths(dest, base, home, places, dotglob).map((p) => P.resolve(p))]);
+  return [...new Set(all)].filter((folder) => knownFolder(folder) !== null);
+}
+
 /** Can this name be `start` with more after it, with at least three characters of `start` settled before the first `*`? */
 function beginsLike(seg: Segment, start: string): boolean {
   if (/\.pub$/i.test(seg.text) && !isWild(seg.pieces.at(-1)!)) return false; // a public key holds no secret
@@ -138,13 +155,4 @@ function beginsLike(seg: Segment, start: string): boolean {
   const head = seg.pieces.slice(0, star === -1 ? undefined : star);
   const length = Math.min(head.length, start.length);
   return (star !== -1 ? length >= 3 : head.length > start.length) && seg.letters > 0 && namePiecesMatch(head.slice(0, length), start.slice(0, length));
-}
-
-/** Could a wildcard in this word spell one of these program names (`/usr/bin/sud?`)? The first that fits, or null. */
-export function wildcardProgram(word: Word, names: Iterable<string>): string | null {
-  if (!word.glob.includes(true)) return null;
-  const end = segmentsOf(word, null, '').list.at(-1);
-  if (!end?.wild || end.letters === 0) return null;
-  for (const name of names) if (couldBe(end, name, 'no')) return name;
-  return null;
 }

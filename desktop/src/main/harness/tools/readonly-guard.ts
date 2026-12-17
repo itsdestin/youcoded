@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { Allowance } from '../../../shared/work-limit';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { checkPathGuard, canonicalize, realpathNearestSync } from './guards';
@@ -348,8 +349,8 @@ async function gitDirsRunNothing(dirs: string[]): Promise<boolean> {
 
 /** The checks the engine's built-in read-only rule needs for one command, or undefined when the line is not on the
  *  list at all (then nothing is worth reading from disk). Full auto never calls this: it already allows everything. */
-export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
-  const v = readOnlyVerdict(subject, { powershell });
+export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false, work?: Allowance): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
+  const v = readOnlyVerdict(subject, { powershell }, work);
   if (!v.safe) return undefined;
   // WHY (integration review 2026-11-01): an earlier approved command in this chat can have changed the shell's saved
   // variables (PATH, a git helper…), which changes what a plain `ls` or `git diff` would actually run. The list judges

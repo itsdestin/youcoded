@@ -31,6 +31,7 @@ import * as fs from 'fs';
 import { isSensitivePath, isUnderRoot } from '../../artifacts/read-binary-access';
 import { isCredentialPath } from './credential-paths';
 import { spillRoot } from './spill-paths';
+import { spend } from '../../../shared/work-limit';
 
 /** Canonicalize to the form isSensitivePath / isUnderRoot expect: forward
  * slashes, lowercased drive letter, no trailing slash on the root, `..` resolved.
@@ -235,17 +236,24 @@ export function workspaceMatchFor(
  *  target) resolves through its nearest EXISTING ancestor, so a link in the middle of the path is
  *  still followed. Returns null when nothing can be resolved. (Same technique as
  *  main/phone-read-deny.ts, which does it async for the phone door.) */
-export function realpathNearestSync(abs: string, folders?: Map<string, string>): string | null {
+export function realpathNearestSync(abs: string, folders?: Map<string, string | null>): string | null {
   let probe = path.resolve(abs);
   const suffix: string[] = [];
+  // `folders` remembers where each folder really is, or would be if it does not exist, for a caller with thousands of names in the same
+  // few folders. WHY the missing ones too: each name below 64 missing folders took 64 trips to the disk.
+  const passed: Array<[folder: string, below: number]> = [];
+  const found = (real: string): string => {
+    for (const [folder, below] of passed) folders?.set(folder, path.join(real, ...suffix.slice(0, suffix.length - below)));
+    return path.join(real, ...suffix);
+  };
   for (let i = 0; i < 64; i++) {
-    // `folders` remembers where each folder really is, for a caller with thousands of names in the same few folders.
     const known = suffix.length > 0 ? folders?.get(probe) : undefined;
-    if (known !== undefined) return path.join(known, ...suffix);
+    if (known === null) return null;
+    if (known !== undefined) return found(known);
+    if (folders) spend(DISK_STEPS + probe.length);
+    if (suffix.length > 0) passed.push([probe, suffix.length]);
     try {
-      const real = fs.realpathSync.native(probe);
-      if (suffix.length > 0) folders?.set(probe, real);
-      return path.join(real, ...suffix);
+      return found(fs.realpathSync.native(probe));
     } catch (err: any) {
       if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') return null;
       // A DANGLING link (its target does not exist yet) is still a doorway: Write would create the
@@ -262,8 +270,12 @@ export function realpathNearestSync(abs: string, folders?: Map<string, string>):
       probe = parent;
     }
   }
+  folders?.set(path.dirname(path.resolve(abs)), null); // the same for every other name in it
   return null;
 }
+
+/** What one trip to the disk counts for (work-limit.ts): about as long as reading this many characters. */
+const DISK_STEPS = 400;
 
 export type GuardVerdict =
   | { kind: 'ok' }
@@ -282,8 +294,9 @@ function homeFolders(cwd: string): Set<string> {
  *  20,000 of them held the app for over a second. The home folder is looked up once here, and the workspace checks are left out. */
 export function secretPathCheck(cwd: string): (rawPath: string) => boolean {
   const homes = homeFolders(cwd);
-  const folders = new Map<string, string>();
+  const folders = new Map<string, string | null>();
   return (rawPath) => {
+    spend(60 + rawPath.length);
     const canonical = canonicalize(rawPath, cwd);
     if (secretDenyReason(rawPath, canonical, cwd, homes)) return true;
     const realAbs = realpathNearestSync(resolveP(rawPath, cwd), folders);

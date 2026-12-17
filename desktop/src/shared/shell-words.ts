@@ -10,7 +10,8 @@
 // something (a variable's value, a command's output) it RECORDS that, so each
 // floor can decide to fail toward asking with a reason that is true.
 
-import { cost } from '../../../shared/wildcard-match';
+import { namePiecesMatch, readPieces } from './wildcard-match';
+import { once, spend } from './work-limit';
 
 /** One `$NAME` / `${…}` expansion inside a word's value. */
 interface VarSpan {
@@ -108,7 +109,7 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
     const open: Group[] = [];
     const found: Group[] = [];
     for (let i = 0; i < items.length; i++) {
-      cost.steps++;
+      spend(1);
       if (is(items[i], '{')) open.push({ start: i, end: -1, commas: [] });
       else if (is(items[i], ',')) open.at(-1)?.commas.push(i);
       else if (is(items[i], '}') && open.length > 0) {
@@ -128,12 +129,14 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
     const numbers = /\d/.test(m[1]);
     const [a, b] = numbers ? [+m[1], +m[2]] : [m[1].charCodeAt(0), m[2].charCodeAt(0)];
     const low = Math.min(a, b);
+    spend(200 + 10 * Math.min(Math.abs(a - b), 64));
     // WHY only the ends of a long run of numbers: `for i in {1..1000}` is everyday, and the numbers between them name nothing new.
     if (numbers && Math.abs(a - b) > 64) return [String(a), String(b)];
     return Array.from({ length: Math.abs(a - b) + 1 }, (_, i) => (numbers ? String(low + i) : String.fromCharCode(low + i)));
   };
   const built = (items: Item[], loose: boolean): Word => {
     const place = new Map<number, number>();
+    spend(100 + 10 * items.length);
     items.forEach((x, i) => { if (typeof x === 'number') place.set(x, i); });
     const value = items.map((x) => (typeof x === 'number' ? word.value[x] : x)).join('');
     const moved = <T extends { start: number; end: number }>(spans: T[]): T[] => spans.filter((s) => place.has(s.start))
@@ -187,6 +190,10 @@ export function readingsOf(command: string): Reading[] {
  *  new word at a `>` or `<` typed against the one before it (`cat .env>x`, `echo a>~/.youcoded/permissions.json`).
  *  'bash-extglob' also takes the wider wildcards (`@(a|b)`) as one `*`; bash knows them only after `extglob` was switched on. */
 export function tokenize(command: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
+  return once(`words ${backslashEscapes} ${reading} ${command}`, () => cutIntoWords(command, backslashEscapes, reading));
+}
+
+function cutIntoWords(command: string, backslashEscapes: boolean, reading: Reading): Tokenized {
   const asBash = reading !== 'plain';
   const out: Token[] = [];
   const nested: string[] = [];
@@ -198,7 +205,7 @@ export function tokenize(command: string, backslashEscapes: boolean, reading: Re
   // WHY by position and not `for…of`: an emoji is two places in `value`, and `glob` must have one entry for each.
   const pushRaw = (text: string) => { for (let k = 0; k < text.length; k++) push(text[k]); };
   const end = () => { if (cur) { if (asBash) out.push(...expandBraces(cur, room)); else out.push(cur); } cur = null; };
-  cost.steps += command.length;
+  spend(4 * command.length);
 
   /** Read an expansion starting at `$` or a backtick at index i; append its
    *  raw text to the current word and record it. Returns the index after it,
@@ -349,6 +356,11 @@ export const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'ru
  *  script, which the caller decides from `feeder`. Works on raw lines, so a
  *  heredoc inside `$(…)` is removed before the tokenizer ever sees it. */
 export function splitHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
+  return once(`heredocs ${text}`, () => cutHeredocs(text));
+}
+
+function cutHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
+  spend(text.length);
   const lines = text.split('\n');
   const out: string[] = [];
   const bodies: HeredocBody[] = [];
@@ -376,6 +388,7 @@ export function splitHeredocs(text: string): { text: string; bodies: HeredocBody
 /** The rest of a word from character `from` on, as a word of its own (`<.env` → `.env`). */
 export function wordTail(word: Word, from: number): Word {
   const moved = <T extends { start: number; end: number }>(spans: T[]): T[] => spans.filter((s) => s.start >= from).map((s) => ({ ...s, start: s.start - from, end: s.end - from }));
+  spend(word.value.length);
   return { ...word, value: word.value.slice(from), glob: word.glob.slice(from), bare: word.bare?.slice(from), vars: moved(word.vars), subs: moved(word.subs), tilde: word.value[from] === '~' };
 }
 
@@ -389,18 +402,14 @@ export const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 export const MAX_COMMAND = 131_072;
 /** How deep a command may sit inside others (`$(…)`, `bash -c`, `eval`, `find -exec`). Everyday ones go two or three deep. */
 const MAX_NESTING = 16;
-/** Characters read in all, counting the inside of each `$(…)` again at every level. */
-const MAX_READ = 4 * MAX_COMMAND;
 
 let judged: { command: string; posix: boolean; hard: boolean } | null = null;
 /**
- * Too long, or commands inside commands too deep, for the checks to read in a moment. Each level is read again from inside, so thousands of
- * them took seconds or ended in an error that left the chat without an answer.
- * The floors then say nothing, EXCEPT the saved-permissions one, which every caller asks last and which stops with "can't be confirmed".
+ * Too long, or commands inside commands too deep, to be read. (How much WORK a command may take is work-limit.ts.)
+ * The floors then say nothing, EXCEPT the saved-permissions one, which is asked last and stops with "can't be confirmed".
  */
 export function tooHardToRead(command: string, posix: boolean): boolean {
   if (judged?.command === command && judged.posix === posix) return judged.hard;
-  let read = 0;
   const visit = (words: Word[], depth: number, reading: Reading): boolean => {
     if (depth > MAX_NESTING) return true;
     const w = commandIndex(words);
@@ -419,8 +428,7 @@ export function tooHardToRead(command: string, posix: boolean): boolean {
     return false;
   };
   const measure = (source: string, depth: number, reading: Reading): boolean => {
-    read += source.length;
-    if (depth > MAX_NESTING || read > MAX_READ) return true;
+    if (depth > MAX_NESTING) return true;
     const { text, bodies } = splitHeredocs(source);
     const { tokens, nested } = tokenize(text, posix, reading);
     let words: Word[] = [];
@@ -431,14 +439,121 @@ export function tooHardToRead(command: string, posix: boolean): boolean {
     }
     return nested.some((inner) => measure(inner, depth + 1, reading)) || bodies.some((h) => SHELL_FEEDERS.has(h.feeder) && measure(h.body, depth + 1, reading));
   };
-  const hard = command.length > MAX_COMMAND || readingsOf(command).some((reading) => { read = 0; return measure(command, 0, reading); });
+  const hard = command.length > MAX_COMMAND || readingsOf(command).some((reading) => measure(command, 0, reading));
   judged = { command, posix, hard };
   return hard;
 }
 
 /** The command's own name, as the shell finds it: `/usr/bin/sudo` → `sudo`. */
 export function baseName(value: string): string {
-  return (value.split(/[\\/]/).pop() ?? value).toLowerCase().replace(/\.exe$/, '');
+  const name = value.slice(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1).toLowerCase();
+  return name.endsWith('.exe') ? name.slice(0, -4) : name;
+}
+
+/**
+ * The program this word runs. A wildcard that could spell one of `wanted`, or a program that runs another one, counts as it:
+ * `/usr/bin/sud? id`, `/bin/bas? -c 'rm -rf ~'`.
+ */
+function programName(word: Word, wanted: Iterable<string>): string {
+  if (word.glob.includes(true)) {
+    const from = word.value.lastIndexOf('/') + 1;
+    const pieces = readPieces(word.value.slice(from), word.glob.slice(from), word.bare?.slice(from));
+    // Without a letter typed (`./*`) it says nothing about which program it is.
+    if (pieces.some((p) => 'lit' in p && /\w/.test(p.lit))) {
+      for (const name of [...wanted, ...SHELL_FEEDERS, 'find', ...Object.keys(WRAPPERS)]) if (namePiecesMatch(pieces, name)) return name;
+    }
+  }
+  return baseName(word.value);
+}
+
+/** `>/dev/null rm -rf x` runs rm: the words from the first one that is not a redirect. */
+function afterRedirects(words: Word[]): Word[] {
+  let from = 0;
+  while (from < words.length) {
+    const sign = /^(?:\d+|&)?(?:>>?[|&]?|<>|<(?![<(]))/.exec(words[from].value);
+    if (!sign || !words[from].bare?.[0]) break;
+    from += sign[0] === words[from].value ? 2 : 1; // `> file` is two words
+  }
+  return from === 0 ? words : words.slice(from);
+}
+
+const plainWord = (value: string): Word => ({ value, glob: Array.from({ length: value.length }, () => false), vars: [], subs: [], tilde: false });
+
+/**
+ * One command as typed, and as it runs when that is not plain to see: without the redirects in front, and with a program typed as a
+ * wildcard written out. WHY the typed form stays: each check asks if ANY form makes it ask, so a second look can only add a question.
+ */
+export function readAs(words: Word[], wanted: Iterable<string> = []): Word[][] {
+  const forms = [words];
+  const bare = afterRedirects(words);
+  if (bare !== words) forms.push(bare);
+  for (const form of [...forms]) {
+    let spelled = form;
+    for (let tries = 0; tries < 4; tries++) { // a wrapper typed as a wildcard (`/usr/bin/en? sud? id`) uncovers the next one
+      const w = commandIndex(spelled);
+      const name = w < spelled.length ? programName(spelled[w], wanted) : '';
+      if (w >= spelled.length || name === baseName(spelled[w].value)) break;
+      spelled = [...spelled.slice(0, w), plainWord(name), ...spelled.slice(w + 1)];
+    }
+    if (spelled !== form) forms.push(spelled);
+  }
+  return forms;
+}
+
+/**
+ * Every single command in a line, written one way: `program argument argument`, also the ones in `$(…)`, `bash -c`, `eval`, a script fed to
+ * a shell and `find -exec`. WHY for the always-asks list: its patterns are plain text, and `git   push`, `a&&rm b` or a second line hid one.
+ * Text in quotes stays inside its own command, so `git commit -m "git push"` is only a commit.
+ */
+export function singleCommands(command: string): string[] {
+  const found = new Set<string>();
+  const add = (words: Word[], w: number, runner: boolean) => {
+    const name = baseName(words[w].value);
+    let args = words.slice(w + 1);
+    if (name === 'git') {
+      let k = 0;
+      while (k < args.length && args[k].value.startsWith('-')) k += GIT_VALUE_OPTIONS.has(args[k].value) ? 2 : 1;
+      args = args.slice(k);
+    }
+    // WHY only these lose their folder: `./scripts/format` is the person's own script, not the Windows program.
+    const line = [PLAIN_NAMES.has(name) ? name : words[w].value, ...args.map((a) => a.value)].join(' ');
+    spend(line.length / 4);
+    found.add(runner ? `${line} ` : line); // `xargs rm` gets its arguments later
+  };
+  const visit = (typed: Word[], reading: Reading, posix: boolean): void => { for (const words of readAs(typed, PLAIN_NAMES)) visitForm(words, reading, posix); };
+  const visitForm = (words: Word[], reading: Reading, posix: boolean): void => {
+    const last = commandIndex(words);
+    // Each wrapper is a command as well: `sudo rm x` is both `sudo` and `rm`.
+    for (let w = commandIndex(words, WRAPPER_NAMES); w < Math.min(last, words.length); w += 1 + commandIndex(words.slice(w + 1), WRAPPER_NAMES)) add(words, w, false);
+    if (last >= words.length) return;
+    add(words, last, words.slice(0, last).some((w) => INPUT_RUNNERS.has(baseName(w.value))));
+    const name = baseName(words[last].value);
+    const args = words.slice(last + 1);
+    const script = inlineShellScript(name, args);
+    if (script !== null) read(script, reading, posix);
+    if (name !== 'find') return;
+    for (let i = 0; i < args.length; i++) {
+      if (!FIND_EXEC.has(args[i].value)) continue;
+      const from = ++i;
+      while (i < args.length && args[i].value !== ';' && args[i].value !== '+') i++;
+      visit(args.slice(from, i), reading, posix);
+    }
+  };
+  const read = (source: string, reading: Reading, posix: boolean): void => {
+    const { text, bodies } = splitHeredocs(source);
+    const { tokens, nested } = tokenize(text, posix, reading);
+    let words: Word[] = [];
+    for (const token of [...tokens, { op: 'end' } as Op]) {
+      if ((token as Op).op === undefined) { words.push(token as Word); continue; }
+      visit(words, reading, posix);
+      words = [];
+    }
+    for (const inner of nested) read(inner, reading, posix);
+    for (const h of bodies) if (SHELL_FEEDERS.has(h.feeder)) read(h.body, reading, posix);
+  };
+  // A backslash is part of a path in PowerShell and a quote in bash. The card does not know which shell runs, so both are read.
+  for (const posix of command.includes('\\') ? [true, false] : [true]) for (const reading of readingsOf(command)) read(command, reading, posix);
+  return [...found];
 }
 
 /** The script a command runs as SHELL commands: `sh -c 'cmd'`, `bash -lc …`,
@@ -481,6 +596,9 @@ export function expandHome(value: string, tilde: boolean, home: string): string 
 /** A folder a chain of `cd`s leads to, or null when the path is longer than any real one (each `cd a` makes the next lookup longer). */
 export const knownFolder = (folder: string | null): string | null => (folder !== null && folder.length > 4096 ? null : folder);
 
+/** `$PWD/…`, `${PWD}/…` and `~+/…` are the folder the command is in. */
+export const fromHere = (value: string, tilde: boolean): string => value.replace(tilde ? /^~\+(?=$|[\\/])/ : /^(?:\$PWD|\$\{PWD\})(?=$|[\\/])/, '.');
+
 /** Leading shell keywords and grouping words that are not the command itself:
  *  `if x; then rm …`, `for …; do rm …`, `{ rm …; }`, `! rm …`.
  *  WHY not exported: only commandIndex below reads it; the export tipped the
@@ -519,6 +637,13 @@ export const WRAPPERS: Record<string, { valueFlags: string[]; positionals?: numb
   xargs: { valueFlags: ['-I', '-n', '-P', '-L', '-s', '-d', '-a', '-E', '-e'] },
   parallel: { valueFlags: ['-j', '-S', '-a', '-I', '-d', '-N', '-n', '--jobs', '--sshlogin', '--arg-file', '--colsep'] },
 };
+/** Commands that run another one on what they read from their input. */
+export const INPUT_RUNNERS = new Set(['xargs', 'parallel']);
+const WRAPPER_NAMES = new Set(Object.keys(WRAPPERS));
+/** Programs the always-asks list names that may be typed with their folder (`/bin/rm`). */
+const PLAIN_NAMES = new Set(['rm', 'rmdir', 'git', 'sudo']);
+/** git's own options that take a separate value, before the subcommand (`git -C /repo push`). */
+const GIT_VALUE_OPTIONS = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env', '--attr-source']);
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Index of the word that is the actual command, skipping `FOO=bar`
@@ -531,6 +656,7 @@ export function commandIndex(words: Word[], stopBefore?: Set<string>): number {
   let w = 0;
   for (;;) {
     const before = w;
+    spend(20);
     while (w < words.length && ASSIGNMENT.test(words[w].value)) w++;
     while (w < words.length && SHELL_KEYWORDS.has(words[w].value)) w++;
     const key = w < words.length ? baseName(words[w].value) : '';

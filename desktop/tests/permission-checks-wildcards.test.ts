@@ -8,6 +8,9 @@ import { adminCommandVerdict } from '../src/main/harness/tools/admin-command';
 import { destructiveRmVerdict } from '../src/main/harness/tools/rm-target';
 import { secretPathVerdict } from '../src/main/harness/tools/bash-secret-paths';
 import { protectedConfigStop } from '../src/main/harness/tools/protected-config-bash';
+import { judgeCommand } from '../src/main/harness/tools/command-judgement';
+import { ruleMatches } from '../src/shared/subject-glob';
+import { DESTRUCTIVE_DENY_LIST } from '../src/shared/permission-types';
 
 const home = os.homedir();
 const cwd = path.join(home, 'permission-wildcards-proj');
@@ -40,7 +43,36 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 
   it.each(['/usr/bin/sud? id', '{sudo,id}', "$'sudo' id", 'su\\\ndo id'])('admin commands: %s', (command) => { expect(stop(command)).toBe('admin'); });
 
+  // `[[:lower:]]`, `[[=d=]]` and `[[.d.]]` hold a `]` of their own: reading the set as ended there let every one of these through.
+  it.each([
+    ['rm ~/.youcode[[:lower:]]/permissions.json', /^protected-config/], ['rm ~/.youcode[[=d=]]/permissions.json', /^protected-config/], ['rm ~/.youcode[[.d.]]/permissions.json', /^protected-config/],
+    ['rm ~/.youcode[x[:lower:]]/permissions.json', /^protected-config/], ['rm ~/.youcode[![:upper:]]/permissions.json', /^protected-config/], ['rm ~/.youcode[^a-c]/permissions.json', /^protected-config/], ['rm ~/.youcode["a"-z]/permissions.json', /^protected-config/],
+    ['cp x ~/.claude/setting[[:alpha:]].json', /^protected-config/], ['cd ~/.youcode[[:lower:]] && rm permissions.json', /^protected-config/],
+    ['cat .en[[:alpha:]]', /^secret-/], ['cat ~/.ss[[:lower:]]/config', /^secret-/], ["find . -name '.en[[:alpha:]]' -exec cat {} +", /^secret-/],
+    ['rm -rf /et[[:alpha:]]', /^removal/], ['rm -rf /[[:lower:]]*', /^removal/], ['/usr/bin/sud[[:lower:]] id', /^admin$/],
+  ])('named sets: %s', (command, expected) => { expect(stop(command)).toMatch(expected); });
+
+  it.each([
+    'cd ~/.claud? && cp x settings.json', 'cd ~/.claud? && rm hooks/a.sh', 'cd .gi? && tee config', 'cd .gi? && rm hooks/pre-commit', 'cd ~/.confi? && cp x youcoded/settings.json', '(cd ~/.claud?; cp x settings.json)',
+    'cd ~ && cd .youcode? && rm permissions.json', 'cd ~/.claud? && cd hook? && tee a.sh', 'bash -c "cd ~/.claud? && cp x settings.json"', 'pushd ~/.youcode* && echo x > permissions.json',
+  ])('a relative name after `cd` with a wildcard: %s', (command) => { expect(stop(command)).toBe('protected-config-check'); });
+  it.each(['cd ~/.confi? && cat gh/hosts.yml', 'cd ~/.config/gh && cat hosts.yml', 'cd ~/.config/gcloud && cat x.db'])('a secret file after `cd`: %s', (command) => { expect(stop(command)).toMatch(/^secret-/); });
+  it('`cd` itself never stops, nor what comes after it ends', () => {
+    for (const command of ['cd ~/.claud?', 'cd .gi?', 'cd ~/.confi? && ls', '(cd ~/.claud?); cp x settings.json', 'cd ~/.claud? && ls settings.json', 'cd ~/.config/gh && pwd']) expect(stop(command), command).toBeUndefined();
+  });
+
+  it.each([
+    'cat ~/.config/google-chrom?/Default/Login*', 'cat ~/.conf*/google-chrome/Default/Login*', 'cat ~/.mozill?/firefox/*/key?.db', 'cat ~/.config/google-chrome/Default/*', 'cat ~/.config/google-chrome/*/Cookies',
+  ])('saved browser passwords: %s', (command) => { expect(stop(command)).toMatch(/^secret-/); });
+
+  it.each([
+    ['find . -name server.pem -exec cat {} +', /^secret-/], ["find . -name 'serve?.pem' -exec cat {} +", /^secret-/], ['find . -name id_rsa_work -exec cat {} +', /^secret-/], ["find . -name 'id_rsa_*' -exec cat {} +", /^secret-/],
+    ['shopt -s dotglob; tee ~/*/permissions.json', /^protected-config/], ["/bin/bas? -c 'rm -rf ~'", /^removal/], ["/bin/bas? -c 'tee ~/.youcoded/permissions.json'", /^protected-config/], ['>/dev/null rm -rf ~', /^removal/], ['2> x sudo id', /^admin$/],
+    ['cat $PWD/../.config/gcloud/x.db', /^secret-/], ['cat ~+/../.config/gcloud/x.db', /^secret-/], ['tee $PWD/../.youcoded/permissions.json', /^protected-config/],
+  ])('less common spellings: %s', (command, expected) => { expect(stop(command)).toMatch(expected); });
+
   it('the card never claims more than is known', () => {
+    expect(stop('cd ~/.ss? && cat mykey')).toBe('secret-maybe');
     expect(stop('rm ~/.youcoded/permissions.json')).toBe('protected-config');
     expect(stop('rm ~/.youcode?/permissions.json')).toBe('protected-config-check');
     expect(stop('rm ~/.youcode{d,}/permissions.json')).toBe('protected-config'); // braces are certain: the shell does write that name
@@ -71,7 +103,32 @@ const EVERYDAY = [
   'docker ps', 'docker run -v $PWD:/app -p 80:80 x', 'docker compose up -d', 'docker rm $(docker ps -aq)', "docker ps --format '{{.Names}}'", "docker inspect -f '{{json .Config}}' x", 'kubectl get pods -o jsonpath="{.items[*].metadata.name}"',
   "awk '{print $1}' *.txt", "awk -F, '{a[$1]+=$2} END {for (k in a) print k, a[k]}' data.csv", "sed -n '1,20p' x.ts", "sed -i 's/a*/b/' src/*.ts", "sed -i '' 's/foo/bar/g' *.md", 'sort *.txt | uniq -c', "jq '.a[] | {b,c}' *.json", 'jq . package.json > /tmp/x', 'chmod +x scripts/*.sh', 'chmod 644 *.txt', 'du -sh *', 'du -sh ~/*', 'df -h', 'ps aux | grep node', 'which node', 'ffmpeg -i a.mp4 frame%03d.png', 'convert *.png out.pdf', 'open *.pdf', 'stat -c %s *', 'shellcheck **/*.sh', 'ls | xargs -I{} echo {}', 'xargs -n1 echo < list.txt', 'printf "%s\\n" *', 'set -euo pipefail; ls *', "cat > a.ts <<'EOF'\nconst x = { a: [1, 2], b: `*` };\nEOF", 'cd src && ls *.ts', 'cd .. && ls', 'cd packages/* && ls', 'code .', 'env | sort', 'export PATH=$PATH:~/bin', 'kill %1', 'time npm test', 'sleep 1 && echo ok', 'history | tail',
 ];
+EVERYDAY.push(
+  'ls [[:upper:]]*', 'rm -f [[:digit:]]*.log', 'cat notes[[:digit:]].txt', 'grep "[[:space:]]" a.txt', 'cd ~/proj* && npm test', 'cd packages/* && cat package.json', 'cd src/ui && cat a.ts && cp a.ts b.ts', 'cd ~/.config && ls', 'cd ~/D* && cat notes.txt',
+  'cd .github && cat workflows/*.yml', 'cat $PWD/package.json', 'ls ~/.config/*', 'find . -name package.json -exec cat {} +', 'find . -name "id*" -type d', '2>/dev/null ls', '>out.txt echo hi',
+);
 describe('everyday commands do not start asking', () => {
   it('two that always did still do', () => { for (const command of ['cat *', 'cat .git*']) expect(stop(command), command).toBe('secret-maybe'); });
   it.each(EVERYDAY)('%s', (command) => { expect(stop(command)).toBeUndefined(); });
+});
+
+describe('the always-asks list reads a line the way a shell does', () => {
+  const listed = (command: string) => DESTRUCTIVE_DENY_LIST.some((rule) => ruleMatches(rule, command));
+  // Each of these ran with no card at all in Full auto.
+  it.each([
+    'git   push', 'git\tpush', 'git \\\n push', 'cd a\nrm -rf b', 'cd a\r\nrm -rf b', 'git add .\ngit commit -m x\ngit push', 'cd a&&rm -rf b', 'cd a;rm -rf b', 'true||rm b', 'ls|rm b', 'ls;git push', '(rm -rf b)', '{ ls;rm b; }', 'bash -c "rm -rf b"', "eval 'git push'",
+    'A=1   git   push', 'A=1;git push', 'echo $(rm b)', 'echo `rm b`', 'bash <<EOF\ngit push\nEOF', 'ls | xargs rm', 'x&git push', 'git\t-C y\treset  --hard', "'rm' b", 'r\\m b', '>log git push', '/bin/r? b', 'env  A=1  rm  b', 'if true;then rm b;fi', 'sudo\tid',
+  ])('%j', (command) => { expect(listed(command)).toBe(true); });
+  it.each([
+    'git commit -m "git push fix"', 'git commit -m "x\ngit push"', 'git commit -m "a;git push"', 'echo "rm x"', 'echo "a&&rm x"', 'grep "git push" docs', 'git stash push -m x', 'git log --oneline', './scripts/format src', 'npm run format', 'npm run rm', 'git status', 'git pull',
+    "cat > a.sh <<'EOF'\ngit push\nEOF", 'git reset HEAD~1', 'cargo fmt', 'ls rm', 'man rm', 'git help push', "rg 'rm -rf'", 'cat docs/rm.md', 'node format.js',
+  ])('does not mistake %j', (command) => { expect(listed(command)).toBe(false); });
+});
+
+it('one command is judged as a whole: the first check that stops it, and nothing for an ordinary one', () => {
+  const where = { cwd, home };
+  expect(judgeCommand('npm test', where)).toMatchObject({ admin: null, floor: undefined });
+  expect(judgeCommand('rm -rf ~ && cat .env', where).floor).toBe('removal');
+  expect(judgeCommand('sudo rm -rf ~', where)).toMatchObject({ admin: { kind: 'admin' }, floor: 'removal' });
+  expect(judgeCommand(`su; ${"cat .en? ".repeat(14_000)}`, where).admin).toMatchObject({ kind: 'refuse' }); // refused even when the rest is too much to read
 });

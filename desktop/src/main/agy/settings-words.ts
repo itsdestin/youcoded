@@ -7,7 +7,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { realpathNearestSync } from '../harness/tools/guards';
-import { baseName, expandHome, inlineShellScript, tokenize, type Word } from '../harness/tools/shell-words';
+import { baseName, expandHome, inlineShellScript, tokenize, type Word } from '../../shared/shell-words';
 
 const FOLDERS = ['.gemini', '.agent', '.agents', '.antigravity'];
 // WHY `.agents.md` is not one of them but `.gemini./` is: Windows drops a trailing dot from a folder's name.

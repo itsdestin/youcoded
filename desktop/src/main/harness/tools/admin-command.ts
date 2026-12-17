@@ -18,10 +18,10 @@
 // "os.execvp('pkexec', …)"` still reaches polkit — the honest limit of a floor
 // that reads shell syntax, not a sandbox.
 import {
-  tokenize, commandIndex, inlineShellScript, baseName, splitHeredocs, SHELL_FEEDERS, WRAPPERS, FIND_EXEC, readingsOf, tooHardToRead,
+  tokenize, commandIndex, readAs, inlineShellScript, baseName, splitHeredocs, SHELL_FEEDERS, WRAPPERS, FIND_EXEC, readingsOf, tooHardToRead,
   type Op, type Reading, type Word,
-} from './shell-words';
-import { wildcardProgram } from './wildcard-path';
+} from '../../../shared/shell-words';
+import { withinLimit } from '../../../shared/work-limit';
 
 export interface AdminCommandContext {
   /** Injected for tests; defaults to the running platform. Windows has neither
@@ -81,7 +81,9 @@ export function refuseMessage(word: 'doas' | 'su' | 'pkexec' | 'run0'): string {
  *  way rm-target.ts and bash-secret-paths.ts do: wrappers, pipelines,
  *  subshells, `bash -c`/`sh -c` scripts, `eval`, and `$(…)`/backtick
  *  substitutions. Null when the command runs none of the five words. */
-export function adminCommandVerdict(command: string, ctx?: AdminCommandContext): AdminVerdict | null {
+export const adminCommandVerdict = (command: string, ctx?: AdminCommandContext): AdminVerdict | null => withinLimit(() => judgeAdmin(command, ctx), () => null);
+
+function judgeAdmin(command: string, ctx?: AdminCommandContext): AdminVerdict | null {
   // WHY null: a command nobody can read is stopped by the saved-permissions floor instead (shell-words.ts tooHardToRead).
   if (tooHardToRead(command, tokenizePosix(ctx))) return null;
   const analyse = (source: string, reading: Reading): AdminVerdict | null => {
@@ -91,12 +93,16 @@ export function adminCommandVerdict(command: string, ctx?: AdminCommandContext):
     const { text, bodies } = splitHeredocs(source);
     const { tokens, nested } = tokenize(text, tokenizePosix(ctx), reading);
     let words: Word[] = [];
-    const verdictForCmd = (cmd: Word[]): AdminVerdict | null => {
+    // `/usr/bin/sud?` runs sudo: a wildcard that could spell one of these names counts as it.
+    const verdictForCmd = (typed: Word[]): AdminVerdict | null => {
+      for (const cmd of readAs(typed, STOP_WORDS)) { const verdict = verdictForForm(cmd); if (verdict) return verdict; }
+      return null;
+    };
+    const verdictForForm = (cmd: Word[]): AdminVerdict | null => {
       if (cmd.length === 0) return null;
       const w = commandIndex(cmd, STOP_WORDS);
       if (w >= cmd.length) return null;
-      // `/usr/bin/sud?` runs sudo: a wildcard that could spell one of these names counts as it.
-      const name = wildcardProgram(cmd[w], STOP_WORDS) ?? baseName(cmd[w].value);
+      const name = baseName(cmd[w].value);
       const verdict = verdictForWord(name);
       if (verdict) return verdict;
       const args = cmd.slice(w + 1);
@@ -222,7 +228,9 @@ export function displayCommandFromSudoArgv(sudoArgv: string[]): string {
  *  `ctx` (review F3): tokenizes with the SAME platform rule
  *  `adminCommandVerdict` uses for the identical command text — previously
  *  hardcoded to POSIX regardless of platform. */
-export function visibleSudoLines(command: string, ctx?: AdminCommandContext): string[][] {
+export const visibleSudoLines = (command: string, ctx?: AdminCommandContext): string[][] => withinLimit(() => sudoLines(command, ctx), () => []);
+
+function sudoLines(command: string, ctx?: AdminCommandContext): string[][] {
   const lines: string[][] = [];
   if (tooHardToRead(command, tokenizePosix(ctx))) return lines;
 

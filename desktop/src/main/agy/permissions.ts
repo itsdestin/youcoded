@@ -2,14 +2,13 @@
 // native broker publishes (so hook-dispatcher / ToolCard draw it unchanged), and turns the card's answer back into an ACP option.
 // Standalone and injected (no IPC, no Electron): AgyManager owns one and wires it to the real publishers.
 import os from 'node:os';
-import { adminCommandVerdict } from '../harness/tools/admin-command';
-import { destructiveRmVerdict } from '../harness/tools/rm-target';
-import { secretPathVerdict } from '../harness/tools/bash-secret-paths';
+import { judgeCommand } from '../harness/tools/command-judgement';
 import { protectedConfigStop } from '../harness/tools/protected-config-bash';
 import { checkPathGuard } from '../harness/tools/guards';
 import { decidePermission } from '../harness/permission-engine';
 import { rememberedRulesFor } from '../harness/harness-session';
 import { agyRuleScope, fromSubAgent, grantTargetOf, singledOut, strictShell, type GrantTarget } from './grants';
+import type { Allowance } from '../../shared/work-limit';
 import { DESTRUCTIVE_DENY_LIST, type PermissionRule } from '../../shared/permission-types';
 import { agyGrantOptions } from '../../shared/agy-grant-options';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
@@ -37,21 +36,12 @@ export interface AgyPermissionDeps {
 
 interface OpenAsk { sessionId: string; /** The card is on screen. False while a saved answer may still settle it unseen. */ shown: boolean; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" on this card would cover; null = not offered. */ grant: GrantTarget | null }
 
-/** The command as the "always asks" list reads it: each blank run as one. WHY: its patterns hold single spaces, so `git   push` would get a card without the warning. It can only match more this way. */
-const forDenyList = (command: string): string => command.replace(/\s+/g, (run) => (/[\n\r]/.test(run) ? '\n' : ' '));
-
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
-function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { floorStop?: FloorStop; external: boolean } {
-  const home = os.homedir();
+function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { readonly floorStop?: FloorStop; external: boolean; work?: Allowance } {
   if (toolName === 'Bash' && typeof input.command === 'string') {
-    const command = input.command;
-    if (adminCommandVerdict(command)) return { floorStop: 'admin', external: false };
-    const rm = destructiveRmVerdict(command, { cwd, home });
-    if (rm) return { floorStop: rm.kind, external: false };
-    const secret = secretPathVerdict(command, { cwd, home });
-    if (secret) return { floorStop: secret.kind, external: false };
-    return { floorStop: protectedConfigStop('Bash', command, cwd, true), external: false };
+    const judged = judgeCommand(input.command, { cwd, home: os.homedir() });
+    return { get floorStop() { return judged.admin ? 'admin' : judged.floor; }, external: false, work: judged.work };
   }
   if (toolName === 'Edit' || toolName === 'Write' || toolName === 'Read') {
     // WHY unknown target = outside the folder: agy named no path, so nothing can be checked against the folder or the secret guard.
@@ -110,13 +100,16 @@ export class AgyPermissions {
     const own = this.deps.appTools?.judge(sessionId, ask);
     if (own?.action === 'allow') { this.deps.answer(sessionId, ask.requestId, { optionId: this.optionFor(ask, 'allow') }); return; }
     const checked = ask.checkAs ?? ask;
-    const { floorStop, ...floor } = floorFor(checked.toolName, checked.toolInput, cwd);
-    const external = floor.external || own?.external === true;
+    const stop = floorFor(checked.toolName, checked.toolInput, cwd);
+    const { work } = stop;
+    const external = stop.external || own?.external === true;
     const subject = subjectOf(ask.toolName, ask.toolInput);
     const context = { cwd, powershell: strictShell() };
     // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
-    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, ask.toolName === 'Bash' ? forDenyList(subject) : subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
+    const inList = (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context, work).denyListed);
+    const floorStop = stop.floorStop; // asked after the list, which may have used up the work (command-judgement.ts)
+    const denyListed = !!floorStop || inList;
     // WHY never when `own`: YouCoded's own tools keep their own rules, and a saved answer must not stand in for them.
     const grant = own || floorStop || external || singledOut(ask.meta) ? null : this.grantFor(ask, known);
     const open: OpenAsk = { sessionId, shown: false, ask, cwd, floorStop, external, denyListed, grant: fromSubAgent(ask.call) ? null : grant };
@@ -126,7 +119,8 @@ export class AgyPermissions {
       try { rules = await this.deps.rulesFor(agyRuleScope(cwd)); } catch (error) { this.deps.log?.('agy remembered rules unreadable; asking', { error: String(error) }); }
       // WHY the same engine and layers as native (no mode rules, the deny-list, then remembered rules on top): a remembered grant
       // beats the deny-list exactly as it does there, and no match is an ask. Floors were judged above and never reach this.
-      const verdict = decidePermission(grant.toolName, grant.subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, context);
+      const verdict = decidePermission(grant.toolName, grant.subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: rules }, context, work);
+      if (stop.floorStop !== floorStop) Object.assign(open, { floorStop: stop.floorStop, denyListed: true, grant: null }); // the saved rules used it up
       // WHY downloadGuard asks: that rule holds only while the app itself runs the download and checks every redirect; agy runs this one.
       if (verdict.action === 'allow' && !verdict.downloadGuard && this.open.has(ask.requestId)) {
         // WHY silent: no card was ever published for it, so there is nothing for the renderer to clear.

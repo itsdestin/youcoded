@@ -8,6 +8,7 @@
 import { DESTRUCTIVE_DENY_LIST, sameRule } from './permission-types';
 import type { PermissionRule } from './permission-types';
 import { grantAdmitsHostile, ruleMatches } from './subject-glob';
+import { spend, withinLimit } from './work-limit';
 import { EXACT_ONLY_REASON, riskyVariant, safeFamilyOf, type SafeFamily } from './bash-risky-variants';
 import { splitChain, plainCdTarget } from './bash-chain';
 import { downloadHostPattern, downloadHostVerdict } from './download-host';
@@ -422,7 +423,10 @@ export function bashNoGrantNote(command: string): string | null {
  *
  *  An EMPTY array means no "Always allow" may be offered at all — the caller must
  *  suppress the button, not fall back to something. */
-export function bashGrantOptions(command: string, opts: { chains?: boolean } = {}): GrantOption[] {
+export const bashGrantOptions = (command: string, opts: { chains?: boolean } = {}): GrantOption[] => withinLimit(() => grantOptions(command, opts), () => []);
+
+function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[] {
+  spend(command.length);
   const tokens = tokenize(command);
   if (tokens.length === 0) return [];
 

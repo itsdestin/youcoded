@@ -20,6 +20,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import { canonicalize, realpathNearestSync } from './guards';
+import { spend } from '../../../shared/work-limit';
 
 /** Home-relative folders guarded except for their DATA names (lowercase). The last three are YouCoded's
  *  own userData folder on Linux / macOS / Windows. */
@@ -82,6 +83,7 @@ const END_OF_PATH = /["'\s)`;&|<>$,]/g;
  *  an argument we cannot resolve): does it name a protected control file or folder? Data names under the two
  *  guarded roots do not count, so `python3 … ~/.youcoded/sessions/…` is not a mention. */
 export function mentionsProtectedConfig(text: string): boolean {
+  spend(20 + text.length);
   const lower = text.toLowerCase();
   const roots: Array<[RegExp, (seg: string) => boolean]> = [
     [/(?<![\w.-])\.youcoded(?![\w])/g, isYoucodedData],
@@ -125,10 +127,10 @@ export function homeForms(cwd: string): string[] {
  *  it really leads (a link in the project pointing at ~/.youcoded/permissions.json counts).
  *  `followLinks: false` skips the link lookup (a filesystem call) for a path that is only being
  *  looked at, never a write target. */
-export function isProtectedConfigPath(rawPath: string, cwd: string, followLinks = true, homes = homeForms(cwd)): boolean {
+export function isProtectedConfigPath(rawPath: string, cwd: string, followLinks = true, homes = homeForms(cwd), folders?: Map<string, string | null>): boolean {
   const typed = canonicalize(rawPath, cwd);
   if (isProtectedConfigCanonical(typed, homes)) return true;
   if (!followLinks) return false;
-  const real = realpathNearestSync(path.resolve(cwd, rawPath));
+  const real = realpathNearestSync(path.resolve(cwd, rawPath), folders);
   return !!real && isProtectedConfigCanonical(canonicalize(real, cwd), homes);
 }

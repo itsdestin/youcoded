@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { readOnlyVerdict } from '../src/shared/safe-readonly-commands';
 import { readOnlyChecksFor, expandWildcards } from '../src/main/harness/tools/readonly-guard';
-import { cost } from '../src/shared/wildcard-match';
+import { cost } from '../src/shared/work-limit';
 
 const safe = (c: string) => readOnlyVerdict(c).safe;
 

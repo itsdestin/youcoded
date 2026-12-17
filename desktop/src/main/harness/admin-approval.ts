@@ -1,6 +1,7 @@
 import { DESTRUCTIVE_DENY_LIST, type PermissionDecision } from '../../shared/permission-types';
 import { ruleMatches } from '../../shared/subject-glob';
-import { baseName, commandIndex, FIND_EXEC, INTERPRETERS, SHELL_FEEDERS, splitHeredocs, tokenize, type Word } from './tools/shell-words';
+import { withinLimit, type Allowance } from '../../shared/work-limit';
+import { baseName, commandIndex, FIND_EXEC, INTERPRETERS, SHELL_FEEDERS, splitHeredocs, tokenize, type Word } from '../../shared/shell-words';
 
 const SUDO = new Set(['sudo']);
 
@@ -35,9 +36,9 @@ function canWaiveAdminAsk(command: string): boolean {
 /** Waive only the admin toll. Explicit denies and protected-path floors remain;
  * an exact remembered approval may cover a compound command because the person
  * explicitly approved that whole literal command, not just its sudo step. */
-export function applyAdminApproval(configured: PermissionDecision, command: string, allowed: boolean): PermissionDecision {
+export function applyAdminApproval(configured: PermissionDecision, command: string, allowed: boolean, work?: Allowance): PermissionDecision {
   if (!allowed || configured.action === 'deny') return configured;
-  return configured.passwordlessAdminExact === true || canWaiveAdminAsk(command)
+  return configured.passwordlessAdminExact === true || withinLimit(() => canWaiveAdminAsk(command), () => false, work)
     ? { ...configured, action: 'allow', denyListed: false }
     : { ...configured, action: 'ask', denyListed: true };
 }

@@ -11,7 +11,9 @@ import { riskyVariant } from './bash-risky-variants';
 import { readOnlyVerdict } from './safe-readonly-commands';
 import { downloadHostRuleCovers } from './download-host';
 import { folderRuleCovers } from './edit-grants';
-import { cost, wildcardMatches, wildcardParts } from './wildcard-match';
+import { singleCommands } from './shell-words';
+import { spend, withinLimit } from './work-limit';
+import { wildcardMatches, wildcardParts } from './wildcard-match';
 
 export function subjectMatches(subject: string, pattern?: string): boolean {
   return pattern === undefined || wildcardMatches(pattern, subject);
@@ -28,7 +30,7 @@ const GIT_LONG_OPTION = /^--[a-z][\w-]*(?:=|$)/i;
 /** Where git's own options before its subcommand end, reading from `at` (just after the word `git`). */
 function skipGitOptions(command: string, at: number): number {
   const isEnd = (i: number) => i >= command.length || /\s/.test(command[i]);
-  const past = (i: number, stop: RegExp) => { while (i < command.length && !stop.test(command[i])) { cost.steps++; i++; } return i; };
+  const past = (i: number, stop: RegExp) => { while (i < command.length && !stop.test(command[i])) { spend(1); i++; } return i; };
   /** The end of a value starting at `i` (quoted, or up to a space or a joining sign), or -1 when something is stuck to it. */
   const valueEnd = (i: number): number => {
     const quote = command[i] === '"' || command[i] === "'" ? command.indexOf(command[i], i + 1) : -1;
@@ -60,13 +62,13 @@ function normalizeCommandForDenyList(command: string): string {
   let out = '';
   let copied = 0;
   for (let i = 0; i < command.length; i++) {
-    cost.steps++;
+    spend(1);
     const leads = /[;&|\n(`]/.test(command[i]);
     if (i > 0 && !leads) continue;
     let start = leads ? i + 1 : i;
-    while (start < command.length && /\s/.test(command[start])) { cost.steps++; start++; }
+    while (start < command.length && /\s/.test(command[start])) { spend(1); start++; }
     let end = start;
-    while (end < command.length && !/[\s;&|()`]/.test(command[end])) { cost.steps++; end++; }
+    while (end < command.length && !/[\s;&|()`]/.test(command[end])) { spend(1); end++; }
     const word = command.slice(start, end);
     const program = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
     if (/^(?:git|rm|rmdir|sudo)$/i.test(program) && (end >= command.length || /\s/.test(command[end]))) {
@@ -80,6 +82,13 @@ function normalizeCommandForDenyList(command: string): string {
 }
 /** The last one read: every rule of the list asks about the same command. */
 let normalized: { command: string; text: string } | null = null;
+
+let single: { command: string; lines: string[] } | null = null;
+/** The last one read is kept, for the same reason. */
+function commandsOf(command: string): string[] {
+  if (single?.command !== command) single = { command, lines: singleCommands(command) };
+  return single.lines;
+}
 
 /** Each one starts a SECOND command, or redirects the first one's output.
  *  subjectMatches compiles '*' to [\s\S]* on purpose — that is what lets the
@@ -143,7 +152,10 @@ export interface MatchContext {
  *  Every decision path must go through here — the engine AND the renderer's
  *  deny-list classifier — or the two will eventually disagree about what a rule
  *  covers, which is the bug the shared location of this file exists to prevent. */
-export function ruleMatches(rule: PermissionRule, subject: string, context: MatchContext = {}): boolean {
+export const ruleMatches = (rule: PermissionRule, subject: string, context: MatchContext = {}): boolean =>
+  withinLimit(() => covers(rule, subject, context), () => rule.action !== 'allow'); // too much work to tell: ask
+
+function covers(rule: PermissionRule, subject: string, context: MatchContext): boolean {
   // Exact: byte-for-byte, no regex, no metacharacter interpretation, and
   // case-SENSITIVE — the 'i' flag in subjectMatches is a widening the exact
   // promise cannot afford ('RM -rf /' is not 'rm -rf /' on the platforms Bash
@@ -176,7 +188,10 @@ export function ruleMatches(rule: PermissionRule, subject: string, context: Matc
   // path and git's leading options removed.
   const isAskBash = rule.tool === 'Bash' && rule.action === 'ask' && rule.pattern !== undefined;
   if (!subjectMatches(subject, rule.pattern)
-    && !(isAskBash && subjectMatches(normalizeCommandForDenyList(subject), rule.pattern))) return false;
+    && !(isAskBash && (subjectMatches(normalizeCommandForDenyList(subject), rule.pattern)
+      // A pattern that starts with a program is also tried on each command in the line (`git add .`, new line, `git   push`). The ones
+      // that start with `*` already look everywhere in the text.
+      || (!rule.pattern!.startsWith('*') && commandsOf(subject).some((line) => subjectMatches(line, rule.pattern)))))) return false;
 
   const pattern = rule.pattern;
   // The safety rules narrow WILDCARD BASH GRANTS only:

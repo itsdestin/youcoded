@@ -233,8 +233,11 @@ describe('what is never covered', () => {
       expect(seen, cmd.slice(0, 30)).toBe('card');
       expect(card!.payload, cmd.slice(0, 30)).toMatchObject({ floorStop, denyListed: true });
     }
+    // Read to the end, so it can be remembered again, as in a native chat.
+    expect((await c.raise(command(`ls ${r('*a', 60)}`))).card!.payload.permission_suggestions).toBeDefined();
     const padded = await c.raise(command(`ls;${r('\n', 5000)}git${r(' ', 5000)}push`));
     expect(padded.seen).toBe('card');
+    expect(padded.card!.payload.denyListed).toBe(true);
     expect((await c.raise(command(`git${r(' ', 40)}push`))).card!.payload.denyListed).toBe(true); // the "always asks" list reads blanks as one
   });
 
