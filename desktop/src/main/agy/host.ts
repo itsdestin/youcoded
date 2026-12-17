@@ -21,8 +21,8 @@ type Client = AgyAcpClient;
 const ASK_CANCELLED = { outcome: { outcome: 'cancelled' } };
 /** How long one Compact may take before YouCoded gives up on it (agy reports no progress and sets no limit of its own). */
 export const COMPACT_LIMIT_MS = 10 * 60_000;
-/** After giving up and asking agy to cancel: how long it gets to answer before its process is replaced. */
-const COMPACT_CANCEL_WAIT_MS = 10_000;
+/** After asking agy to cancel (Stop, or a Compact past its limit): how long it gets to end the turn before its process is replaced. */
+export const CANCEL_WAIT_MS = 10_000;
 /** The only thing we know at the limit. WHY no cause: agy said nothing. */
 const COMPACT_UNFINISHED = 'Compacting did not finish.';
 export type AgyHostState = 'starting' | 'idle' | 'running' | 'dead';
@@ -119,10 +119,13 @@ export class AgyHost {
   private acts = 0;
   /**
    * The Compact under way. `spoke` = agy also put something on screen during it; `sent` = its /compact was written to agy (until then a Stop
-   * ends it here, through `halt`, because agy has no turn to cancel).
+   * ends it here, through `halt`, because agy has no turn to cancel); `stopped` = the person pressed Stop.
    */
-  private compacting: { id: string; spoke: boolean; sent: boolean; halt: (why: 'stopped' | 'limit') => void } | null = null;
+  private compacting: { id: string; spoke: boolean; sent: boolean; stopped: boolean; halt: (why: 'stopped' | 'limit') => void } | null = null;
   private clearing: Promise<AgyControlResult> | null = null;
+  /** The running turn is being cancelled (cancelTurn). What the person sends or asks for meanwhile comes after it. */
+  private stopping: Promise<void> | null = null;
+  private turnOver: (() => void) | null = null;
   /** Whether this agy conversation holds anything yet. A /compact in an empty one is answered by the model as a question (measured), so it is never sent. */
   private hasContent = false;
   private replaying = false;
@@ -178,6 +181,7 @@ export class AgyHost {
   private setState(next: AgyHostState): void {
     if (this.state === next) return;
     this.state = next;
+    if (next !== 'running') this.turnOver?.();
     this.options.onStateChange?.(next);
   }
 
@@ -467,6 +471,7 @@ export class AgyHost {
         client.setRequestHandler(null);
         await client.close().catch(() => { /* benign: close() already ended stdin; a failure here leaves nothing more to clean up */ }); }
       this.setState('dead');
+      await this.stopping; // a process that was being replaced must be gone too
     })();
     return this.destroying;
   }
@@ -507,6 +512,8 @@ export class AgyHost {
   async send(text: string, attachments: AcpContentBlock[] = []): Promise<AgySendResult> {
     // WHY refused, not folded in: the built-in assistant refuses a message while it compacts and the draft stays in the box; agy would steer it into the summary.
     if (this.compacting) return { status: 'not-sent', reason: 'Antigravity is compacting this conversation.', compacting: true };
+    // WHY not joined to the turn, as a message mid-turn is: the person has just stopped that one, so this starts the next.
+    if (this.stopping) await this.stopping;
     if (this.clearing) {
       const cleared = await this.clearing;
       // WHY not sent: the person wrote it for a fresh conversation; after a failed Clear it would land in the old one.
@@ -609,6 +616,7 @@ export class AgyHost {
   async compact(focus?: string): Promise<AgyControlResult> {
     // WHY waited for: "your assistant is still working" would be false during a Clear, and its Stop would do nothing.
     if (this.clearing) await this.clearing;
+    if (this.stopping && !this.compacting) await this.stopping;
     if (this.destroyed) return { ok: false, reason: 'not-live' };
     // WHY reviving too: a stopped agy is restarted only for a message (or a Compact) that is already on its way and comes first.
     if (this.inFlight > 0 || this.compacting || this.clearing || this.reviving) return { ok: false, reason: 'turn-in-flight' };
@@ -618,7 +626,7 @@ export class AgyHost {
     // WHY claimed before anything is awaited: a message sent in the same moment must be refused, not slipped in ahead.
     let halt!: (why: 'stopped' | 'limit') => void;
     const halted = new Promise<'stopped' | 'limit'>((resolve) => { halt = resolve; });
-    const operation = { id: randomUUID(), spoke: false, sent: false, halt };
+    const operation = { id: randomUUID(), spoke: false, sent: false, stopped: false, halt };
     this.compacting = operation;
     this.acts += 1;
     this.options.onCompaction?.({ phase: 'start', id: operation.id, startedAt: Date.now() });
@@ -626,8 +634,7 @@ export class AgyHost {
       this.options.onCompaction?.({ phase: 'end', id: operation.id, outcome });
       return { ok: false, reason, ...(detail ? { detail } : {}) };
     };
-    const after = this.options.later ?? later;
-    const cancelTimers = [after(() => halt('limit'), COMPACT_LIMIT_MS)];
+    const cancelLimit = (this.options.later ?? later)(() => halt('limit'), COMPACT_LIMIT_MS);
     try {
       if (this.state === 'dead') {
         const revived = await Promise.race([this.revive(), halted]);
@@ -647,27 +654,17 @@ export class AgyHost {
       this.setState('running');
       const text = focus?.trim() ? `/compact ${focus.trim()}` : '/compact';
       const answer = client.prompt(sessionId, [{ type: 'text', text }]).then((result) => ({ result }), (error: unknown) => ({ error }));
-      let reply = await Promise.race([answer, halted]);
-      const overLimit = typeof reply === 'string';
-      if (typeof reply === 'string') {
-        // The limit. Ask agy to stop, like the Stop button; its answer normally follows at once and the same agy goes on.
-        this.cancelAsks();
-        client.cancel(sessionId);
-        reply = await Promise.race([answer, new Promise<'limit'>((resolve) => { cancelTimers.push(after(() => resolve('limit'), COMPACT_CANCEL_WAIT_MS)); })]);
-      }
-      if (typeof reply === 'string') {
-        // WHY the process is replaced: agy still holds the unanswered /compact, so a next message would be folded into it and wait too.
-        // Closed before the chat is released; the next message resumes the same conversation in a new process.
-        this.turnEnded(client, () => this.translator.endCompaction({ stopReason: 'cancelled' }, operation.id, operation.spoke));
-        await this.discard(client);
-        this.setState('dead');
-        return ended('failed', 'error', COMPACT_UNFINISHED);
-      }
+      const first = await Promise.race([answer, halted]);
+      const overLimit = typeof first === 'string';
+      if (overLimit) void this.cancelTurn();
+      // WHY only `answer` is waited for: agy normally gives it at once, and when its process is replaced instead, that ends the request too.
+      const reply = typeof first === 'string' ? await answer : first;
       if ('error' in reply) {
         const { error } = reply;
         const ours = client === this.client;
         this.turnEnded(client, () => this.translator.compactionFailed(error, operation.spoke));
         if (overLimit) return ended('failed', 'error', COMPACT_UNFINISHED);
+        if (!ours && operation.stopped) return ended('cancelled', 'interrupted');
         if (isSignedOut(error)) { if (ours) this.offerSignIn(error, operation.spoke); }
         else if (ours && !(error instanceof AgyProcessError)) this.options.onTurnFailed?.(); // a used-up plan is named here as after a message
         return ended('failed', 'error', agentWords(error));
@@ -680,7 +677,7 @@ export class AgyHost {
       if (result.stopReason === 'cancelled') return ended('cancelled', 'interrupted');
       this.options.onTurnFailed?.();
       return ended('failed', 'error', `Antigravity ended early (${String(result.stopReason)}).`);
-    } finally { for (const cancel of cancelTimers) cancel(); this.compacting = null; }
+    } finally { cancelLimit(); this.compacting = null; }
   }
 
   /** A Compact or Clear failed. WHY a card of its own when nobody is signed in: "Couldn't compact" alone would not say what to do about it. */
@@ -697,6 +694,7 @@ export class AgyHost {
     if (this.destroyed) return Promise.resolve({ ok: false, reason: 'not-live' });
     // WHY the same answer: pressed twice, or on two screens, it is one Clear; refusing the second would say the assistant is still working.
     if (this.clearing) return this.clearing;
+    if (this.stopping && !this.compacting) return this.stopping.then(() => this.clear());
     if (this.inFlight > 0 || this.compacting || this.reviving) return Promise.resolve({ ok: false, reason: 'turn-in-flight' });
     if (this.state === 'starting') return Promise.resolve({ ok: false, reason: 'error', detail: 'This conversation has not finished starting.' });
     this.acts += 1;
@@ -738,16 +736,50 @@ export class AgyHost {
     if (this.inFlight === 0 && this.state === 'running') this.setState('idle');
   }
 
-  /** Ask agy to stop the turn. The pending prompt then answers `cancelled`, which the translator turns into a user-interrupt. */
+  /** The person pressed Stop. The turn ends as a user-interrupt: when agy says so, or after CANCEL_WAIT_MS without it. Pressed again, it is the same Stop. */
   stop(): boolean {
     // WHY: a Compact that is still reopening agy has nothing to cancel there yet; without this the Stop was lost and /compact was sent anyway.
     if (this.compacting && !this.compacting.sent) { this.compacting.halt('stopped'); return true; }
-    const client = this.client;
-    if (!client || !this.acpSessionId || this.state !== 'running') return false;
+    if (!this.client || !this.acpSessionId || this.state !== 'running') return false;
+    if (this.compacting) this.compacting.stopped = true;
+    void this.cancelTurn();
+    return true;
+  }
+
+  /**
+   * Cancel the running turn, for Stop and for a Compact past its limit: agy is asked, and normally ends the turn at once. If it has not after
+   * CANCEL_WAIT_MS, the turn is ended here and the process replaced. WHY replaced: agy still holds the unanswered prompt, so a next message
+   * would be folded into it and wait too. The next message resumes the same conversation in a new process. Never rejects.
+   */
+  private cancelTurn(): Promise<void> {
     // WHY the open asks are answered `cancelled` here: ACP expects a pending request_permission to be answered when the turn is
     // cancelled. Without it the turn ended but the card stayed open (confirmed against the real agy).
     this.cancelAsks();
-    return client.cancel(this.acpSessionId);
+    this.stopping ??= (async () => {
+      const client = this.client!;
+      let forget!: () => void;
+      const over = new Promise<true>((resolve) => { this.turnOver = () => resolve(true); });
+      const late = new Promise<false>((resolve) => { forget = (this.options.later ?? later)(() => resolve(false), CANCEL_WAIT_MS); });
+      client.cancel(this.acpSessionId!);
+      const ended = await Promise.race([over, late]);
+      forget();
+      this.turnOver = null;
+      if (ended || client !== this.client) return;
+      const { compacting } = this;
+      this.unconfirmed();
+      // Every message joined into the turn ends with it: one Stop, one ending.
+      while (this.inFlight > 1) { this.inFlight -= 1; this.translator.steerRejected(); }
+      this.turnEnded(client, () => compacting ? this.translator.endCompaction({ stopReason: 'cancelled' }, compacting.id, compacting.spoke) : this.translator.endPrompt({ stopReason: 'cancelled' }));
+      const closed = this.discard(client);
+      this.setState('dead');
+      await closed; // the chat is released only when the old process is gone: two must never hold one conversation
+    })().finally(() => { this.stopping = null; });
+    return this.stopping;
+  }
+
+  /** Messages agy never confirmed, when its process ends or is given up on: nobody can say whether it had them. */
+  private unconfirmed(): void {
+    for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
   }
 
   private onNotification(n: AgyNotification): void {
@@ -809,7 +841,7 @@ export class AgyHost {
     if (this.destroyed) return;
     const wasStarting = this.state === 'starting';
     this.inFlight = 0;
-    for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
+    this.unconfirmed();
     if (info.signal) this.drift('process ended by a signal', info.signal); // the chat's own line leaves the name out
     if (!wasStarting) this.emit(this.translator.processExited(info));
     this.setState('dead');
@@ -825,7 +857,7 @@ export class AgyHost {
       this.drift('unanswerable request', request.method, tool);
       return Promise.reject(new AcpRpcError(-32601, `Method not found: ${request.method}`));
     }
-    if (client !== this.client || this.destroyed) return Promise.resolve(ASK_CANCELLED);
+    if (client !== this.client || this.destroyed || this.stopping) return Promise.resolve(ASK_CANCELLED); // WHY while stopping: nothing new is asked about a turn the person ended
     this.firstPromptAccepted();
     const params = request.params as unknown as AcpPermissionRequest;
     let translation: ReturnType<AcpTranslator['permissionRequest']>;
@@ -855,7 +887,7 @@ export class AgyHost {
 
   /** agy's `elicitation/create`: a question card (onQuestion) that waits for `respondQuestion`. A form we cannot draw is declined, and said so. */
   private askQuestion(client: Client, request: AgyAgentRequest): Promise<unknown> {
-    if (client !== this.client || this.destroyed) return Promise.resolve(QUESTION_CLOSED.reply);
+    if (client !== this.client || this.destroyed || this.stopping) return Promise.resolve(QUESTION_CLOSED.reply);
     this.firstPromptAccepted();
     const fields = parseQuestionForm(request.params);
     const callId = isRecord(request.params) && typeof request.params.toolCallId === 'string' && request.params.toolCallId !== '' ? request.params.toolCallId : undefined;

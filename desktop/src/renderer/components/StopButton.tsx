@@ -1,10 +1,9 @@
 import type { SessionProvider } from '../../shared/types';
-import React, { useContext, useMemo } from 'react';
+import React, { useContext } from 'react';
 import { Button } from './ui/Button';
 import { useOptionalChatStore } from '../state/chat-context';
-import { stopTurn } from '../state/phone-actions';
+import { stopTurn, turnWatchOf } from '../state/phone-actions';
 import { usePendingKeys } from '../state/pending-action';
-import { isAgyCompacting } from '../hooks/useStreamingGate';
 
 /** How the button moves while the turn is working. Three candidates are under
  *  review (docs/archive/design/2026-09-10-stop-button-alive/); the workbench's
@@ -50,19 +49,15 @@ interface StopButtonProps {
  */
 export default function StopButton({ sessionId, provider, visible, live = false }: StopButtonProps) {
   const motion = useContext(StopMotionContext);
-  // One-core R6-2: on a phone the stop is drawn at once ("stopping": still, and not pressable twice) and the computer's own end of the turn takes it away.
+  // One-core R6-2: on a phone (and on every screen for Antigravity) the stop is drawn at once ("stopping": still, and not pressable twice) and the computer's own end of the turn takes it away.
   const store = useOptionalChatStore();
   const stopping = usePendingKeys('stop:').has(`stop:${sessionId}`);
-  const turn = useMemo(() => store ? {
-    running: () => { const s = store.getSession(sessionId); return s.isThinking || isAgyCompacting(s, provider); },
-    subscribe: (cb: () => void) => store.subscribeSession(sessionId, cb),
-  } : null, [store, sessionId, provider]);
   if (!visible) return null;
   return (
     <Button
       size="icon"
       aria-label="Stop generating"
-      onClick={() => stopTurn({ sessionId, provider, turn })}
+      onClick={() => stopTurn({ sessionId, provider, turn: store && turnWatchOf(store, sessionId, provider) })}
       disabled={stopping}
       aria-busy={stopping}
       // WHY round (deck Q-3, 2026-09-10): Stop and Send were two identical filled

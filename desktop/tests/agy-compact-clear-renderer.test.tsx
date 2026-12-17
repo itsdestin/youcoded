@@ -10,13 +10,14 @@ vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-prob
 import { AGY_COMMAND_EVENT } from '../src/renderer/state/agy-side-feed';
 import { resetAgySideForTests } from '../src/renderer/state/agy-side-store';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+import { resetPendingForTests } from '../src/renderer/state/pending-action';
 import { AGY_ID, agySession, mountAgyApp } from './helpers/mount-agy-app';
 
 // WHY warmed here: importing the whole App is a one-time cost (test-suite-hygiene), never paid inside the first test.
 beforeAll(async () => { await import('../src/renderer/App'); }, 60_000);
 vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
 budgetCpuPerTest();
-beforeEach(() => { resetAgySideForTests(); });
+beforeEach(() => { resetAgySideForTests(); resetPendingForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function mount() {
@@ -67,6 +68,16 @@ describe('Compact and Clear in an Antigravity chat', () => {
     expect(box.send).not.toHaveBeenCalled();
     type('/goal ship it');
     await waitFor(() => expect(box.send).toHaveBeenCalledWith(AGY_ID, '/goal ship it', [], expect.any(String)));
+  });
+
+  it('Escape in a running chat shows on the Stop button that Stop was heard, like a press of the button', async () => {
+    const box = await mount();
+    type('my first words');
+    const stop = await screen.findByRole('button', { name: 'Stop generating' });
+    expect(stop).not.toHaveAttribute('data-stopping');
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(stop).toHaveAttribute('data-stopping', 'true');
+    expect(box.interrupt).toHaveBeenCalledTimes(1);
   });
 
   it('nothing is cleared on screen until the computer says so, and a Clear that fails says it in the chat', async () => {

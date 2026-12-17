@@ -21,6 +21,7 @@ import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, no
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
 import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand, stopClaudeTurn } from './state/claude-control';
+import { stopTurn, turnWatchOf } from './state/phone-actions';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
@@ -3449,8 +3450,13 @@ function AppInner() {
         // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
         case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
         case 'shell': return; // the terminal view already forwards Escape to the shell itself
-        // WHY native.interrupt: main routes it to `session/cancel` for an Antigravity chat (ipc/native.ts); one Stop channel, no new surface.
-        case 'antigravity': window.claude.native.interrupt(s.activeSessionId); return;
+        // WHY the Stop button's own function: agy can take seconds to act, and the button then shows that Stop was heard. No watch
+        // in an idle chat: there is nothing to show or to say about it.
+        case 'antigravity': {
+          const turn = turnWatchOf(chatStore, s.activeSessionId, s.provider);
+          stopTurn({ sessionId: s.activeSessionId, provider: s.provider, turn: turn.running() ? turn : null });
+          return;
+        }
       }
     };
     // Bubble phase on purpose — EscCloseProvider owns capture phase, and we

@@ -22,7 +22,7 @@ import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import type { ChatAction } from '../src/renderer/state/chat-types';
 import { setConnectionMode } from '../src/renderer/platform';
 import { isPending, resetPendingForTests, registerPendingResume, reconcilePending, confirmPending, runPending } from '../src/renderer/state/pending-action';
-import { stopTurn, answerPermission, STOP_SETTLE_MS } from '../src/renderer/state/phone-actions';
+import { stopTurn, turnWatchOf, answerPermission, STOP_SETTLE_MS } from '../src/renderer/state/phone-actions';
 import { closeSession, setNativeModeNow, cycleClaudeModeNow } from '../src/renderer/state/phone-session-actions';
 import { sendToNative, sendToClaudeCode, canDrawSendNow, CC_SEND_CHECK_MS } from '../src/renderer/state/submit-outgoing';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
@@ -117,6 +117,30 @@ describe('Stop', () => {
     stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatch(p) });
     expect(w.native.interrupt).toHaveBeenCalledWith(S);
     expect(w.session.sendInput).not.toHaveBeenCalled();
+  });
+
+  it('an Antigravity chat shows that Stop was heard on the computer too, because agy may take ten seconds; a Claude Code chat there is unchanged', async () => {
+    vi.useFakeTimers();
+    const w = wire();
+    setConnectionMode('local');
+    const p = mounted(<StopButton sessionId={S} provider="antigravity" visible live />);
+    turnRunning(p as unknown as ReturnType<typeof phone>);
+    const button = screen.getByRole('button', { name: 'Stop generating' });
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('data-stopping', 'true');
+    act(() => stopTurn({ sessionId: S, provider: 'antigravity', turn: turnWatchOf(p.store, S, 'antigravity') })); // Escape, pressed as well
+    expect(w.native.interrupt).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); }); // the ten seconds, and time to replace the program
+    expect(chatNotice()).toBeUndefined();
+    expect(button).toHaveAttribute('data-stopping', 'true');
+    // The turn ends and a message sent meanwhile starts the next one in the same redraw: the new turn can be stopped again.
+    act(() => p.store.dispatchMany([interrupt(), { type: 'TRANSCRIPT_USER_MESSAGE', sessionId: S, uuid: 'u2', text: 'and now this', timestamp: 10 } as ChatAction]));
+    expect(p.session().isThinking).toBe(true);
+    expect(button).not.toHaveAttribute('data-stopping');
+
+    expect(isPending(`stop:${S}`)).toBe(false);
+    act(() => stopTurn({ sessionId: S, provider: 'claude', turn: turnWatchOf(p.store, S, 'claude') }));
+    expect(isPending(`stop:${S}`)).toBe(false);
   });
 
   it('INSTANT: the button is marked "stopping" the moment it is pressed, before the computer has said anything, and the stop is sent exactly once', () => {

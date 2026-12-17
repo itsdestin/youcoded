@@ -526,6 +526,20 @@ describe('Compact, Clear and Stop beside a running sub-agent', () => {
     await vi.waitFor(() => expect(ends()).toEqual(['stopped']));
   });
 
+  it('a Stop agy does not act on ends it too, when its process is replaced', async () => {
+    const timers: Array<() => void> = [];
+    const { r, lines, launched, ends } = withReports([[...opened('S'), out('session/prompt', 3), ...launch('S'), out('session/cancel')]], { later: (fn) => { timers.push(fn); return () => undefined; } });
+    await r.manager.create('c', { cwd: tmp });
+    await r.manager.send('c', 'go');
+    await launched();
+    lines[0](begun('S'));
+    r.manager.stop('c');
+    expect(ends()).toEqual([]);
+    timers[0]();
+    await vi.waitFor(() => expect(ends()).toEqual(['stopped']));
+    expect(r.types()).toContain('user-interrupt');
+  });
+
   it('a Compact agy never answers ends the one it started, when its process is replaced', async () => {
     const timers: Array<() => void> = [];
     const { r, lines, ends } = withReports([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), ...launch('S'), out('session/cancel')]], { later: (fn) => { timers.push(fn); return () => undefined; } });

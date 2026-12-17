@@ -2,8 +2,11 @@
 // App's own lists) and Send in submit-outgoing.ts; all five go through the one helper in pending-action.ts.
 //
 // Each function does exactly what the button did before whenever this screen is the computer's own window (local IPC, the round trip is invisible) and
-// does the instant version only on a phone, or on the Android app paired to a computer.
+// does the instant version only on a phone, or on the Android app paired to a computer. One exception: an Antigravity Stop is marked on every
+// screen, because agy itself can take up to ten seconds to act on it.
 import type { ChatAction, SessionChatState } from './chat-types';
+import type { ChatStore } from './chat-context';
+import { isAgyCompacting } from '../hooks/useStreamingGate';
 import { raiseNotice } from './raise-notice';
 import { STOP_OFFLINE, STOP_REFUSED, STOP_UNSURE } from '../utils/notice-words';
 import { stopClaudeTurn } from './claude-control';
@@ -13,8 +16,26 @@ import { runPending, optimisticScreen, connected } from './pending-action';
 /** A reply-less Stop waits this long for the record to show the turn ended before it asks the computer. */
 export const STOP_SETTLE_MS = 8000;
 
+/** An Antigravity Stop: main ends the turn after ten seconds if agy has not (agy/host.ts CANCEL_WAIT_MS), and a Compact's card a little later. */
+const AGY_STOP_SETTLE_MS = 20_000;
+
 /** What Stop needs to read from the record: is the turn still running, and tell me when the screen's copy changes. */
 export interface TurnWatch { running(): boolean; subscribe(notify: () => void): () => void }
+
+/**
+ * The turn running now. WHY the turn itself is remembered for Antigravity: a message sent while Stop is on its way starts the next turn the
+ * moment this one ends, and a screen that draws both at once would never see the chat idle.
+ */
+export function turnWatchOf(store: ChatStore, sessionId: string, provider: SessionProvider | undefined): TurnWatch {
+  const stopped = provider === 'antigravity' ? store.getSession(sessionId).currentTurnId : null;
+  return {
+    running: () => {
+      const s = store.getSession(sessionId);
+      return (s.isThinking && (stopped === null || s.currentTurnId === stopped)) || isAgyCompacting(s, provider);
+    },
+    subscribe: (cb) => store.subscribeSession(sessionId, cb),
+  };
+}
 
 /**
  * Stop the turn. On a phone the button changes at once (the helper's `stop:<session>` mark, which the button draws as "stopping") and the stop is sent; the
@@ -34,7 +55,8 @@ export function stopTurn(o: { sessionId: string; provider: SessionProvider | und
     }
   };
   const turn = o.turn;
-  if (!optimisticScreen() || !turn) { write(); return; }
+  const agy = o.provider === 'antigravity';
+  if (!(optimisticScreen() || agy) || !turn) { write(); return; }
   // A person's action is never held for later (contract row R2): say it was not sent, and let them press it again.
   // WHY the strip of THIS chat (waiting-notice T2): Stop is about the chat whose turn is running; the offline detail stays because it changes what you do.
   if (!connected()) { raiseNotice(o.sessionId, 'warn', 'stop-offline', STOP_OFFLINE); return; }
@@ -49,7 +71,7 @@ export function stopTurn(o: { sessionId: string; provider: SessionProvider | und
     undo(reason) {
       raiseNotice(o.sessionId, 'warn', 'stop-unconfirmed', reason.kind === 'refused' ? STOP_REFUSED : STOP_UNSURE);
     },
-    settleAfterMs: STOP_SETTLE_MS,
+    settleAfterMs: agy ? AGY_STOP_SETTLE_MS : STOP_SETTLE_MS,
   });
 }
 
