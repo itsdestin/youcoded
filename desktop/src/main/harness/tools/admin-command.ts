@@ -21,7 +21,7 @@ import {
   tokenize, commandIndex, readAs, inlineShellScript, baseName, splitHeredocs, SHELL_FEEDERS, WRAPPERS, FIND_EXEC, readingsOf, tooHardToRead,
   type Op, type Reading, type Word,
 } from '../../../shared/shell-words';
-import { withinLimit } from '../../../shared/work-limit';
+import { spend, withinLimit } from '../../../shared/work-limit';
 
 export interface AdminCommandContext {
   /** Injected for tests; defaults to the running platform. Windows has neither
@@ -114,6 +114,7 @@ function judgeAdmin(command: string, ctx?: AdminCommandContext): AdminVerdict | 
       // find runs the command that follows as its own process, the same shape
       // bash-secret-paths.ts already recurses into.
       if (name === 'find') {
+        spend(6 * args.length);
         for (let i = 0; i < args.length; i++) {
           if (!FIND_EXEC.has(args[i].value)) continue;
           const sub: Word[] = [];

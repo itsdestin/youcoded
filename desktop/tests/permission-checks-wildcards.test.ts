@@ -85,6 +85,7 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 
   // Text between `<<EOF` and `EOF` is only text, but with a plain EOF the shell still runs the `$(…)` in it.
   it.each([
+    // eslint-disable-next-line no-template-curly-in-string -- shell text
     ['cat <<EOF\n$(rm -rf ~)\nEOF', /^removal/], ['cat > a.md <<EOF\nx `cat .env` y\nEOF', /^secret-/], ['echo ${x:-$(cat .env)}', /^secret-/], ['echo "${x:-`cat .env`}"', /^secret-/], ['cat <<E"O"F\nx\nEOF\nrm -rf ~', /^removal/], ["cat <<E <<< x\nit's\nE\nrm -rf ~", /^removal/],
     ['echo "<<EOF"\nrm -rf ~\nEOF', /^removal/], ['echo "a << b"\nrm -rf ~', /^removal/], ['echo $((1<<n))\nrm -rf ~', /^removal/], ['echo "one\ntwo <<EOF"\nrm -rf ~\nEOF', /^removal/],
   ])('what a heredoc hides: %j', (command, expected) => { expect(stop(command)).toMatch(expected); });
@@ -144,6 +145,7 @@ describe('the always-asks list reads a line the way a shell does', () => {
   it.each([
     'git   push', 'git\tpush', 'git \\\n push', 'cd a\nrm -rf b', 'cd a\r\nrm -rf b', 'git add .\ngit commit -m x\ngit push', 'cd a&&rm -rf b', 'cd a;rm -rf b', 'true||rm b', 'ls|rm b', 'ls;git push', '(rm -rf b)', '{ ls;rm b; }', 'bash -c "rm -rf b"', "eval 'git push'",
     'A=1   git   push', 'A=1;git push', 'echo $(rm b)', 'echo `rm b`', 'bash <<EOF\ngit push\nEOF', 'ls | xargs rm', 'x&git push', 'git\t-C y\treset  --hard', "'rm' b", 'r\\m b', '>log git push', '/bin/r? b', 'env  A=1  rm  b', 'if true;then rm b;fi', 'sudo\tid',
+    // eslint-disable-next-line no-template-curly-in-string -- shell text
     'git 2>/dev/null push origin main', 'git >x push', 'git 2> x push', 'git push >x', '>a rm >b', 'function f { git\tpush; }; f', 'function f { rm b; }', 'git reset HEAD~1 --hard', 'git reset -q --hard', 'cat <<EOF\n$(rm b)\nEOF', 'cat <<EOF\n`git push`\nEOF', 'echo ${x:-$(rm b)}',
   ])('%j', (command) => { expect(listed(command)).toBe(true); });
   it.each([

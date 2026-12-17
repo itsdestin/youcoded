@@ -550,6 +550,7 @@ const ANY_REDIRECT = /^(?:\d+|&)?(?:>>?[|&]?|<>|<<<|<<-?|<&?)/;
 
 /** `>/dev/null rm -rf x` runs rm, and so does `rm >/dev/null -rf x`: the words that are not redirects. */
 function withoutRedirects(words: Word[], sign = REDIRECT): Word[] {
+  spend(4 * words.length);
   const left: Word[] = [];
   for (let i = 0; i < words.length; i++) {
     const found = words[i].bare?.[0] ? sign.exec(words[i].value) : null;
@@ -598,6 +599,27 @@ const SSH_VALUES = /^-[bcDEeFIiJLlmOopQRSWw]$/;
 const STDIN_FILE = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
 const READER_NAMES = ['python3', 'python', 'node', 'perl', 'ruby', 'ssh', ...SHELLS];
 
+/** `ssh host` and `ssh host bash`: the input runs on the other computer. */
+function farInput(args: string[]): 'far shell' | 'other' | null {
+  let k = 0;
+  while (k < args.length && args[k].startsWith('-')) {
+    if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
+    k += SSH_VALUES.test(args[k]) ? 2 : 1;
+  }
+  if (k + 1 >= args.length) return 'far shell';
+  const there = tokenize(args.slice(k + 1).join(' '), true).tokens;
+  const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
+  return run === 'shell' || run === 'far shell' ? 'far shell' : run;
+}
+
+/** `xargs -I{} sh -c '{}'`: is each line that comes in the command itself? `before`: the words in front of the shell. */
+function runsEachLine(script: string, before: string[]): boolean {
+  const at = before.findIndex((x) => /^-I/.test(x));
+  const mark = at === -1 ? '{}' : before[at].slice(2) || before[at + 1];
+  const start = script.replace(/^["'\s]+/, '');
+  return start === '' || start.startsWith(mark) || /^\$[@*0-9]/.test(start);
+}
+
 /**
  * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'other': as code of another
  * language, or as arguments. 'far shell': as commands on another computer. null: it names what it runs. Its redirects are not looked at.
@@ -617,49 +639,34 @@ function runsInput(typed: Word[]): 'shell' | 'far shell' | 'other' | null {
   const args = words.slice(w + 1).map((x) => x.value);
   spend(4 * words.length);
   if (name === 'source' || name === '.') return args[0] !== undefined && STDIN_FILE.test(args[0]) ? 'shell' : null;
-  if (args.includes('--version') || args.includes('--help')) return null;
   if (name === 'ssh') {
     if (!/^(?:\/.*)?$/.test(words[w].value.slice(0, -4))) return null; // `./ssh` is the person's own script
-    let k = 0;
-    while (k < args.length && args[k].startsWith('-')) {
-      if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
-      k += SSH_VALUES.test(args[k]) ? 2 : 1;
-    }
-    if (k + 1 >= args.length) return 'far shell';
-    const there = tokenize(args.slice(k + 1).join(' '), true).tokens;
-    const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
-    return run === 'shell' ? 'far shell' : run;
+    return farInput(args);
   }
   const isShell = SHELLS.has(name);
-  const inner = names.some((n) => INPUT_RUNNERS.has(n)) ? null : inlineShellScript(name, words.slice(w + 1));
+  const reader = isShell ? undefined : CODE_READER.exec(name)?.[1];
+  const runner = names.some((n) => INPUT_RUNNERS.has(n));
+  const takesValue = isShell ? SHELL_VALUES : READER_VALUES[reader ?? ''];
+  let k = (reader === 'deno' || reader === 'bun') && args[0] === 'run' && args.length > 1 ? 1 : 0;
+  for (; k < args.length && args[k] !== '-' && args[k] !== '--' && (args[k].startsWith('-') || (isShell && args[k].startsWith('+'))); k++) if (takesValue?.test(args[k])) k++;
+  // Its own options. WHY not everything after it: in `bash -s -- --help` the `--help` is for the script that comes in.
+  const options = args.slice(0, k);
+  if (options.includes('--version') || options.includes('--help')) return null;
+  const commands = isShell ? options.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a)) : -1;
+  const inner = runner || (isShell && commands === -1) ? null : inlineShellScript(name, words.slice(w + 1));
   if (inner !== null) {
     // `bash -c bash` hands its input on to the first command of its script.
     const { tokens } = tokenize(inner, true);
     const end = tokens.findIndex((t) => t.op !== undefined);
     return inner.length < MAX_COMMAND && tokens.length > 0 ? runsInput(tokens.slice(0, end === -1 ? undefined : end) as Word[]) : null;
   }
-  const reader = isShell ? undefined : CODE_READER.exec(name)?.[1];
   if (!isShell && reader === undefined) return null;
-  const runner = names.some((n) => INPUT_RUNNERS.has(n));
   if (isShell) {
-    if (args.some((a) => /^-[a-z]*n[a-z]*$/.test(a)) && !args.some((a) => a.startsWith('+'))) return null; // `bash -n` only checks the spelling
-    const commands = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
-    if (runner && commands !== -1) {
-      // `xargs -I{} sh -c '{}'`: each line that comes in is the command.
-      const at = before.findIndex((x) => /^-I/.test(x));
-      const mark = at === -1 ? '{}' : before[at].slice(2) || before[at + 1];
-      const script = (args[commands + 1] ?? '').replace(/^["'\s]+/, '');
-      return script === '' || script.startsWith(mark) || /^\$[@*0-9]/.test(script) ? 'shell' : null;
-    }
-    if (commands === -1 && args.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return 'shell';
-  } else if (reader !== 'python' && reader !== 'pypy' && args.includes('-v') || args.includes('-V') || args.includes('--test')) return null;
-  const takesValue = isShell ? SHELL_VALUES : READER_VALUES[reader!];
-  let k = 0;
-  if ((reader === 'deno' || reader === 'bun') && args[0] === 'run' && args.length > 1) k++;
-  for (; k < args.length && (args[k].startsWith('-') || (isShell && args[k].startsWith('+'))); k++) {
-    if (args[k] === '-' && !isShell) break; // the code comes in. To a shell a lone `-` only ends its options
-    if (takesValue?.test(args[k])) k++;
-  }
+    if (options.some((a) => /^-[a-z]*n[a-z]*$/.test(a)) && !options.some((a) => a.startsWith('+'))) return null; // `bash -n` only checks the spelling
+    if (runner && commands !== -1) return runsEachLine(args[commands + 1] ?? '', before) ? 'shell' : null;
+    if (commands === -1 && options.some((a) => /^-[a-z]*s[a-z]*$/.test(a))) return 'shell';
+  } else if ((reader !== 'python' && reader !== 'pypy' && options.includes('-v')) || options.includes('-V') || options.includes('--test')) return null;
+  if (args[k] === '--' || (isShell && args[k] === '-')) k++; // to a shell a lone `-` only ends its options; to `python3 -` the code comes in
   if (args[k] !== undefined && args[k] !== '-' && !STDIN_FILE.test(args[k])) return null;
   return isShell && !runner ? 'shell' : 'other'; // `xargs bash` gets names of files
 }
