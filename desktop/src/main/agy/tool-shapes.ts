@@ -98,8 +98,9 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
       // WHY the raw arguments when there is no Prompt: the card shows only these three fields, and an argument it drops is one nobody sees.
       const prompt = text(raw.Prompt);
       if (!prompt) return { toolName: 'Agent', toolInput: { description: text(raw.Role), prompt: Object.keys(raw).length ? JSON.stringify(raw, null, 2) : '', subagent_type: text(raw.TypeName) } };
+      // WHY `self` is left out: it is agy's word for "a copy of me", so there is no kind to name.
       const used = ['Prompt', 'Role', 'TypeName'].filter((key) => typeof raw[key] === 'string');
-      return { toolName: 'Agent', toolInput: withOthers(call, used, { description: text(raw.Role), prompt, subagent_type: text(raw.TypeName) }) };
+      return { toolName: 'Agent', toolInput: withOthers(call, used, { description: text(raw.Role), prompt, subagent_type: raw.TypeName === 'self' ? '' : text(raw.TypeName) }) };
     }
     case 'send_message':
       if (!text(raw.Recipient) || !text(raw.Message) || hasLeftOver(call, ['Recipient', 'Message'])) break;

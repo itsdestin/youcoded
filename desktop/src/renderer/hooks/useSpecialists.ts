@@ -126,12 +126,12 @@ export function ccRunFromCard(
   if (tool.toolName !== 'Agent') return undefined;
   if (tool.status === 'awaiting-approval' || tool.preparing) return undefined;
 
-  const agentType = asText(tool.input.subagent_type) || tool.agentType || 'general-purpose';
+  const agentType = asText(tool.input.subagent_type) || tool.agentType || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
   const description = asText(tool.input.description);
   // The description is the only per-launch text, so it is the NAME here — two
   // `general-purpose` helpers are otherwise indistinguishable in the list. The
   // type still shows, as `agentTypeLabel`, on the line underneath.
-  const title = description || agentType;
+  const title = description || agentType || 'Sub-agent';
 
   // Earliest stamped segment = when this helper actually started working. CC
   // stamps every segment it routes (chat-reducer applySubagentEvent), but a
@@ -185,7 +185,7 @@ export function ccRunFromCard(
       endedAt: status === 'running' || elapsedUnknown ? undefined : lastAt,
       steps: steps || undefined,
     },
-    agentTypeLabel: agentType,
+    agentTypeLabel: agentType || undefined,
     elapsedUnknown,
   };
 }

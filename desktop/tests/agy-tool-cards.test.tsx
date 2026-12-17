@@ -10,6 +10,7 @@ import { toolShape } from '../src/main/agy/acp-translator';
 import { changedLines } from '../src/main/agy/changed-lines';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
+import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import ToolCard from '../src/renderer/components/ToolCard';
 import type { ToolCallState } from '../src/shared/types';
@@ -406,5 +407,35 @@ describe('a sub-agent\'s card once it is over', () => {
     fireEvent.click(container.querySelector('button')!);
     if ('summary' in bg) expect(screen.getByText(bg.summary as string)).toBeInTheDocument();
     expect(container.textContent!.includes('Report')).toBe('result' in bg); // why it ended is not its report
+  });
+});
+
+describe('words that mean nothing to a person', () => {
+  it('"self", agy\'s word for a sub-agent of no particular kind, is nowhere, and no other kind is made up for it', async () => {
+    for (const agent of (await played('sub-deny')).named('Agent')) {
+      const { container } = render(<ChatProvider><ToolCard tool={agent} sessionId={S} /></ChatProvider>);
+      fireEvent.click(container.querySelector('button')!);
+      expect(container.textContent).toContain(agent.input.description as string);
+      expect(container.textContent).not.toMatch(/\bself\b|general-purpose/);
+      const row = ccRunFromCard(agent.toolUseId, agent)!;
+      expect(row).toMatchObject({ run: { title: agent.input.description }, agentTypeLabel: undefined });
+      expect(JSON.stringify(row)).not.toMatch(/"self"|general-purpose/);
+      cleanup();
+    }
+  });
+
+  it('a named kind still shows', () => {
+    const chat = new Chat();
+    chat.tell({ name: 'invoke_subagent', kind: 'other', status: 'completed', rawInput: { Prompt: 'p', Role: 'R', TypeName: 'research' } });
+    expect(draw(chat.cards()[0])).toContain('research');
+    expect(ccRunFromCard('c', chat.cards()[0])).toMatchObject({ agentTypeLabel: 'research' });
+  });
+
+  it('a Pages tool reads word for word as it does in a Claude Code chat', () => {
+    const agy = toolShape(call({ name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'youcoded-pages', ToolName: 'UpdatePageData', Arguments: { page: 'budget' } } }));
+    const claude = { toolUseId: 'x', toolName: 'mcp__youcoded-pages__UpdatePageData', input: { page: 'budget' }, status: 'complete', response: '' } as ToolCallState;
+    const ours = draw({ ...claude, toolName: agy.toolName, input: agy.toolInput });
+    cleanup();
+    expect(ours).toBe(draw(claude));
   });
 });

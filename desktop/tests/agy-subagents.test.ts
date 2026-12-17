@@ -158,7 +158,7 @@ it('a real run where one sub-agent waits for approval while the other works: the
   const [asked, answered] = marks;
   expect(events.slice(asked, answered).some((e) => e.type === 'assistant-text')).toBe(true); // the other one did report meanwhile
   const waiting = screen([...events.slice(0, asked), await askEvent(run.asks[0]), ...events.slice(asked, answered)]);
-  expect(helperAsksOf(waiting)).toMatchObject([{ toolName: 'Bash', requestId: run.asks[0].requestId, input: { command: 'wc -l README.md' }, specialist: { title: 'README Line Counter', agentType: 'self' } }]);
+  expect(helperAsksOf(waiting)).toMatchObject([{ toolName: 'Bash', requestId: run.asks[0].requestId, input: { command: 'wc -l README.md' }, specialist: { title: 'README Line Counter', agentType: 'subagent' } }]);
   const cards = [...screen(events).values()];
   expect(cards.map(steps)).toEqual([['Read:complete', 'Bash:complete', 'text'], ['Read:complete', 'text']]);
   for (const card of cards) expect(card.ccBackground).toMatchObject({ status: 'completed', result: expect.stringMatching(/2 lines|add/) });

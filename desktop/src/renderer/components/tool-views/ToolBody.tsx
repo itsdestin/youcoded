@@ -792,7 +792,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // 'Agent'/'Task' cases below), so read whichever this call carries — without
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
-  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || 'general-purpose';
+  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -820,7 +820,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        <Chip tone={tone}>{subagent}</Chip>
+        {subagent && <Chip tone={tone}>{subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (

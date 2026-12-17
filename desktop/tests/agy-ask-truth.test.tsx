@@ -89,8 +89,10 @@ describe('arguments a card has no place for', () => {
     const write = (Overwrite: boolean) => asked({ name: 'write_file', kind: 'edit', rawInput: { Path: '/w/a.ts', Content: 'x', Overwrite, ArtifactMetadata: {} } });
     const over = await write(true);
     expect(over).toContain('Writing a file');
-    expect(over).toContain('"Overwrite": true');
-    expect(over).not.toMatch(/Creating a file|ArtifactMetadata/);
+    expect(over).toContain('Replaces the file if it exists');
+    expect(over).not.toMatch(/Creating a file|ArtifactMetadata|Overwrite|Also sent/);
+    cleanup();
+    expect(await asked({ name: 'write_file', kind: 'edit', rawInput: { Path: '/w/a.ts', Content: 'x', Overwrite: 'sometimes' } })).toContain('"Overwrite": "sometimes"'); // not a yes or no we know
     cleanup();
     const fresh = await write(false);
     expect(fresh).toContain('Creating a file');

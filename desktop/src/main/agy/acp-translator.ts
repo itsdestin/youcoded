@@ -311,8 +311,9 @@ export class AcpTranslator {
     if (this.exitReported) return EMPTY;
     this.exitReported = true;
     this.inFlight = 0;
-    const how = info.code !== null ? `exit code ${info.code}` : `signal ${info.signal ?? 'unknown'}`;
-    return { events: [...this.failOpenTools('Antigravity stopped before this step finished.'), ...this.stopBackground(), this.event('session-error', { text: `Antigravity stopped unexpectedly (${how}).` })], side: [] };
+    // WHY no signal name: "SIGKILL" tells a person nothing (the host logs it). A code at least can be looked up or reported.
+    const how = info.code !== null ? ` (exit code ${info.code})` : '';
+    return { events: [...this.failOpenTools('Antigravity stopped before this step finished.'), ...this.stopBackground(), this.event('session-error', { text: `Antigravity stopped unexpectedly${how}. Send again to continue this chat.` })], side: [] };
   }
 
   /** One `session/update` notification. */

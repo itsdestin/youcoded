@@ -138,6 +138,12 @@ describe('AcpTranslator endings the host must tell apart', () => {
     expect(tr.promptFailed(new AcpRpcError(-32603, 'internal')).events.filter((e) => e.type === 'session-error')).toHaveLength(1);
   });
 
+  it('says a crash in plain words: never a signal\'s name, and what to do next', () => {
+    const told = (info: { code: number | null; signal: NodeJS.Signals | null }) => make().processExited(info).events.map((e) => (e.data as { text: string }).text);
+    expect(told({ code: null, signal: 'SIGKILL' })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
+    expect(told({ code: 137, signal: null })).toEqual(['Antigravity stopped unexpectedly (exit code 137). Send again to continue this chat.']);
+  });
+
   it('always answers a permission ask with a protocol-valid outcome, cancelled when agy offered no matching option', () => {
     const onlyAllow = [{ optionId: 'a', name: 'A', kind: 'allow_once' }];
     expect(permissionOutcome(onlyAllow, 'deny')).toBeNull();

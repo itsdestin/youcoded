@@ -810,6 +810,7 @@ export class AgyHost {
     const wasStarting = this.state === 'starting';
     this.inFlight = 0;
     for (const pending of [...this.awaiting]) pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' });
+    if (info.signal) this.drift('process ended by a signal', info.signal); // the chat's own line leaves the name out
     if (!wasStarting) this.emit(this.translator.processExited(info));
     this.setState('dead');
   }
