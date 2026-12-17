@@ -13,6 +13,8 @@ import type { KeyService } from './first-run/recognise-key';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { deviceNoun, getCapabilities } from '../platform';
 import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
+import { gateAgyNotice } from '../state/agy-notice';
+import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 
 // The ChatGPT kill switch (design §6): main sets `chatgpt.supported` false
@@ -156,7 +158,9 @@ function AuthScreen({
     else if (w === 'openrouter') onOpenRouter();
     else if (w === 'antigravity') {
       if (antigravity === 'not-installed') void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
-      else onAntigravity();
+      // WHY before the sign-in: what Antigravity does with a chat belongs before handing it a Google account. Cancel leaves these choices as they
+      // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there. The install link asks nothing.
+      else gateAgyNotice(onAntigravity);
     }
     else if (w === 'local') setLocalOpen(true);
     else setKeyOpen(true);
@@ -418,6 +422,9 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
           </div>
         )}
       </div>
+
+      {/* WHY its own copy: App shows this screen instead of itself, so App's is not there to ask. */}
+      <AgyNoticeDialog />
 
       {/* The "Skip setup (I installed via terminal)" link is gone — review
           2026-09-05 P-6. Three sign-ins and a key/local route cover every way

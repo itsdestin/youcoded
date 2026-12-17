@@ -28,11 +28,13 @@ export interface FirstTimeWarningProps {
   open: boolean;
   /** Replaces the kind's own paragraphs, where they depend on the computer (Antigravity). */
   body?: ReactNode[];
+  /** 3 where it can be asked from inside a layer-3 popup; it would draw under that popup otherwise. */
+  layer?: 2 | 3;
   onCancel: () => void;
   onContinue: () => void;
 }
 
-function FirstTimeWarningImpl({ kind, open, body, onCancel, onContinue }: FirstTimeWarningProps) {
+function FirstTimeWarningImpl({ kind, open, body, layer, onCancel, onContinue }: FirstTimeWarningProps) {
   const copy = WARNING_COPY[kind];
   const [checked, setChecked] = useState(false);
   // WHY: the checkbox state is reset whenever the dialog closes rather than on
@@ -51,7 +53,7 @@ function FirstTimeWarningImpl({ kind, open, body, onCancel, onContinue }: FirstT
     // button (seen in the workbench 2026-09-10), and the design guide calls a
     // truncated title a bug. 420px fits every title and keeps the three
     // paragraphs at a comfortable measure.
-    <Dialog open={open} onClose={() => close(onCancel)} title={copy.title} size="panel" screen={`chat/first-time-warning/${kind}`}>
+    <Dialog open={open} onClose={() => close(onCancel)} title={copy.title} size="panel" layer={layer} screen={`chat/first-time-warning/${kind}`}>
       {/* WHY one card holding the explanation, the tick box and the buttons (final-review#PR-7,
           #ST-12, #ST-21 — one popup rule): a popup's body sits in a card, as About's does, and its
           tick box is the shared "I understand" box (ConsentRow), the same one Skip permissions

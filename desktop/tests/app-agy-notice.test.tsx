@@ -41,7 +41,7 @@ afterEach(() => { cleanup(); resetFloatingNotices(); resetAgyNotice(); delete (w
 
 const proxied = (target: any, over: Record<string, unknown>) => new Proxy(target, { get: (t, k) => (k in over ? over[k as string] : Reflect.get(t, k)) });
 /** `create` answers as main does: refused until some start carries the acceptance, which then counts for every later one. */
-const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Open chat' })], buddy = false) => {
+const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Open chat' })], buddy = false, before?: () => void) => {
   await mountAgyApp({ sessions, buddy, beforeRender: () => {
     const c = window.claude as any;
     c.session = proxied(c.session, { create: async (args: any) => {
@@ -52,6 +52,7 @@ const mount = async (sessions: unknown[] = [agySession({ id: 'open-1', name: 'Op
       return agySession({ id: args.resumeSessionId ?? `new-${calls.length}`, cwd: args.cwd });
     } });
     c.on = proxied(c.on, { statusData: (cb: any) => { if (pushed !== null) cb({ agyNotice: { needed: pushed, plugin: true } }); return () => {}; } });
+    before?.();
   } });
   if (sessions.length) await waitFor(() => expect(seam.create).not.toBeNull()); // no chat, no header
   await act(async () => {});
@@ -64,6 +65,7 @@ const folder = () => screen.getByText('Project folder').parentElement!.querySele
 /** Another folder and an Antigravity model, in whichever new-chat form is open. Returns its start button. */
 const fillIn = async () => {
   await screen.findByText('Project folder');
+  await waitFor(() => expect(folder()).not.toHaveTextContent('Select folder')); // the form first takes its saved folder
   fireEvent.click(folder());
   fireEvent.click(await screen.findByText(PICKED.path));
   fireEvent.click((await screen.findAllByRole('button', { name: 'Model' }))[0]);
@@ -76,7 +78,7 @@ const filledIn = async () => {
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Model' })[0]).toHaveTextContent('Gemini 4 Neon'));
   expect(folder()).toHaveTextContent(PICKED.name);
 };
-const nothingOpened = () => { expect(getFloatingNotices().needsYou).toEqual([]); expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull(); };
+const nothingOpened = () => { expect(document.body.textContent).not.toContain('was not accepted'); expect(getFloatingNotices().needsYou).toEqual([]); expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull(); };
 
 it.each([['told beforehand', true], ['not told yet', null]])('a new chat (the screen was %s): Cancel starts nothing and shows no error; a later Continue starts it, and later chats are not asked', async (_name, told) => {
   pushed = told;
@@ -146,6 +148,90 @@ it.each([['the main window, told beforehand', true, false], ['the main window, n
   fireEvent.click(go());
   await answer('Continue');
   await waitFor(() => expect(calls.at(-1)).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true }));
+});
+
+// The floating window with no chat open: its own form, which stays on screen while the notice asks.
+it('the floating window\'s empty screen: Cancel leaves the form as it was filled in, with no error', async () => {
+  await mount([], true);
+  fireEvent.click(await screen.findByRole('button', { name: 'New session' }));
+  const go = await fillIn();
+  fireEvent.click(go());
+  await answer('Cancel');
+  nothingOpened();
+  await filledIn();
+  expect(go()).toBeEnabled();
+  expect(calls.filter((c) => c.agyNoticeAccepted)).toEqual([]);
+  fireEvent.click(go());
+  await answer('Continue');
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true }));
+});
+
+// Create a page, Build a theme and Ask Your Assistant all open this one window; a comment's request is the way in that needs no other screen.
+it('the form behind Create a page, Build a theme and Ask Your Assistant: the notice draws above it, and Cancel gives it back with its message', async () => {
+  pushed = true;
+  await mount();
+  act(() => { window.dispatchEvent(new CustomEvent('youcoded:ask-in-new-session', { detail: { cwd: '/tmp/project', initialInput: 'Work through these comments' } })); });
+  const form = await screen.findByRole('dialog', { name: 'Ask your assistant' });
+  const go = await fillIn();
+  await filledIn();
+  fireEvent.click(go());
+  // WHY the numbers: behind the form, the notice cannot be reached and the form's own buttons are off while it waits.
+  const height = (el: HTMLElement) => { let z = 0; for (let n: HTMLElement | null = el; n; n = n.parentElement) z = Math.max(z, Number(n.style.zIndex) || 0); return z; };
+  expect(height(await notice())).toBeGreaterThan(height(form));
+  fireEvent.keyDown(document.body, { key: 'Escape' }); // the top window's Cancel, and only that window's
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: AGY_NOTICE_TITLE })).toBeNull());
+  expect(calls).toEqual([]);
+  expect(screen.getByRole('dialog', { name: 'Ask your assistant' })).toBeInTheDocument();
+  await filledIn();
+  fireEvent.click(go());
+  await answer('Continue');
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ cwd: PICKED.path, model: 'gemini-4-neon', provider: 'antigravity', agyNoticeAccepted: true, initialInput: 'Work through these comments' });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask your assistant' })).toBeNull()); // the new chat is what shows
+});
+
+describe('the welcome screen', () => {
+  const at = (over: Record<string, unknown>) => ({ currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 100, statusMessage: '', authMode: 'none', authComplete: false, ...over });
+  const setup = async (account: string) => {
+    let say!: (s: unknown) => void;
+    const startAuth = vi.fn();
+    await mount([], false, () => {
+      const c = window.claude as any;
+      c.firstRun = proxied(c.firstRun, { getState: async () => at({}), onStateChanged: (cb: any) => { say = cb; return cb; }, startAuth });
+      c.antigravity = proxied(c.antigravity, { status: async () => ({ state: account }) });
+    });
+    fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
+    return { startAuth, say: (over: Record<string, unknown>) => act(async () => { say(at(over)); }) };
+  };
+
+  it.each([['Use Antigravity', 'signed-in'], ['Log in with Antigravity', 'signed-out']])('"%s": the notice, then the sign-in if needed, then the chat, which is not asked again', async (button, account) => {
+    pushed = true;
+    const { startAuth, say } = await setup(account);
+    fireEvent.click(await screen.findByText(button));
+    await answer('Cancel');
+    expect(startAuth).not.toHaveBeenCalled();
+    nothingOpened();
+    expect(screen.getByText('Log in with Claude')).toBeInTheDocument(); // every choice is still there to press
+    fireEvent.click(screen.getByText(button));
+    expect(startAuth).not.toHaveBeenCalled();
+    await answer('Continue');
+    expect(startAuth).toHaveBeenCalledTimes(1);
+    expect(startAuth).toHaveBeenCalledWith('antigravity');
+    if (account === 'signed-out') {
+      await say({ authMode: 'antigravity' });
+      expect(await screen.findByText(/Finish signing in to Antigravity there/)).toBeInTheDocument();
+    }
+    await say({ currentStep: 'COMPLETE', authMode: 'antigravity', authComplete: true });
+    await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
+    expect(calls).toEqual([]);
+    const start = /^(Start|Create) session$/;
+    if (!screen.queryByRole('button', { name: start })) fireEvent.click((await screen.findAllByRole('button', { name: /^New session$/i })).at(-1)!);
+    await waitFor(() => expect(screen.getByRole('button', { name: start })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: start }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ provider: 'antigravity', agyNoticeAccepted: true });
+    nothingOpened();
+  });
 });
 
 describe('a past chat written to', () => {
