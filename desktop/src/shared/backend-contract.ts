@@ -1534,7 +1534,8 @@ interface ClaudeApi {
      *  where the provider can tell a refused key from an unreachable one. */
     test: (id: string, key?: string) => Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }>;
     setKey: (id: string, key: string) => Promise<boolean>;
-    catalog: () => Promise<any[]>;
+    /** `antigravity`: the caller is showing Antigravity's models, so it may be asked for newer ones. Without it only the saved list is read. */
+    catalog: (opts?: { antigravity?: boolean }) => Promise<any[]>;
     /** The services Add provider can search (models.dev, cached). */
     services: () => Promise<import('./provider-types').ServiceEntry[]>;
     /** "Check for new models": re-download every model list now. */

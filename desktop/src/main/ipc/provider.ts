@@ -20,9 +20,10 @@ import type { NativeRuntime } from '../create-runtime';
 import type { CatalogModel, ProviderStatus } from '../../shared/provider-types';
 import { agyCatalogRows, type AgyCatalogRow } from '../agy/catalog-rows';
 
-/** Antigravity's rows (see agy/catalog-rows.ts). An agy that cannot answer adds the stand-in row and never breaks the catalog. */
-async function agyRows(runtime: Pick<NativeRuntime, 'agy'>): Promise<AgyCatalogRow[]> {
-  const { data, probing } = await runtime.agy.modelsNow().catch(() => ({ data: null, probing: false }));
+/** Antigravity's rows (see agy/catalog-rows.ts). An agy that cannot answer adds the stand-in row and never breaks the catalog.
+ *  WHY `shown`: this list is also read at launch and by screens that never offer Antigravity; only one that does may start agy to ask it. */
+async function agyRows(runtime: Pick<NativeRuntime, 'agy'>, shown: boolean): Promise<AgyCatalogRow[]> {
+  const { data, probing } = await (shown ? runtime.agy.modelsNow() : runtime.agy.savedModels()).catch(() => ({ data: null, probing: false }));
   return agyCatalogRows(data, runtime.agy.status(), probing);
 }
 
@@ -83,12 +84,12 @@ export const providerChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.PROVIDER_CATALOG, kind: 'handle',
-    handler: async (_p, ctx) => {
+    handler: async (opts, ctx) => {
       if (!ctx.runtime) return [];
       const rows: Array<CatalogModel | AgyCatalogRow> = await ctx.runtime.modelCatalog.get(await ctx.runtime.providerRegistry.list());
       // WHY appended here and not in ModelCatalog.get(): that list also feeds the native assistant's model search, which cannot run an agy model.
       // WHY a copy: the catalog's own array is cached and shared; never push into it.
-      return [...rows, ...await agyRows(ctx.runtime)];
+      return [...rows, ...await agyRows(ctx.runtime, opts?.antigravity === true)];
     },
   }),
   // What the last Antigravity skills import brought across and could not convert (state file only; never starts agy or an import).

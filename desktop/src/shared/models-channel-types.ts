@@ -36,7 +36,7 @@ export interface ModelsChannelTypes {
   'provider:test': { request: { id: string; key?: unknown }; response: Answer<'providerRegistry', 'testConnection'> | TestAnswer };
   'provider:set-key': { request: { id: string; key: string }; response: true };
   // Antigravity rows ride the same reply (main/agy/catalog-rows.ts); the model catalog itself never holds them.
-  'provider:catalog': { request: void; response: Array<Answer<'modelCatalog', 'get'>[number] | AgyCatalogRow> };
+  'provider:catalog': { request: { antigravity?: boolean } | undefined; response: Array<Answer<'modelCatalog', 'get'>[number] | AgyCatalogRow> };
   'provider:services': { request: void; response: Answer<'modelCatalog', 'services'> };
   'provider:agy-skills-status': { request: void; response: AgySkillsStatus | null };
   'provider:agy-refresh-usage': { request: void; response: AgyUsage | null };

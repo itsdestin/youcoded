@@ -115,8 +115,6 @@ export interface AgyStatus { state: AgyStatusState; at: number }
 
 /** One probe at most this often when it keeps failing, so a signed-out agy is not spawned again by every picker open. */
 const PROBE_RETRY_MS = 5 * 60_000;
-/** Long enough for the first screen to be up before agy is started to ask. */
-const RECHECK_AFTER_LAUNCH_MS = 5000;
 /** Closing the probe's own conversation is a courtesy; never wait longer than this for agy to answer it. */
 const PROBE_CLOSE_WAIT_MS = 2000;
 
@@ -540,14 +538,11 @@ export class AgyManager {
   status(): AgyStatus { return this.observed; }
 
   /**
-   * The launch check: was this computer signed in when the app last heard? Reads our own small file, so it never waits for agy. After a yes,
-   * agy is asked again once the app is up; a sign-out made elsewhere is then known (cards, Settings) and the next launch acts on it.
+   * The launch check: was this computer signed in when the app last heard? Reads our own small file and starts nothing.
+   * WHY no second look after launch: most people who have Antigravity installed do not use it here. The screens that show it ask (modelsNow,
+   * Settings, the welcome screen), and what they hear is what the next launch reads.
    */
-  async signedInLastTime(): Promise<boolean> {
-    const known = await this.lastState?.signedIn() ?? false;
-    if (known) setTimeout(() => { void this.account.status(true); }, RECHECK_AFTER_LAUNCH_MS).unref?.();
-    return known;
-  }
+  async signedInLastTime(): Promise<boolean> { return await this.lastState?.signedIn() ?? false; }
 
   /** A successful start/resume: agy answered, so it is signed in and runnable; its answer also names the models it offers. */
   private onSetup(setup: AcpSessionSetup, via: 'new' | 'resume'): void {
@@ -557,8 +552,14 @@ export class AgyManager {
     void this.saving('model list', this.deps.modelCache?.record(setup, { keepCurrent: via === 'resume' }));
   }
 
+  /** The saved list and nothing more: for every reader that is not showing Antigravity to anyone. Never starts agy. */
+  async savedModels(): Promise<{ data: AgyModelCacheData | null; probing: boolean }> {
+    const data = await this.deps.modelCache?.read() ?? null;
+    return { data, probing: !data && this.probing !== null };
+  }
+
   /**
-   * The models agy offered, for the picker, plus whether a first-ever probe is running. Reads the saved list; ONLY when none is
+   * The models agy offered, for a screen that SHOWS Antigravity, plus whether a first-ever probe is running. Reads the saved list; ONLY when none is
    * saved does it start agy once to ask, and it does NOT wait for that (the catalog answer must stay fast): the caller asks again.
    * WHY so careful: a probe session leaves an empty conversation in agy's own history, so it never runs while a list exists,
    * never twice at once, and after a failure not again for PROBE_RETRY_MS (a signed-out agy would otherwise be spawned on every open).
@@ -574,6 +575,8 @@ export class AgyManager {
       // who signed in (or installed agy) kept seeing the old status. A read while the status is one of those asks again, at most
       // once per PROBE_RETRY_MS (counted from the observation or the last probe), and never beside a chat that is starting.
       const s = this.observed;
+      // WHY here: nothing asks at launch, so the first screen that shows Antigravity does. It is not waited for and leaves no conversation behind.
+      if (s.state === 'unknown') void this.account.status(true);
       const stale = (s.state === 'signed-out' || s.state === 'not-installed') && now - Math.max(s.at, this.probeFailedAt) >= PROBE_RETRY_MS;
       // A list from before the sign-in changed is asked for again by the first read after it (or by the first chat to reconnect).
       const otherAccount = s.state === 'ready' && this.listSignIn !== this.signIn && !failedRecently;

@@ -553,21 +553,36 @@ describe('what the app last knew, kept between runs', () => {
     expect(next.made).toHaveLength(0); // the answer came from the file
   });
 
-  it('asks agy again a little later, so a sign-out made elsewhere is known at the start after that', async () => {
+  it('reading it starts nothing, then or later: someone who does not use Antigravity never has it run behind their back', async () => {
     const f = file();
     fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const r = run(f, listSignedOut());
-      const status = vi.spyOn(r.manager.account, 'status').mockResolvedValue({ state: 'signed-in' });
       expect(await r.manager.signedInLastTime()).toBe(true);
-      expect(status).not.toHaveBeenCalled();
-      vi.runOnlyPendingTimers();
-      expect(status).toHaveBeenCalledExactlyOnceWith(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(r.made).toHaveLength(0);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('a sign-out seen by a screen that shows Antigravity is known at the next start', async () => {
+    const f = file();
+    fs.writeFileSync(f, JSON.stringify({ state: 'ready' }));
     await run(f, listSignedOut()).manager.account.status(true);
     await saved(f, 'signed-out');
     expect(await run(f, listOk()).manager.signedInLastTime()).toBe(false);
+  });
+
+  it('writes nothing on a computer without Antigravity, and only corrects an answer that is already there', async () => {
+    const f = file();
+    const missing = () => { const m = new AgyManager({ resolveCommand: () => 'agy', lastStateFile: f }); managers.push(m); return m; };
+    const first = missing();
+    expect(await first.account.status(true)).toMatchObject({ state: 'not-installed' });
+    await (first as any).lastState.writes;
+    expect(fs.existsSync(f)).toBe(false);
+    fs.writeFileSync(f, JSON.stringify({ state: 'ready' })); // it was here, and has been removed since
+    await missing().account.status(true);
+    await saved(f, 'not-installed');
   });
 
   it.each(['', '{"state":"unknown"}', 'null', '{torn'])('nothing usable on disk (%s) is "not known", never "signed in"', async (content) => {

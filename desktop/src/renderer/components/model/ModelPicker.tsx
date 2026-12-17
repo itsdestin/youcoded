@@ -580,7 +580,8 @@ export default function ModelPicker({
     // real), so the error replaces the list only when nothing has loaded.
     Promise.all([
       window.claude.providers.list(),
-      window.claude.providers.catalog(),
+      // WHY told: only a picker someone has open, or one already standing on an Antigravity model, is worth starting Antigravity for.
+      window.claude.providers.catalog(includeAntigravity && (open || value?.runtime === 'antigravity') ? { antigravity: true } : undefined),
     ]).then(([list, cat]: [any, any]) => {
       if (cancelled) return;
       settled = true;

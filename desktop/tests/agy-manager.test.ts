@@ -719,6 +719,26 @@ describe('AgyManager.modelsNow', () => {
     await vi.waitFor(async () => expect((await r.manager.modelsNow()).data?.families).toEqual([{ id: 'm', name: 'M', levels: [] }]));
     expect(r.clients).toHaveLength(1);
   });
+
+  it('a list read that is not for a screen showing Antigravity starts nothing, with or without a saved list', async () => {
+    const modelCache = new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'quiet-')), 'agy-models.json'));
+    const r = rig([], { modelCache });
+    expect(await r.manager.savedModels()).toEqual({ data: null, probing: false });
+    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } } as never);
+    expect((await r.manager.savedModels()).data?.families.map((f) => f.id)).toEqual(['m']);
+    expect(r.clients).toHaveLength(0);
+  });
+
+  it('the first screen that shows Antigravity since the app started checks the sign-in once, behind the saved list', async () => {
+    const modelCache = new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'shown-')), 'agy-models.json'));
+    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } } as never);
+    const r = rig([script(out('initialize', 1), res(1), out('session/list', 2), res(2, { sessions: [] }))], { modelCache });
+    expect(r.manager.status().state).toBe('unknown');
+    expect(await r.manager.modelsNow()).toMatchObject({ data: { families: [{ id: 'm' }] }, probing: false });
+    await vi.waitFor(() => expect(r.manager.status().state).toBe('ready'));
+    await r.manager.modelsNow();
+    expect(r.clients).toHaveLength(1);
+  });
 });
 
 describe('AgyManager.modelsNow backoff and status decay', () => {

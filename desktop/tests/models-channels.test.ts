@@ -252,7 +252,7 @@ describe('provider:catalog carries the Antigravity rows', () => {
     modelCatalog: { get: vi.fn(() => [{ id: 'a/b', providerId: 'pv', label: 'AB' }]) },
     agy,
   });
-  const agyOf = (data: any, probing = false, state = 'ready') => ({ modelsNow: async () => ({ data, probing }), status: () => ({ state, at: 1 }) });
+  const agyOf = (data: any, probing = false, state = 'ready') => ({ savedModels: async () => ({ data, probing }), status: () => ({ state, at: 1 }) });
 
   it("appends one row per model FAMILY agy named (never per level), in agy's own order, with each family's levels, after the other rows", async () => {
     const levels = [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }];
@@ -273,8 +273,17 @@ describe('provider:catalog carries the Antigravity rows', () => {
     expect(rt.modelCatalog.get).toHaveBeenCalledTimes(1);
     expect(rt.modelCatalog.get.mock.results[0].value).toHaveLength(1);
   });
+  it.each([['a phone', phoneCtx], ['the computer', desktopCtx]])('only a screen that shows Antigravity (here on %s) may start it; every other reader gets the saved list', async (_where, ctx) => {
+    const modelsNow = vi.fn(async () => ({ data: null, probing: true })); const savedModels = vi.fn(async () => ({ data: null, probing: false }));
+    const rt = runtime({ modelsNow, savedModels, status: () => ({ state: 'unknown', at: 0 }) });
+    await call('provider:catalog', undefined, ctx(rt));
+    expect(modelsNow).not.toHaveBeenCalled();
+    await call('provider:catalog', { antigravity: true }, ctx(rt));
+    expect(modelsNow).toHaveBeenCalledOnce();
+    expect(savedModels).toHaveBeenCalledOnce();
+  });
   it('an agy that cannot answer never breaks the catalog', async () => {
-    const broken = { modelsNow: async () => { throw new Error('x'); }, status: () => ({ state: 'unknown', at: 0 }) };
+    const broken = { savedModels: async () => { throw new Error('x'); }, status: () => ({ state: 'unknown', at: 0 }) };
     const rows: any[] = await call('provider:catalog', undefined, desktopCtx(runtime(broken)));
     expect(rows.map((r) => r.label)).toEqual(['AB', 'Antigravity']);
   });

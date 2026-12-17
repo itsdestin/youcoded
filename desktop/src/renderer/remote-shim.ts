@@ -3552,7 +3552,7 @@ export function installShim(): void {
       remove: (id: string) => invoke('provider:remove', { id }),
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
       setKey: (id: string, key: string) => invoke('provider:set-key', { id, key }),
-      catalog: () => invoke('provider:catalog'),
+      catalog: (opts?: { antigravity?: boolean }) => invoke('provider:catalog', opts),
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
       agySkillsStatus: () => invoke('provider:agy-skills-status'),

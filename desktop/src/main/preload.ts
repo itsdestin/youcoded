@@ -2242,7 +2242,7 @@ contextBridge.exposeInMainWorld('claude', {
     // Connect dialog can refuse a bad key before it replaces a working one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
     setKey: (id: string, key: string) => ipcRenderer.invoke(IPC.PROVIDER_SET_KEY, { id, key }),
-    catalog: () => ipcRenderer.invoke(IPC.PROVIDER_CATALOG),
+    catalog: (opts?: { antigravity?: boolean }) => ipcRenderer.invoke(IPC.PROVIDER_CATALOG, opts),
     services: () => ipcRenderer.invoke(IPC.PROVIDER_SERVICES),
     refreshCatalog: () => ipcRenderer.invoke(IPC.PROVIDER_REFRESH_CATALOG),
     agySkillsStatus: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_SKILLS_STATUS),

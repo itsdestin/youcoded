@@ -92,6 +92,19 @@ describe('the picker lists the models agy itself offers', () => {
     expect(onSelect.mock.calls[0][0]).toEqual({ runtime: 'antigravity' });
   });
 
+  it('asks for news of Antigravity only once its models are on show: an open list, or a form already standing on one', async () => {
+    bridgeWith(MODELS);
+    const asked = () => ((globalThis as any).window.claude.providers.catalog as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
+    const closed = render(<ModelPicker value={{ runtime: 'claude', alias: 'sonnet' }} onSelect={() => {}} includeAntigravity />);
+    await vi.waitFor(() => expect(asked()).toEqual([undefined]));
+    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+    await vi.waitFor(() => expect(asked()).toEqual([undefined, { antigravity: true }]));
+    closed.unmount();
+    bridgeWith(MODELS);
+    render(<ModelPicker value={{ runtime: 'antigravity' }} onSelect={() => {}} includeAntigravity />);
+    await vi.waitFor(() => expect(asked()).toEqual([{ antigravity: true }]));
+  });
+
   it('a definite signed-out greys every row with the reason; unknown never greys', async () => {
     bridgeWith(MODELS.map((m) => ({ ...m, agy: { ...m.agy, status: 'signed-out' } })));
     const out = render(<ModelPicker value={null} onSelect={() => {}} includeAntigravity />);
