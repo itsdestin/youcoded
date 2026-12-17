@@ -83,7 +83,7 @@ describe('remote-shim — saved-key sign-in', () => {
       (globalThis as any).open = open;
       try {
         void (globalThis as any).claude.shell.openExternal('https://example.com');
-        expect(open).toHaveBeenCalledWith('https://example.com', '_blank');
+        expect(open).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer');
       } finally { delete (globalThis as any).open; }
     });
 

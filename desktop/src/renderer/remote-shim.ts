@@ -26,6 +26,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has arrived and run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -2673,7 +2674,7 @@ export function installShim(): void {
       // the non-file:// URL and launches an Intent.ACTION_VIEW — same net
       // effect as Electron's shell.openExternal.
       openChangelog: async () => {
-        window.open('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md', '_blank');
+        openTab('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md');
       },
       // On the ANDROID host, go through the bridge: React runs under file://
       // there, and window.open from a promise callback is a no-op (a trap the
@@ -2690,7 +2691,7 @@ export function installShim(): void {
             return;
           } catch { /* fall through — an older host without the handler */ }
         }
-        window.open(url, '_blank');
+        openTab(url);
       },
       // No-op on remote/Android — a browser can't reveal a file in the host's
       // file manager. The artifact panel hides the button on touch anyway.

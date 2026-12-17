@@ -32,7 +32,7 @@ describe('Help & feedback carries the development rows', () => {
     const onClose = vi.fn();
     renderHelp({ onClose });
     fireEvent.click(screen.getByText(/^Known issues$/));
-    expect(openSpy).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank');
+    expect(openSpy).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank', 'noopener,noreferrer');
     // Card #142 (deck C-9): Help stays open behind the browser page.
     expect(onClose).not.toHaveBeenCalled();
     openSpy.mockRestore();

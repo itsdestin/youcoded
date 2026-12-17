@@ -21,7 +21,7 @@ describe('development design safety', () => {
     fireEvent.click(screen.getByText('Roadmap'));
     expect(openExternal).toHaveBeenCalledWith('https://youcoded.ai/roadmap', '_blank', 'noopener,noreferrer');
     fireEvent.click(screen.getByText('Known issues'));
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank');
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank', 'noopener,noreferrer');
     openExternal.mockRestore();
   });
   it('uses one ticket heading for both report types and discloses evidence on demand', () => {
