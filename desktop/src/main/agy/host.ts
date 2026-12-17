@@ -15,7 +15,7 @@ import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
 import type { AgySideUpdate } from '../../shared/agy-side-update';
 import type { TranscriptEvent } from '../../shared/types';
-import { AGY_NO_ANSWER } from '../../shared/agy-subagent-words';
+import { AGY_NO_ANSWER, AGY_SAID_NO } from '../../shared/agy-subagent-words';
 
 type Client = AgyAcpClient;
 /** The one answer to a permission ask that is always valid and allows nothing. */
@@ -142,6 +142,8 @@ export class AgyHost {
   private reviving: Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError; folderMissing?: true }> | null = null;
   private destroying: Promise<void> | null = null;
   private readonly asks = new Map<string, OpenAsk>();
+  /** Steps the person said No to here, until their result arrives (inPlainWords). */
+  private readonly saidNo = new Set<string>();
   private readonly awaiting = new Set<PendingSend>();
   private readonly driftSeen = new Set<string>();
   private state: AgyHostState = 'starting';
@@ -829,7 +831,8 @@ export class AgyHost {
     try { this.options.onDrift?.(what, data); } catch { /* benign: a failing log must never break the chat */ }
   }
 
-  private emit(translation: ReturnType<AcpTranslator['update']>): void {
+  private emit(given: ReturnType<AcpTranslator['update']>): void {
+    const translation = { ...given, events: given.events.map((event) => this.inPlainWords(event)) };
     // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
     if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
     for (const event of translation.events) this.subagents.fromAcp(event);
@@ -943,9 +946,23 @@ export class AgyHost {
     this.asks.delete(requestId);
     const offered = ask.options.some((o) => o.optionId === optionId);
     // Only the person ever picks this option: an ask that closes by itself is answered 'cancelled'.
-    if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) this.subagents.refused(ask.toolUseId);
+    if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) {
+      this.subagents.refused(ask.toolUseId);
+      this.saidNo.add(ask.toolUseId);
+    }
     ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : ASK_CANCELLED);
     return true;
+  }
+
+  /**
+   * A step the person said No to fails with agy's note to its model ("permission check failed … user denied permission … Do not attempt to
+   * circumvent …"). WHY only after a No pressed here: the same words after anything else (a rule, a closed card) would put a No in the
+   * person's mouth. They then read as a sub-agent's card already says it.
+   */
+  private inPlainWords(event: TranscriptEvent): TranscriptEvent {
+    if (event.type !== 'tool-result' || !event.data.isError || !this.saidNo.has(event.data.toolUseId)) return event;
+    this.saidNo.delete(event.data.toolUseId);
+    return /user denied permission/i.test(String(event.data.toolResult ?? '')) ? { ...event, data: { ...event.data, toolResult: AGY_SAID_NO } } : event;
   }
 
   /**

@@ -9,7 +9,7 @@ import { stampSubagent, type StampableEvent, type TranscriptEvent } from '../../
 import { AcpTranslator } from './acp-translator';
 import { isRecord, type AcpToolCallFields } from './acp-types';
 import type { AgyReport } from './report-channel';
-import { AGY_NO_ANSWER, AGY_UNHEARD } from '../../shared/agy-subagent-words';
+import { AGY_NO_ANSWER, AGY_SAID_NO, AGY_UNHEARD } from '../../shared/agy-subagent-words';
 
 /** Who asks, when a permission ask comes from a sub-agent (the `specialist` field of a PermissionRequest). */
 export interface AgyAskOwner { childId: string; agentType: string; title: string; parentToolCallId: string }
@@ -369,7 +369,7 @@ export class AgySubagents {
     const all = [...this.children.values()].filter((c) => c.launch === launch);
     const refused = all.filter((c) => [...this.refusals].some((row) => row.startsWith(`${c.id}:`)));
     if (refused.length) {
-      if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
+      if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: AGY_SAID_NO };
       return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
     }
     // WHY after a No and in the same shape: agy treats an unanswered approval as "did not run", like a No, but the reason differs.

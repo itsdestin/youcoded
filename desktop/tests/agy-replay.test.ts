@@ -3,6 +3,7 @@
 // sub-agent attribution, command output wrapping, silent /compact) the test says nothing about it, so fixing it needs no edit here.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { AcpRpcError } from '../src/main/agy/acp-types';
+import { AGY_SAID_NO } from '../src/shared/agy-subagent-words';
 import { AGY_HOOK_RECORDINGS, AGY_RECORDINGS, recordedHooks, recordedLines, replayAgy, type AgyRecording, type AgyReplay } from './helpers/agy-replay';
 
 const runs = {} as Record<AgyRecording, AgyReplay>;
@@ -174,6 +175,17 @@ describe('what each recording shows in the chat', () => {
     // Closed before the turn ended, and answered so agy is not left waiting on it.
     expect(expired[0].at).toBeLessThan(run.events.findIndex((e) => e.type === 'turn-complete'));
     expect(run.requests.find((r) => r.method === 'session/request_permission')?.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+});
+
+describe('a step the person said No to', () => {
+  // Antigravity's own text ("permission check failed … user denied permission … Do not attempt to circumvent …") is written to its model,
+  // not to the person. The step says it in the words a sub-agent's card already uses.
+  it('misc: the refused write says "Not run: you said No." and nothing of Antigravity\'s note to its model', async () => {
+    const run = await replayAgy('misc');
+    const results = run.events.filter((e) => e.type === 'tool-result').map((e) => e.data as { toolResult: string; isError?: boolean });
+    expect(results).toContainEqual(expect.objectContaining({ isError: true, toolResult: AGY_SAID_NO }));
+    expect(results.some((r) => /denied permission|circumvent/i.test(r.toolResult))).toBe(false);
   });
 });
 
