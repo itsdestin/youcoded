@@ -423,8 +423,9 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
         )}
       </div>
 
-      {/* WHY its own copy: App shows this screen instead of itself, so App's is not there to ask. */}
-      <AgyNoticeDialog />
+      {/* WHY its own copy: App shows this screen instead of itself, so App's is not there to ask. WHY brand-tokens: it is drawn outside
+          this page, and in the saved theme's colours it came up dark over this always-light page. */}
+      <AgyNoticeDialog className="brand-tokens" />
 
       {/* The "Skip setup (I installed via terminal)" link is gone — review
           2026-09-05 P-6. Three sign-ins and a key/local route cover every way

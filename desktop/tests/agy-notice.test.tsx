@@ -5,6 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AgyNoticeDialog } from '../src/renderer/components/AgyNoticeDialog';
+import FirstRunView from '../src/renderer/components/FirstRunView';
 import { AntigravityBlock } from '../src/renderer/components/AntigravityBlock';
 import ContextPopup from '../src/renderer/components/ContextPopup';
 import { ThemeProvider } from '../src/renderer/state/theme-context';
@@ -51,6 +52,21 @@ describe('asking', () => {
     await createWithAgyNotice(chat());
     expect(create).toHaveBeenLastCalledWith(chat());
     expect(dialog()).toBeNull();
+  });
+
+  // The setup page is always light (.brand-surface); a popup is drawn outside it, so without the same colours it came up in the saved theme.
+  it('asked on the setup page, it wears that page\'s own light colours; elsewhere the theme\'s', async () => {
+    (window as any).claude.firstRun = { getState: vi.fn(async () => ({ currentStep: 'AUTHENTICATE', prerequisites: [], overallProgress: 100, statusMessage: '', authMode: 'none', authComplete: false })), onStateChanged: vi.fn(() => () => {}) };
+    (window as any).claude.off = vi.fn();
+    const setup = render(<FirstRunView onComplete={vi.fn()} />);
+    act(() => noteAgyNotice({ needed: true, plugin: true }));
+    void createWithAgyNotice(chat());
+    await tick();
+    expect(dialog()!.closest('.brand-tokens')).not.toBeNull();
+    setup.unmount();
+    render(<AgyNoticeDialog />);
+    await tick();
+    expect(dialog()!.closest('.brand-tokens')).toBeNull();
   });
 
   it('Cancel starts nothing, and the next try asks again', async () => {
