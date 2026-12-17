@@ -58,12 +58,14 @@ function mcpName(server: string, tool: string): string { return `mcp__${server.r
 function stepStatus(status: unknown): string { return status === 'done' ? 'completed' : status === 'in_progress' ? 'in_progress' : 'pending'; }
 
 /** Plain names for tools with no card of their own. The name IS the card's heading; the arguments show when it is opened. */
-const PLAIN_NAMES: Record<string, string> = { // not recorded: define_subagent, manage_subagents, schedule, generate_image
+const PLAIN_NAMES: Record<string, string> = { // not recorded: define_subagent; and of swarm and run_workflow only their names
   define_subagent: 'Set up a helper',
   manage_subagents: 'Manage helpers',
   manage_task: 'Manage a background task',
   send_message: 'Message a helper',
   schedule: 'Schedule a check-back',
+  swarm: 'Run a group of helpers',
+  run_workflow: 'Run a workflow',
   generate_image: 'Generate an image',
   list_resources: 'List resources',
   read_resource: 'Read a resource',
@@ -106,12 +108,22 @@ export function namedToolShape(call: AcpToolCallFields): ToolShape | null {
       if (!text(raw.Recipient) || !text(raw.Message) || hasLeftOver(call, ['Recipient', 'Message'])) break;
       return { toolName: 'SendMessage', toolInput: { to: text(raw.Recipient), message: text(raw.Message) } };
     case 'manage_task': {
-      // WHY only these two: they are the actions on record, and the app already words them ("Checked on background commands",
+      // WHY only these: they are the actions on record, and the app already words them ("Checked on background commands", "Checked on" or
       // "Stopped a background task"). Any other action keeps the plain name and shows its arguments.
-      if (hasLeftOver(call, raw.Action === 'kill' ? ['Action', 'TaskId'] : ['Action'])) break;
+      if (hasLeftOver(call, raw.Action === 'list' ? ['Action'] : ['Action', 'TaskId'])) break;
       if (raw.Action === 'list') return { toolName: 'BashOutput', toolInput: {} };
       if (raw.Action === 'kill' && text(raw.TaskId)) return { toolName: 'TaskStop', toolInput: { task_id: text(raw.TaskId) } };
+      if (raw.Action === 'status' && text(raw.TaskId)) return { toolName: 'TaskOutput', toolInput: { task_id: text(raw.TaskId) } };
       break;
+    }
+    case 'manage_subagents': // only `list` is recorded
+      if (raw.Action !== 'list' || hasLeftOver(call, ['Action'])) break;
+      return { toolName: 'Check on helpers', toolInput: {} };
+    case 'schedule': {
+      // The one form on record: once, after some seconds. As Claude Code's check-back card, which the app words "Checking back in 30 s".
+      const { DurationSeconds: seconds, TimerCondition: condition } = raw;
+      if (typeof seconds !== 'number' || !(seconds > 0) || !text(raw.Prompt) || hasLeftOver(call, ['DurationSeconds', 'Prompt', 'TimerCondition'])) break;
+      return { toolName: 'ScheduleWakeup', toolInput: { delaySeconds: seconds, reason: text(raw.Prompt), ...(condition !== undefined ? { TimerCondition: condition } : {}) } };
     }
   }
   // A server tool loaded up front is its own tool: `mcp_<server>_<tool>`, arguments at the top level.

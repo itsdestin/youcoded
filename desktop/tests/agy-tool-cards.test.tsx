@@ -439,3 +439,36 @@ describe('words that mean nothing to a person', () => {
     expect(ours).toBe(draw(claude));
   });
 });
+
+describe('helpers, check-backs and background tasks', () => {
+  it('as recorded: each reads as a plain line', async () => {
+    const chat = await played('many-tools');
+    const line = (name: string) => { const text = draw(chat.named(name)[0]); cleanup(); return text; };
+    expect(line('Check on helpers')).toBe('Check on helpers');
+    expect(line('ScheduleWakeup')).toContain('Checking back in 30 s· Check on image-generator subagent');
+    expect(line('TaskOutput')).toContain('Checked on a background task');
+    expect(chat.cards().map((c) => c.toolName)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(manage_|schedule)/)]));
+  });
+
+  it('a check-back lists its condition too', async () => {
+    const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'schedule', kind: 'other', rawInput: { DurationSeconds: 30, Prompt: 'look', TimerCondition: 'abc' } }), options: [] });
+    expect(draw(card)).toContain('"TimerCondition": "abc"');
+  });
+
+  // Not recorded: other shapes of these, and any call of `swarm` and `run_workflow`.
+  it.each([
+    ['manage_subagents', { Action: 'kill', Id: 'x' }, 'Manage helpers'],
+    ['manage_subagents', { Action: 'list', All: true }, 'Manage helpers'],
+    ['schedule', { CronExpression: '0 9 * * *', Prompt: 'look' }, 'Schedule a check-back'],
+    ['schedule', { DurationSeconds: 30, Prompt: 'look', Repeat: 5 }, 'Schedule a check-back'],
+    ['manage_task', { Action: 'status', TaskId: 't', Tail: 5 }, 'Manage a background task'],
+    ['swarm', { Goal: 'x', Members: 3 }, 'Run a group of helpers'],
+    ['run_workflow', { Script: 'x' }, 'Run a workflow'],
+  ])('%s %j: a plain heading and everything it was given', async (name, rawInput, heading) => {
+    const card = await new Chat().ask(1, { sessionId: 's', toolCall: call({ name, kind: 'other', rawInput }), options: [] });
+    expect(card.input).toMatchObject(rawInput);
+    const text = draw(card);
+    expect(text).toContain(heading);
+    for (const key of Object.keys(rawInput)) expect(text).toContain(`"${key}"`);
+  });
+});
