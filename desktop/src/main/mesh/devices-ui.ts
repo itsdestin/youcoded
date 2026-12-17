@@ -313,6 +313,9 @@ export class MeshDevicesUi {
     const filesOn = before?.isThisDevice ? null : (before?.deviceName ?? null);
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
+    // WHY a flag (two-computer run 18): the other device is "busy" because it is moving this very chat HERE (its "Move to <this device>" pressed at the same moment). The chat has then arrived by the other press: the outcome asked for
+    // is the outcome that happened, so nothing is taken over a second time and nothing is shown as an error.
+    let arrivedByOtherPress = false;
     // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
     if (hold.refused && !hold.refused.ok) {
       const why = hold.refused.reason;
@@ -322,12 +325,13 @@ export class MeshDevicesUi {
         for (let look = 0; look < 6; look++) {
           const now = (await this.chatFacts())?.find((c) => c.chatId === chatId);
           if (now && before && now.device !== before.device && !now.isThisDevice) return { ok: false, failure: { reason: 'chat-moved-first', detail: now.deviceName } };
+          if (now && before && now.device !== before.device && now.isThisDevice) { arrivedByOtherPress = true; break; }
           if (look < 5) await new Promise<void>((r) => setTimeout(r, 500));
         }
       }
-      return fail('error');
+      if (!arrivedByOtherPress) return fail('error');
     }
-    try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, ...(hold.fin ? { final: hold.fin } : {}) }); } catch (e) {
+    if (!arrivedByOtherPress) try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true, ...(hold.fin ? { final: hold.fin } : {}) }); } catch (e) {
       svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below

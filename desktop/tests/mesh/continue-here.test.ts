@@ -64,6 +64,15 @@ describe('Continue here while the other device is on (a reply must not be cut)',
     expect(await ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-moved-first', detail: 'Desktop' } });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
+  // two-computer run 18: "Continue here" here and "Move to <this device>" there pressed within 19 ms; the move won and the chat arrived HERE, yet this press showed "something went wrong"
+  it('when the other device is busy only because it is moving the chat HERE (the same outcome), nobody lost: ok, nothing taken over twice, no error', async () => {
+    const facts = (device: string, name: string, isThis: boolean) => [{ chatId: 'claude-code:abc', device, deviceName: name, isThisDevice: isThis, cwd: null }];
+    let calls = 0;
+    const t = withHold({ refused: { ok: false, reason: 'busy', notes: [] }, notes: [], held: null });
+    (t.ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => (calls++ < 1 ? facts('aa', 'Laptop', false) : facts('bb', 'Desktop', true)) as never;
+    expect(await t.ui.continueHere({ version: 'ab12' })).toMatchObject({ ok: true, sessionId: 'abc' });
+    expect(t.takeOver).not.toHaveBeenCalled();
+  });
   it('words: "This chat moved to Desktop first." and nothing about another chat being busy', () => {
     expect(failureWords({ reason: 'chat-moved-first', detail: 'Desktop' })).toEqual({ message: 'This chat moved to Desktop first.' });
   });
