@@ -157,7 +157,7 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     try {
       const { deps } = local.agy as any;
       (local.agy as any).observe('ready');
-      await deps.modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'm', name: 'M' }] } });
+      await deps.modelCache.record({ sessionId: 'x', configOptions: [{ id: 'model', currentValue: 'm', options: [{ value: 'm', name: 'M' }] }] });
       await deps.orphanGroups.record(process.pid);
       const own = path.join(home, '.youcoded');
       await vi.waitFor(() => expect(fs.existsSync(path.join(own, 'agy-last-state.json'))).toBe(true));
