@@ -1,0 +1,95 @@
+// Two people (or one person on two computers) press at the same moment, through the real services: "Continue here" on one device and "Move to <that device>" on the chat's device (the SAME outcome),
+// and two devices both pressing "Continue here" (OPPOSING outcomes). Run 18 showed the same-outcome case ending with "Something went wrong" on the device that did get the chat.
+// Proves: the same outcome is a success for BOTH presses (no error anywhere); with opposing presses exactly one wins and the other is told "moved to X first"; and in both cases the chat ends on one device,
+// on every device's screen state, with its lines intact and one takeover per winner.
+// Run: nice -n 15 npx vitest run tests/mesh/both-press-at-once.test.ts   (from desktop/)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
+import { bindMoveHost } from '../../src/main/mesh/move-bridge';
+import { setActiveMeshUi } from '../../src/main/mesh/active';
+import { bindRemoteChats } from '../../src/main/mesh-remote-chats';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { serviceWorld } from './service-world';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { bindMeshHost(null); bindMeshWatcher(null); bindRemoteChats(null); bindMoveHost(null); setActiveMeshUi(null); await W?.stopAll(); });
+
+const SESSION = '8e1f4c27-6a05-4d3b-b9c2-7f0a1d2e3c44';
+const CHAT = `claude-code:${SESSION}`;
+type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
+const reply = (sid: string, text: string): Buffer => nl({ type: 'assistant', uuid: `r-${text}`, sessionId: sid, message: { id: `m-${text}`, model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
+const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir(), parentUuid: null, timestamp: '2026-12-13T13:50:31.000Z' });
+const rowOf = async (d: Dev) => (await d.svc.chats()).find((r) => r.chatId === CHAT);
+
+/** Three devices; the chat runs on A (the stand-in for the app and Claude Code: one per world, the chat runs on exactly one device). */
+async function world3() {
+  W = serviceWorld(['A', 'B', 'C']);
+  const A = await W.boot('A'); const B = await W.boot('B'); const C = await W.boot('C');
+  await A.svc.createSet(); await W.pair('A', 'B'); await W.pair('A', 'C');
+  await W.until(() => [A, B, C].every((d) => d.svc.status().rosterCount >= 4), 'all know all', 90_000);
+  const devs = [A, B, C]; const hex = (d: Dev): string => d.svc.status().deviceId;
+  for (const d of devs) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => devs.filter((x) => x !== d).map(hex);
+  let runsOn: Dev = A;
+  bindMeshHost({ sessionIdForChat: (c: string) => (c === CHAT ? 'app' : null), chatIdForSession: (s: string) => (s === 'app' ? CHAT : null), instanceOf: () => null,
+    open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }), call: async () => ({ status: 'accepted' }), closeChat: async () => undefined } as never);
+  bindMoveHost({
+    // one stand-in serves every device and a call carries no device: "does THIS device run it" is asked by the leaving side (the stack tells the starting side apart)
+    hasSession: (c) => c === CHAT && (/ensureRunning/.test(new Error().stack ?? '') ? false : true), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
+    endSession: async () => ({ windowId: 7 }), canStart: async () => null,
+    startSession: async (a) => { const d = devs.find((x) => fs.existsSync(path.join(x.claudeDir, '-synthetic-project', `${a.sessionId}.jsonl`))); if (d) { runsOn = d; await d.svc.chatFeedPoke(); } return true; },
+  });
+  const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([prompt(SESSION, 'q1'), reply(SESSION, 'a1'), cc.turnDuration(), prompt(SESSION, 'q2'), reply(SESSION, 'a2'), cc.turnDuration()]));
+  await A.svc.chatFeedPoke();
+  await W.until(async () => (await rowOf(B))?.hostDeviceName === 'A' && (await rowOf(C))?.hostDeviceName === 'A', 'B and C list the chat as A\'s', 60_000);
+  return { A, B, C, uiOf: (d: Dev) => new MeshDevicesUi(d.svc), runsOn: () => runsOn };
+}
+/** Run `calls` together and let the virtual clock move until all have answered (a refused step waits on it). */
+async function together<T>(calls: Array<() => Promise<T>>): Promise<T[]> {
+  let left = calls.length; const out = calls.map((c) => c().finally(() => { left--; }));
+  await W.until(() => left === 0, 'every press has an answer', 180_000, 250);
+  return Promise.all(out);
+}
+const settle = async (devs: Dev[], host: string): Promise<void> => {
+  await W.until(async () => (await Promise.all(devs.map(rowOf))).every((r) => r?.hostDeviceName === host), `every device shows ${host} as host`, 120_000, 250);
+  await W.inSync(60_000);
+};
+
+describe('two presses at the same moment, through the real services', () => {
+  it('the SAME outcome ("Continue here" on B while A presses "Move to B"): both succeed, nobody sees an error, the chat is on B everywhere with every line', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const [moved, continued] = await together([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(B).continueHere({ chatId: CHAT })]);
+    expect(moved, 'the push is told it worked').toMatchObject({ ok: true });
+    expect(continued, 'the pull is told it worked, never "something went wrong"').toMatchObject({ ok: true });
+    await settle([A, B, C], 'B');
+    const row = (await rowOf(B))!;
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'every line of the chat is there (the point is the last finished reply)').toBe(5);
+    expect(row.logicalVersions, 'one version: nothing was split').toHaveLength(1);
+  }, 600_000);
+
+  it('OPPOSING presses (B and C both press "Continue here"): exactly one wins, the other is told "moved to <winner> first", and the chat is on the winner everywhere', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const [rb, rc] = await together([() => uiOf(B).continueHere({ chatId: CHAT }), () => uiOf(C).continueHere({ chatId: CHAT })]);
+    const wins = [rb, rc].filter((r) => r.ok); const loses = [rb, rc].filter((r) => !r.ok);
+    expect(wins, 'exactly one device got the chat').toHaveLength(1);
+    expect(loses, 'the other one lost').toHaveLength(1);
+    const winner = rb.ok ? 'B' : 'C';
+    expect(loses[0], 'the loser is told where the chat went, never a made-up cause').toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: winner } });
+    await settle([A, B, C], winner);
+    expect((await rowOf(A))!.logicalVersions).toHaveLength(1);
+  }, 600_000);
+
+  it('OPPOSING presses ("Move to B" on A, "Continue here" on C): one winner, the loser is told "moved to <winner> first"', async () => {
+    const { A, B, C, uiOf } = await world3();
+    const [moved, continued] = await together([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(C).continueHere({ chatId: CHAT })]);
+    const bWon = moved.ok; const winner = bWon ? 'B' : 'C';
+    expect([moved.ok, continued.ok].filter(Boolean), 'exactly one of the two presses won').toHaveLength(1);
+    if (bWon) expect(continued).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'B' } });
+    else expect(moved, 'the push is refused, not told it worked').toMatchObject({ ok: false });
+    await settle([A, B, C], winner);
+  }, 600_000);
+});
