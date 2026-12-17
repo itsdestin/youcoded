@@ -86,7 +86,7 @@ export class AgyToolFiles {
       const dir = path.join(await this.base(root), `${process.pid}-${randomBytes(4).toString('hex')}`);
       // WHY .cjs: a package.json further up that says "type": "module" would make Node refuse `require` in a .js file.
       const launcher = path.join(dir, 'launcher.cjs');
-      const settings = path.join(dir, 'settings.json');
+      const settings = path.join(dir, 'servers.json');
       let removed = false;
       const write = async () => {
         await ensurePrivateTempDir(path.dirname(dir));

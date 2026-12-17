@@ -1,6 +1,7 @@
 // Compact and Clear in an Antigravity chat: the real manager, host, translator and saved file over the fake agy.
 // cmp-all.jsonl and cmp-focus.jsonl are recordings of the real agy 1.5.32 (cmp-focus: cut from a longer run; an earlier, unrelated turn is
 // left out). The failure cases use a plain JSON-RPC error or a closed process: no failed compaction has been recorded.
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { COMPACT_LIMIT_MS } from '../src/main/agy/host';
@@ -81,8 +82,11 @@ describe('Compact', () => {
     await r.manager.create('c', { cwd: tmp });
     await say1(r);
     const running = r.manager.compact('c');
-    const send = (text: string) => findChannel('native:send')!.handler({ sessionId: 'c', text }, { runtime: { agy: r.manager } } as never);
+    const send = (text: string, attachments?: string[]) => findChannel('native:send')!.handler({ sessionId: 'c', text, attachments }, { runtime: { agy: r.manager } } as never);
     expect(await send('wait for me')).toEqual({ status: 'failed', reason: 'compacting' });
+    const picture = path.join(tmp, 'p.png');
+    fs.writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+    expect(await send('and this', [picture])).toEqual({ status: 'failed', reason: 'compacting' });
     expect(await r.manager.compact('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
     expect(await r.manager.clear('c')).toEqual({ ok: false, reason: 'turn-in-flight' });
     await vi.waitFor(() => expect(prompts(r)).toEqual(['hello', '/compact']));

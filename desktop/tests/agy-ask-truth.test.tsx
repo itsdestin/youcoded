@@ -10,6 +10,7 @@ import type { AcpToolCallFields } from '../src/main/agy/acp-types';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
 import ToolCard from '../src/renderer/components/ToolCard';
+import { DeliverablesCard, isSentLinksTool } from '../src/renderer/components/DeliverablesCard';
 import type { ToolCallState } from '../src/shared/types';
 import { Chat, S, call, played } from './helpers/agy-chat';
 
@@ -175,6 +176,29 @@ describe('a sub-agent', () => {
     expect(draw(ask)).toContain('A helper wants to: Running a command');
     cleanup();
     expect(draw((await played('code')).asks[0])).not.toContain('A helper');
+  });
+});
+
+// The names and arguments here are what the chat is given for YouCoded's own servers (agy-app-tools.test.ts pins that part).
+describe('YouCoded\'s own tools', () => {
+  it('a link is drawn as the link tile', () => {
+    const chat = new Chat();
+    const rawInput = { ServerName: 'youcoded', ToolName: 'SendUserLink', Arguments: { links: [{ url: 'https://example.com/a', label: 'The page' }] } };
+    chat.tell({ name: 'call_mcp_tool', kind: 'execute', rawInput, status: 'completed', rawOutput: 'sent' });
+    const tools = chat.cards();
+    expect(tools.every(isSentLinksTool)).toBe(true);
+    render(<DeliverablesCard tools={tools} sessionId={S} />);
+    fireEvent.click(screen.getByText('Deliverables'));
+    expect(screen.getByText('The page')).toBeInTheDocument();
+  });
+
+  it('a comment read outside the project gets the outside-file card, with the file named in full', async () => {
+    const chat = new Chat();
+    chat.judge = () => ({ action: 'ask', external: true });
+    const rawInput = { ServerName: 'youcoded-doc-comments-0a1b2c3d', ToolName: 'ReadFileComments', Arguments: { path: '/home/user/elsewhere/a long name.md' } };
+    const text = draw(await chat.ask(1, { sessionId: 's', toolCall: call({ name: 'call_mcp_tool', kind: 'execute', rawInput }), options: [] }));
+    expect(text).toContain('/home/user/elsewhere/a long name.md');
+    expect(screen.getByRole('button', { name: /Allow for this chat/ })).toBeInTheDocument();
   });
 });
 

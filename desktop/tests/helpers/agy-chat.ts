@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AcpTranslator } from '../../src/main/agy/acp-translator';
-import { AgyPermissions } from '../../src/main/agy/permissions';
+import { AgyPermissions, type AgyPermissionDeps } from '../../src/main/agy/permissions';
 import { AgyQuestions, parseQuestionForm } from '../../src/main/agy/questions';
 import type { AcpPromptResult, AcpToolCallFields } from '../../src/main/agy/acp-types';
 import { chatReducer } from '../../src/renderer/state/chat-reducer';
@@ -26,9 +26,12 @@ export class Chat {
   events: TranscriptEvent[] = [];
   private n = 0;
   readonly translator = new AcpTranslator({ sessionId: S, now: () => 5, newUuid: () => `u${++this.n}`, model: 'm' });
+  /** How an ask for one of YouCoded's own tools is judged (agy/app-tools.ts). Default: none of them is ours. */
+  judge: NonNullable<AgyPermissionDeps['appTools']>['judge'] = () => null;
   private readonly published: HookEvent[] = [];
   private readonly permissions = new AgyPermissions({
     answer: () => true, hook: (e) => { this.published.push(e); }, cwdOf: () => '/home/user/agy/work', rulesFor: async () => [], remember: async () => undefined,
+    appTools: { judge: (sessionId, ask) => this.judge(sessionId, ask), answered: () => undefined, expired: () => undefined },
   });
 
   apply(events: TranscriptEvent[]): void {

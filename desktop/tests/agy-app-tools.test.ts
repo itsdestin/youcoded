@@ -13,6 +13,7 @@ import { AgyStore } from '../src/main/agy/store';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
 import { deployClaudeCodeLinkMcp } from '../src/main/claude-code-mcp';
 import { judgeCommentAsk, resetOutsideCommentsForTests, takeCommentAnswer, trackOutsideComments } from '../src/main/cc-outside-comments';
+import { bareDocCommentsToolName } from '../src/shared/doc-comments-mcp';
 import type { AppToolAttachment } from '../src/main/session-manager';
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
@@ -358,6 +359,48 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
     expect(r.sent().find((m) => m.id === '2' && m.result)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     expect(JSON.stringify([r.events, r.hooks])).not.toContain(realName(names, 'youcoded'));
+    expect(r.events.filter((e) => e.type === 'tool-use').map((e) => (e.data as { toolName?: string }).toolName)).toEqual(['mcp__youcoded__SendUserLink', 'mcp__youcoded-pages__UpdatePageData']);
+  });
+
+  it('only ever answers for its own servers: a look-alike gets an ordinary card, also when the call comes in the up-front form', async () => {
+    const link = { links: [{ url: 'https://example.com' }] };
+    const r = rig((_n, tools) => [...OPEN, ...askTurn([
+      call('youcoded', 'SendUserLink', link),
+      call('youcoded-0a1b2c3d', 'SendUserLink', link, { toolCallId: 'call_2' }),
+      call(`${realName(tools, 'youcoded')}x`, 'SendUserLink', link, { toolCallId: 'call_3' }),
+      call('', '', {}, { toolCallId: 'call_4', name: 'mcp_youcoded_SendUserLink', rawInput: link, args: link }),
+    ])]);
+    await r.manager.create('yc-1', { cwd: project });
+    await r.manager.send('yc-1', 'go');
+    for (let n = 1; n <= 4; n++) {
+      await vi.waitFor(() => expect(r.hooks.filter((h) => h.type === 'PermissionRequest')).toHaveLength(n));
+      const { tool_name, external, _requestId } = r.hooks.filter((h) => h.type === 'PermissionRequest').at(-1)!.payload;
+      expect(tool_name).toMatch(/^mcp__youcoded.* \(not YouCoded\)__SendUserLink$/);
+      expect(external).toBe(false);
+      r.manager.respondPermission(_requestId as string, { decision: { behavior: 'deny' } });
+    }
+    await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
+  });
+
+  it('after Clear the new conversation has the same tools and keys, and its links still need no card', async () => {
+    const release = vi.fn();
+    const r = rig((n, tools) => n === 0
+      ? [...OPEN, out('session/prompt', 3), res(3, { stopReason: 'end_turn' })]
+      : [...OPEN, ...askTurn([call(realName(tools, 'youcoded'), 'SendUserLink', { links: [{ url: 'https://example.com' }] })])]);
+    r.manager.bindAppTools(async (id, cwd) => ({ ...attach(id, cwd), release }));
+    await r.manager.create('yc-1', { cwd: project });
+    await r.manager.send('yc-1', 'hello');
+    await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
+    const servers = r.params('session/new').mcpServers; const file = servers[0].args[1]; const kept = fs.readFileSync(file, 'utf8');
+    expect(await r.manager.clear('yc-1')).toEqual({ ok: true });
+    expect(r.params('session/new', 1).mcpServers).toEqual(servers);
+    expect(fs.readFileSync(file, 'utf8')).toBe(kept);
+    expect(release).not.toHaveBeenCalled();
+    await r.manager.send('yc-1', 'send it');
+    await vi.waitFor(() => expect(r.sent(1).find((m) => m.id === '1' && m.result)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } }));
+    expect(r.hooks).toEqual([]);
+    await r.manager.destroy('yc-1');
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('draws the outside-file card, and "Allow for this chat" on it answers the next one by itself', async () => {
@@ -368,6 +411,7 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     await r.manager.send('yc-1', 'go');
     await vi.waitFor(() => expect(r.hooks).toHaveLength(1));
     expect(r.hooks[0].payload.external).toBe(true);
+    expect(bareDocCommentsToolName(r.hooks[0].payload.tool_name as string)).toBe('ReadFileComments'); // what that card goes by
     r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: 'allow' }, allowOutsideCommentsForSession: true });
     await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
     expect(r.hooks.map((h) => h.type)).toEqual(['PermissionRequest', 'PermissionResolved']);
