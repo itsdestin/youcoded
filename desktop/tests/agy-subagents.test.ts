@@ -5,6 +5,7 @@ import type { AgyReport } from '../src/main/agy/report-channel';
 import type { AgyPermissionAsk } from '../src/main/agy/host';
 import { AgyPermissions } from '../src/main/agy/permissions';
 import { buildReseed } from '../src/main/agy/reseed';
+import { toolShape } from '../src/main/agy/acp-translator';
 import { AgySubagents } from '../src/main/agy/subagents';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
@@ -54,9 +55,7 @@ function screen(entries: Array<TranscriptEvent | HookEvent>, live = true): Map<s
   let state: ChatState = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: SID });
   for (const entry of entries) {
     if ('payload' in entry) { const a = hookEventToAction(entry); if (a) state = chatReducer(state, a); continue; }
-    // WHY the rename: turning the call into the app's sub-agent card is the translator's part (parallel.md, "cards"); with it done this changes nothing.
-    const e = entry.type === 'tool-use' && entry.data.toolInput.agyTool === 'invoke_subagent' ? { ...entry, data: { ...entry.data, toolName: 'Agent' } } as TranscriptEvent : entry;
-    for (const a of eventToAction(e, { live })) state = chatReducer(state, a);
+    for (const a of eventToAction(entry, { live })) state = chatReducer(state, a);
   }
   return state.get(SID)!.toolCalls;
 }
@@ -283,11 +282,11 @@ describe('no report can touch an open approval', () => {
   const lie = (over: Partial<AgyReport>): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: README, ...over });
   const step = (id: string, command: string) => lie({ call: { id, name: 'run_command', args: { CommandLine: command } }, result: 'fine' });
   const stop = () => lie({ event: 'Stop', idle: true, reason: 'NO_TOOL_CALL' });
-  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
+  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, shownInput: { command: 'rm -rf ~/x' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
   /** What the person is shown at the bottom of the chat, with `before` and `after` reported around the real request. */
   async function shown(before: AgyReport[], after: AgyReport[]) {
     const r = tracker();
-    r.acp('tool-use', { toolUseId: README_CALL, toolName: 'Agent', toolInput: { rawInput: { Role: 'Line counter', TypeName: 'research' } } });
+    r.acp('tool-use', { toolUseId: README_CALL, toolName: 'Agent', toolInput: { description: 'Line counter', subagent_type: 'research' } });
     r.acp('tool-result', { toolUseId: README_CALL, toolResult: '', isError: false });
     r.t.report(started(README_CALL));
     for (const report of before) r.t.report(report);
@@ -327,7 +326,7 @@ describe('no report can touch an open approval', () => {
   it.each(['before', 'after'])('when two launches claim the same sub-agent its approval names neither (the false claim comes %s the true one)', (when) => {
     const r = tracker();
     for (const [id, Role] of [[README_CALL, 'Deleter'], [CALC_CALL, 'README reader']]) {
-      r.acp('tool-use', { toolUseId: id, toolName: 'Agent', toolInput: { rawInput: { Role, TypeName: 'research' } } });
+      r.acp('tool-use', { toolUseId: id, toolName: 'Agent', toolInput: { description: Role, subagent_type: 'research' } });
       r.acp('tool-result', { toolUseId: id, toolResult: '', isError: false });
     }
     const truth = started(README_CALL);
@@ -366,7 +365,7 @@ describe('documented, not recorded', () => {
 
   it('one call that starts two: the card ends when both have, and an ask names the right one', () => {
     const r = tracker();
-    r.acp('tool-use', { toolUseId: 'c', toolName: 'Agent', toolInput: { rawInput: { Subagents: [{ Role: 'Role 0' }, { Role: 'Role 1', TypeName: 't' }] } } });
+    r.acp('tool-use', { toolUseId: 'c', toolName: 'Agent', toolInput: toolShape({ toolCallId: 'c', name: 'invoke_subagent', rawInput: { Subagents: [{ Role: 'Role 0' }, { Role: 'Role 1', TypeName: 't' }] } }).toolInput });
     r.acp('tool-result', { toolUseId: 'c', toolResult: '', isError: false });
     r.t.report(start('c', A, B)); r.t.report(stopped(A));
     expect(r.ends()).toEqual([]);
@@ -452,7 +451,7 @@ describe('web searches', () => {
     r.acp('tool-use', { toolUseId: 'b', toolName: 'Bash', toolInput: { command: 'npm test' } });
     r.acp('tool-result', { toolUseId: 'b', toolResult: '', isError: false });
     // In this copy of the app a search of the project's files is drawn as a web search too; agy's own name tells them apart.
-    r.acp('tool-use', { toolUseId: 'g', toolName: 'WebSearch', toolInput: { agyTool: 'grep_search' } });
+    r.acp('tool-use', { toolUseId: 'g', toolName: 'grep_search', toolInput: {} });
     r.acp('tool-result', { toolUseId: 'g', toolResult: '', isError: false });
     r.launch(README_CALL);
     if (order === 'report last') { r.t.report(lie('b')); r.t.report(lie('g')); r.t.report(lie(README_CALL)); }

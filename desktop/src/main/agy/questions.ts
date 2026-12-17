@@ -4,6 +4,7 @@
 // Shapes measured against agy 1.5.32 (tests/fixtures/agy/ask-*.jsonl); `enum` lists are in the ACP elicitation schema but not yet seen from agy.
 import type { HookEvent } from '../../shared/types';
 import { isRecord } from './acp-types';
+import type { AgyAskOwner } from './subagents';
 
 /** The card's tool name: the one ToolCard draws as a question, whoever asked it. */
 export const QUESTION_TOOL = 'AskUserQuestion';
@@ -14,7 +15,7 @@ export interface AgyQuestionField { id: string; otherId: string; question: strin
 export interface AgyCardQuestion { question: string; header: string; multiSelect: boolean; options: Array<{ label: string }> }
 
 /** A question as the card needs it. */
-export interface AgyQuestionAsk { requestId: string; toolUseId: string; fields: AgyQuestionField[]; toolInput: { questions: AgyCardQuestion[]; card?: string } }
+export interface AgyQuestionAsk { requestId: string; toolUseId: string; /** Set when a sub-agent asks (subagents.ts). */ specialist?: AgyAskOwner; fields: AgyQuestionField[]; toolInput: { questions: AgyCardQuestion[]; card?: string } }
 /** The ACP reply. `accept` = answered, `decline` = the person closed the card, `cancel` = it ended before anyone answered. */
 export type AgyQuestionReply = { action: 'accept'; content: Record<string, string | string[]> } | { action: 'decline' } | { action: 'cancel' };
 /** `shown` is the finished card's own text (agy reports a finished question with no text at all). */
@@ -166,7 +167,8 @@ export class AgyQuestions {
   }
 
   private requestEvent(sessionId: string, ask: AgyQuestionAsk): HookEvent {
-    return { sessionId, type: 'PermissionRequest', timestamp: Date.now(), payload: { _requestId: ask.requestId, tool_name: QUESTION_TOOL, tool_input: ask.toolInput } };
+    return { sessionId, type: 'PermissionRequest', timestamp: Date.now(), payload: { _requestId: ask.requestId, tool_name: QUESTION_TOOL, tool_input: ask.toolInput,
+      ...(ask.specialist ? { specialist: ask.specialist } : {}) } }; // a sub-agent's question nests under it, like its approvals
   }
 
   /** The card's answer (permission:respond). False for an id that is not an open Antigravity question. */

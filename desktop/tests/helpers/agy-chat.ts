@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AcpTranslator } from '../../src/main/agy/acp-translator';
 import { AgyPermissions, type AgyPermissionDeps } from '../../src/main/agy/permissions';
+import { AgySubagents } from '../../src/main/agy/subagents';
+import { helperAsksOf } from '../../src/renderer/utils/specialist-cards';
 import { AgyQuestions, parseQuestionForm } from '../../src/main/agy/questions';
 import type { AcpPromptResult, AcpToolCallFields } from '../../src/main/agy/acp-types';
 import { chatReducer } from '../../src/renderer/state/chat-reducer';
@@ -34,19 +36,21 @@ export class Chat {
     appTools: { judge: (sessionId, ask) => this.judge(sessionId, ask), answered: () => undefined, expired: () => undefined },
   });
 
-  apply(events: TranscriptEvent[]): void {
-    this.events.push(...events);
-    for (const e of events) for (const a of eventToAction(e, { live: true })) this.state = chatReducer(this.state, a);
-  }
+  /** Every event passes the sub-agent tracker, as in the host. Without reports it must change nothing. */
+  readonly subagents = new AgySubagents(S, (e) => {
+    this.events.push(e);
+    for (const a of eventToAction(e, { live: true })) this.state = chatReducer(this.state, a);
+  });
+  apply(events: TranscriptEvent[]): void { for (const e of events) this.subagents.fromAcp(e); }
 
   async ask(id: string | number, params: unknown): Promise<ToolCallState> {
     const { events, side } = this.translator.permissionRequest(id, params as never);
     this.apply(events);
     const before = this.published.length;
-    for (const s of side) if (s.kind === 'permission') await this.permissions.onAsk(S, s.ask);
+    for (const s of side) if (s.kind === 'permission') await this.permissions.onAsk(S, { ...s.ask, specialist: this.subagents.ownerOf(s.ask.toolUseId) });
     const event = this.published[before];
     this.state = chatReducer(this.state, hookEventToAction(event)!);
-    const card = this.cards().find((c) => c.requestId === event.payload._requestId)!;
+    const card = this.waiting().find((c) => c.requestId === event.payload._requestId)!;
     this.asks.push(card);
     return card;
   }
@@ -55,8 +59,8 @@ export class Chat {
   question(id: string, toolCallId: string | undefined, form: unknown): string {
     const { events, ask } = this.translator.questionRequest(id, toolCallId, parseQuestionForm(form)!);
     this.apply(events);
-    new AgyQuestions({ answer: () => true, hook: (e) => { this.state = chatReducer(this.state, hookEventToAction(e)!); } }).onAsk(S, ask);
-    const card = this.cards().find((c) => c.status === 'awaiting-approval' && c.requestId === ask.requestId)!;
+    new AgyQuestions({ answer: () => true, hook: (e) => { this.state = chatReducer(this.state, hookEventToAction(e)!); } }).onAsk(S, { ...ask, specialist: this.subagents.ownerOf(ask.toolUseId) });
+    const card = this.waiting().find((c) => c.requestId === ask.requestId)!;
     if (card.toolUseId !== ask.toolUseId) throw new Error(`the question's buttons are on ${card.toolUseId}, not on its own card ${ask.toolUseId}`);
     return card.toolUseId;
   }
@@ -78,6 +82,9 @@ export class Chat {
   tell(over: Partial<AcpToolCallFields>): void {
     this.apply(this.translator.update({ sessionId: 's', update: { sessionUpdate: 'tool_call_update', ...call(over) } as never }).events);
   }
+
+  /** What the bottom of the chat shows (ChatView): the chat's own open asks, then those inside a sub-agent's card. */
+  waiting(): ToolCallState[] { return [...this.cards().filter((c) => c.status === 'awaiting-approval' && c.requestId), ...helperAsksOf(this.state.get(S)!.toolCalls)]; }
 
   cards(): ToolCallState[] { return [...this.state.get(S)!.toolCalls.values()]; }
   named(name: string): ToolCallState[] { return this.cards().filter((c) => c.toolName === name); }

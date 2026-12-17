@@ -3,6 +3,7 @@ import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
 import { friendlyToolDisplay } from '../ToolCard';
+import { isAgyAsk } from './AgyAskDetails';
 import { SpecialistAskBlock } from '../specialists/SpecialistAskBlock';
 import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, NoteIcon } from '../Icons';
 import BrailleSpinner from '../BrailleSpinner';
@@ -238,7 +239,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
         <StatusIcon status={segment.status} />
         <span className="text-fg-faint text-xs select-none">|</span>
         <span className="text-xs font-medium text-fg-2">
-          {awaiting ? `${specialistName ?? 'The specialist'} wants to: ` : ''}{label}
+          {awaiting ? `${(isAgyAsk(tool) && segment.askedBy?.title) || specialistName || 'The specialist'} wants to: ` : ''}{label}
         </span>
         {detail && (
           <span className="text-xs text-fg-muted truncate flex-1 min-w-0">{detail}</span>

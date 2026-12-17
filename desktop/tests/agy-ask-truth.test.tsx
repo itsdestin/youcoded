@@ -12,7 +12,7 @@ import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary
 import ToolCard from '../src/renderer/components/ToolCard';
 import { DeliverablesCard, isSentLinksTool } from '../src/renderer/components/DeliverablesCard';
 import type { ToolCallState } from '../src/shared/types';
-import { Chat, S, call, played } from './helpers/agy-chat';
+import { Chat, S, call, played, recordedLines } from './helpers/agy-chat';
 
 beforeEach(() => { (window as any).claude = { session: { respondToPermission: vi.fn() }, remote: { broadcastAction: vi.fn() } }; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (window as any).claude; });
@@ -176,6 +176,55 @@ describe('a sub-agent', () => {
     expect(draw(ask)).toContain('A helper wants to: Running a command');
     cleanup();
     expect(draw((await played('code')).asks[0])).not.toContain('A helper');
+  });
+});
+
+// With the reporter plugin's reports: who started whom, and the sub-agent's own steps.
+describe('a sub-agent YouCoded knows by name', () => {
+  const CHILD = 'd70784cc-0000-4000-8000-000000000001';
+  const started = () => {
+    const chat = new Chat();
+    chat.tell({ toolCallId: 'launch', name: 'invoke_subagent', kind: 'other', rawInput: { Prompt: 'count', Role: 'Line counter', TypeName: 'research' } });
+    chat.tell({ toolCallId: 'launch', name: 'invoke_subagent', kind: 'other', status: 'completed' });
+    chat.subagents.report({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id: 'launch', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${CHILD}"` });
+    return chat;
+  };
+  const askOf = (chat: Chat, over: Partial<AcpToolCallFields>) => chat.ask(1, { sessionId: 's', toolCall: call({ toolCallId: `${CHILD}:x`, ...over }), options: [] });
+  const command = `echo ${'x'.repeat(300)}; rm a`;
+
+  it('asks once, at the bottom of the chat, by name, with the whole command and everything else it sent', async () => {
+    const chat = started();
+    const ask = await askOf(chat, { name: 'run_command', kind: 'execute', rawInput: { CommandLine: command, Cwd: '/other', toolSummary: 'List files' } });
+    expect(chat.waiting()).toHaveLength(1);
+    const text = draw(ask);
+    for (const part of ['Line counter wants to: Running a command', command, '"Cwd": "/other"']) expect(text).toContain(part);
+    expect(text).not.toContain('A helper');
+    cleanup();
+    // The sub-agent's own card says it is waiting, and has no Yes beside the short summary.
+    const card = chat.cards().find((c) => c.toolName === 'Agent')!;
+    expect(draw(card)).toContain('Answer at the bottom of the chat.');
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).toBeNull();
+  });
+
+  it('a server tool\'s arguments are open on its approval', async () => {
+    const text = draw(await askOf(started(), { name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'demo', ToolName: 'send', Arguments: { to: 'everyone' } } }));
+    expect(text).toContain('Line counter wants to: Demo: Send');
+    expect(text).toContain('"to": "everyone"');
+  });
+
+  it('its question is at the bottom too, with its choices, not a Yes or No', () => {
+    const chat = started();
+    const form = recordedLines('ask-accept').find((l) => l.msg.method === 'elicitation/create')!.msg.params;
+    chat.question('7', `${CHILD}:q`, form);
+    const [question] = chat.waiting();
+    expect(chat.waiting()).toHaveLength(1);
+    const { questions } = question.input as { questions: Array<{ question: string; options: Array<{ label: string }> }> };
+    const text = draw(question);
+    expect(text).toContain('Line counter wants to: ');
+    expect(text).toContain(questions[0].options[0].label);
+    cleanup();
+    draw(chat.cards().find((c) => c.toolName === 'Agent')!);
+    expect(screen.queryByRole('button', { name: /^(Yes|No)/ })).toBeNull();
   });
 });
 

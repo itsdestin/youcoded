@@ -139,12 +139,12 @@ export class AgyHost {
   /** agy's latest model/thought_level options (from setup, every set answer and every config_option_update). */
   private config: ConfigView | null = null;
   /** Every event of the chat passes through here (subagents.ts). WHY one for the chat, not per process: agy resumed after a crash can still name an old sub-agent. */
-  private readonly subagents: AgySubagents;
+  private subagents: AgySubagents;
   private reports: AgyReportLine | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
-    this.subagents = new AgySubagents(options.sessionId, (event) => options.onTranscriptEvent(event));
+    this.subagents = this.newSubagents();
   }
 
   get currentState(): AgyHostState { return this.state; }
@@ -157,6 +157,10 @@ export class AgyHost {
 
   private newTranslator(): AcpTranslator {
     return new AcpTranslator({ sessionId: this.options.sessionId, ...(this.options.modelId ? { model: this.options.modelId } : {}) });
+  }
+
+  private newSubagents(): AgySubagents {
+    return new AgySubagents(this.options.sessionId, (event) => this.options.onTranscriptEvent(event), (call) => withShownServerName(call, this.options.tools));
   }
 
   private setState(next: AgyHostState): void {
@@ -562,6 +566,7 @@ export class AgyHost {
       // WHY reset: reopening agy may have shown something of its own (a refused model); only what the /compact itself shows counts.
       operation.spoke = false;
       operation.sent = true;
+      this.subagents.turnBegan();
       this.setState('running');
       const text = focus?.trim() ? `/compact ${focus.trim()}` : '/compact';
       const answer = client.prompt(sessionId, [{ type: 'text', text }]).then((result) => ({ result }), (error: unknown) => ({ error }));
@@ -619,6 +624,8 @@ export class AgyHost {
         this.options.hadMessages = false;
         // WHY only now: the screens clear when this line arrives, so a refused Clear never shows an empty chat that agy still remembers.
         this.emit(this.translator.cleared());
+        // WHY a new one: the new conversation knows none of the sub-agents from before the line, so nothing may still land on their cards.
+        this.subagents = this.newSubagents();
         return { ok: true };
       } catch (error) {
         if (isSignedOut(error)) this.options.onSignedOut?.();
@@ -771,7 +778,9 @@ export class AgyHost {
       this.options.onSideUpdate?.({ kind: 'question-skipped' });
       return Promise.resolve(QUESTION_UNSUPPORTED.reply);
     }
-    const { events, ask } = this.translator.questionRequest(request.id, callId, fields);
+    const { events, ask: asked } = this.translator.questionRequest(request.id, callId, fields);
+    const specialist = this.subagents.ownerOf(asked.toolUseId);
+    const ask = specialist ? { ...asked, specialist } : asked;
     return new Promise<unknown>((resolve) => {
       // WHY register before emitting: a callback may answer synchronously.
       this.asks.set(ask.requestId, { kind: 'question', toolUseId: ask.toolUseId, resolve });

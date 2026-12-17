@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { COMPACT_LIMIT_MS } from '../src/main/agy/host';
+import type { AgyReport } from '../src/main/agy/report-channel';
 import { AgyStore } from '../src/main/agy/store';
 import { buildReseed } from '../src/main/agy/reseed';
 import { findChannel } from '../src/main/ipc/channel-table';
@@ -469,6 +470,89 @@ describe('Compact and Clear beside open cards, background commands and the task 
     const uses = r.events.slice(at).filter((e) => e.type === 'tool-use').map((e) => [e.data.toolUseId, e.data.toolName]);
     expect(uses).toEqual([['list', 'TodoWrite'], ['cmd', 'Bash']]);
     expect(r.events.filter((e) => e.type === 'background-task')).toHaveLength(1); // only the old one has ended
+  });
+});
+
+// Reports are handed over by the test; the plugin and its channel have their own tests.
+describe('Compact, Clear and Stop beside a running sub-agent', () => {
+  const CHILD = 'd70784cc-0000-4000-8000-000000000001';
+  const launch = (sid: string): Step[] => ['in_progress', 'completed'].map((status) => update(sid, { sessionUpdate: 'tool_call', toolCallId: 'launch', status, kind: 'other', name: 'invoke_subagent', rawInput: { Prompt: 'p', Role: 'Reader', TypeName: 'research' } }));
+  const begun = (root: string): AgyReport => ({ event: 'PostToolUse', root, conversation: root, call: { id: 'launch', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${CHILD}"` });
+  const step = (root: string, id = 's1'): AgyReport => ({ event: 'PostToolUse', root, conversation: CHILD, call: { id, name: 'read_file', args: { Path: '/a' } }, result: 'x' });
+  const withReports = (scripts: Step[][], host: Parameters<typeof rig>[3] = {}, publish: Parameters<typeof rig>[2] = {}) => {
+    const lines: Array<(r: AgyReport) => void> = [];
+    const plugin = { beforeChat: async () => undefined, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const r = rig(scripts, { reporter: { plugin, channel: { open: async (hear) => { lines.push(hear); return { env: {}, close: () => undefined }; } } } }, publish, host);
+    return { r, lines, launched: () => vi.waitFor(() => expect(r.types()).toContain('tool-result')),
+      ends: () => r.events.flatMap((e) => (e.type === 'background-task' ? [e.data.backgroundTask.status] : [])), steps: () => r.events.filter((e) => e.type === 'tool-use' && (e.data as { parentAgentToolUseId?: string }).parentAgentToolUseId).length };
+  };
+
+  // Not recorded: a sub-agent using agy's question form. The id shape is the one its approvals have.
+  it('its question carries who asks, and the answer finishes the step on its card', async () => {
+    const form = recordedLines('ask-accept').find((l) => l.msg.method === 'elicitation/create')!.msg.params as Record<string, unknown>;
+    const hooks: Array<Record<string, any>> = [];
+    const { r, lines, launched } = withReports([[...opened('S'), out('session/prompt', 3), ...launch('S'), out('session/prompt', 4),
+      { dir: 'in', msg: { jsonrpc: '2.0', id: 'q', method: 'elicitation/create', params: { ...form, sessionId: 'S', toolCallId: `${CHILD}:ask` } } }, { dir: 'out', msg: { jsonrpc: '2.0', id: 'q' } }]],
+    {}, { hook: (e) => hooks.push(e.payload) });
+    await r.manager.create('c', { cwd: tmp });
+    await r.manager.send('c', 'go');
+    await launched();
+    lines[0](begun('S'));
+    void r.manager.send('c', 'now ask');
+    await vi.waitFor(() => expect(hooks).toHaveLength(1));
+    expect(hooks[0].specialist).toEqual({ childId: CHILD, agentType: 'research', title: 'Reader', parentToolCallId: 'launch' });
+    r.manager.respondPermission(hooks[0]._requestId, { decision: { behavior: 'deny' } });
+    expect(r.events.at(-1)).toMatchObject({ type: 'tool-result', data: { toolUseId: `${CHILD}:ask`, parentAgentToolUseId: 'launch', toolResult: 'You closed this question without answering.' } });
+  });
+
+  it('Stop ends it', async () => {
+    const { r, lines, launched, ends } = withReports([[...opened('S'), out('session/prompt', 3), ...launch('S'), out('session/cancel'), res(3, { stopReason: 'cancelled' })]]);
+    await r.manager.create('c', { cwd: tmp });
+    await r.manager.send('c', 'go');
+    await launched();
+    lines[0](begun('S'));
+    expect(ends()).toEqual([]);
+    r.manager.stop('c');
+    await vi.waitFor(() => expect(ends()).toEqual(['stopped']));
+  });
+
+  it('a Compact agy never answers ends the one it started, when its process is replaced', async () => {
+    const timers: Array<() => void> = [];
+    const { r, lines, ends } = withReports([[...opened('S'), ...turn(3, 'S', 'hi'), out('session/prompt', 4), ...launch('S'), out('session/cancel')]], { later: (fn) => { timers.push(fn); return () => undefined; } });
+    await r.manager.create('c', { cwd: tmp });
+    await say1(r);
+    const done = r.manager.compact('c');
+    await vi.waitFor(() => expect(r.types()).toContain('tool-use'));
+    await vi.waitFor(() => expect(r.types()).toContain('tool-result'));
+    lines[0](begun('S')); lines[0](step('S'));
+    timers[0]();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    timers[1]();
+    expect(await done).toMatchObject({ ok: false });
+    expect(ends().at(-1)).toBe('stopped');
+  });
+
+  it('after a Clear no report from before it reaches the chat, and one from after it draws on the new call, even with the same ids', async () => {
+    const { r, lines, launched, ends, steps } = withReports([
+      [...opened('OLD'), out('session/prompt', 3), ...launch('OLD'), res(3, { stopReason: 'end_turn' })],
+      [...opened('NEW'), out('session/prompt', 3), ...launch('NEW'), out('session/prompt', 4)]]);
+    await r.manager.create('c', { cwd: tmp });
+    await r.manager.send('c', 'go');
+    await launched(); await ended(r, 1);
+    lines[0](begun('OLD')); lines[0](step('OLD'));
+    expect(ends().at(-1)).toBe('completed');
+    expect(steps()).toBe(1);
+    expect(await r.manager.clear('c')).toEqual({ ok: true });
+    const length = r.events.length;
+    for (const line of lines) { line(step('OLD', 's2')); line({ event: 'Stop', root: 'OLD', conversation: CHILD, idle: true, reason: 'ERROR' }); }
+    expect(r.events).toHaveLength(length);
+    await r.manager.send('c', 'again');
+    await vi.waitFor(() => expect(r.events.slice(length).map((e) => e.type)).toContain('tool-result'));
+    const before = steps();
+    lines[1](step('NEW')); // its launch is not known yet: nothing may borrow the old conversation's
+    expect(steps()).toBe(before);
+    lines[1](begun('NEW'));
+    expect(steps()).toBe(before + 1);
   });
 });
 

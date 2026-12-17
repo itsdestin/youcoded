@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
 import { AgyAppTools } from '../src/main/agy/app-tools';
+import type { AgyReport } from '../src/main/agy/report-channel';
 import type { AgyPermissionAsk } from '../src/main/agy/host';
 import { AgyManager, type AgyManagerDeps } from '../src/main/agy/manager';
 import { mcpCallOf, withShownServerName, type AgyChatTools } from '../src/main/agy/mcp-calls';
@@ -380,6 +381,38 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
       r.manager.respondPermission(_requestId as string, { decision: { behavior: 'deny' } });
     }
     await vi.waitFor(() => expect(r.events.map((e) => e.type)).toContain('turn-complete'));
+  });
+
+  it('a sub-agent\'s use of them follows the same rules, under its name, and its reported steps show the plain names', async () => {
+    const child = 'd70784cc-0000-4000-8000-000000000001';
+    let names!: AgyChatTools; let hear!: (r: AgyReport) => void;
+    const launch = { sessionUpdate: 'tool_call', toolCallId: 'launch', name: 'invoke_subagent', kind: 'other', rawInput: { Prompt: 'p', Role: 'Reader', TypeName: 'research' } };
+    const controls = { beforeChat: async () => undefined, setAccepted: vi.fn(), status: vi.fn(), install: vi.fn(), remove: vi.fn() };
+    const r = rig((_n, tools) => { names = tools; const comments = realName(tools, 'youcoded-doc-comments'); return [...OPEN, out('session/prompt', 3),
+      { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: launch } } },
+      { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { ...launch, sessionUpdate: 'tool_call_update', status: 'completed' } } } },
+      ...askTurn([
+        call(realName(tools, 'youcoded'), 'SendUserLink', { links: [{ url: 'https://example.com' }] }, { toolCallId: `${child}:call_1` }),
+        call('youcoded', 'SendUserLink', {}, { toolCallId: `${child}:call_2` }),
+        call(comments, 'ReadFileComments', { path: path.join(tmp, 'elsewhere.md') }, { toolCallId: `${child}:call_3` }),
+      ]).map((s) => (s.msg.id === 3 ? { ...s, msg: { ...s.msg, id: 4 } } : s))]; },
+    { reporter: { plugin: controls, channel: { open: async (onReport) => { hear = onReport; return { env: {}, close: () => undefined }; } } } });
+    await r.manager.create('yc-1', { cwd: project });
+    await r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'tool-result')).toBe(true));
+    hear({ event: 'PostToolUse', root: 'S', conversation: 'S', call: { id: 'launch', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${child}"` });
+    hear({ event: 'PostToolUse', root: 'S', conversation: child, call: { id: 'r1', name: 'call_mcp_tool', args: { ServerName: realName(names, 'youcoded-pages'), ToolName: 'ListPages', Arguments: {} } }, result: 'two pages' });
+    expect(r.events.filter((e) => e.type === 'tool-use').at(-1)!.data).toMatchObject({ toolName: 'mcp__youcoded-pages__ListPages', parentAgentToolUseId: 'launch' });
+    void r.manager.send('yc-1', 'and now'); // answered only once the asks below are
+    const asks = () => r.hooks.filter((h) => h.type === 'PermissionRequest').map((h) => h.payload);
+    for (const n of [1, 2]) {
+      await vi.waitFor(() => expect(asks()).toHaveLength(n));
+      r.manager.respondPermission(asks()[n - 1]._requestId as string, { decision: { behavior: 'deny' } });
+    }
+    expect(r.sent().find((m) => m.id === '1' && m.result)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+    expect(asks().map((p) => p.tool_name)).toEqual(['mcp__youcoded (not YouCoded)__SendUserLink', `mcp__${r.attached().docCommentsServerId}__ReadFileComments`]);
+    for (const p of asks()) expect(p).toMatchObject({ external: false, specialist: { childId: child, title: 'Reader', agentType: 'research', parentToolCallId: 'launch' } });
+    await vi.waitFor(() => expect(r.sent().some((m) => m.id === '3' && m.result)).toBe(true));
   });
 
   it('after Clear the new conversation has the same tools and keys, and its links still need no card', async () => {

@@ -45,13 +45,16 @@ const MAX_KEPT_CHARS = 10_000_000;
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 interface Asker { title: string; type: string }
 /**
- * Who a launch call starts, from ACP's own announcement of it. `invoke_subagent` took {Prompt, Role, TypeName} in every recording;
- * Google's page shows a `Subagents` list of the same. The card's input holds agy's arguments (`rawInput`) or our names for them.
+ * Who a launch call starts, from ACP's own announcement of it as the card has it (tool-shapes.ts). `invoke_subagent` took {Prompt, Role,
+ * TypeName} in every recording; Google's page shows a `Subagents` list of the same, which the card keeps as raw text in place of the prompt.
  */
 function askersOf(input: Record<string, unknown>): Asker[] {
-  const raw = isRecord(input.rawInput) ? input.rawInput : input;
-  const one = (a: Record<string, unknown>): Asker => ({ title: str(a.Role) || str(a.description), type: str(a.TypeName) || str(a.subagent_type) });
-  return Array.isArray(raw.Subagents) ? raw.Subagents.map((a) => one(isRecord(a) ? a : {})) : [one(raw)];
+  let list = isRecord(input.otherArguments) ? input.otherArguments.Subagents : undefined;
+  if (!list && !input.description) {
+    try { const raw: unknown = JSON.parse(str(input.prompt)); if (isRecord(raw)) list = raw.Subagents; } catch { /* benign: ordinary instructions, not a list */ }
+  }
+  if (Array.isArray(list)) return list.map((a) => (isRecord(a) ? { title: str(a.Role), type: str(a.TypeName) } : { title: '', type: '' }));
+  return [{ title: str(input.description), type: str(input.subagent_type) }];
 }
 
 export class AgySubagents {
@@ -73,7 +76,9 @@ export class AgySubagents {
   /** How the last turn ended, until the next message. WHY: a report that arrives after the end must not open something nothing will close. */
   private turnEnd: 'completed' | 'stopped' | null = null;
 
-  constructor(private readonly sessionId: string, private readonly emit: (event: TranscriptEvent) => void) {
+  constructor(private readonly sessionId: string, private readonly emit: (event: TranscriptEvent) => void,
+    /** Gives YouCoded's own tool servers their plain names, as ACP's calls get them (mcp-calls.ts). */
+    private readonly shown: (call: AcpToolCallFields) => AcpToolCallFields = (call) => call) {
     // WHY a translator of its own: a sub-agent's step gets the same name, input and result text as the main agent's, from the same code.
     this.translator = new AcpTranslator({ sessionId });
   }
@@ -91,10 +96,8 @@ export class AgySubagents {
           return;
         }
         if (!this.drawn.has(id)) this.drawn.set(id, 'open');
-        // Both names: `Agent` is what the card of such a call is called; `agyTool` is agy's own name for it.
-        if (event.data.toolName === 'Agent' || event.data.toolInput.agyTool === 'invoke_subagent') this.askers.set(id, askersOf(event.data.toolInput));
-        // agy's own name decides where the card has it, because a search of the project's files can be drawn as a web search too.
-        if (event.data.toolName === 'WebSearch' && (event.data.toolInput.agyTool ?? 'search_web') === 'search_web') this.searches.add(id);
+        if (event.data.toolName === 'Agent') this.askers.set(id, askersOf(event.data.toolInput));
+        if (event.data.toolName === 'WebSearch') this.searches.add(id); // only agy's `search_web` is drawn so (tool-shapes.ts)
         this.emit(event);
         this.replayWaiting();
         return;
@@ -120,7 +123,7 @@ export class AgySubagents {
       // open here lost its last report or was stopped. A late real report still corrects it.
       case 'turn-complete': this.endTurn(event.data.stopReason === 'end_turn' ? 'completed' : 'stopped'); break;
       case 'user-interrupt': case 'session-error': this.endTurn('stopped'); break;
-      case 'user-message': this.turnEnd = null; break;
+      case 'user-message': this.turnBegan(); break;
       default: break;
     }
     this.emit(event);
@@ -134,6 +137,9 @@ export class AgySubagents {
     const asker = child.disputed ? undefined : this.askers.get(child.launch.callId)?.[child.launch.children.indexOf(child)]; // none for a sub-agent's own sub-agent
     return { childId: child.id, agentType: asker?.type || 'subagent', title: asker?.title || 'A subagent', parentToolCallId: child.launch.callId };
   }
+
+  /** Work has begun again: from here a report may start something. Called by the host for a Compact, which shows no message of its own. */
+  turnBegan(): void { this.turnEnd = null; }
 
   private endTurn(how: 'completed' | 'stopped'): void {
     this.settle(how);
@@ -256,10 +262,10 @@ export class AgySubagents {
     if (call.name === 'send_message' && !report.error && this.isParentOf(str(call.args.Recipient), child, report.root)) { this.say(child, str(call.args.Message)); return; }
     this.keptChars += sizeOf(report);
     const output = report.error ?? (this.keptChars > MAX_KEPT_CHARS ? '[shortened by YouCoded]' : report.result ?? '');
-    const update = {
+    const update = this.shown({
       sessionUpdate: 'tool_call', toolCallId: row, name: call.name, args: call.args, kind: KINDS[call.name] ?? 'other', title: words(call.name),
       status: report.error ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }],
-    } as AcpToolCallFields & { sessionUpdate: string };
+    } as AcpToolCallFields);
     for (const event of this.translator.update({ sessionId: this.sessionId, update } as Parameters<AcpTranslator['update']>[0]).events) {
       this.emitFor(child, withEditText(event, call.args) as StampableEvent);
     }
