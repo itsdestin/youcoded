@@ -355,7 +355,7 @@ describe('a finished edit', () => {
 
   it('one line in a million is compared without a word about its size', () => {
     const before = numbered(1_000_000);
-    const { patch, counted } = edit(before.join('\n'), before.with(500_000, 'new').join('\n'));
+    const { patch, counted } = edit(before.join('\n'), before.map((l, i) => (i === 500_000 ? 'new' : l)).join('\n'));
     expect(patch).toMatchObject([{ oldStart: 499_997, newStart: 499_997 }]);
     expect(counted).toEqual([1, 1]);
   });
@@ -363,7 +363,7 @@ describe('a finished edit', () => {
   it.each<[string, () => [string[], string[]]]>([
     ['every line of a long file', () => [numbered(60_000), numbered(60_000, 'row')]],
     ['thousands of lines across a file', () => [numbered(20_000), replaced(numbered(20_000), 2_000, 10)]],
-    ['both ends of a huge file', () => [numbered(1_000_000), numbered(1_000_000).with(0, 'a').with(-1, 'b')]],
+    ['both ends of a huge file', () => [numbered(1_000_000), ['a', ...numbered(1_000_000).slice(1, -1), 'b']]],
     ['long runs of blank lines', () => [['a', ...Array(1_500_000).fill(''), 'b'], ['c', ...Array(1_400_000).fill(''), 'd']]],
   ])('too large to compare (%s): no number at all, and the card says so over the call\'s own text', (_what, files) => {
     const [before, after] = files().map((lines) => lines.join('\n'));
