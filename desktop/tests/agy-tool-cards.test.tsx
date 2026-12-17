@@ -10,7 +10,8 @@ import { toolShape } from '../src/main/agy/acp-translator';
 import { changedLines } from '../src/main/agy/changed-lines';
 import type { AcpPromptResult, AcpToolCallFields } from '../src/main/agy/acp-types';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
-import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
+import { CollapsedToolGroup } from '../src/renderer/components/AssistantTurnBubble';
+import { ccRunFromCard, helperOutcome } from '../src/renderer/hooks/useSpecialists';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import ToolCard from '../src/renderer/components/ToolCard';
 import type { ToolCallState } from '../src/shared/types';
@@ -393,20 +394,46 @@ describe('one edit call with several changes in a file', () => {
   });
 });
 
-describe('a sub-agent\'s card once it is over', () => {
-  const card = (ccBackground: object) => ({ toolUseId: 'c', toolName: 'Agent', input: { description: 'Line counter', prompt: 'p', subagent_type: 'research' }, status: 'complete', response: '', ccBackground: { taskId: 'c', status: 'stopped', ...ccBackground } }) as unknown as ToolCallState;
-  it.each([
-    [{ ending: 'not-run', summary: 'Not run: you said No.' }, 'not run'],
-    [{ ending: 'partly-run', summary: 'You said No to one of its steps.' }, 'partly run'],
-    [{ ending: 'no-report', summary: 'Ended without a report.' }, 'no report'],
-    [{ ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' }, 'end unknown'],
-    [{}, 'stopped'],
-  ])('says what is known: %j', (bg, tag) => {
+describe('a sub-agent once it is over', () => {
+  type Bg = Partial<NonNullable<ToolCallState['ccBackground']>>;
+  const card = (ccBackground: Bg, id = 'c') => ({ toolUseId: id, toolName: 'Agent', input: { description: 'Line counter', prompt: 'p', subagent_type: 'research' }, status: 'complete', response: '', ccBackground: { taskId: id, status: 'ended', ...ccBackground } }) as unknown as ToolCallState;
+  const NOT_RUN: Bg = { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
+  const PARTLY: Bg = { ending: 'partly-run', summary: 'You said No to one of its steps.' };
+  const NO_REPORT: Bg = { ending: 'no-report', summary: 'Ended without a report.' };
+  const UNHEARD: Bg = { ending: 'unheard', summary: 'Its steps and results are not shown here.' };
+
+  it.each<[Bg, string, boolean]>([
+    [NOT_RUN, 'not run', true],
+    [PARTLY, 'partly run', false],
+    [NO_REPORT, 'no report', false],
+    [{ ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' }, 'end unknown', false],
+    [UNHEARD, '', false],
+    [{ status: 'stopped' }, 'stopped', true],
+  ])('its card says what is known: %j', (bg, tag, stopped) => {
     const { container } = render(<ChatProvider><ToolCard tool={card(bg)} sessionId={S} /></ChatProvider>);
-    expect(screen.getByText(tag)).toBeInTheDocument();
+    const icon = container.querySelector('button')!.firstElementChild!;
+    expect(icon.getAttribute('data-icon')).toBe(stopped ? null : 'ended'); // never a tick, a cross or the stopped mark
+    expect(container.textContent!.replace(/Agent: Line counter|· research/g, '')).toBe(tag);
     fireEvent.click(container.querySelector('button')!);
-    if ('summary' in bg) expect(screen.getByText(bg.summary as string)).toBeInTheDocument();
+    if (bg.summary) expect(screen.getAllByText(bg.summary)).toHaveLength(1);
     expect(container.textContent!.includes('Report')).toBe('result' in bg); // why it ended is not its report
+  });
+
+  it.each<[string, Bg[], string]>([
+    ['never heard of', [UNHEARD, UNHEARD], 'Ran 2 sub-agents'],
+    ['no report, and partly run', [NO_REPORT, PARTLY], 'Ran 2 sub-agents'],
+    ['one refused', [UNHEARD, NOT_RUN], 'Ran 2 sub-agents — 1 stopped'],
+  ])('the closed group (%s)', (_name, all, headline) => {
+    const { container } = render(<ChatProvider><CollapsedToolGroup tools={all.map((bg, i) => card(bg, `c${i}`))} sessionId={S} /></ChatProvider>);
+    expect(container.querySelector('button')!.textContent).toBe(`|${headline}`);
+    expect(!!container.querySelector('[data-icon="ended"]')).toBe(!all.includes(NOT_RUN));
+  });
+
+  it.each<[Bg, string, string]>([[UNHEARD, 'ended', 'ended'], [NO_REPORT, 'ended', 'ended'], [PARTLY, 'ended', 'ended'], [NOT_RUN, 'stopped', 'interrupted']])('the list of sub-agents counts %j as %s', (bg, outcome, status) => {
+    const tool = card(bg);
+    const { run } = ccRunFromCard('c', tool)!;
+    expect(run.status).toBe(status);
+    expect(helperOutcome(run, tool)).toBe(outcome);
   });
 });
 

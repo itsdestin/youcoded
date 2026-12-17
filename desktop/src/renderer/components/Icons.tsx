@@ -169,6 +169,15 @@ export function FailIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
+/** Status: over, and nobody said how (Antigravity's sub-agents) — StoppedIcon's circle with nothing in it: no tick, cross or stop. */
+export function EndedIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" opacity="0.6" data-icon="ended">
+      <circle cx="12" cy="12" r="9" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
 /** Status: awaiting approval — subtle rounded ? */
 /** Specialists 1c: a helper that was stopped (interrupted) — circle + square,
  *  the universal "stop" glyph, at the same weight as Check/Fail. */

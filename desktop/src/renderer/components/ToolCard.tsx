@@ -16,7 +16,7 @@ import { Button, Pill, Radio, RadioGroup, Textarea, Tooltip } from './ui';
 import { agyGrantOptions } from '../../shared/agy-grant-options';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../shared/edit-grants';
-import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, ChatIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, EndedIcon, ChatIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import ToolBody from './tool-views/ToolBody';
 import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
@@ -1493,9 +1493,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // receipt says 'complete', the run record says whether the work is done.
   // Only on a receipt that succeeded; a failed launch shows the tool's failure.
   const ccBg = tool.status === 'complete' ? tool.ccBackground : undefined;
-  const runIcon: 'spinner' | 'check' | 'fail' | 'stopped' | null =
+  const runIcon: 'spinner' | 'check' | 'fail' | 'stopped' | 'ended' | null =
     tool.status === 'awaiting-approval' ? null
-    : ccBg ? (ccBg.status === 'running' ? 'spinner' : ccBg.status === 'completed' ? 'check' : ccBg.status === 'failed' ? 'fail' : 'stopped')
+    : ccBg ? (ccBg.status === 'running' ? 'spinner' : ccBg.status === 'completed' ? 'check' : ccBg.status === 'failed' ? 'fail' : ccBg.status === 'ended' ? 'ended' : 'stopped')
     : shell ? ({ running: 'spinner', stopped: 'stopped', completed: 'check', failed: 'fail' } as const)[shellEndKind(shell)]
     : !run ? null
     : run.status === 'running' ? 'spinner'
@@ -1529,6 +1529,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {runIcon === 'check' && <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === 'fail' && <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === 'stopped' && <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
+      {runIcon === 'ended' && <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === null && tool.status === 'running' && (
         <BrailleSpinner size="sm" />
       )}
@@ -1570,7 +1571,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {run?.stale && run.status === 'running' && (
         <Tooltip text="No activity for a while — may be stuck"><span className="shrink-0"><Pill tone="warning">May be stuck</Pill></span></Tooltip>
       )}
-      {runIcon === 'stopped' && (
+      {(runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) && (
         <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
       )}
       {!staticHeader && (

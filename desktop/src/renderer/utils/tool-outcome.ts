@@ -2,7 +2,7 @@ import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import { liveReport, shellEndKind } from '../state/native-run-facts';
 
 /** How one tool card's WORK ended — which is not always what its own result says. */
-export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped';
+export type ToolOutcome = 'running' | 'completed' | 'failed' | 'stopped' | /** Over, and nobody said how: drawn with no mark of good or bad. */ 'ended';
 
 /** The short tag for work that is over but not finished. WHY not always "stopped": nobody stopped an Antigravity sub-agent that was
  *  refused, or that ended without saying anything. */
@@ -11,6 +11,7 @@ export function endedTag(bg: CcBackgroundRun | undefined): string {
     case 'not-run': return 'not run';
     case 'partly-run': return 'partly run';
     case 'no-report': return bg.result ? 'end unknown' : 'no report';
+    case 'unheard': return ''; // the same for every sub-agent here, so it says nothing about this one
     default: return 'stopped';
   }
 }
@@ -50,6 +51,7 @@ export function toolOutcome(t: ToolCallState): ToolOutcome {
       case 'running': return 'running';
       case 'failed': return 'failed';
       case 'stopped': return 'stopped';
+      case 'ended': return 'ended';
       default: return 'completed';
     }
   }

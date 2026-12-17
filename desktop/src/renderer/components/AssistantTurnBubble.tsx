@@ -9,7 +9,7 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
-import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon } from './Icons';
+import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
 import { useCompactSurface } from '../state/compact-surface-context';
@@ -209,6 +209,8 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
           <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         ) : stoppedCount > 0 ? (
           <span data-testid="tool-group-stopped"><StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /></span>
+        ) : outcomes.includes('ended') ? (
+          <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         ) : (
           <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         )}
@@ -683,6 +685,7 @@ function ReplySteps({ steps, fileCount, skillCount, children }: { steps: ToolCal
   const status = outcomes.includes('running')
     ? <BrailleSpinner size="sm" />
     : outcomes.at(-1) === 'failed' ? <FailIcon className="w-3 h-3 shrink-0 text-fg-dim" />
+    : outcomes.includes('ended') ? <EndedIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : toolCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : <FilesGlyph className="w-3 h-3 shrink-0 text-fg-dim" />;
   const words = [

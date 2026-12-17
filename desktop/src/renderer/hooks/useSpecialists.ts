@@ -54,7 +54,7 @@ export interface HelperView {
   /** How a settled helper ended — the chip's counts and icon read this, so a
    *  failure is never summarised as "finished" (audit B4). 'completed' while
    *  the helper is still going or asking; the group says that. */
-  outcome: 'completed' | 'failed' | 'stopped';
+  outcome: 'completed' | 'failed' | 'stopped' | 'ended';
   /** True when this helper's Task card is not loaded yet (an older history page
    *  has not been fetched) — the row exists only as a parked run record (audit
    *  B6), so "show in chat" has nowhere to go. */
@@ -87,6 +87,8 @@ export interface SpecialistSummary {
   finished: number;
   failed: number;
   stopped: number;
+  /** Over, and nobody said how (Antigravity). */
+  ended: number;
   /** The word this session's helpers are called, singular. Destin (2026-09-05):
    *  a Claude Code session says "subagents" because that is what Claude Code
    *  itself calls them everywhere else in its own output; the app's native
@@ -96,7 +98,7 @@ export interface SpecialistSummary {
   noun: 'specialist' | 'subagent';
 }
 
-const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, noun: 'specialist' };
+const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, ended: 0, noun: 'specialist' };
 
 function asText(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -160,7 +162,8 @@ export function ccRunFromCard(
         : bg === 'running' ? 'running'
           : bg === 'failed' ? 'failed'
             : bg === 'stopped' ? 'interrupted'
-              : 'completed';
+              : bg === 'ended' ? 'ended'
+                : 'completed';
 
   return {
     run: {
@@ -194,6 +197,7 @@ export function ccRunFromCard(
  *  "completed" run (the popup's own pill reads it the same way). */
 export function helperOutcome(run: SpecialistRunView, tool: ToolCallState): HelperView['outcome'] {
   if (run.status === 'interrupted') return 'stopped';
+  if (run.status === 'ended') return 'ended';
   if (run.status === 'failed' || liveReport(tool)?.status === 'failed') return 'failed';
   return 'completed';
 }
@@ -290,6 +294,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
       finished: helpers.filter(h => h.group === 'finished' && h.outcome === 'completed').length,
       failed: helpers.filter(h => h.group === 'finished' && h.outcome === 'failed').length,
       stopped: helpers.filter(h => h.group === 'finished' && h.outcome === 'stopped').length,
+      ended: helpers.filter(h => h.group === 'finished' && h.outcome === 'ended').length,
       noun: helpers.some(h => h.kind === 'native') ? 'specialist' : 'subagent',
     };
     cache.current = { key, value };

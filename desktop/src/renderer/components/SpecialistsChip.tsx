@@ -8,7 +8,7 @@ import { AgentSections } from './tool-views/ToolBody';
 import { friendlyToolDisplay } from './ToolCard';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
 import { endedTag } from '../utils/tool-outcome';
@@ -39,7 +39,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
   useEscClose(open, () => setOpen(false));
   if (summary.helpers.length === 0) return null;
 
-  const { needsYou, working, finished, failed, stopped, noun } = summary;
+  const { needsYou, working, finished, failed, stopped, ended, noun } = summary;
   // Destin (2026-09-05): a Claude Code session says "subagents", because that
   // is the word Claude Code uses for them in its own output — one chip meaning
   // one thing beats one word used two ways. Native hires stay "specialists".
@@ -53,7 +53,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
       ? `${working} ${working === 1 ? Noun.slice(0, -1) : Noun}`
       // B4: failures and stops are said as such, never folded into "finished" with
       // a check. Failures first — they are what a person scans for.
-      : [failed > 0 && `${failed} failed`, stopped > 0 && `${stopped} stopped`, finished > 0 && `${finished} finished`]
+      : [failed > 0 && `${failed} failed`, stopped > 0 && `${stopped} stopped`, ended > 0 && `${ended} ended`, finished > 0 && `${finished} finished`]
         .filter(Boolean).join(' · ');
   const tooltip = needsYou > 0
     ? `${needsYou} ${noun} ask${needsYou === 1 ? '' : 's'} waiting on you — click to answer`
@@ -63,6 +63,8 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
         ? `${failed} ${failed === 1 ? noun : plural} failed — click to see`
         : stopped > 0 && finished === 0
           ? `${stopped} ${stopped === 1 ? noun : plural} stopped — click to see`
+          : ended > 0
+            ? `${ended} ${ended === 1 ? noun : plural} ended — click to see`
           : `${Noun} finished in the background — click to see`;
 
   return (
@@ -83,6 +85,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
           : working > 0 ? <BrailleSpinner size="xs" />
           : failed > 0 ? <FailIcon className="w-3 h-3" />
           : stopped > 0 && finished === 0 ? <StoppedIcon className="w-3 h-3" />
+          : ended > 0 ? <EndedIcon className="w-3 h-3" />
           : <CheckIcon className="w-3 h-3" />}
         <span>{compact && needsYou === 0 && working > 0 ? working : label}</span>
       </button>
@@ -98,6 +101,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
             working > 0 ? `${working} working` : null,
             failed > 0 ? `${failed} failed` : null,
             stopped > 0 ? `${stopped} stopped` : null,
+            ended > 0 ? `${ended} ended` : null,
             finished > 0 ? `${finished} finished` : null,
           ].filter(Boolean).join(' · ')}
           size="document"
@@ -120,7 +124,7 @@ function SpecialistManager({ summary, sessionId, onJump }: { summary: Specialist
   const groups: Array<{ id: HelperView['group']; label: string }> = [
     { id: 'needs-you', label: 'Needs you' },
     { id: 'working', label: 'Working' },
-    { id: 'finished', label: 'Finished' },
+    { id: 'finished', label: summary.ended > 0 ? 'Ended' : 'Finished' }, // "Finished" would say more than is known
   ];
   return (
     <div className="space-y-4">
@@ -161,6 +165,7 @@ function StatusPill({ h }: { h: HelperView }) {
   // text-green-400 — re-measure first.
   if (h.run.status === 'running') return <Pill tone="ok" className="gap-1"><BrailleSpinner size="xs" />{h.run.stale ? 'May be stuck' : 'Working'}</Pill>;
   if (h.run.status === 'interrupted') return <Pill tone="neutral" className="gap-1"><StoppedIcon className="w-3 h-3" />{sentence(endedTag(h.tool.ccBackground))}</Pill>;
+  if (h.run.status === 'ended') return <Pill tone="neutral" className="gap-1"><EndedIcon className="w-3 h-3" />{sentence(endedTag(h.tool.ccBackground) || 'ended')}</Pill>;
   // Fix: `danger` was never a real token (no --color-danger anywhere in globals.css,
   // confirmed by building the stylesheet and finding zero `danger` output) — this
   // pill rendered with NO color at all. `destructive` is the app's real semantic

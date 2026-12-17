@@ -24,7 +24,7 @@
  *     rather than pinning an ask on a guessed helper.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import React from 'react';
 import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
@@ -175,6 +175,24 @@ describe('the chip in a Claude Code session', () => {
   it('says the singular for one', () => {
     renderChip([toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' })]);
     expect(chipLabel()).toBe('1 Subagent');
+  });
+
+  it('Antigravity: ones nobody called finished are ended, and only a refused one counts as stopped', () => {
+    const over = (id: string, status: 'ended' | 'stopped', ending: 'unheard' | 'no-report' | 'partly-run' | 'not-run'): ChatAction[] => [
+      toolUse(id, 'Agent', { description: id, subagent_type: '' }),
+      { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: `r-${id}`, toolUseId: id, result: '', isError: false, backgroundTaskId: id },
+      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: `e-${id}`, toolUseId: id, taskIds: [id], status, ending },
+    ];
+    renderChip([...over('a', 'ended', 'unheard'), ...over('b', 'ended', 'no-report'), ...over('c', 'ended', 'partly-run')]);
+    expect(chipLabel()).toBe('3 ended');
+    expect(screen.getByTestId('specialists-chip').querySelector('[data-icon="ended"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    const list = screen.getByRole('dialog').textContent!;
+    for (const said of ['3 ended', 'No report', 'Partly run']) expect(list).toContain(said);
+    expect(list).not.toMatch(/stopped|finished|failed/i);
+    cleanup();
+    renderChip([...over('a', 'ended', 'unheard'), ...over('d', 'stopped', 'not-run')]);
+    expect(chipLabel()).toBe('1 stopped · 1 ended');
   });
 
   it('draws nothing when the session has no subagents', () => {

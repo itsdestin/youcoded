@@ -256,7 +256,7 @@ describe('nothing keeps running after its chat', () => {
   it('the turn ends normally but the last reports are lost', () => {
     const r = running();
     r.acp('turn-complete', { stopReason: 'end_turn' });
-    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Ended without a report.' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'no-report', summary: 'Ended without a report.' });
     expect(steps(r.card(README_CALL))).toEqual(['Bash:complete']);
   });
 
@@ -293,12 +293,13 @@ describe('a sub-agent is called finished only when it was told so', () => {
   };
   const endTurn = (r: ReturnType<typeof tracker>) => r.acp('turn-complete', { stopReason: 'end_turn' });
 
-  it('with no reports at all it works until the turn ends, and then ended without a report', () => {
+  // On Windows, with an older Antigravity or with the plugin removed, this is every sub-agent: it must not read as gone wrong.
+  it('with no reports at all it works until the turn ends, and then is simply over', () => {
     const r = tracker();
     r.launch(README_CALL);
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'running' });
     endTurn(r);
-    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Ended without a report.' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'unheard' });
     r.acp('user-message', { text: 'next' }); endTurn(r);
     expect(r.ends()).toHaveLength(1); // said once
   });
@@ -327,15 +328,32 @@ describe('a sub-agent is called finished only when it was told so', () => {
 
   it('stopped with the turn it just reads stopped', () => {
     const r = tracker();
-    r.launch(README_CALL); r.acp('user-interrupt', {});
+    r.launch(README_CALL); r.t.report(started(README_CALL)); r.acp('user-interrupt', {});
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped' });
     expect(r.card(README_CALL).ccBackground!.ending).toBeUndefined();
+  });
+
+  it('stopped with the turn and never heard of, it may have finished long before: not called stopped', () => {
+    const r = tracker();
+    r.launch(README_CALL); r.acp('user-interrupt', {});
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'unheard' });
+  });
+
+  it('reports do arrive, only none about this one: ended without a report', () => {
+    const r = tracker();
+    r.launch(README_CALL);
+    r.t.report({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id: 'x', name: 'read_file', args: {} }, result: 'x' });
+    endTurn(r);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'no-report', summary: 'Ended without a report.' });
+    // The plugin removed since: the next turn's are judged by what is heard in that turn.
+    r.acp('user-message', { text: 'next' }); r.launch(CALC_CALL); endTurn(r);
+    expect(r.card(CALC_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'unheard' });
   });
 
   it('its message came and its end did not: no finished mark, and its words stay', () => {
     const r = tracker();
     r.launch(README_CALL); r.t.report(started(README_CALL)); r.t.report(says('2 lines')); endTurn(r);
-    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'no-report', summary: 'Did not say whether it finished.', result: '2 lines' });
   });
 
   it.each([['its end was reported', [stop]], ['its end was not', []]])('refused the only thing it asked for: not run (%s)', (_name, after) => {
@@ -348,7 +366,7 @@ describe('a sub-agent is called finished only when it was told so', () => {
   it('refused one step and did others: not called finished, and not called not run', () => {
     const r = refused();
     r.t.report(step('c2')); r.t.report(says('done what I could')); r.t.report(stop());
-    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'partly-run', summary: 'You said No to one of its steps.', result: 'done what I could' });
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'partly-run', summary: 'You said No to one of its steps.', result: 'done what I could' });
   });
 
   it('as recorded, with a No and no reports: neither card is called finished', async () => {
@@ -356,7 +374,7 @@ describe('a sub-agent is called finished only when it was told so', () => {
     await chat.play(recordedLines('sub-deny'));
     const cards = chat.named('Agent');
     expect(cards).toHaveLength(2);
-    for (const card of cards) expect(card.ccBackground).toMatchObject({ status: 'stopped', ending: 'no-report' });
+    for (const card of cards) expect(card.ccBackground).toMatchObject({ status: 'ended', ending: 'unheard' });
   });
 });
 

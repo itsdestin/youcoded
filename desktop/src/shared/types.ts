@@ -281,7 +281,7 @@ export type TranscriptEventType =
 /** A Claude Code background task's end state, as its <task-notification> says.
  *  Claude Code writes 'completed' | 'failed' | 'killed' | 'stopped'; 'killed'
  *  (the user or the model stopped it) is folded into 'stopped' here. */
-type CcBackgroundStatus = 'running' | 'completed' | 'failed' | 'stopped';
+type CcBackgroundStatus = 'running' | 'completed' | 'failed' | 'stopped' | /** Antigravity's sub-agents only: over, and nobody said how. Neither finished nor stopped nor failed. */ 'ended';
 
 /** See ToolCallState.ccBackground. `result` is a helper's final report;
  *  `summary` is Claude Code's one-line account of how it ended. */
@@ -290,8 +290,9 @@ export interface CcBackgroundRun {
   status: CcBackgroundStatus;
   summary?: string;
   result?: string;
-  /** Antigravity only, with 'stopped': what is known of a sub-agent nobody called finished. `summary` says it in words (agy/subagents.ts). */
-  ending?: 'not-run' | 'partly-run' | 'no-report';
+  /** Antigravity only: what is known of a sub-agent nobody called finished ('not-run' with 'stopped', the others with 'ended'). `summary`
+   *  says it in words (agy/subagents.ts). 'unheard' = this computer gets no reports about sub-agents at all. */
+  ending?: 'not-run' | 'partly-run' | 'no-report' | 'unheard';
   /** A Bash command's exit code (read from the notice's summary text). */
   exitCode?: number;
   /** When the end was read (epoch ms) — the background-command list shows it. */
@@ -484,7 +485,7 @@ export interface SpecialistRunView {
   title: string;
   description?: string;
   background: boolean;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | /** Antigravity only (useSpecialists.ts ccRunFromCard): over, how is not known. */ 'ended';
   startedAt: number;
   endedAt?: number;
   steps?: number;

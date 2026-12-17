@@ -9,6 +9,9 @@ import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import type { ChatAction, SessionChatState } from './chat-types';
 import { settleCommands, type BackgroundCommand, type BackgroundCommands } from './background-commands';
 
+/** 'ended' is said of sub-agents only; a command's end is always known. Here to satisfy the types, never to reword one. */
+const commandEnd = (status: Exclude<CcBackgroundRun['status'], 'running'>) => (status === 'ended' ? 'stopped' : status);
+
 /** A launch's command record, carrying the end already read for it (from
  *  ccBackgroundOnLaunch) — a newer history page, or a main-transcript notice read
  *  before a helper's launch. One place, so the conversation's own commands and a
@@ -16,7 +19,7 @@ import { settleCommands, type BackgroundCommand, type BackgroundCommands } from 
 export function commandWithKnownEnd(cmd: BackgroundCommand, bg: CcBackgroundRun): BackgroundCommand {
   if (bg.status === 'running') return cmd;
   return {
-    ...cmd, status: bg.status, ...(bg.exitCode !== undefined ? { exitCode: bg.exitCode } : {}),
+    ...cmd, status: commandEnd(bg.status), ...(bg.exitCode !== undefined ? { exitCode: bg.exitCode } : {}),
     ...(bg.summary ? { summary: bg.summary } : {}), ...(bg.endedAt ? { endedAt: bg.endedAt } : {}),
   };
 }
@@ -120,7 +123,7 @@ export function applyBackgroundTaskEnd(
   // background-command list (audit C4), so the end settles that and nothing else.
   if (action.parentAgentToolUseId) {
     const backgroundCommands = settleCommands(session.backgroundCommands, matchesCommand, {
-      status: action.status, exitCode: action.exitCode, summary: action.summary, endedAt,
+      status: commandEnd(action.status), exitCode: action.exitCode, summary: action.summary, endedAt,
     });
     return backgroundCommands === session.backgroundCommands ? null : { ...session, backgroundCommands };
   }
@@ -175,7 +178,7 @@ export function applyBackgroundTaskEnd(
     }
   }
   const backgroundCommands = settleCommands(session.backgroundCommands, matchesCommand, {
-    status: action.status, exitCode: action.exitCode, summary: action.summary, endedAt,
+    status: commandEnd(action.status), exitCode: action.exitCode, summary: action.summary, endedAt,
   });
   return { ...session, toolCalls, ccBackgroundOutcomes, backgroundCommands };
 }

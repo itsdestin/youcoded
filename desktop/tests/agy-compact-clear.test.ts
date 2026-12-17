@@ -551,7 +551,7 @@ describe('Compact, Clear and Stop beside a running sub-agent', () => {
     await r.manager.send('c', 'go');
     await launched(); await ended(r, 1);
     lines[0](begun('OLD')); lines[0](step('OLD'));
-    expect(ends().at(-1)).toBe('stopped'); // nothing ever said it had finished
+    expect(ends().at(-1)).toBe('ended'); // nothing ever said it had finished
     expect(steps()).toBe(1);
     expect(await r.manager.clear('c')).toEqual({ ok: true });
     const length = r.events.length;

@@ -1,7 +1,7 @@
 // What Antigravity's sub-agents are doing, put on the call that started them (Task 11). Two sources describe one chat: ACP (always
 // there, but silent about a sub-agent's own work) and the reporter plugin's reports (report-channel.ts; may be late, doubled, out of
 // order or missing). Every event of the chat passes `fromAcp`, every report `report`, and out come the events the chat already knows
-// how to draw: the stamped child events and `background-task` ends of a Claude Code helper. With no reports, `fromAcp` only marks a sub-agent as at work, and at the end of the turn as ended without a report.
+// how to draw: the stamped child events and `background-task` ends of a Claude Code helper. With no reports, `fromAcp` only marks a sub-agent as at work, and as over when the turn ends.
 // A report is only ever extra detail about something finished. It is not trusted further: a command run in the chat could send one. So a
 // step ACP has drawn (which is every step that asks for approval) is changed, finished or ended by ACP alone.
 import { randomUUID } from 'node:crypto';
@@ -13,9 +13,9 @@ import type { AgyReport } from './report-channel';
 /** Who asks, when a permission ask comes from a sub-agent (the `specialist` field of a PermissionRequest). */
 export interface AgyAskOwner { childId: string; agentType: string; title: string; parentToolCallId: string }
 
-type EndStatus = 'completed' | 'failed' | 'stopped';
-/** `unreported` = the turn ended and nothing ever said how this one did. */
-interface End { status: EndStatus; summary?: string; unreported?: boolean }
+type EndStatus = 'completed' | 'failed' | 'stopped' | 'ended';
+/** `unreported` = the turn ended and nothing ever said how this one did; `unheard` = and no report of any kind came in that turn. */
+interface End { status: EndStatus; summary?: string; unreported?: boolean; unheard?: boolean }
 interface Child {
   id: string;
   launch: Launch;
@@ -83,6 +83,9 @@ export class AgySubagents {
   private waiting: AgyReport[] = [];
   private waitingChars = 0;
   private readonly translator: AcpTranslator;
+  /** Has any report come since the turn began? WHY by what is heard and not by whether the plugin is installed: on Windows, with an older
+   *  Antigravity or with the plugin removed nothing comes, and then every sub-agent ends without a word although nothing went wrong. */
+  private heard = false;
   /** How the last turn ended, until the next message. WHY: a report that arrives after the end must not open something nothing will close. */
   private turnEnd: 'completed' | 'stopped' | null = null;
 
@@ -162,7 +165,10 @@ export class AgySubagents {
   }
 
   /** Work has begun again: from here a report may start something. Called by the host for a Compact, which shows no message of its own. */
-  turnBegan(): void { this.turnEnd = null; }
+  turnBegan(): void {
+    if (this.turnEnd) this.heard = false; // not for a message sent into a running turn
+    this.turnEnd = null;
+  }
 
   private endTurn(how: 'completed' | 'stopped'): void {
     this.settle(how);
@@ -180,10 +186,11 @@ export class AgySubagents {
         // WHY an error only when it was stopped: a finished sub-agent's step did end, we were just not told how.
         this.emitFor(child, this.event('tool-result', { toolUseId: row, toolResult: stopped ? 'This step did not finish.' : '', isError: stopped }) as StampableEvent);
       }
-      child.ended ??= stopped ? { status } : { status: 'stopped', unreported: true };
+      child.ended ??= stopped ? { status } : { status: 'ended', unreported: true };
     }
     for (const launch of this.launches.values()) {
-      if (!launch.children.length) launch.over ??= stopped ? { status } : { status: 'stopped', unreported: true };
+      // WHY not 'stopped' with the turn: never heard of, it may have finished long before the person pressed Stop.
+      if (!launch.children.length) launch.over ??= { status: 'ended', unreported: true, unheard: !this.heard };
       this.endLaunch(launch);
     }
     this.waiting = [];
@@ -205,6 +212,7 @@ export class AgySubagents {
 
   // ── from the reporter plugin ──────────────────────────────────────────────────────────────────────────────────────
   report(report: AgyReport): void {
+    this.heard = true;
     if (report.conversation === report.root) { this.fromMainAgent(report); return; }
     const child = this.children.get(report.conversation);
     if (child && this.askers.has(child.launch.callId)) this.fromChild(child, report);
@@ -355,13 +363,14 @@ function howItEnded(launch: Launch, said: boolean): Pick<BackgroundTaskEnd, 'sta
   const failed = ends.find((e) => e.status === 'failed');
   if (failed) return plain(failed);
   const unreported = ends.some((e) => e.unreported);
-  const stopped = ends.find((e) => e.status === 'stopped' && !e.unreported);
+  const stopped = ends.find((e) => e.status === 'stopped');
   if (stopped) return plain(stopped);
   if (children.some((c) => c.refused)) {
     if (children.every((c) => c.refused && !c.worked)) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
-    return { status: 'stopped', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
+    return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
   }
-  if (unreported) return { status: 'stopped', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };
+  if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: 'Its steps and results are not shown here.' };
+  if (unreported) return { status: 'ended', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };
   return plain(ends[0]);
 }
 

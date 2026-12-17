@@ -42,6 +42,8 @@ export function RunStatusLine({ run, report, elapsedUnknown = false }: {
   } else if (run.status === 'failed') {
     text = `Failed${after}${steps}`;
     dot = 'bg-destructive';
+  } else if (run.status === 'ended') {
+    text = `Ended${after}${steps}`;
   } else {
     text = `Stopped${after}${steps} — the assistant can pick this back up`;
   }
