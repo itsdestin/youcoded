@@ -25,7 +25,7 @@ vi.mock('../src/main/providers/provider-registry', async (importOriginal) => {
 
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
-import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
+import { AgyCreateError, AgyManager, type AgyPublishers } from '../src/main/agy/manager';
 import { flushSessionToSpace, getConversationStore, localJsonlPath, startConversationStore, stopConversationStore } from '../src/main/conversations/service';
 import { IPC } from '../src/shared/types';
 import { NEW_SESSION, RESUMING_NATIVE } from '../src/shared/session-title';
@@ -40,13 +40,15 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); stopConversationStore(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
 
 /** Open one Antigravity chat through session:create. `renames` is every name a screen was told, in order. */
-async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; agyNoticeAccepted?: true; welcomeBack?: unknown } = {}) {
+async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']>>; resumeFails?: Error; agyNoticeAccepted?: true; welcomeBack?: unknown } = {}) {
   let publishers!: AgyPublishers;
   vi.spyOn(AgyManager.prototype, 'bindPublishers').mockImplementation((p) => { publishers = p; });
   vi.spyOn(AgyManager.prototype, 'create').mockResolvedValue({ agySessionId: 'agy-own-conversation-id' });
   if (!opts.agyNoticeAccepted) vi.spyOn(AgyManager.prototype, 'requireNotice').mockResolvedValue(undefined); // accepted on this computer long ago
   if (opts.resume) vi.spyOn(AgyManager.prototype, 'resume').mockResolvedValue(opts.resume);
-  const info = { id: CHAT, name: opts.resume ? RESUMING_NATIVE : 'New Session', cwd: dir, provider: 'antigravity', status: 'active', createdAt: 1, permissionMode: 'normal', skipPermissions: false };
+  if (opts.resumeFails) vi.spyOn(AgyManager.prototype, 'resume').mockRejectedValue(opts.resumeFails);
+  const resuming = !!(opts.resume || opts.resumeFails);
+  const info = { id: CHAT, name: resuming ? RESUMING_NATIVE : 'New Session', cwd: dir, provider: 'antigravity', status: 'active', createdAt: 1, permissionMode: 'normal', skipPermissions: false };
   const sessions: any = new EventEmitter();
   Object.assign(sessions, { createSession: () => { sessions.emit('session-created', info); return info; }, destroySession: vi.fn(() => true), listSessions: () => [], getSession: () => info, sendInput: vi.fn(), resizeSession: vi.fn() });
   const renames: string[] = []; const statuses: any[] = [];
@@ -59,8 +61,10 @@ async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']
     await call(IPC.SESSION_LIST, undefined);
     await vi.waitFor(() => expect(statuses.at(-1)?.agyNotice?.needed).toBe(true));
   }
-  await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(opts.resume ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}) });
-  return { publishers, renames, statuses, call };
+  let failed: unknown;
+  await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(resuming ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}) }).catch((e: unknown) => { failed = e; });
+  if (failed && !opts.resumeFails) throw failed;
+  return { publishers, renames, statuses, call, failed };
 }
 
 describe('an Antigravity chat in the conversation list', () => {
@@ -129,6 +133,16 @@ describe('Resume on Next Launch', () => {
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u2', timestamp: Date.now(), data: { text: 'again' } } as never);
     expect(welcomeBack.track.mock.calls).toEqual([[CHAT, CHAT, 'antigravity', false]]);
+  });
+
+  // A reopen is remembered as it starts. One that fails (its folder gone, signed out, crashed on start) is not open, or it would come back at
+  // every launch and fail again. The error here is the one a missing folder gives whichever way it is worded.
+  it('forgets a reopened Antigravity chat that could not start', async () => {
+    const welcomeBack = { track: vi.fn(), untrack: vi.fn(), remap: vi.fn(), startup: vi.fn(), offerIds: vi.fn(() => []), forget: vi.fn() };
+    const { failed } = await openChat({ welcomeBack, resumeFails: new AgyCreateError('spawn-failed', 'agy could not be started: spawn /x/agy ENOENT') });
+    expect(failed).toBeTruthy();
+    expect(welcomeBack.track).toHaveBeenCalledWith(CHAT, CHAT, 'antigravity', false);
+    expect(welcomeBack.untrack).toHaveBeenCalledWith(CHAT);
   });
 });
 

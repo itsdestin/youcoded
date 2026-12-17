@@ -739,6 +739,8 @@ export function registerIpcHandlers(
         // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
         // WHY not for "already open": a duplicate create/resume reuses the live chat's id, so this teardown would kill the healthy chat.
         if (shouldTearDownAfterFailedStart(e)) {
+          // WHY (as native's F2): a reopen that failed is not open, or Welcome back would offer it at every launch and fail again.
+          if (opts.resumeSessionId) untrackWelcomeBack(info.id);
           await runtime.agy.destroy(info.id);
           sessionManager.destroySession(info.id);
           windowRegistry?.endSession(info.id);
