@@ -220,6 +220,20 @@ const NETWORK_TOOLS = new Set([
 
 // ── text the shell fills in at run time ────────────────────────────────────
 
+/** `{a,b}` or `{1..3}`: a `{` with a `,` or `..` after it before any blank or `}`, and a `}` somewhere after that.
+ *  WHY read once, left to right: as a pattern it tried every `{` with every `,`, so a few thousand of each took seconds. */
+function hasBraceList(text: string): boolean {
+  const lastClose = text.lastIndexOf('}');
+  let open = false;
+  for (let i = 0; i < lastClose; i++) {
+    const c = text[i];
+    if (open && (c === ',' || (c === '.' && text[i + 1] === '.'))) return true;
+    if (c === '{') open = true;
+    else if (c === '}' || /\s/.test(c)) open = false;
+  }
+  return false;
+}
+
 /** Variables (`$X`, `${X}`, `$'…'`), and brace lists (`{-d,x}`) turn into other words
  *  AFTER the command was approved: `curl $A url` can be `curl -d @file url`. Text in
  *  single quotes is literal, so it is not counted. $( and ` are already refused by
@@ -228,7 +242,7 @@ function hasExpansion(subject: string): boolean {
   const unsingle = subject.replace(/'[^']*'/g, "''");
   if (/\$[A-Za-z_{@*#?!$0-9'"-]/.test(unsingle)) return true;
   const unquoted = unsingle.replace(/"[^"]*"/g, '""');
-  return /\{[^}\s]*(,|\.\.)[^}]*\}/.test(unquoted);
+  return hasBraceList(unquoted);
 }
 
 /** Why a WILDCARD Bash grant must not cover this command, or null if it may.

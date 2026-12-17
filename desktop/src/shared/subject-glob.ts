@@ -11,18 +11,10 @@ import { riskyVariant } from './bash-risky-variants';
 import { readOnlyVerdict } from './safe-readonly-commands';
 import { downloadHostRuleCovers } from './download-host';
 import { folderRuleCovers } from './edit-grants';
-
-/** Escape a literal run of a pattern for a RegExp, keeping `?` as one character. */
-function globLiteral(text: string): string {
-  return text
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&') // escape regex chars EXCEPT * and ?
-    .replace(/\?/g, '.');
-}
+import { cost, wildcardMatches, wildcardParts } from './wildcard-match';
 
 export function subjectMatches(subject: string, pattern?: string): boolean {
-  if (pattern === undefined) return true;
-  const rx = new RegExp('^' + pattern.split('*').map(globLiteral).join('[\\s\\S]*') + '$', 'i');
-  return rx.test(subject);
+  return pattern === undefined || wildcardMatches(pattern, subject);
 }
 
 /** The command as the shell would run it, with the two spellings that hide a program from a plain-text pattern removed:
@@ -30,16 +22,64 @@ export function subjectMatches(subject: string, pattern?: string): boolean {
  *  ('git -C /repo push', 'git --no-pager push'). Only a word in COMMAND position (start of the line or right after
  *  ; & | ( ` $( or a new line) is touched, so 'git commit -m "fix push bug"', 'git log -- push-notes' and
  *  'cat docs/rm x' come out unchanged. */
-const GIT_OPTION = String.raw`(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)|--[A-Za-z][\w-]*(?:=(?:"[^"]*"|'[^']*'|[^\s;&|]*))?|-[pP]`;
-const COMMAND_HEAD = new RegExp(
-  String.raw`(^|[;&|\n(\`]|\$\()(\s*)(?:[^\s;&|()\`]*[\\/])?(git|rm|rmdir|sudo)((?:\s+(?:${GIT_OPTION}))*)(?=\s|$)`,
-  'gi',
-);
-function normalizeCommandForDenyList(command: string): string {
-  return command.replace(COMMAND_HEAD, (_m, lead: string, ws: string, prog: string, opts: string) =>
-    // Git's leading options are dropped; for any other program there are none to drop (the group only captures after git).
-    lead + ws + prog + (prog.toLowerCase() === 'git' ? '' : opts));
+const GIT_VALUE_OPTION = /^(?:-c|--git-dir|--work-tree|--namespace)$/i;
+const GIT_LONG_OPTION = /^--[a-z][\w-]*(?:=|$)/i;
+
+/** Where git's own options before its subcommand end, reading from `at` (just after the word `git`). */
+function skipGitOptions(command: string, at: number): number {
+  const isEnd = (i: number) => i >= command.length || /\s/.test(command[i]);
+  const past = (i: number, stop: RegExp) => { while (i < command.length && !stop.test(command[i])) { cost.steps++; i++; } return i; };
+  /** The end of a value starting at `i` (quoted, or up to a space or a joining sign), or -1 when something is stuck to it. */
+  const valueEnd = (i: number): number => {
+    const quote = command[i] === '"' || command[i] === "'" ? command.indexOf(command[i], i + 1) : -1;
+    if (quote !== -1 && isEnd(quote + 1)) return quote + 1;
+    const end = past(i, /[\s;&|]/);
+    return isEnd(end) ? end : -1;
+  };
+  for (;;) {
+    const start = past(at, /\S/);
+    if (start === at || start >= command.length) return at;
+    const wordEnd = past(start, /[\s;&|=]/);
+    const word = command.slice(start, wordEnd);
+    let next = -1;
+    if (GIT_VALUE_OPTION.test(word) && isEnd(wordEnd)) {
+      const value = past(wordEnd, /\S/);
+      const end = value < command.length ? valueEnd(value) : -1;
+      if (end > value) next = end;
+    }
+    if (next === -1 && GIT_LONG_OPTION.test(word)) next = command[wordEnd] === '=' ? valueEnd(wordEnd + 1) : isEnd(wordEnd) ? wordEnd : -1;
+    if (next === -1 && /^-p$/i.test(word) && isEnd(wordEnd)) next = wordEnd;
+    if (next === -1) return at;
+    at = next;
+  }
 }
+
+/** WHY read by hand, once, left to right: as one pattern this looked at every blank line from every other, so 10,000 of them took seconds. */
+function normalizeCommandForDenyList(command: string): string {
+  if (normalized?.command === command) return normalized.text;
+  let out = '';
+  let copied = 0;
+  for (let i = 0; i < command.length; i++) {
+    cost.steps++;
+    const leads = /[;&|\n(`]/.test(command[i]);
+    if (i > 0 && !leads) continue;
+    let start = leads ? i + 1 : i;
+    while (start < command.length && /\s/.test(command[start])) { cost.steps++; start++; }
+    let end = start;
+    while (end < command.length && !/[\s;&|()`]/.test(command[end])) { cost.steps++; end++; }
+    const word = command.slice(start, end);
+    const program = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
+    if (/^(?:git|rm|rmdir|sudo)$/i.test(program) && (end >= command.length || /\s/.test(command[end]))) {
+      out += command.slice(copied, start) + program;
+      copied = program.toLowerCase() === 'git' ? skipGitOptions(command, end) : end;
+      i = copied - 1;
+    } else i = Math.max(i, end - 1);
+  }
+  normalized = { command, text: out + command.slice(copied) };
+  return normalized.text;
+}
+/** The last one read: every rule of the list asks about the same command. */
+let normalized: { command: string; text: string } | null = null;
 
 /** Each one starts a SECOND command, or redirects the first one's output.
  *  subjectMatches compiles '*' to [\s\S]* on purpose — that is what lets the
@@ -208,18 +248,12 @@ export function wildcardGrantCovers(pattern: string, subject: string, context: M
 
 function wildcardsOnWordBoundaries(pattern: string, subject: string): boolean {
   const literals = pattern.split('*');
-  if (literals.length === 1) return true;
-  const match = new RegExp('^' + literals.map(globLiteral).join('([\\s\\S]*)') + '$', 'i').exec(subject);
-  if (!match) return false;
-  for (let i = 1; i < match.length; i++) {
-    const matched = match[i];
-    if (matched === '') continue;
-    const before = literals[i - 1];
-    const after = literals[i];
-    if (before !== '' && !/\s$/.test(before) && !/^\s/.test(matched)) return false;
-    if (after !== '' && !/^\s/.test(after) && !/\s$/.test(matched)) return false;
-  }
-  return true;
+  const parts = wildcardParts(pattern, subject);
+  return parts !== null && parts.every((matched, i) => {
+    const before = literals[i];
+    const after = literals[i + 1];
+    return matched === '' || ((before === '' || /\s$/.test(before) || /^\s/.test(matched)) && (after === '' || /^\s/.test(after) || /\s$/.test(matched)));
+  });
 }
 
 const hostileVerdicts = new Map<string, boolean>();
