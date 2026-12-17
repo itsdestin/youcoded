@@ -7,6 +7,7 @@ import { AgyPermissions } from '../src/main/agy/permissions';
 import { buildReseed } from '../src/main/agy/reseed';
 import { toolShape } from '../src/main/agy/acp-translator';
 import { AgySubagents } from '../src/main/agy/subagents';
+import { AGY_NO_ANSWER } from '../src/shared/agy-subagent-words';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
@@ -402,6 +403,25 @@ describe('a sub-agent is called finished only when it was told so', () => {
     const r = refused();
     r.t.report(step('c2')); r.t.report(says('done what I could')); r.t.report(stop());
     expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'ended', ending: 'partly-run', summary: 'You said No to one of its steps.', result: 'done what I could' });
+  });
+
+  // agy 1.6.0 gives up on an approval nobody answered after 60 s and fails the step in its own technical words (recording v160-sub-timeout).
+  it('a step nobody answered in time says so in plain words, as recorded', async () => {
+    const chat = new Chat();
+    await chat.play(recordedLines('v160-sub-timeout'));
+    const [step] = chat.named('Bash');
+    expect(step.status).toBe('failed');
+    expect(step.error).toBe(AGY_NO_ANSWER);
+  });
+
+  it.each([['its end was reported', [stop]], ['its end was not', []]])('the only thing it asked for got no answer in time: not run, and says why (%s)', (_name, after) => {
+    const r = tracker();
+    r.launch(README_CALL); r.t.report(started(README_CALL));
+    r.acp('tool-use', { toolUseId: `${README}:c1`, toolName: 'Bash', toolInput: {} });
+    r.acp('tool-result', { toolUseId: `${README}:c1`, toolResult: AGY_NO_ANSWER, isError: true });
+    for (const report of after) r.t.report(report());
+    endTurn(r);
+    expect(r.card(README_CALL).ccBackground).toMatchObject({ status: 'stopped', ending: 'not-run', summary: AGY_NO_ANSWER });
   });
 
   it('as recorded, with a No and no reports: neither card is called finished', async () => {

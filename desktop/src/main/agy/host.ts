@@ -15,6 +15,7 @@ import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
 import type { AgySideUpdate } from '../../shared/agy-side-update';
 import type { TranscriptEvent } from '../../shared/types';
+import { AGY_NO_ANSWER } from '../../shared/agy-subagent-words';
 
 type Client = AgyAcpClient;
 /** The one answer to a permission ask that is always valid and allows nothing. */
@@ -61,6 +62,8 @@ export interface AgyHostOptions {
   onTranscriptEvent: (event: TranscriptEvent) => void;
   onSideUpdate?: (update: AgyChatUpdate) => void;
   onPermissionRequest?: (ask: AgyPermissionAsk) => void;
+  /** agy gave up waiting for an answer to this ask (it failed the step itself): its card must close now. The host has already answered it. */
+  onAskExpired?: (requestId: string) => void;
   /** agy asked a multiple-choice question; answer it with `respondQuestion`. */
   onQuestion?: (ask: AgyQuestionAsk) => void;
   onStateChange?: (state: AgyHostState) => void;
@@ -830,6 +833,7 @@ export class AgyHost {
     // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
     if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
     for (const event of translation.events) this.subagents.fromAcp(event);
+    for (const event of translation.events) if (event.type === 'tool-result' && event.data.isError && event.data.toolResult === AGY_NO_ANSWER) this.gaveUpOn(event.data.toolUseId);
     for (const side of translation.side) {
       if (side.kind === 'permission') {
         const specialist = this.subagents.ownerOf(side.ask.toolUseId);
@@ -942,6 +946,19 @@ export class AgyHost {
     if (optionId === 'deny' || ask.options.some((o) => o.optionId === optionId && o.kind.startsWith('reject'))) this.subagents.refused(ask.toolUseId);
     ask.resolve(offered ? { outcome: { outcome: 'selected', optionId } } : ASK_CANCELLED);
     return true;
+  }
+
+  /**
+   * agy failed a step because nobody answered its approval in time (agy 1.6.0: 60 s, recording v160-sub-timeout). WHY closed here and not at
+   * the end of the turn: agy has moved on, so the card's Yes would do nothing for the seconds until then. It is answered `cancelled` (agy still
+   * holds the request open until it is answered) and the card is closed for every screen.
+   */
+  private gaveUpOn(toolUseId: string): void {
+    for (const [id, ask] of [...this.asks]) {
+      if (ask.kind !== 'permission' || ask.toolUseId !== toolUseId) continue;
+      this.respondPermission(id, 'cancelled');
+      try { this.options.onAskExpired?.(id); } catch { /* benign: a failing callback must not break the chat; the turn's end closes the card too */ }
+    }
   }
 
   /** Answer every open ask `cancelled` (destroy, crash): agy must never be left waiting on a card nobody can press. */

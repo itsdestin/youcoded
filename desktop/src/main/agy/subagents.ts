@@ -9,7 +9,7 @@ import { stampSubagent, type StampableEvent, type TranscriptEvent } from '../../
 import { AcpTranslator } from './acp-translator';
 import { isRecord, type AcpToolCallFields } from './acp-types';
 import type { AgyReport } from './report-channel';
-import { AGY_UNHEARD } from '../../shared/agy-subagent-words';
+import { AGY_NO_ANSWER, AGY_UNHEARD } from '../../shared/agy-subagent-words';
 
 /** Who asks, when a permission ask comes from a sub-agent (the `specialist` field of a PermissionRequest). */
 export interface AgyAskOwner { childId: string; agentType: string; title: string; parentToolCallId: string }
@@ -67,6 +67,8 @@ export class AgySubagents {
   /** Steps the person said No to, and the sub-agents of which any other step came to an end. WHY kept by id and not on the sub-agent:
    *  both can be known before anyone has said whose the sub-agent is. */
   private readonly refusals = new Set<string>();
+  /** Steps agy gave up on because nobody answered their approval in time (`<child>:<call>`). Like a No, they did not run. */
+  private readonly unanswered = new Set<string>();
   private readonly worked = new Set<string>();
   /** The main agent's calls that ACP has drawn. A report adds to a call only once it is on screen. */
   private readonly drawn = new Map<string, 'open' | 'empty' | 'answered' | 'failed'>();
@@ -118,6 +120,7 @@ export class AgySubagents {
       case 'tool-result': {
         const id = event.data.toolUseId;
         const child = this.childOfRow(id);
+        this.noteUnanswered(id, event);
         if (child) {
           if (child.rows.get(id) !== 'open') return;
           child.rows.set(id, 'closed');
@@ -162,10 +165,15 @@ export class AgySubagents {
     if (toolUseId.includes(':')) this.refusals.add(toolUseId);
   }
 
+  /** A step agy failed because its approval got no answer in time (the translator says so in AGY_NO_ANSWER). */
+  private noteUnanswered(row: string, event: TranscriptEvent): void {
+    if (row.includes(':') && event.type === 'tool-result' && event.data.isError && event.data.toolResult === AGY_NO_ANSWER) this.unanswered.add(row);
+  }
+
   /** A step came to an end. WHY an error counts too: a command that ran and failed did run, and "Not run" would deny it. */
   private noteWork(row: string): void {
     const colon = row.indexOf(':');
-    if (colon > 0 && !this.refusals.has(row)) this.worked.add(row.slice(0, colon));
+    if (colon > 0 && !this.refusals.has(row) && !this.unanswered.has(row)) this.worked.add(row.slice(0, colon));
   }
 
   /** Work has begun again: from here a report may start something. Called by the host for a Compact, which shows no message of its own. */
@@ -272,6 +280,7 @@ export class AgySubagents {
     child.message = undefined;
     this.worked.delete(child.id);
     for (const row of this.refusals) if (row.startsWith(`${child.id}:`)) this.refusals.delete(row);
+    for (const row of this.unanswered) if (row.startsWith(`${child.id}:`)) this.unanswered.delete(row);
     if (child.nested) return;
     child.launch.latestCallId = callId;
     child.launch.lastEnd = undefined;
@@ -362,6 +371,12 @@ export class AgySubagents {
     if (refused.length) {
       if (refused.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: 'Not run: you said No.' };
       return { status: 'ended', ending: 'partly-run', summary: `You said No to one of its steps.${unreported && !said ? ' It ended without a report.' : ''}` };
+    }
+    // WHY after a No and in the same shape: agy treats an unanswered approval as "did not run", like a No, but the reason differs.
+    const timedOut = all.filter((c) => [...this.unanswered].some((row) => row.startsWith(`${c.id}:`)));
+    if (timedOut.length) {
+      if (timedOut.length === all.length && !all.some((c) => this.worked.has(c.id))) return { status: 'stopped', ending: 'not-run', summary: AGY_NO_ANSWER };
+      return { status: 'ended', ending: 'partly-run', summary: `One of its steps was not run: no answer came in time.${unreported && !said ? ' It ended without a report.' : ''}` };
     }
     if (ends[0].unheard) return { status: 'ended', ending: 'unheard', summary: AGY_UNHEARD };
     if (unreported) return { status: 'ended', ending: 'no-report', summary: said ? 'Did not say whether it finished.' : 'Ended without a report.' };

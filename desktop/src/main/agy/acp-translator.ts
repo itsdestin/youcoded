@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import type { TranscriptEvent, TranscriptUsage } from '../../shared/types';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
+import { AGY_NO_ANSWER } from '../../shared/agy-subagent-words';
 import type { AgySideUpdate } from '../../shared/agy-side-update';
 import {
   AgyProcessError, agentWords, isRecord, isSignedOut,
@@ -18,6 +19,9 @@ import { changedLines } from './changed-lines';
 import { QUESTION_TOOL, cardQuestions, type AgyCardQuestion, type AgyQuestionAsk, type AgyQuestionField } from './questions';
 import { planCard } from './plan-file';
 import { commandOutput, namedToolShape, rawInputOf, savedImagePath, unknownToolShape, wasTerminated, withOthers } from './tool-shapes';
+
+/** agy's own words when it gave up waiting for an answer to an approval (seen on 1.6.0: "... timed out waiting for user response after 60s"). */
+const UNANSWERED = /permission prompt for action .* timed out waiting for user response/i;
 
 /** A permission ask, normalised for the card. The options are agy's own and must be shown verbatim (they state scope). */
 interface AgyPermissionAsk {
@@ -491,7 +495,11 @@ export class AcpTranslator {
     const failed = call.status === 'failed';
     const diff = diffOf(call);
     const said = resultText(call);
-    const { text, exitCode } = toolName === 'Bash' ? commandOutput(said, call.rawOutput, tool.command) : { text: said, exitCode: undefined };
+    const output = toolName === 'Bash' ? commandOutput(said, call.rawOutput, tool.command) : { text: said, exitCode: undefined };
+    const { exitCode } = output;
+    // WHY replaced: agy 1.6.0 fails a step whose approval nobody answered within 60 s, in a long technical paragraph meant for the model
+    // (recording v160-sub-timeout). The person is told plainly that the time ran out; nothing ran, so there is no output to lose.
+    const text = failed && UNANSWERED.test(`${said}\n${typeof call.rawOutput === 'string' ? call.rawOutput : ''}`) ? AGY_NO_ANSWER : output.text;
     if (tool.after === 'background') {
       // The launch was already answered at the end of its turn; this is how the command itself ended.
       // WHY a wordless failure is "stopped": that is all agy says at first about a command it ended on Stop; one that failed by itself has a code.

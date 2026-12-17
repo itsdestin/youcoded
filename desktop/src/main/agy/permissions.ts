@@ -203,6 +203,9 @@ export class AgyPermissions {
     return delivered;
   }
 
+  /** agy gave up on this one ask (no answer in time): its card is expired (the host already answered agy `cancelled`). */
+  expire(requestId: string): void { this.close(requestId, 'cancelled', 'PermissionExpired'); }
+
   /** Chat ended or its process died: every open card for it is expired (the host already answered agy `cancelled`). */
   cancelSession(sessionId: string): void {
     for (const [id, open] of [...this.open]) if (open.sessionId === sessionId) this.close(id, 'cancelled', 'PermissionExpired');

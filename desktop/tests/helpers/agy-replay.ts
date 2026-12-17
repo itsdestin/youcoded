@@ -85,8 +85,9 @@ export interface AgyReplay {
 }
 
 export interface AgyReplayOptions {
-  /** Pick the option for an ask. Default: what the recorder answered. `undefined` falls back to the recorded answer. */
-  answer?: (ask: AgyPermissionAsk) => string | 'cancelled' | undefined;
+  /** Pick the option for an ask. Default: what the recorder answered. `undefined` falls back to the recorded answer; 'leave' answers nothing
+   *  (the person never pressed anything: whatever closes the ask must come from the app itself). */
+  answer?: (ask: AgyPermissionAsk) => string | 'cancelled' | 'leave' | undefined;
   /** Answer a question. Default: the recorder's reply (a dismissal where it refused the request). */
   answerQuestion?: (ask: AgyQuestionAsk) => AgyQuestionAnswer;
   /** Send one recorded prompt. Default: its text through `host.send`; override when a feature sends more than text. */
@@ -152,6 +153,7 @@ export async function replayAgy(name: AgyRecording, options: AgyReplayOptions = 
     onPermissionRequest: (ask) => {
       run.asks.push(ask); run.timeline.push({ kind: 'ask', ask }); extra.onPermissionRequest?.(ask);
       const answer = options.answer?.(ask) ?? recordedAnswer(recording, ask);
+      if (answer === 'leave') return;
       if (answer === undefined) fail(new Error(`${name}: the recording holds no answer for ask ${ask.requestId}; pass \`answer\``));
       else host.respondPermission(ask.requestId, answer);
     },

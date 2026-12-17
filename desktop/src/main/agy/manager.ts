@@ -432,6 +432,7 @@ export class AgyManager {
       onSignedOut: () => this.observe('signed-out'),
       onTurnFailed: () => { void this.explainUsedUpPlan(sessionId, opts.cwd, host); },
       onPermissionRequest: (ask) => { void this.permissions.onAsk(sessionId, ask); },
+      onAskExpired: (requestId) => this.permissions.expire(requestId),
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       // WHY not from an outdated process: the sign-in changed while it was starting, so its answer is about the one before.
       onSetup: (setup, via) => { if (!host.outdated) this.onSetup(setup, via); },

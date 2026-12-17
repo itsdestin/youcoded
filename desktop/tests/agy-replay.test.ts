@@ -161,6 +161,20 @@ describe('what each recording shows in the chat', () => {
     expect(run.states).toEqual(['dead']);
     expect(run.events).toEqual([]);
   });
+
+  it('v160-sub-timeout: when Antigravity gives up on an unanswered approval, its card closes then, not at the end of the turn', async () => {
+    const expired: Array<{ requestId: string; at: number }> = [];
+    let seen = 0;
+    const run = await replayAgy('v160-sub-timeout', {
+      answer: () => 'leave',
+      host: { onTranscriptEvent: () => { seen += 1; }, onAskExpired: (requestId) => { expired.push({ requestId, at: seen }); } },
+    });
+    const [ask] = run.asks;
+    expect(expired.map((e) => e.requestId)).toEqual([ask.requestId]);
+    // Closed before the turn ended, and answered so agy is not left waiting on it.
+    expect(expired[0].at).toBeLessThan(run.events.findIndex((e) => e.type === 'turn-complete'));
+    expect(run.requests.find((r) => r.method === 'session/request_permission')?.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
 });
 
 describe('the replay helper', () => {
