@@ -13,7 +13,7 @@
  */
 import React from 'react';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import AssistantSettingsRow from '../src/renderer/components/assistant-settings/AssistantSettings';
 import { startChoice, startSummary } from '../src/renderer/components/assistant-settings/pages';
@@ -143,5 +143,43 @@ describe('Assistant settings — the row summary', () => {
       skipPermissions: false, model: 'sonnet', projectFolder: '',
       startModel: { runtime: 'native', providerId: 'p1', modelId: 'gpt-5.6-2026-04-01' },
     })).toBe('gpt-5.6-2026-04-01');
+  });
+});
+
+/**
+ * Settings > General's default-model picker. Where Antigravity is set up its models are offered, as in the new-chat forms, so the default it
+ * names can be chosen again; elsewhere they are not.
+ */
+describe('Assistant settings — the default model offers Antigravity where it is set up', () => {
+  beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
+  afterEach(() => { cleanup(); delete (window as any).claude; vi.unstubAllGlobals(); });
+  const agyRows = [
+    { id: 'gemini-4-neon', providerId: 'antigravity', label: 'Gemini 4 Neon', agy: { status: 'ready', levels: [], current: true } },
+    { id: 'gemini-4-carbon', providerId: 'antigravity', label: 'Gemini 4 Carbon', agy: { status: 'ready', levels: [] } },
+  ];
+  async function openPicker(state: string) {
+    const status = vi.fn(async () => ({ state }));
+    stub({
+      native: { supported: false },
+      providers: { list: async () => [], catalog: async (o?: { antigravity?: boolean }) => (o?.antigravity ? agyRows : []) },
+      antigravity: { status },
+    });
+    row();
+    fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
+    await screen.findByText('Default model');
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+  }
+
+  it('lists Antigravity\'s models when it is signed in here', async () => {
+    await openPicker('signed-in');
+    expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
+  });
+
+  it('lists none when Antigravity is not set up', async () => {
+    await openPicker('not-installed');
+    await screen.findAllByRole('button', { name: /Sonnet/ });
+    expect(screen.queryByRole('button', { name: /^Gemini 4 Carbon/ })).toBeNull();
   });
 });

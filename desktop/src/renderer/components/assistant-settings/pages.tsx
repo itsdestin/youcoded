@@ -13,6 +13,7 @@ import {
 } from '../ModelProvidersPopup';
 import { AntigravityBlock } from '../AntigravityBlock';
 import { defaultRuntime } from '../RuntimeBinding';
+import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
@@ -260,6 +261,8 @@ function GeneralPage(ctx: PageContext) {
   // starts with nothing chosen; THIS is the one place that says the default is
   // being ignored, so there is a single place to look rather than two.
   const avail = useAvailabilityData();
+  // WHY: where Antigravity is set up its models are offered here as in the new-chat forms, so a default that names one can be chosen again.
+  const agySetUp = useAgySetUp();
   const defaultReason = avail.loaded ? unavailableReason(startChoice(defaults), avail) : null;
   // Close-session prompt suppression — reads/writes localStorage directly since
   // this is a UI preference, not a session default backed by sessionDefaults.
@@ -286,6 +289,7 @@ function GeneralPage(ctx: PageContext) {
         >
           <ModelPicker
             value={startChoice(defaults)}
+            includeAntigravity={agySetUp}
             // Card-levels trial: this trigger sits on the level-1 `bg-inset/50`
             // FieldRow card, not an opaque `bg-inset` one — opt out of the
             // picker's usual bg-well deepening so it matches every other

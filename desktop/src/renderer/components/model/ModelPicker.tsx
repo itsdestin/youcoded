@@ -877,7 +877,9 @@ export default function ModelPicker({
     // rather than the bare "Antigravity" the new-chat form and Settings showed.
     if (value.runtime === 'antigravity' && !value.modelId) {
       const own = catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current);
-      if (own) return `${own.label} · Google`;
+      // WHY the list's own entry: its provider name is the one the list shows beside that model.
+      const listed = own && entries.find((e) => e.key === choiceKey({ runtime: 'antigravity', modelId: own.id }));
+      if (listed) return `${listed.label} · ${listed.sourceLabel}`;
     }
     const hit = entries.find((e) => e.key === choiceKey(value));
     if (hit) return `${hit.label} · ${hit.sourceLabel}`;
