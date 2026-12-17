@@ -14,7 +14,7 @@ import { findChannel } from '../src/main/ipc/channel-table';
 import type { TranscriptEvent } from '../src/shared/types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
 import { recordedLines } from './helpers/agy-chat';
-import { agyRigs, err, opened, say, update, type AgyRig } from './helpers/agy-manager-rig';
+import { agyRigs, configOptions, err, opened, say, update, type AgyRig } from './helpers/agy-manager-rig';
 
 // The computer's Antigravity sign-in over the fake agy. The cancel, no-browser and signed-out answers are real recordings (agy 1.5.32,
 // keyring blocked, no Google page opened). NOT observed here: `authenticate` succeeding and `logout`; their shapes are the ACP spec's
@@ -365,7 +365,7 @@ describe('a sign-in beside everything else a chat can be doing', () => {
   const signInNow = async (r: AgyRig) => { await r.manager.account.signIn(); await vi.waitFor(async () => expect(await r.manager.account.status()).toEqual({ state: 'signed-in' })); };
   const cards = (r: AgyRig) => r.events.filter((e) => e.type === 'session-error' && (e.data as any).errorCode === 'antigravity-signin-required');
   const asked = (r: AgyRig, n: number) => methods(r.sent(n));
-  const offering = (id: string) => ({ models: { availableModels: [{ modelId: id, name: id }] } });
+  const offering = (id: string) => ({ configOptions: configOptions(id, id) });
 
   it('the limits, the model list and the open chat all follow: signed out, then in to another account', async () => {
     const usageAnswer = fs.readFileSync(path.join(REAL, 'usage.json'), 'utf8');
@@ -436,8 +436,8 @@ describe('a sign-in beside everything else a chat can be doing', () => {
     await signInNow(r);
     expect(await r.manager.setModel('c', 'second')).toEqual({ status: 'switched' });
     await r.manager.send('c', 'hello');
-    expect(asked(r, 0)).not.toContain('session/set_model');
-    expect(r.sent(2).find((m) => m.method === 'session/set_model')!.params).toMatchObject({ modelId: 'second' });
+    expect(asked(r, 0)).not.toContain('session/set_config_option');
+    expect(r.sent(2).find((m) => m.method === 'session/set_config_option')!.params).toMatchObject({ configId: 'model', value: 'second' });
   });
 
   it('the send answers "signed out", so the box keeps the message and no other sentence hides why; another refusal stays a refusal', async () => {

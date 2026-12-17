@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { familiesFromLegacy, legacyLevelName, parseConfigOptions, splitLegacyId } from '../src/main/agy/config-options';
+import { levelsFromComposite, parseConfigOptions } from '../src/main/agy/config-options';
 
 // agy's configOptions as measured live 2026-12-14 (see 05-answers-and-phase0.md §10).
 const model = { id: 'model', category: 'model', currentValue: 'gemini-4-neon', options: [
@@ -28,23 +28,11 @@ describe('parseConfigOptions', () => {
   });
 });
 
-describe('legacy composite ids', () => {
-  it('splits a trailing level; an id without one is a bare family', () => {
-    expect(splitLegacyId('gemini-4-neon-xhigh')).toEqual({ family: 'gemini-4-neon', level: 'xhigh' });
-    expect(splitLegacyId('gemini-pro-orchestrator-neon')).toEqual({ family: 'gemini-pro-orchestrator-neon' });
-  });
-  it('names the levels the way agy does', () => {
-    expect(legacyLevelName('xhigh')).toBe('Extra');
-    expect(legacyLevelName('low')).toBe('Low');
-  });
-  it('groups into families in first-seen order with levels in canonical order', () => {
-    const families = familiesFromLegacy([
-      { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }, { modelId: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)' },
-      { modelId: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)' }, { modelId: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
-    ]);
-    expect(families).toEqual([
-      { id: 'gemini-4-neon', name: 'Gemini 4 Neon', levels: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
-      { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)', levels: [] },
+describe('levelsFromComposite', () => {
+  it("reads each family's levels from its ids, in agy's own order and words; a family with no level has none", () => {
+    const ids = ['gemini-4-neon-high', 'gemini-4-neon-low', 'gemini-4-neon-xhigh', 'gemini-pro-orchestrator-neon'].map((modelId) => ({ modelId }));
+    expect([...levelsFromComposite(ids)]).toEqual([
+      ['gemini-4-neon', [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }]],
     ]);
   });
 });

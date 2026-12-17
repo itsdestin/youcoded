@@ -38,7 +38,7 @@ export interface AgyHostOptions {
   /** The YouCoded session id every emitted TranscriptEvent carries. */
   sessionId: string;
   cwd: string;
-  /** The family the person chose for this chat (or, in an older saved chat, a legacy composite id). Absent = agy's own default; nothing is set. */
+  /** The family the person chose for this chat. Absent = agy's own default; nothing is set. */
   modelId?: string;
   /** The thinking level the person chose, applied after the family. Absent = agy keeps its own level. */
   effort?: string;
@@ -185,7 +185,7 @@ export class AgyHost {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, undefined, seedContext, this.options.tools?.servers);
+      const setup = await client.newSession(this.options.cwd, seedContext, this.options.tools?.servers);
       try {
         this.noteConfig(setup.configOptions);
         await this.applyChoice(client, setup.sessionId);
@@ -340,12 +340,6 @@ export class AgyHost {
   }
   private lastConfigKey = '';
 
-  /** The family id when `id` is one agy listed. A composite id from an older saved chat is not (it goes through the legacy call). */
-  private isFamily(id: string): boolean {
-    // WHY false when agy listed no options: without its option list there is no config option to set, so the legacy call is the only one that can work.
-    return !!this.config?.modelOptions.some((o) => o.value === id);
-  }
-
   /** Apply what the person chose for this chat, family first, then level. Nothing chosen = nothing sent (agy's own defaults stay). Throws agy's error. */
   private async applyChoice(client: Client, sessionId: string): Promise<void> {
     const { modelId, effort } = this.options;
@@ -382,8 +376,9 @@ export class AgyHost {
 
   /** `adopted` runs in the SAME microtask turn as agy's answer: see setModel for why it must not wait. */
   private async sendModel(client: Client, sessionId: string, modelId: string, adopted?: () => void): Promise<void> {
-    if (this.isFamily(modelId)) { const answer = await client.setConfigOption(sessionId, 'model', modelId); adopted?.(); this.noteConfig(answer.configOptions); }
-    else { await client.setModel(sessionId, modelId); adopted?.(); } // an old saved chat whose model is a composite id
+    const answer = await client.setConfigOption(sessionId, 'model', modelId);
+    adopted?.();
+    this.noteConfig(answer.configOptions);
   }
 
   /**

@@ -9,7 +9,7 @@
 //    an agent request, whether it is a permission ask or an elicitation).
 //  - a response's id is rewritten to the id the client actually used for the matching request.
 // Env: AGY_FAKE_STDERR=<n> writes n bytes to stderr at start; AGY_FAKE_ENV_DUMP=<file> dumps its environment; AGY_FAKE_LOG=<file> appends every line the client sent; AGY_FAKE_CRASH_AFTER=<n> exits(137) after writing n
-// `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option and session/set_model ITSELF (not from the recording), with agy's measured per-family level lists (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
+// `in` entries; AGY_FAKE_CONFIG=1 makes the fake answer session/set_config_option ITSELF (not from the recording), with agy's measured per-family level lists (see liveConfig below); AGY_FAKE_GRANDCHILD / AGY_FAKE_IGNORE_STDIN_END: see below; AGY_FAKE_INJECT=<json array of {after:n, line:string}> writes extra raw lines after n `in` entries.
 // AGY_FAKE_REPLAY=1 (agy-replay.ts sets it): a request the recording has no place for is answered with an error that says so, instead of
 // waiting for ever; and a `fake/finish` notification is answered with `fake/finished {waitingFor}`, sent after everything replayed so far,
 // so a test knows the whole recording went through without a sleep. AGY_FAKE_STOP_BEFORE=<method>: end the recording at that client request.
@@ -61,6 +61,8 @@ function pump() {
 }
 
 function matches(expected, got) {
+  // The 1.5.30 recordings chose the model with `session/set_model`; the app sets the `model` option instead, so that gate takes it.
+  if (expected.method === 'session/set_model') return got.method === 'session/set_config_option' && got.params?.configId === 'model';
   if (expected.method !== undefined) return got.method === expected.method && expected.params?.configId === got.params?.configId;
   return got.method === undefined && got.id === expected.id; // a response to something the agent asked
 }
@@ -108,19 +110,10 @@ const liveConfig = process.env.AGY_FAKE_CONFIG ? {
     return out;
   },
   handle(msg) {
-    if (msg.method !== 'session/set_config_option' && msg.method !== 'session/set_model') return false;
+    if (msg.method !== 'session/set_config_option') return false;
     const reply = (body) => emit(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...body }));
     const fail = (message) => reply({ error: { code: -32602, message } });
     const p = msg.params ?? {};
-    if (msg.method === 'session/set_model') {
-      // The legacy call: a composite id (family + level suffix) or a bare family id.
-      const m = /^(.*)-(low|medium|high|xhigh)$/.exec(p.modelId ?? '');
-      const family = FAMILIES.find((f) => f[0] === p.modelId) ? p.modelId : m && FAMILIES.find((f) => f[0] === m[1] && f[2].includes(m[2])) ? m[1] : null;
-      if (!family) return fail(`unknown model: ${p.modelId}`), true;
-      this.family = family;
-      if (m && family === m[1]) this.level = m[2];
-      return reply({ result: {} }), true;
-    }
     const { configId, value } = p;
     if (configId === 'model') {
       const fam = FAMILIES.find((f) => f[0] === value);

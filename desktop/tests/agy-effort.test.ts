@@ -106,13 +106,6 @@ describe('AgyHost family and effort', () => {
     expect(r.sent().filter((m) => m.method === 'session/set_config_option').map((m) => m.params.configId)).toEqual(['model']);
   });
 
-  it('an old saved chat whose model is a composite id falls back to the legacy session/set_model', async () => {
-    const r = rig({ modelId: 'gemini-4-neon-low' });
-    await r.host.start();
-    expect(r.sent().find((m) => m.method === 'session/set_model')!.params).toEqual({ sessionId: 'S', modelId: 'gemini-4-neon-low' });
-    expect(r.sent().some((m) => m.method === 'session/set_config_option')).toBe(false);
-  });
-
   it('an agy-pushed config_option_update refreshes the published state', async () => {
     const r = rig();
     await r.host.start();

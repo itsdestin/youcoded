@@ -41,15 +41,13 @@ describe('parseAgyModels', () => {
     expect(r?.current).toEqual({ family: 'gemini-pro-orchestrator' });
     expect(r?.families.find((f) => f.id === 'gemini-pro-orchestrator')?.levels).toEqual([]);
   });
-  it('without configOptions, rebuilds families and the current pair from the legacy list', () => {
-    const r = parseAgyModels({ sessionId: 'S', models: setup.models });
-    expect(r?.families.map((f) => f.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-pro-orchestrator']);
-    expect(r?.current).toEqual({ family: 'gemini-4-neon', level: 'high' });
-  });
   it('is null when agy offered nothing (or junk)', () => {
     expect(parseAgyModels({ sessionId: 'S' })).toBeNull();
-    expect(parseAgyModels({ sessionId: 'S', models: { availableModels: [] } })).toBeNull();
-    expect(parseAgyModels({ sessionId: 'S', models: { availableModels: [{ nope: 1 }, null, 'x'] as never } })).toBeNull();
+    expect(parseAgyModels({ sessionId: 'S', configOptions: [{ ...setup.configOptions[0], options: [] }] })).toBeNull();
+    expect(parseAgyModels({ sessionId: 'S', configOptions: [{ nope: 1 }, null, 'x'] as never })).toBeNull();
+  });
+  it('junk among the composite ids costs only the other families their levels', () => {
+    expect(parseAgyModels({ ...setup, models: { availableModels: [{ nope: 1 }, null, 'x'] as never } })?.families.map((f) => f.levels.length)).toEqual([parsed.families[0].levels.length, 0, 0]);
   });
 });
 
@@ -70,15 +68,6 @@ describe('AgyModelCache', () => {
     fs.writeFileSync(file, JSON.stringify({ families: 'x' }));
     expect(await new AgyModelCache(file).read()).toBeNull();
   });
-  it('rebuilds an OLD-format cache (flat composite list) into families', async () => {
-    const file = path.join(tmp, 'old.json');
-    fs.writeFileSync(file, JSON.stringify({ models: setup.models.availableModels, currentModelId: 'gemini-4-neon-high', at: 5 }));
-    const r = await new AgyModelCache(file).read();
-    expect(r?.families.map((f) => f.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon', 'gemini-pro-orchestrator']);
-    expect(r?.families[0].levels.map((l) => l.value)).toEqual(['low', 'high']);
-    expect(r?.current).toEqual({ family: 'gemini-4-neon', level: 'high' });
-    expect(r?.at).toBe(5);
-  });
   it('keeps the good families of a partly bad file', async () => {
     const file = path.join(tmp, 'part.json');
     fs.writeFileSync(file, JSON.stringify({ families: [{ id: 'ok', name: 'Ok', levels: [{ value: 'low', name: 'Low' }, { nope: 1 }] }, { name: 'no id' }], current: { family: 'ok' }, at: 5 }));
@@ -88,9 +77,9 @@ describe('AgyModelCache', () => {
     const file = path.join(tmp, 'two.json');
     const cache = new AgyModelCache(file);
     await cache.record(setup);
-    await cache.record({ sessionId: 'S', models: { availableModels: [] } });
+    await cache.record({ sessionId: 'S', configOptions: [] });
     expect((await cache.read())?.families).toHaveLength(3);
-    await cache.record({ sessionId: 'S', models: { availableModels: [{ modelId: 'z', name: 'Z' }] } });
+    await cache.record({ sessionId: 'S', configOptions: [{ id: 'model', currentValue: 'z', options: [{ value: 'z', name: 'Z' }] }] });
     expect((await cache.read())?.families).toEqual([{ id: 'z', name: 'Z', levels: [] }]);
   });
 });

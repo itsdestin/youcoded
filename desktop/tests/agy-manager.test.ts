@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { agyRigs, opened, type Step as RigStep } from './helpers/agy-manager-rig';
+import { agyRigs, configOptions, opened, type Step as RigStep } from './helpers/agy-manager-rig';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -603,8 +603,8 @@ describe('AgyManager orphan sweep', () => {
 });
 
 describe('AgyManager models and status', () => {
-  const list = { availableModels: [{ modelId: 'm-1', name: 'Model One' }, { modelId: 'm-2', name: 'Model Two' }], currentModelId: 'm-1' };
-  const probeScript = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: list }), out('session/close', 3), res(3));
+  const list = [{ id: 'model', currentValue: 'm-1', options: [{ value: 'm-1', name: 'Model One' }, { value: 'm-2', name: 'Model Two' }] }];
+  const probeScript = () => script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', configOptions: list }), out('session/close', 3), res(3));
   const cacheIn = () => new AgyModelCache(path.join(fs.mkdtempSync(path.join(tmp, 'cache-')), 'agy-models.json'));
   const countNew = (r: Rig) => r.clients.length;
 
@@ -673,7 +673,7 @@ describe('AgyManager.modelsNow', () => {
   it('answers at once with no list and starts the one probe; the next ask finds the saved list', async () => {
     const dir = fs.mkdtempSync(path.join(tmp, 'now-'));
     const modelCache = new AgyModelCache(path.join(dir, 'agy-models.json'));
-    const s = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [{ modelId: 'm', name: 'M' }] } }), out('session/close', 3), res(3));
+    const s = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', configOptions: configOptions('m', 'M') }), out('session/close', 3), res(3));
     const r = rig([s], { modelCache });
     expect(await r.manager.modelsNow()).toEqual({ data: null, probing: true });
     await vi.waitFor(async () => expect((await r.manager.modelsNow()).data?.families).toEqual([{ id: 'm', name: 'M', levels: [] }]));
@@ -683,10 +683,10 @@ describe('AgyManager.modelsNow', () => {
 
 describe('AgyManager.modelsNow backoff and status decay', () => {
   const dir = () => fs.mkdtempSync(path.join(tmp, 'decay-'));
-  const noModels = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [] } }), out('session/close', 3), res(3));
+  const noModels = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', configOptions: [] }), out('session/close', 3), res(3));
   const signedOut = script(out('initialize', 1), res(1), out('session/new', 2),
     { dir: 'in', msg: { jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } } });
-  const good = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', models: { availableModels: [{ modelId: 'm', name: 'M' }] } }), out('session/close', 3), res(3));
+  const good = script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'P', configOptions: configOptions('m', 'M') }), out('session/close', 3), res(3));
 
   it('an agy that offers zero models is probed once, not on every picker open', async () => {
     let clock = 1000;
@@ -705,7 +705,7 @@ describe('AgyManager.modelsNow backoff and status decay', () => {
   it('a saved list does not stop a signed-out status from being re-checked, after the backoff and never while a chat starts', async () => {
     let clock = 1000;
     const modelCache = new AgyModelCache(path.join(dir(), 'agy-models.json'));
-    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'old', name: 'Old' }] } } as never);
+    await modelCache.record({ sessionId: 'x', configOptions: configOptions('old', 'Old') } as never);
     const r = rig([signedOut, good], { modelCache, now: () => clock });
     await expect(r.manager.create('a', { cwd: tmp })).rejects.toMatchObject({ code: 'auth-required' });
     expect(r.manager.status().state).toBe('signed-out');
@@ -724,7 +724,7 @@ describe('AgyManager.modelsNow backoff and status decay', () => {
   it('a re-check never starts while a chat is starting', async () => {
     let clock = 1000;
     const modelCache = new AgyModelCache(path.join(dir(), 'agy-models.json'));
-    await modelCache.record({ sessionId: 'x', models: { availableModels: [{ modelId: 'old', name: 'Old' }] } } as never);
+    await modelCache.record({ sessionId: 'x', configOptions: configOptions('old', 'Old') } as never);
     const r = rig([signedOut, S1], { modelCache, now: () => clock });
     await expect(r.manager.create('a', { cwd: tmp })).rejects.toMatchObject({ code: 'auth-required' });
     clock += 6 * 60_000;
@@ -743,12 +743,12 @@ describe('AgyManager.setModel (live model switch)', () => {
     { dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } } } } },
     out('session/set_model', 4), res(4), res(3, { stopReason: 'end_turn' }));
 
-  it('sends session/set_model for the chat, and the saved header follows so a resume reuses it', async () => {
+  it('sets the model option for the chat, and the saved header follows so a resume reuses it', async () => {
     const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
     const r = rig([idle()], { store });
     await r.manager.create('yc-1', { cwd: tmp, modelId: undefined });
     expect(await r.manager.setModel('yc-1', 'claude-opus-5-5-high')).toEqual({ status: 'switched' });
-    expect(r.sent().find((m) => m.method === 'session/set_model')?.params).toEqual({ sessionId: 'S', modelId: 'claude-opus-5-5-high' });
+    expect(r.sent().find((m) => m.method === 'session/set_config_option')?.params).toEqual({ sessionId: 'S', configId: 'model', value: 'claude-opus-5-5-high' });
     expect((await store.locate('yc-1'))?.model).toBe('claude-opus-5-5-high');
   });
 

@@ -16,6 +16,13 @@ const runs: FakeRun[] = [];
 function fake(...args: Parameters<typeof startFake>): FakeRun { const r = startFake(...args); runs.push(r); return r; }
 afterEach(async () => { await Promise.all(runs.splice(0).map((r) => r.dispose())); removeTempDirs(); });
 
+/** The 1.5.30 recordings choose a model between opening the conversation and the first message. */
+async function sessionWithModel(run: FakeRun) {
+  const session = await run.client.newSession('/work');
+  await run.client.setConfigOption(session.sessionId, 'model', 'gemini-4-hydrogen');
+  return session;
+}
+
 const translatorFor = () => new AcpTranslator({ sessionId: 'yc-1', now: () => 1000, newUuid: (() => { let n = 0; return () => `u${++n}`; })() });
 
 describe('AgyAcpClient handshake and a streamed turn', () => {
@@ -23,19 +30,20 @@ describe('AgyAcpClient handshake and a streamed turn', () => {
     const run = fake('s1');
     const init = await run.client.initialize();
     expect(init.agentInfo?.name).toBe('Antigravity ACP Server');
-    const session = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const session = await run.client.newSession('/work');
+    await run.client.setConfigOption(session.sessionId, 'model', 'gemini-4-hydrogen');
     expect(session.sessionId).toBe('d440a9b2-8fc0-413f-bea5-73af05266cf1');
     const sent = run.sent();
     expect(sent[0].params.clientCapabilities).toEqual({ fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: false }, elicitation: { form: {} } });
-    expect(sent.map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_model']);
-    expect(sent[2].params).toEqual({ sessionId: session.sessionId, modelId: 'gemini-4-hydrogen-low' });
+    expect(sent.map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_config_option']);
+    expect(sent[2].params).toEqual({ sessionId: session.sessionId, configId: 'model', value: 'gemini-4-hydrogen' });
   });
 
   it('streams a reply and ends the turn with its stop reason and usage', async () => {
     const run = fake('s1');
     const tr = translatorFor();
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
     const result = await run.client.prompt(sessionId, [{ type: 'text', text: 'Reply with exactly the word: pong' }]);
     expect(result.stopReason).toBe('end_turn');
@@ -60,7 +68,7 @@ describe('AgyAcpClient tool calls and permission asks', () => {
       return handler(req.params as AcpPermissionRequest);
     });
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
     const result = await run.client.prompt(sessionId, [{ type: 'text', text: 'make a file then cat it' }]);
     return { run, tr, asks, result };
@@ -92,7 +100,7 @@ describe('AgyAcpClient tool calls and permission asks', () => {
   it('answers a permission ask with cancelled when nothing has decided', async () => {
     const run = fake('s2');
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     await run.client.prompt(sessionId, [{ type: 'text', text: 'go' }]);
     expect(run.sent().find((m) => m.result)!.result).toEqual({ outcome: { outcome: 'cancelled' } });
   });
@@ -108,7 +116,7 @@ describe('AgyAcpClient tool calls and permission asks', () => {
     const run = fake('s2', {}, {});
     run.client.setRequestHandler(() => { throw new AcpRpcError(-32601, 'nope'); });
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     await run.client.prompt(sessionId, [{ type: 'text', text: 'go' }]);
     expect(run.sent().find((m) => m.error)!.error).toMatchObject({ code: -32601 });
   });
@@ -120,7 +128,7 @@ describe('AgyAcpClient messages while a turn runs', () => {
     const tr = translatorFor();
     run.client.setRequestHandler((req) => ({ outcome: permissionOutcome((req.params as AcpPermissionRequest).options, 'allow') }));
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
     const first = run.client.prompt(sessionId, [{ type: 'text', text: 'Run the shell command: sleep 12 && echo first-done' }]);
     // The recording sends the steering message once the command has started (its in_progress update).
@@ -142,7 +150,7 @@ describe('AgyAcpClient messages while a turn runs', () => {
     const tr = translatorFor();
     run.client.setRequestHandler((req) => ({ outcome: permissionOutcome((req.params as AcpPermissionRequest).options, 'allow') }));
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
     const first = run.client.prompt(sessionId, [{ type: 'text', text: 'sleep 12' }]);
     await waitForUpdate(run, (u) => u.update.sessionUpdate === 'tool_call_update' && (u.update as { status?: string }).status === 'in_progress');
@@ -201,7 +209,7 @@ describe('AgyAcpClient process failure', () => {
     const tr = translatorFor();
     const exited = new Promise<AgyExit>((resolve) => run.client.once('exit', resolve));
     await run.client.initialize();
-    const { sessionId } = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const { sessionId } = await sessionWithModel(run);
     tr.beginPrompt();
     await expect(run.client.prompt(sessionId, [{ type: 'text', text: 'go' }])).rejects.toMatchObject({ name: 'AgyProcessError', kind: 'exited' });
     const info = await exited;
@@ -366,7 +374,8 @@ describe('AgyAcpClient message kinds it does not know', () => {
     const problems: Error[] = [];
     run.client.on('protocol-error', (e: Error) => problems.push(e));
     await run.client.initialize();
-    const session = await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    const session = await run.client.newSession('/work');
+    await run.client.setConfigOption(session.sessionId, 'model', 'gemini-4-hydrogen');
     expect(session.sessionId).toBeTruthy();
     expect(problems.length).toBe(2); // the junk line and the array — and nothing else complained
     expect(run.notifications.map((n) => n.method)).toEqual(['agy/future_thing', 'session/update']);
@@ -381,7 +390,7 @@ describe('AgyAcpClient message kinds it does not know', () => {
     const problems: Error[] = [];
     run.client.on('protocol-error', (e: Error) => problems.push(e));
     await run.client.initialize();
-    await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    await sessionWithModel(run);
     expect(problems.length).toBeGreaterThan(0);
     expect(run.notifications.some((n) => n.method === 'agy/wide')).toBe(false);
   });
@@ -392,7 +401,7 @@ describe('AgyAcpClient message kinds it does not know', () => {
     const problems: Error[] = [];
     run.client.on('protocol-error', (e: Error) => problems.push(e));
     await run.client.initialize();
-    await run.client.newSession('/work', 'gemini-4-hydrogen-low');
+    await sessionWithModel(run);
     expect(problems.length).toBeGreaterThan(0);
     expect(run.notifications.some((n) => n.method === 'agy/big')).toBe(false);
   });
@@ -476,37 +485,6 @@ describe('AgyAcpClient program resolution', () => {
       const absolute = new AgyAcpClient({ binaryPath: process.execPath, args: [FAKE_AGY, fixturePath('s1')], cwd: dir, resolveCommand, closeGraceMs: 5000 });
       try { await absolute.initialize(); } finally { await absolute.close(); }
       expect(asked).toEqual(['agy-shim']);
-    } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
-  });
-});
-
-describe('AgyAcpClient newSession when the model cannot be set', () => {
-  it('closes the session it just created and reports the model error, so nothing is orphaned', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-orphan-'));
-    try {
-      const script = path.join(dir, 'fake.mjs');
-      const log = path.join(dir, 'sent.jsonl');
-      // A minimal agent: session/new works, set_model fails, close is acknowledged. Every line it gets is logged.
-      fs.writeFileSync(script, `import fs from 'node:fs';
-let buf = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (c) => { buf += c; for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
-  const line = buf.slice(0, i); buf = buf.slice(i + 1); fs.appendFileSync(${JSON.stringify(log)}, line + '\\n');
-  const m = JSON.parse(line);
-  const reply = (r) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...r }) + '\\n');
-  if (m.method === 'session/new') reply({ result: { sessionId: 'orphan-1' } });
-  else if (m.method === 'session/set_model') reply({ error: { code: -32602, message: 'unknown model' } });
-  else if (m.method === 'session/close') reply({ result: {} });
-} });
-process.stdin.on('end', () => process.exit(0));
-`);
-      const client = new AgyAcpClient({ binaryPath: process.execPath, args: [script], cwd: dir, closeGraceMs: 5000 });
-      try {
-        await expect(client.newSession('/work', 'no-such-model')).rejects.toMatchObject({ name: 'AcpRpcError', code: -32602 });
-        const sent = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-        expect(sent.map((m) => m.method)).toEqual(['session/new', 'session/set_model', 'session/close']);
-        expect(sent[2].params).toEqual({ sessionId: 'orphan-1' });
-      } finally { await client.close(); }
     } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); }
   });
 });

@@ -6,9 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AcpSessionSetup } from './acp-types';
-import { familiesFromLegacy, parseConfigOptions, splitLegacyId } from './config-options';
+import { choices, levelsFromComposite, parseConfigOptions } from './config-options';
 import { isRecord } from './acp-types';
-import type { AgyFamily, AgyLevel } from '../../shared/agy-model-types';
+import type { AgyFamily } from '../../shared/agy-model-types';
 
 /** `current` is agy's OWN default pair (what a chat that never chose gets), not any one chat's choice. */
 export interface AgyModelList { families: AgyFamily[]; current: { family: string; level?: string } }
@@ -16,60 +16,30 @@ export interface AgyModelCacheData extends AgyModelList { at: number }
 
 export const AGY_MODELS_FILE = 'agy-models.json';
 
-function legacyRows(value: unknown): Array<{ modelId: string; name: string }> {
-  if (!Array.isArray(value)) return [];
-  const rows: Array<{ modelId: string; name: string }> = [];
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.modelId !== 'string' || !item.modelId) continue;
-    // WHY the id as a fallback name: a row must always have something to show; agy's own name wins whenever it sent one.
-    rows.push({ modelId: item.modelId, name: typeof item.name === 'string' && item.name ? item.name : item.modelId });
-  }
-  return rows;
-}
-
-function levelsOf(value: unknown): AgyLevel[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((l): l is AgyLevel => isRecord(l) && typeof l.value === 'string' && !!l.value)
-    .map((l) => ({ value: l.value, name: typeof l.name === 'string' && l.name ? l.name : l.value }));
-}
-
 /**
  * The family list inside a `session/new` / resume answer, in agy's own order. Null when agy offered none.
- * WHY both sources: configOptions name the families and the CURRENT family's levels exactly (measured); the other families' levels
- * are only visible through the legacy composite ids (suffix low|medium|high|xhigh), so those fill in what was not seen live.
+ * WHY two lists: `configOptions` names every family but only the CURRENT family's levels; the other families' levels show only in
+ * the composite ids of `models.availableModels` (suffix low|medium|high|xhigh).
  */
 export function parseAgyModels(setup: Partial<AcpSessionSetup> | null | undefined): AgyModelList | null {
-  const legacy = familiesFromLegacy(legacyRows(setup?.models?.availableModels));
   const view = parseConfigOptions(setup?.configOptions);
-  if (view) {
-    const families = view.modelOptions.map((o) => ({
-      id: o.value, name: o.name,
-      levels: o.value === view.model ? view.levels : legacy.find((f) => f.id === o.value)?.levels ?? [],
-    }));
-    return { families, current: { family: view.model, ...(view.level ? { level: view.level } : {}) } };
-  }
-  if (legacy.length === 0) return null;
-  const currentId = setup?.models?.currentModelId;
-  const split = typeof currentId === 'string' ? splitLegacyId(currentId) : null;
-  const family = split && legacy.some((f) => f.id === split.family) ? split : null;
-  return { families: legacy, current: family ? { family: family.family, ...(family.level ? { level: family.level } : {}) } : { family: legacy[0].id } };
+  if (!view) return null;
+  const levels = levelsFromComposite(setup?.models?.availableModels);
+  const families = view.modelOptions.map((o) => ({ id: o.value, name: o.name, levels: o.value === view.model ? view.levels : levels.get(o.value) ?? [] }));
+  return { families, current: { family: view.model, ...(view.level ? { level: view.level } : {}) } };
 }
 
-/** The saved file in either format: the current one, or the older flat `{ models, currentModelId }` (rebuilt into families). */
 function parseSaved(data: unknown): AgyModelList | null {
-  if (!isRecord(data)) return null;
-  if (Array.isArray(data.families)) {
-    const families: AgyFamily[] = [];
-    for (const f of data.families) {
-      if (!isRecord(f) || typeof f.id !== 'string' || !f.id) continue;
-      families.push({ id: f.id, name: typeof f.name === 'string' && f.name ? f.name : f.id, levels: levelsOf(f.levels) });
-    }
-    if (families.length === 0) return null;
-    const c = isRecord(data.current) ? data.current : {};
-    const family = typeof c.family === 'string' && families.some((f) => f.id === c.family) ? c.family : families[0].id;
-    return { families, current: { family, ...(typeof c.level === 'string' ? { level: c.level } : {}) } };
+  if (!isRecord(data) || !Array.isArray(data.families)) return null;
+  const families: AgyFamily[] = [];
+  for (const f of data.families) {
+    if (!isRecord(f) || typeof f.id !== 'string' || !f.id) continue;
+    families.push({ id: f.id, name: typeof f.name === 'string' && f.name ? f.name : f.id, levels: choices(f.levels) });
   }
-  return parseAgyModels({ sessionId: '', models: { availableModels: legacyRows(data.models) as never, ...(typeof data.currentModelId === 'string' ? { currentModelId: data.currentModelId } : {}) } });
+  if (families.length === 0) return null;
+  const c = isRecord(data.current) ? data.current : {};
+  const family = typeof c.family === 'string' && families.some((f) => f.id === c.family) ? c.family : families[0].id;
+  return { families, current: { family, ...(typeof c.level === 'string' ? { level: c.level } : {}) } };
 }
 
 export class AgyModelCache {

@@ -80,7 +80,7 @@ describe('AgyHost start and a streamed turn', () => {
     await r.host.start();
     expect(r.host.currentState).toBe('idle');
     expect(r.host.agySessionId).toBe('d440a9b2-8fc0-413f-bea5-73af05266cf1');
-    expect(r.sent().map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_model']);
+    expect(r.sent().map((m) => m.method)).toEqual(['initialize', 'session/new', 'session/set_config_option']);
     const result = await r.host.send('hello');
     expect(result).toEqual({ status: 'delivered', steered: false });
     await vi.waitFor(() => expect(types(r)).toContain('turn-complete'));
@@ -357,6 +357,12 @@ describe('AgyHost resume', () => {
     expect(own.host.currentState).toBe('idle');
     await own.host.send('hello again');
     await vi.waitFor(() => expect(types(own)).toContain('turn-complete'));
+  });
+
+  it('a new chat whose model agy refuses does not start, and the conversation it opened is closed again', async () => {
+    const r = rig([{ fixture: script(out('initialize', 1), res(1), out('session/new', 2), res(2, { sessionId: 'S' }), out('session/set_model', 3), fail(3, -32602, 'unknown model'), out('session/close', 4), res(4)) }], { modelId: MODEL });
+    await expect(r.host.start()).rejects.toMatchObject({ code: -32602 });
+    expect(r.sent().at(-1)).toMatchObject({ method: 'session/close', params: { sessionId: 'S' } });
   });
 
   it('tells the person when agy refuses the chosen model on resume, and the chat still opens on agy\'s own model', async () => {

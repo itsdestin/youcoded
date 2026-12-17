@@ -63,7 +63,7 @@ export interface AgyClientOptions {
   closeGraceMs?: number;
   /** After the kill, the longest close() still waits for the exit before it gives up and resolves anyway. Default 3000 ms. */
   closeHardCapMs?: number;
-  /** How long a startup call (initialize, session/new, resume, load, set_model) may wait for agy's answer. Default 60000 ms. A prompt never times out. */
+  /** How long a startup call (initialize, session/new, resume, load, a setting) may wait for agy's answer. Default 60000 ms. A prompt never times out. */
   handshakeTimeoutMs?: number;
   /** After the process exits, how long to wait for its remaining stdout before reporting the exit. Default 250 ms. */
   exitDrainMs?: number;
@@ -223,23 +223,11 @@ export class AgyAcpClient extends EventEmitter {
   /** ACP `logout`: agy forgets its own saved sign-in, for every program on this computer that uses it. Only when agy offers `auth.logout`. */
   logout(): Promise<unknown> { return this.request('logout', {}, this.handshakeTimeoutMs); }
 
-  async newSession(cwd: string, setModel?: string, systemPromptAppend?: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> {
+  newSession(cwd: string, systemPromptAppend?: string, mcpServers: AcpMcpServer[] = []): Promise<AcpSessionSetup> {
     // WHY _meta.antigravity.systemPrompt.append: Phase 0 (05-answers-and-phase0.md, row 11) proved it carries context into a new
     // conversation, while the spec's own `systemPrompt` field is accepted and silently ignored. Used to re-seed a moved/lost chat.
     const meta = systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } } : {};
-    const created = await this.request<AcpSessionSetup>('session/new', { cwd, mcpServers, ...meta }, this.handshakeTimeoutMs);
-    // WHY a separate request: the recorded contract sets the model with session/set_model after session/new.
-    if (setModel && created?.sessionId) {
-      try {
-        await this.setModel(created.sessionId, setModel);
-      } catch (error) {
-        // WHY close, then rethrow: the caller never receives `created`, so it could not close the session itself and agy
-        // would keep an orphan. The set_model error is the one worth reporting; a failed close adds nothing to it.
-        await this.closeSession(created.sessionId).catch(() => { /* benign: the model error below is what the caller needs */ });
-        throw error;
-      }
-    }
-    return created;
+    return this.request<AcpSessionSetup>('session/new', { cwd, mcpServers, ...meta }, this.handshakeTimeoutMs);
   }
   /**
    * ACP `session/set_config_option` (configId 'model' = a FAMILY id, 'thought_level' = a level). agy answers the FULL updated configOptions
@@ -248,8 +236,6 @@ export class AgyAcpClient extends EventEmitter {
   setConfigOption(sessionId: string, configId: string, value: string): Promise<{ configOptions?: unknown[] }> {
     return this.request('session/set_config_option', { sessionId, configId, value }, this.handshakeTimeoutMs);
   }
-  /** Legacy composite-id switch (`gemini-4-neon-high`). Kept only for a saved chat whose model is such an id. */
-  setModel(sessionId: string, modelId: string): Promise<unknown> { return this.request('session/set_model', { sessionId, modelId }, this.handshakeTimeoutMs); }
   /** Resolves when the turn ENDS (stop reason); output streams meanwhile as 'notification' events. A second call mid-turn steers the running turn. */
   prompt(sessionId: string, prompt: AcpContentBlock[]): Promise<AcpPromptResult> { return this.request<AcpPromptResult>('session/prompt', { sessionId, prompt }); }
   /** Ask the agent to stop the turn; the pending prompt then resolves with stop reason `cancelled`. */
