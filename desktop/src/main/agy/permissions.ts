@@ -9,8 +9,9 @@ import { protectedConfigStop } from '../harness/tools/protected-config-bash';
 import { checkPathGuard } from '../harness/tools/guards';
 import { decidePermission } from '../harness/permission-engine';
 import { rememberedRulesFor } from '../harness/harness-session';
-import { agyRuleScope, grantTargetOf, singledOut, strictShell, type GrantTarget } from './grants';
+import { agyRuleScope, fromSubAgent, grantTargetOf, singledOut, strictShell, type GrantTarget } from './grants';
 import { DESTRUCTIVE_DENY_LIST, type PermissionRule } from '../../shared/permission-types';
+import { agyGrantOptions } from '../../shared/agy-grant-options';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
 import type { FloorStop, HookEvent } from '../../shared/types';
 import type { AgyPermissionAsk } from './host';
@@ -34,7 +35,7 @@ export interface AgyPermissionDeps {
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
-interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" would cover; null = not offered, and no saved rule answers it. */ grant: GrantTarget | null }
+interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" on this card would cover; null = not offered. */ grant: GrantTarget | null }
 
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
@@ -115,7 +116,7 @@ export class AgyPermissions {
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
     const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
     const grant = floorStop || external || singledOut(ask.meta) ? null : this.grantFor(ask, known);
-    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed, grant };
+    const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed, grant: fromSubAgent(ask.call) ? null : grant };
     this.open.set(ask.requestId, open);
     if (grant) {
       let rules: PermissionRule[] = [];
@@ -141,7 +142,15 @@ export class AgyPermissions {
     // WHY the same subject the floors and the card read: a grant about anything else would not be what the person saw.
     if (target.subject !== undefined && target.subject !== subjectOf(ask.toolName, ask.toolInput)) return null;
     // Empty = the native rules say this command can never be remembered (a bare `git push`).
-    return rememberedRulesFor(target.toolName, target.subject, 'exact', cwd).length > 0 ? target : null;
+    return this.rulesOf(target, 'exact', cwd).length > 0 ? target : null;
+  }
+
+  /** The rules one of the card's choices stands for. WHY commands go through agyGrantOptions: only a choice the card drew may be saved. */
+  private rulesOf({ toolName, subject }: GrantTarget, width: GrantScope, cwd: string | undefined): PermissionRule[] {
+    if (toolName !== 'Bash' || subject === undefined) return rememberedRulesFor(toolName, subject, width, cwd);
+    const options = agyGrantOptions(subject);
+    const picked = options.find((o) => o.scope === width) ?? options[0]; // a width that was not offered falls back to the narrowest
+    return picked ? [picked.rule] : [];
   }
 
   private requestEvent(open: OpenAsk): HookEvent {
@@ -177,7 +186,7 @@ export class AgyPermissions {
   private rememberFrom({ grant, cwd }: OpenAsk, scope: unknown): void {
     if (!grant) return;
     const width: GrantScope = scope === 'wide' || scope === 'folder' ? scope : 'exact';
-    for (const rule of rememberedRulesFor(grant.toolName, grant.subject, width, cwd)) {
+    for (const rule of this.rulesOf(grant, width, cwd)) {
       // WHY 'glob' on a whole-tool rule: the store reads a rule without a `match` back as "exactly this text", and a rule with no text then
       // matches nothing. (A native chat keeps its own copy in memory, so it only forgets such an answer once the app is restarted.)
       void this.deps.remember(agyRuleScope(cwd), rule.pattern === undefined ? { ...rule, match: 'glob' } : rule).catch((error) => this.deps.log?.('agy remember failed', { error: String(error) }));

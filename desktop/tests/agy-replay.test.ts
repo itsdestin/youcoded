@@ -100,7 +100,7 @@ describe('what each recording shows in the chat', () => {
     const run = runs['mode-plan-reply'];
     const plans = run.cards().filter((c) => c.name === 'ExitPlanMode');
     expect(plans).toHaveLength(1); // the walkthrough written afterwards is not a plan waiting for an answer
-    expect(plans[0]).toMatchObject({ open: false, isError: false, input: { plan: expect.stringContaining('# Add `subtract` Function to `calc.py`') } });
+    expect(plans[0]).toMatchObject({ open: false, isError: false, input: { answerInChat: true, plan: expect.stringContaining('# Add `subtract` Function to `calc.py`') } });
     expect(run.asks.map((a) => a.toolName)).toEqual(['Bash']); // never an ask NAMED ExitPlanMode: that would draw Claude Code's own plan menu
     expect(run.text()).toContain('reply to let me know if you approve');
     expect(run.cards().some((c) => c.name === 'Edit')).toBe(true);

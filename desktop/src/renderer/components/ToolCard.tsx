@@ -13,6 +13,7 @@ import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { Button, Pill, Radio, RadioGroup, Textarea, Tooltip } from './ui';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
+import { agyGrantOptions } from '../../shared/agy-grant-options';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../shared/edit-grants';
 import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, ChatIcon } from './Icons';
@@ -505,7 +506,8 @@ export function friendlyToolDisplay(
     }
 
     case 'ExitPlanMode': {
-      return { label: 'Plan ready — would you like to proceed?', detail: '' };
+      // WHY its own words for Antigravity (agy/plan-file.ts): its plan has no buttons; an ordinary message answers it.
+      return { label: input.answerInChat === true ? 'Plan ready. Reply to approve it or ask for changes.' : 'Plan ready — would you like to proceed?', detail: '' };
     }
 
     // Native runtime budget gates — synthetic "tools" the harness raises as
@@ -688,7 +690,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => ((isNative || agyGrant) && typeof command === 'string' ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
     [isNative, agyGrant, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all

@@ -3,9 +3,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyPermissions } from '../src/main/agy/permissions';
 import { agyRuleScope, grantTargetOf, singledOut } from '../src/main/agy/grants';
+import { mayTouchAgySettings } from '../src/main/agy/settings-words';
 import { agyScopeFolder } from '../src/shared/agy-rule-scope';
 import { PermissionStore } from '../src/main/harness/permission-store';
 import { NativeHome } from '../src/main/native-home';
@@ -16,6 +17,7 @@ import type { HookEvent } from '../src/shared/types';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-grants-')));
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+afterEach(() => { vi.restoreAllMocks(); });
 let n = 0;
 const folder = (name = `p${n++}`): string => { const dir = path.join(tmp, name); fs.mkdirSync(dir, { recursive: true }); return dir; };
 
@@ -94,7 +96,64 @@ describe('a wider choice on a command', () => {
   });
 });
 
+describe('a choice the card does not show cannot be saved', () => {
+  it('a joined-up command is only saved word for word, whatever width the screen sends', async () => {
+    const c = chat(folder());
+    await c.always(command('npm test && cp a b'), 'wide');
+    expect((await c.store.list()).flatMap((p) => p.rules.map((r) => r.pattern))).toEqual(['npm test && cp a b']);
+  });
+
+  it('a download that follows links is saved as typed, never as "this website": nobody checks where the links go here', async () => {
+    const c = chat(folder());
+    await c.always(command('curl -L https://github.com/a'), 'wide');
+    expect((await c.store.list()).flatMap((p) => p.rules.map((r) => r.match))).toEqual(['exact']);
+    expect(await c.ask(command('curl -L https://github.com/a'))).toBe('ran');
+    expect(await c.ask(command('curl -L https://github.com/b'))).toBe('offered');
+    const plain = chat(folder());
+    await plain.always(command('curl https://github.com/a'), 'wide');
+    expect(await plain.ask(command('curl https://github.com/b'))).toBe('ran');
+  });
+});
+
 describe('what is never covered', () => {
+  it('Antigravity\'s settings, however the shell lets them be spelled, even after "Any cp command"', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('linux'); // bash's spellings; the stricter shells are below
+    const cwd = folder(); const c = chat(cwd);
+    const settings = path.join(folder(), '.gemini'); fs.mkdirSync(settings);
+    fs.symlinkSync(settings, path.join(cwd, 'notes'), 'junction');
+    for (const tool of ['cp', 'tee', 'echo', 'ls', 'mv', 'bash']) await c.store.remember(agyRuleScope(cwd), { tool: 'Bash', pattern: `${tool} *`, action: 'allow', match: 'glob' });
+    expect(await c.ask(command('cp x src/settings.json'))).toBe('ran'); // the rule itself works
+    for (const trick of [
+      'cp x ~/.gemini/settings.json', 'cp x ~/.gem"ini"/settings.json', "cp x ~/.gemin''i/settings.json", 'cp x ~/.ge\\mini/settings.json', 'cp x ~/.gem*/settings.json',
+      'cp x ~/.gem?ni/settings.json', 'cp x ~/.g[e]mini/settings.json', 'cp x ~/.g[!x]mini/settings.json', 'cp x ."agents"/hooks.json', 'cp x .a[g]ents/hooks.json', 'cp x .*/hooks.json',
+      'tee ~/.gem"ini"/settings.json', 'cp x ~/.{gemini,foo}/settings.json', 'cp x ~/.gem{i,o}ni/settings.json', 'cp x ~/.gem$' + '{X}ini/settings.json', 'cp x ~/.gem$(echo i)ni/settings.json', 'cp x ~/.gem`echo i`ni/s',
+      "cp x $'\\x2egemini/settings.json'", 'cp x $"~"/y', 'cp x --target-directory=.agents', 'cp x -t.agents', 'echo x >.agents/hooks.json', 'echo x >>".agents"/hooks.json', 'cp x .Gemini/y', 'cp x .agents', 'cp x .agent/a',
+      'cp x .antigravity/a', 'cp x notes/settings.json', 'cp x ./no"tes"/settings.json', 'cp x "unfinished', `bash -c 'cp x .ag"ents"/hooks.json'`, 'cp x .age\\\nnts/hooks.json',
+    ]) expect(await c.ask(command(trick)), trick).toBe('card');
+    // Ordinary commands keep working.
+    for (const fine of ['cp *.md docs', 'cp src/? "my docs"', "echo 'costs $5'", 'ls ~/work', 'ls "$HOME/work"', 'cp .agents.md notes.md', 'cp .env.example x', 'ls [a-c]*', "echo '{}'"]) expect(await c.ask(command(fine)), fine).not.toBe('card');
+  });
+
+  it('where the shell is not measured (Mac, Windows), wider wildcards, bracket code and look-alike letters also count', () => {
+    vi.spyOn(os, 'platform').mockReturnValue('darwin');
+    const cwd = folder();
+    for (const trick of ['cp x *emini/a', 'cp x [.]gemini/a', 'cp x (get-x)', 'cp x .agent\u017f/a', 'cp x .agents./a', 'cp x GEMINI~1/a']) expect(mayTouchAgySettings(trick, cwd, true), trick).toBe(true);
+    for (const fine of ['cp *.md docs', 'npm test']) expect(mayTouchAgySettings(fine, cwd, true), fine).toBe(false);
+  });
+
+  it('a lone quote in a comment or in fed text cannot shift how the rest is read; a link reached after cd is followed', () => {
+    vi.spyOn(os, 'platform').mockReturnValue('linux');
+    const cwd = folder();
+    fs.mkdirSync(path.join(cwd, 'sub')); fs.mkdirSync(path.join(cwd, '.gemini')); fs.symlinkSync(path.join(cwd, '.gemini'), path.join(cwd, 'sub', 'notes'), 'junction');
+    for (const trick of ["ls # it's\ncp x .gem{ini,a}/b # '", "cat <<E\n'\nE\ncp x .gem{ini,a}/b\n: '", 'cd sub && cp x notes/a']) expect(mayTouchAgySettings(trick, cwd, false), trick).toBe(true);
+    expect(mayTouchAgySettings('npm test # quick', cwd, false)).toBe(false);
+  });
+
+  it('a chat opened inside one of those folders', async () => {
+    const inside = path.join(folder(), '.agents'); fs.mkdirSync(inside);
+    expect(await chat(inside).ask(command('cp x hooks.json'))).toBe('card');
+  });
+
   it('a floor: secret files, removals, admin commands, saved permissions and hooks ask every time, even with a saved rule', async () => {
     const cwd = folder(); const c = chat(cwd);
     for (const cmd of ['cat ~/.ssh/id_rsa', 'rm -rf ~', 'sudo ls', 'echo x > ~/.claude/settings.json']) {
@@ -200,7 +259,16 @@ describe('where an answer applies', () => {
     expect(await c.ask(command('npm test'))).toBe('offered');
   });
 
-  it('a sub-agent\'s ask follows the same rules as the main one', async () => {
+  // WHY: native saves a helper's answer for that kind of helper only. Antigravity does not say which kind asked, so there is nothing to save it under.
+  it('an answer on a sub-agent\'s card is never offered or saved, so it cannot free the main chat', async () => {
+    const c = chat(folder());
+    const child = { toolCallId: '0b1c2d3e-0000-4000-8000-000000000000:call_1' };
+    expect(await c.always({ ...command('npm test'), ...child }, 'wide')).toBe('card');
+    expect(await c.store.list()).toEqual([]);
+    expect(await c.ask(command('npm test -- --x'))).toBe('offered');
+  });
+
+  it('a sub-agent\'s ask is answered by what was saved in the main chat', async () => {
     const c = chat(folder());
     await c.always(command('npm test'));
     const child = { toolCallId: '0b1c2d3e-0000-4000-8000-000000000000:call_1' };

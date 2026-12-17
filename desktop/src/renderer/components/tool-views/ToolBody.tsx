@@ -1302,7 +1302,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
 function RawFallbackView({ tool }: { tool: ToolCallState }) {
   // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
   const input = tool.toolName === 'ExitPlanMode'
-    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan'))
+    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan' && k !== 'answerInChat')) // the second is the card's own heading marker
     : tool.input;
 
   const formatted = Object.entries(input).length

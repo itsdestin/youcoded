@@ -75,6 +75,26 @@ describe('Antigravity permission card', () => {
     expect(await screen.findByText('Only this file')).toBeInTheDocument();
   });
 
+  it('does not offer "this website only" for a download that follows links: here nothing checks where they lead', async () => {
+    renderCard({ ...ask(['agy:always-allow']), input: { command: 'curl -L https://github.com/a' } } as ToolCallState);
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await screen.findByText('curl -L https://github.com/a');
+    expect(document.body.textContent).not.toMatch(/github\.com only|must stay on/);
+    cleanup();
+    renderCard({ ...ask(['agy:always-allow']), input: { command: 'curl https://github.com/a' } } as ToolCallState);
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    expect(await screen.findByText(/github\.com only/)).toBeInTheDocument();
+  });
+
+  it('an Antigravity plan says how to answer it; Claude Code\'s keeps its own words', () => {
+    const plan = (input: object) => ({ toolUseId: 'p', toolName: 'ExitPlanMode', status: 'complete', input: { plan: '# Plan', ...input } } as unknown as ToolCallState);
+    renderCard(plan({ answerInChat: true }));
+    expect(screen.getByText('Plan ready. Reply to approve it or ask for changes.')).toBeInTheDocument();
+    cleanup();
+    renderCard(plan({}));
+    expect(screen.getByText('Plan ready — would you like to proceed?')).toBeInTheDocument();
+  });
+
   it('the hook:event main publishes becomes an awaiting-approval card with the suggestion', () => {
     const actions: any[] = [];
     applyHookEvent({

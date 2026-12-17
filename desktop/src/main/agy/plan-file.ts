@@ -14,5 +14,5 @@ export function planCard(call: AcpToolCallFields): { toolName: string; toolInput
   if (call.name !== 'write_file' || !isRecord(raw) || call.toolCallId.includes(':')) return null;
   if (!isRecord(raw.ArtifactMetadata) || raw.ArtifactMetadata.RequestFeedback !== true) return null;
   if (typeof raw.Path !== 'string' || path.basename(raw.Path) !== 'implementation_plan.md') return null;
-  return typeof raw.Content === 'string' && raw.Content.trim() ? { toolName: 'ExitPlanMode', toolInput: { plan: raw.Content, planFilePath: raw.Path } } : null;
+  return typeof raw.Content === 'string' && raw.Content.trim() ? { toolName: 'ExitPlanMode', toolInput: { plan: raw.Content, planFilePath: raw.Path, answerInChat: true } } : null;
 }

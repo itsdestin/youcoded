@@ -7,6 +7,7 @@ import path from 'node:path';
 import { agyScopeName } from '../../shared/agy-rule-scope';
 import { realpathNearestSync } from '../harness/tools/guards';
 import { isRecord, type AcpToolCallFields } from './acp-types';
+import { mayTouchAgySettings, namesAgySettings } from './settings-words';
 
 /** What a saved answer is about, in the native engine's terms. No `subject` = the whole tool (a connected server's). */
 export interface GrantTarget { toolName: string; subject?: string }
@@ -61,9 +62,6 @@ function mcpTarget(raw: Record<string, unknown>): GrantTarget | null {
   return { toolName: `mcp__${server}__${tool}` };
 }
 
-/** Antigravity's own settings folders: they hold its permissions, hooks and connected servers. */
-const AGY_CONFIG = /(^|[\s/\\"'=:(])\.(?:gemini|agents?|antigravity)(?=$|[\s/\\"'):;&|*?])/i;
-
 /** One file, when every place agy names it agrees and it is not part of Antigravity's own settings. */
 function editTarget(toolName: 'Edit' | 'Write', raw: Record<string, unknown>, call: AcpToolCallFields, cwd: string): GrantTarget | null {
   const file = raw.Path;
@@ -71,9 +69,15 @@ function editTarget(toolName: 'Edit' | 'Write', raw: Record<string, unknown>, ca
   const named = [...(call.locations ?? []).map((l) => l.path), ...(call.content ?? []).filter((c) => c.type === 'diff').map((c) => (c as { path?: string }).path)];
   if (named.some((other) => other !== file)) return null;
   const real = realpathNearestSync(path.resolve(cwd, file)); // a link inside the project may lead into a settings folder
-  if (AGY_CONFIG.test(file) || real === null || AGY_CONFIG.test(real)) return null;
+  if (namesAgySettings(file) || real === null || namesAgySettings(real)) return null;
   return { toolName, subject: file };
 }
+
+/**
+ * A helper's call (agy puts the helper's own id in front, with a colon). WHY its card offers no "Always allow": native saves a helper's answer
+ * for that kind of helper only, and agy does not say which kind asked, so the answer would quietly cover the main chat too.
+ */
+export const fromSubAgent = (call: AcpToolCallFields): boolean => call.toolCallId.includes(':');
 
 export function grantTargetOf(call: AcpToolCallFields, cwd: string | undefined): GrantTarget | null {
   // WHY: with no known folder there is nothing to file the answer under, and "home" would be a guess that covers everything.
@@ -81,8 +85,8 @@ export function grantTargetOf(call: AcpToolCallFields, cwd: string | undefined):
   const raw = understood(call);
   if (!raw) return null;
   switch (call.name) {
-    // WHY refused when it names Antigravity's settings: a command that can rewrite them could switch off the asking itself.
-    case 'run_command': return filled(raw.CommandLine) && !AGY_CONFIG.test(raw.CommandLine) ? { toolName: 'Bash', subject: raw.CommandLine } : null;
+    // WHY refused when it may reach Antigravity's settings (agy/settings-words.ts): a command that can rewrite them could switch off the asking itself.
+    case 'run_command': return filled(raw.CommandLine) && !mayTouchAgySettings(raw.CommandLine, cwd, strictShell()) ? { toolName: 'Bash', subject: raw.CommandLine } : null;
     case 'write_file': return typeof raw.Content === 'string' ? editTarget('Write', raw, call, cwd) : null;
     case 'edit_file': return typeof raw.Target === 'string' && typeof raw.Replacement === 'string' ? editTarget('Edit', raw, call, cwd) : null;
     case 'call_mcp_tool': return mcpTarget(raw);
