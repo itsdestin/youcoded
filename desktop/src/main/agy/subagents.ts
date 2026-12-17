@@ -88,9 +88,10 @@ export class AgySubagents {
 
   constructor(private readonly sessionId: string, private readonly emit: (event: TranscriptEvent) => void,
     /** Gives YouCoded's own tool servers their plain names, as ACP's calls get them (mcp-calls.ts). */
-    private readonly shown: (call: AcpToolCallFields) => AcpToolCallFields = (call) => call) {
+    private readonly shown: (call: AcpToolCallFields) => AcpToolCallFields = (call) => call,
+    ownFile?: (path: string) => boolean) {
     // WHY a translator of its own: a sub-agent's step gets the same name, input and result text as the main agent's, from the same code.
-    this.translator = new AcpTranslator({ sessionId });
+    this.translator = new AcpTranslator({ sessionId, ownFile });
   }
 
   // ── from ACP ──────────────────────────────────────────────────────────────────────────────────────────────────────

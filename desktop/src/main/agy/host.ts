@@ -9,6 +9,7 @@ import { mcpCallOf, withShownServerName, type AgyChatTools, type McpCall } from 
 import { configState, parseConfigOptions, type ConfigView } from './config-options';
 import { AcpRpcError, AgyProcessError, agentWords, isRecord, isServerRefusal, isSignedOut, type AcpContentBlock, type AcpPermissionOption, type AcpPermissionRequest, type AcpSessionNotification, type AcpSessionSetup, type AcpToolCallFields } from './acp-types';
 import { parseQuestionForm, skippedQuestions, QUESTION_CLOSED, QUESTION_UNSUPPORTED, type AgyQuestionAnswer, type AgyQuestionAsk } from './questions';
+import { ownFilesOf } from './own-files';
 import { AgySubagents, type AgyAskOwner } from './subagents';
 import type { AgyReport, AgyReportLine } from './report-channel';
 import type { TranscriptEvent } from '../../shared/types';
@@ -162,12 +163,15 @@ export class AgyHost {
   /** True while this chat's agy still holds a sign-in the computer no longer has: what it says then proves nothing about the sign-in now. */
   get outdated(): boolean { return this.stale; }
 
+  /** Antigravity's data folder is in the home its process gets: the app's own, unless the options name another. */
+  private ownFile(): (file: string) => boolean { return ownFilesOf(this.options.clientOptions?.env?.HOME); }
+
   private newTranslator(): AcpTranslator {
-    return new AcpTranslator({ sessionId: this.options.sessionId, ...(this.options.modelId ? { model: this.options.modelId } : {}) });
+    return new AcpTranslator({ sessionId: this.options.sessionId, ownFile: this.ownFile(), ...(this.options.modelId ? { model: this.options.modelId } : {}) });
   }
 
   private newSubagents(): AgySubagents {
-    return new AgySubagents(this.options.sessionId, (event) => this.options.onTranscriptEvent(event), (call) => withShownServerName(call, this.options.tools));
+    return new AgySubagents(this.options.sessionId, (event) => this.options.onTranscriptEvent(event), (call) => withShownServerName(call, this.options.tools), this.ownFile());
   }
 
   private setState(next: AgyHostState): void {

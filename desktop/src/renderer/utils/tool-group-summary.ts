@@ -31,6 +31,8 @@ function titleCaseServer(slug: string): string {
   return slug.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const OWN_FILES = 'Looked in its own files';
+
 const KIND_TABLE: Record<string, KindPhrasing> = {
   Bash: {
     done: (n) => (n === 1 ? 'ran a command' : `ran ${n} commands`),
@@ -40,6 +42,9 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
   },
+  // Antigravity reading its own tool descriptions and screenshots (main/agy/acp-translator.ts OWN_FILES_TOOL). No count: it is not work on
+  // the person's files.
+  [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
   Write: {
     done: (n) => (n === 1 ? 'created a file' : `created ${n} files`),
     active: (n) => (n === 1 ? 'creating a file' : `creating ${n} files`),
@@ -274,6 +279,10 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     }
     buckets.get(key)!.push(t);
   }
+
+  // WHY last: only two kinds are named, and these reads come first, before the work they are for.
+  const own = order.indexOf(OWN_FILES);
+  if (own >= 0) order.push(...order.splice(own, 1));
 
   if (tools.some(isRunning)) {
     const activeKinds = order.filter((k) => buckets.get(k)!.some(isRunning));

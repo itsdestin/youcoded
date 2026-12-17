@@ -55,6 +55,8 @@ export interface TranslatorOptions {
   sessionId: string;
   /** Model name stamped on turn-complete when known. */
   model?: string;
+  /** Is this path one of Antigravity's own files (own-files.ts)? Absent = none is. */
+  ownFile?: (path: string) => boolean;
   now?: () => number;
   newUuid?: () => string;
 }
@@ -68,6 +70,9 @@ interface OpenTool {
   /** 'background': its turn ended and it runs on. 'closed': the card was closed without a real result; a late one still fills it in. */
   after?: 'background' | 'closed';
 }
+
+/** The card's heading, as for every tool with no card of its own (tool-shapes.ts PLAIN_NAMES). Also in the renderer's tool-group-summary.ts. */
+const OWN_FILES_TOOL = 'Looked in its own files';
 
 const EMPTY: AcpTranslation = { events: [], side: [] };
 
@@ -441,7 +446,7 @@ export class AcpTranslator {
     const events: TranscriptEvent[] = [];
     if (!this.known.has(id)) {
       this.known.add(id);
-      const { toolName, toolInput } = planCard(call) ?? toolShape(call);
+      const { toolName, toolInput } = planCard(call) ?? this.ownRead(call) ?? toolShape(call);
       const toolUseId = this.cardIdFor(call);
       this.open.set(id, { toolUseId, toolName, command: toolName === 'Bash' ? String(toolInput.command) : '' });
       events.push(this.event('tool-use', { toolUseId, toolName, toolInput }));
@@ -457,6 +462,15 @@ export class AcpTranslator {
       else this.open.delete(id);
     }
     return events;
+  }
+
+  /**
+   * A read of Antigravity's own files. WHY a name of its own: `Read` is what "Read N files" counts and what Session files lists.
+   * WHY not for an approval (permissionRequest goes by toolShape alone): what the person is asked to allow is always shown as it is.
+   */
+  private ownRead(call: AcpToolCallFields): { toolName: string; toolInput: Record<string, unknown> } | null {
+    const read = toolShape(call);
+    return read.toolName === 'Read' && this.options.ownFile?.(String(read.toolInput.file_path)) ? { toolName: OWN_FILES_TOOL, toolInput: read.toolInput } : null;
   }
 
   private finish(tool: OpenTool, call: AcpToolCallFields): TranscriptEvent[] {
