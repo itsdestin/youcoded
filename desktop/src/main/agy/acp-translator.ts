@@ -331,7 +331,8 @@ export class AcpTranslator {
     this.exitReported = true;
     this.inFlight = 0;
     // WHY no signal name: "SIGKILL" tells a person nothing (the host logs it). A code at least can be looked up or reported.
-    const how = info.code !== null ? ` (exit code ${info.code})` : '';
+    // WHY not 0: it means "ended normally", which next to "unexpectedly" reads as a contradiction and helps no one.
+    const how = info.code !== null && info.code !== 0 ? ` (exit code ${info.code})` : '';
     return { events: [...this.failOpenTools('Antigravity stopped before this step finished.'), ...this.stopBackground(), this.event('session-error', { text: `Antigravity stopped unexpectedly${how}. Send again to continue this chat.` })], side: [] };
   }
 

@@ -140,6 +140,8 @@ describe('AcpTranslator endings the host must tell apart', () => {
     const told = (info: { code: number | null; signal: NodeJS.Signals | null }) => make().processExited(info).events.map((e) => (e.data as { text: string }).text);
     expect(told({ code: null, signal: 'SIGKILL' })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
     expect(told({ code: 137, signal: null })).toEqual(['Antigravity stopped unexpectedly (exit code 137). Send again to continue this chat.']);
+    // WHY: 0 says nothing went wrong, so a number there only reads as a contradiction.
+    expect(told({ code: 0, signal: null })).toEqual(['Antigravity stopped unexpectedly. Send again to continue this chat.']);
   });
 });
 
