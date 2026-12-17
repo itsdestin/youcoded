@@ -83,6 +83,22 @@ describe('mesh audit', () => {
     fs.writeFileSync(f, Buffer.concat([...all.slice(0, 5), Buffer.from('{"type":"cost-state"}\n')]));   // the same number of lines, but the typed message is gone
     expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] })).differences.map((d) => d.kind)).toEqual(['disk-behind']);
   });
+  // two-computer run 18: a stopped prompt's cut-off reply is kept in the store as an older version with MORE messages and fewer lines than the chat's main line; the file (the main line, whole) was reported as behind it
+  it('a file that holds the whole main line is not reported behind an older, shorter-in-lines version that carries a stopped prompt (it is kept, but it is not the chat)', async () => {
+    const a = await device({}); const b = await device({}, true);
+    const store = b.store!; const main = Buffer.from('bb01', 'hex'); const stopped = Buffer.from('bb02', 'hex');
+    await store.registerVersion(main, { chatId: 'claude-code:c1', runtime: 'claude-code' });
+    const book = (n: number): Buffer[] => Array.from({ length: n }, (_, i) => Buffer.from(`{"type":"cost-state","x":${i}}\n`));
+    expect(await store.append(main, 0, 0, [...lines('claude-code:c1', 5), ...book(4)])).toBe('ok');            // the chat's main line: 5 messages, 9 lines
+    await store.registerVersion(stopped, { chatId: 'claude-code:c1', runtime: 'claude-code' });
+    expect(await store.append(stopped, 0, 0, lines('claude-code:c1', 6))).toBe('ok');                         // the cut-off turn's version: 6 messages, 6 lines
+    await store.close();
+    const roots = tmp('audit-roots-'); const proj = path.join(roots, 'proj'); fs.mkdirSync(proj);
+    fs.writeFileSync(path.join(proj, 'c1.jsonl'), Buffer.concat([...lines('claude-code:c1', 5), ...book(4)]));   // the app's file: the main line, whole
+    const y = await audit(b.mesh, { chatRoots: [roots] });
+    expect(y.chats[0].disk).toMatchObject({ messages: 5, mainMessages: 5 });
+    expect(diffAudits(await audit(a.mesh), y).differences.map((d) => d.kind)).not.toContain('disk-behind');
+  });
   it('two devices holding the same chats give an empty diff, and the audit holds no chat text', async () => {
     const a = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 }); const b = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 });
     const [x, y] = [await audit(a.mesh), await audit(b.mesh)];

@@ -133,8 +133,8 @@ async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Pr
     let main = c.versions[0]; for (const v of c.versions) if (v.lines > main.lines) main = v;   // versions are sorted by id, so a tie keeps the lowest
     // WHY messages, not lines (run 14): one trailing bookkeeping line (cost-state, last-prompt) differed between devices and flipped sides after a restart, though no message was missing
     let messages = 0; for (const f of files) messages = Math.max(messages, await messageLinesOf(f));
-    let mainMessages = 0; for (const v of c.versions) mainMessages = Math.max(mainMessages, v.convLines);
-    mainMessages += c.queued ?? 0;
+    // WHY the main line's messages, not the most any version holds (run 18): a stopped prompt's cut-off turn is kept in the store as an older version with more messages and fewer lines; the app's file (the main line, whole) was reported behind it
+    const mainMessages = main.convLines + (c.queued ?? 0);
     c.disk = { files: files.length, lines, mainLines: main.lines, messages, mainMessages };
   }
 }
