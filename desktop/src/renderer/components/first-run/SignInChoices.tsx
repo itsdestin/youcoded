@@ -163,7 +163,8 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   const [open, setOpen] = useState<Group['id'] | null>(initial);
   // WHY a wider column with three marks, and on every row: in the two-mark width the third disc covered half of the first two logos, and
   // widening one row alone would push its words out of line with the others.
-  const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-12';
+  // WHY w-14 and not w-12 for two marks: two 30px discs, 4px overlapped, are 56px; in 48px both were squeezed into ovals.
+  const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-14';
   const marks = (x: Group) => `flex ${column} ${x.ways.length > 2 ? '-space-x-2.5' : '-space-x-1'} shrink-0 justify-center text-fg`;
   const g = list.find((x) => x.id === open);
   if (g) {

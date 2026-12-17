@@ -1159,6 +1159,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       // Admission belongs to creation, just like the desktop backend. A race
       // fixture must deny BEFORE it emits a session-created event or adds a row.
       if (opts.resumeSessionId && leaseHolder && !leaseReleased) return { status: 'lease-denied', device: leaseHolder };
+      // The same refusals main sends, so `?antigravity=signed-out|not-installed` also shows a start that fails.
+      if (opts.provider === 'antigravity' && agyStatus.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
+      if (opts.provider === 'antigravity' && agyStatus.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
       // Deterministic-ish id without Date.now(): the store's length is enough
       // to keep ids unique within a page, and stable across reloads.
       const id = `wb-new-${store.getState().sessions.length + 1}`;

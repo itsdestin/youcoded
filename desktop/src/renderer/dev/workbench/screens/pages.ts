@@ -6,6 +6,7 @@ import { homeVariantEntries } from '../fixtures/home-variants/registry';
 
 const pg = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pages', ...tags] });
 const PHONE = { width: 390, height: 844 };
+const PICK_AGY: NonNullable<ScreenEntry['open']> = ['Model', { do: 'click', target: { role: 'button', labelStarts: 'Gemini 4 Neon' } }];
 
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),
@@ -126,6 +127,11 @@ export const PAGES: readonly ScreenEntry[] = [
   pg('pages/library/connections', 'dialog'),
   pg('pages/library/edit', 'dialog'),
   pg('pages/create', 'dialog'),
+  // The shared new-chat form on Antigravity: chosen, refused because nobody is signed in, its browser sign-in open, and not installed.
+  { ...pg('pages/create#antigravity', 'dialog'), open: PICK_AGY, newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-signed-out', 'dialog', 'sign-in', 'error-state'), params: { antigravity: 'signed-out' }, open: [...PICK_AGY, 'Create session'], newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-signing-in', 'dialog', 'sign-in'), params: { antigravity: 'signed-out', signIn: 'waiting' }, open: [...PICK_AGY, 'Create session', 'Sign in with Google'], newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-not-installed', 'dialog', 'error-state'), params: { antigravity: 'not-installed' }, open: [...PICK_AGY, 'Create session'], newIn: 'after' as const },
   // At phone size.
   { ...pg('pages#phone', 'view', 'narrow'), viewport: PHONE },
   { ...pg('pages/library#phone', 'view', 'narrow'), viewport: PHONE },
