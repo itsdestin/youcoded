@@ -297,24 +297,31 @@ export class AgyHost {
     return { ok: true, via };
   }
 
+  /**
+   * Open the conversation again: attach to `acpSessionId` if agy still has it, else start a new one carrying the saved copy (options.reseed)
+   * and say so (onContextRestored). The one way back for both an app restart (manager.resume) and a process that ended (revive). Throws.
+   */
+  async reopen(acpSessionId: string | null = this.acpSessionId): Promise<'resume' | 'load' | 'reseed'> {
+    if (acpSessionId) {
+      const resumed = await this.resume(acpSessionId);
+      if (resumed.ok) return resumed.via;
+    }
+    const seed = await this.options.reseed?.() ?? null;
+    await this.start(seed?.text);
+    if (seed) this.options.onContextRestored?.({ included: seed.included, omitted: seed.omitted });
+    return 'reseed';
+  }
+
   private revive(): Promise<{ ok: true } | { ok: false; reason: string; needsReseed?: true; refused?: AcpRpcError; folderMissing?: true }> {
     this.reviving ??= (async () => {
       try {
-        if (this.acpSessionId || this.needsSeed) {
-          if (this.acpSessionId) {
-            const resumed = await this.resume(this.acpSessionId);
-            if (resumed.ok) return { ok: true as const };
-            if (!this.options.reseed) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
-          } else if (!this.options.reseed) {
-            return { ok: false as const, reason: 'Antigravity no longer has this conversation.', needsReseed: true as const };
-          }
-          // agy lost the conversation: start a new one carrying our saved copy, exactly as manager.resume does.
-          const seed = await this.options.reseed();
-          await this.start(seed?.text);
-          if (seed) this.options.onContextRestored?.({ included: seed.included, omitted: seed.omitted });
-          return { ok: true as const };
+        if (!this.acpSessionId && !this.needsSeed) await this.start();
+        else if (this.options.reseed) await this.reopen();
+        else {
+          // WHY without a saved copy the caller decides: a new conversation without the history would silently forget the chat.
+          const resumed = this.acpSessionId ? await this.resume(this.acpSessionId) : { ok: false as const, reason: 'Antigravity no longer has this conversation.' };
+          if (!resumed.ok) return { ok: false as const, reason: resumed.reason, needsReseed: true as const };
         }
-        await this.start();
         return { ok: true as const };
       } catch (error) {
         return { ok: false as const, reason: agentWords(error), ...(isServerRefusal(error) ? { refused: error } : {}), ...(error instanceof AgyProcessError && error.kind === 'folder-missing' ? { folderMissing: true as const } : {}) };

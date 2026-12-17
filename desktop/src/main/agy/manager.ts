@@ -378,15 +378,8 @@ export class AgyManager {
     this.cwds.set(sessionId, saved.cwd);
     if (saved.title) this.namedBy.set(sessionId, '');
     try {
-      let via: 'resume' | 'load' | 'reseed' = 'reseed';
-      if (saved.acpSessionId) {
-        const attached = await host.resume(saved.acpSessionId);
-        if (attached.ok) via = attached.via;
-      }
-      if (via === 'reseed') {
-        await host.start(said?.text);
-        if (said) this.publish.side(sessionId, { kind: 'context-restored', included: said.included, omitted: said.omitted });
-      }
+      // WHY the host's own way back: the same one a chat whose process ended takes (its reseed reads the saved copy, makeHost).
+      const via = await host.reopen(saved.acpSessionId ?? null);
       if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
       this.lastAcpId.set(sessionId, host.agySessionId);
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
