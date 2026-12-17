@@ -161,6 +161,19 @@ describe('grant width — surfaces that must not change', () => {
     expect(respondToPermission.mock.calls[0][1]).not.toHaveProperty('grantScope');
   });
 
+  // WHY (2026-12-17): the app stops honouring a saved bare shell in its own chats; Claude Code keeps its rules itself, so its card is unchanged.
+  it.each(['bash', 'sudo bash', 'python3'])('a CC-path ask for %s keeps Claude Code\'s own Always allow, with no note', async (command) => {
+    render(
+      <ChatProvider>
+        <ToolCard tool={{ toolUseId: 't', toolName: 'Bash', input: { command }, status: 'awaiting-approval', requestId: 'hook-1', permissionSuggestions: [`Bash(${command})`] } as ToolCallState} sessionId="s1" />
+      </ChatProvider>,
+    );
+    expect(screen.queryByText(/Nothing to remember here/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await waitFor(() => expect(respondToPermission).toHaveBeenCalledTimes(1));
+    expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, updatedPermissions: [`Bash(${command})`] });
+  });
+
   it('a native NON-Bash ask is untouched — no options, no note, button intact', () => {
     render(
       <ChatProvider>

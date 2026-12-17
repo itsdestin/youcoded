@@ -94,6 +94,19 @@ describe('PermissionsSection — the overview', () => {
     expect(document.body.textContent).not.toContain('0123456789abcdef');
   });
 
+  // WHY (2026-12-17): a saved bare shell is no longer honoured in either kind of chat, and its row must say so in Antigravity's list too.
+  it('says on an Antigravity row for a bare shell that it is no longer used, and on no other row', async () => {
+    list.mockResolvedValue([{ slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: [
+      { tool: 'Bash', pattern: 'bash', action: 'allow', match: 'exact' }, { tool: 'Bash', pattern: 'npm test', action: 'allow', match: 'exact' },
+    ] }]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    const note = 'No longer used. This runs whatever it is given, so it now asks each time.';
+    const rowOf = (subject: string) => screen.getByText(subject).closest('li') ?? screen.getByText(subject).parentElement!.parentElement!;
+    expect(rowOf('bash').textContent).toContain(note);
+    expect(rowOf('npm test').textContent).not.toContain(note);
+  });
+
   it('starts every folder collapsed, however small the list', async () => {
     // A single tiny folder used to open itself. That heuristic was cut: the
     // count on the band already says how much is inside without opening it.
