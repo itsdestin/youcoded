@@ -15,6 +15,7 @@ import { hasHelperAsk, helperAsksOf } from '../src/renderer/utils/specialist-car
 import type { HookEvent, TranscriptEvent } from '../src/shared/types';
 import { recordedLines, replayAgy, type AgyReplay } from './helpers/agy-replay';
 import { recordedReports } from './helpers/agy-reports';
+import { Chat } from './helpers/agy-chat';
 
 const README_CALL = 'call_9351772527843619197'; // the call that started the README sub-agent
 const CALC_CALL = 'call_9351772527843618974';
@@ -282,7 +283,7 @@ describe('no report can touch an open approval', () => {
   const lie = (over: Partial<AgyReport>): AgyReport => ({ event: 'PostToolUse', root: 'R', conversation: README, ...over });
   const step = (id: string, command: string) => lie({ call: { id, name: 'run_command', args: { CommandLine: command } }, result: 'fine' });
   const stop = () => lie({ event: 'Stop', idle: true, reason: 'NO_TOOL_CALL' });
-  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, shownInput: { command: 'rm -rf ~/x' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
+  const ask = (): AgyPermissionAsk => ({ requestId: 'agy:x:1', toolUseId: row(), toolName: 'Bash', toolInput: { command: 'rm -rf ~/x' }, shownInput: { command: 'rm -rf ~/x' }, call: { toolCallId: row(), name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf ~/x' } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] });
   /** What the person is shown at the bottom of the chat, with `before` and `after` reported around the real request. */
   async function shown(before: AgyReport[], after: AgyReport[]) {
     const r = tracker();
@@ -344,6 +345,47 @@ describe('no report can touch an open approval', () => {
     expect(r.ends()).toHaveLength(1);
     expect(helperAsksOf(calls())).toEqual([]);
     expect(steps(calls().get(README_CALL)!)).toEqual(['Bash:complete']);
+  });
+});
+
+describe('the plan box beside the task list and a sub-agent', () => {
+  const CHILD = 'd70784cc-0000-4000-8000-000000000001';
+  const plan = (Content: string) => ({ name: 'write_file', kind: 'edit', rawInput: { Path: `/h/brain/${Content}/implementation_plan.md`, Content, Overwrite: false, ArtifactMetadata: { RequestFeedback: true } } });
+  const told = () => {
+    const chat = new Chat();
+    chat.tell({ toolCallId: 'steps', name: 'update_steps', kind: 'other', rawInput: { steps: [{ title: 'Look around', status: 'in_progress' }] } });
+    chat.tell({ toolCallId: 'launch', name: 'invoke_subagent', kind: 'other', status: 'completed', rawInput: { Prompt: 'p', Role: 'Planner', TypeName: 'research' } });
+    chat.subagents.report({ event: 'PostToolUse', root: 'R', conversation: 'R', call: { id: 'launch', name: 'invoke_subagent', args: {} }, result: `"conversationId": "${CHILD}"` });
+    return chat;
+  };
+  const names = (chat: Chat) => chat.cards().map((c) => c.toolName);
+
+  it('each has its own card', () => {
+    const chat = told();
+    chat.tell({ toolCallId: 'plan', status: 'completed', ...plan('main') });
+    expect(names(chat)).toEqual(['TodoWrite', 'Agent', 'ExitPlanMode']);
+    expect(chat.named('ExitPlanMode')[0]).toMatchObject({ status: 'complete', input: { plan: 'main', answerInChat: true } });
+  });
+
+  it('a sub-agent\'s plan is a file it wrote, on its own card: only the chat\'s plan waits for the person', () => {
+    const chat = told();
+    const { name, rawInput } = plan('child');
+    chat.subagents.report({ event: 'PostToolUse', root: 'R', conversation: CHILD, call: { id: 's1', name, args: rawInput }, result: 'ok' });
+    chat.tell({ toolCallId: 'plan', status: 'completed', ...plan('main') });
+    expect(chat.named('ExitPlanMode').map((c) => c.input.plan)).toEqual(['main']);
+    expect(names(chat)).toEqual(['TodoWrite', 'Agent', 'ExitPlanMode']);
+    expect(steps(chat.named('Agent')[0])).toEqual(['Write:complete']);
+    chat.tell({ toolCallId: `${CHILD}:call_2`, status: 'completed', ...plan('child') }); // sent in the conversation itself, unasked
+    expect(steps(chat.named('Agent')[0])).toEqual(['Write:complete', 'Write:complete']);
+    expect(chat.named('ExitPlanMode')).toHaveLength(1);
+  });
+
+  it('the same when Antigravity asks about it: an ordinary approval under the sub-agent, with no "Always allow"', async () => {
+    const chat = told();
+    const card = await chat.ask('q', { sessionId: 's', toolCall: { toolCallId: `${CHILD}:call_1`, ...plan('child') }, options: [] });
+    expect(card).toMatchObject({ toolName: 'Write', specialist: { title: 'Planner' } });
+    expect(card.permissionSuggestions ?? []).toEqual([]);
+    expect(chat.named('ExitPlanMode')).toEqual([]);
   });
 });
 

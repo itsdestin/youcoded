@@ -364,7 +364,10 @@ export class AgyHost {
     if (!mode || !this.config?.mode || mode === this.config.mode) return;
     if (this.config.modes.some((m) => m.value === mode)) {
       try { this.noteConfig((await client.setConfigOption(sessionId, 'mode', mode)).configOptions); }
-      catch (error) { if (error instanceof AgyProcessError && error.kind !== 'timed-out') throw error; }
+      catch (error) {
+        // WHY signed out too: nothing can be sent until the person signs in, and giving the mode up for that would open the chat in another one afterwards.
+        if (isSignedOut(error) || (error instanceof AgyProcessError && error.kind !== 'timed-out')) throw error;
+      }
     }
     const real = this.config.mode;
     if (real === mode) return;
@@ -389,7 +392,7 @@ export class AgyHost {
   async setModel(modelId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
     // WHY the choice is adopted inside the request's own continuation (not after change() returns): agy answers the switch and may end the running
     // turn in the same chunk; the turn-complete line must already carry the new model, so no extra await may sit between agy's answer and adoption.
-    return this.change((client, sessionId) => this.sendModel(client, sessionId, modelId, () => this.adoptModel(modelId)), () => this.adoptModel(modelId), true);
+    return this.change((client, sessionId) => this.sendModel(client, sessionId, modelId, () => this.adoptModel(modelId)), () => this.adoptModel(modelId), { adoptedBySend: true });
   }
 
   /** Set the thinking level of the open conversation (ACP `session/set_config_option` thought_level). Same rules as setModel. */
@@ -405,7 +408,9 @@ export class AgyHost {
   async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string; notRunning?: true }> {
     if (!this.client) return { ok: false, reason: 'Antigravity is not running for this chat.', notRunning: true };
     if (!this.config?.modes.some((m) => m.value === modeId)) return { ok: false, reason: 'Antigravity does not offer this mode.' };
-    const result = await this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined);
+    const result = await this.change(async (client, sessionId) => { this.noteConfig((await client.setConfigOption(sessionId, 'mode', modeId)).configOptions); }, () => undefined, { withOldSignIn: true });
+    // WHY "not running" when only the old sign-in's process refused: the next message starts a new one, and trying again before that cannot help.
+    if (!result.ok && this.stale && this.state === 'idle') return { ...result, notRunning: true };
     // WHY: agy can answer without an error and still name another mode. That is not what the person asked for, so it is not called a success.
     return result.ok && this.config?.mode !== modeId ? { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` } : result;
   }
@@ -421,12 +426,13 @@ export class AgyHost {
   /** The level the person chose for this chat, as agy now has it (a family switch may have reset it); undefined when they never chose one. */
   get chosenEffort(): string | undefined { return this.options.effort ? this.config?.level ?? this.options.effort : undefined; }
 
-  private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void, adoptedBySend = false): Promise<{ ok: true } | { ok: false; reason: string }> {
+  /** `withOldSignIn`: ask the running process even when the sign-in has changed since it started (the modes, unlike the models, do not depend on the account). */
+  private async change(send: (client: Client, sessionId: string) => Promise<void>, adopt: () => void, { adoptedBySend = false, withOldSignIn = false } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (this.destroyed) return { ok: false, reason: 'This Antigravity chat was closed.' };
     const client = this.client;
     const sessionId = this.acpSessionId;
     // WHY also with an old sign-in: the next message starts a new process, and only that one knows which models this account has.
-    if ((this.state === 'dead' && !client) || (this.stale && this.state === 'idle' && this.inFlight === 0)) { adopt(); return { ok: true }; }
+    if ((this.state === 'dead' && !client) || (this.stale && !withOldSignIn && this.state === 'idle' && this.inFlight === 0)) { adopt(); return { ok: true }; }
     if (!client || !sessionId || this.state === 'starting') return { ok: false, reason: 'Antigravity is still starting this chat. Try again in a moment.' };
     try {
       await send(client, sessionId);

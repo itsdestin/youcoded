@@ -245,17 +245,6 @@ describe('Clear', () => {
     expect(r.clients).toHaveLength(2);
   });
 
-  it('tells the screen which permission mode the new conversation is in', async () => {
-    const modes = { modes: { currentModeId: 'default' } }; // as every recorded session/new answers
-    const r = rig([[...opened('OLD', modes), out('session/prompt', 3), update('OLD', { sessionUpdate: 'current_mode_update', currentModeId: 'plan' }), say('OLD', 'hi'), res(3, { stopReason: 'end_turn' })], opened('NEW', modes)]);
-    const seen = () => r.sides.flatMap((s) => (s.kind === 'mode' ? [s.currentModeId] : []));
-    await r.manager.create('c', { cwd: tmp });
-    await say1(r);
-    expect(seen()).toEqual(['default', 'plan']);
-    await r.manager.clear('c');
-    expect(seen()).toEqual(['default', 'plan', 'default']);
-  });
-
   it('is saved in one write: at no moment does the file hold the new conversation without the line', async () => {
     const store = newStore();
     const r = rig([[...opened('OLD'), ...turn(3, 'OLD', 'hi')], opened('NEW')], { store });

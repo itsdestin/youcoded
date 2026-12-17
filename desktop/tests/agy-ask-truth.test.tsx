@@ -59,6 +59,27 @@ describe('arguments a card has no place for', () => {
     for (const part of shown) expect(text).toContain(part);
   });
 
+  it('a command that leaves Antigravity\'s sandbox says so in words, closed and opened, offers no "Always allow", and still lists the rest', async () => {
+    const unboxed = async (more: object) => new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'npm test', toolSummary: 'Run tests', ...more } }), options: [] });
+    const { container } = render(<ChatProvider><ToolCard tool={await unboxed({ BypassSandbox: true })} sessionId={S} /></ChatProvider>);
+    const says = () => {
+      expect(screen.getByText("Runs outside Antigravity's sandbox")).toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/BypassSandbox|Also sent|Always allow/);
+    };
+    says();
+    const header = container.querySelector('button')!;
+    fireEvent.click(header);
+    says();
+    expect(screen.getByRole('button', { name: /^Allow|^Yes/ })).toBeInTheDocument();
+    cleanup();
+    const both = draw(await unboxed({ BypassSandbox: true, Cwd: '/etc' }));
+    expect(both).toContain("Runs outside Antigravity's sandbox");
+    expect(both).toContain('"Cwd": "/etc"');
+    expect(both).not.toContain('BypassSandbox');
+    cleanup();
+    expect(draw(await unboxed({}))).not.toContain('sandbox');
+  });
+
   it('agy\'s own housekeeping arguments stay off the card', async () => {
     const text = await asked({ name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls', WaitMsBeforeAsync: 5000, NotificationTimeoutSeconds: 80, IsDaemon: false, toolSummary: 'List' } });
     expect(text).not.toMatch(/WaitMsBeforeAsync|NotificationTimeoutSeconds|IsDaemon|toolSummary/);

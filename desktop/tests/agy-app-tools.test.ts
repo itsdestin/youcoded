@@ -450,6 +450,24 @@ describe('an Antigravity chat with YouCoded\'s tools', () => {
     expect(r.hooks.map((h) => h.type)).toEqual(['PermissionRequest', 'PermissionResolved']);
   });
 
+  it.each(['default', 'accept-edits', 'auto', 'plan'])('in %s mode a Word or Excel change still asks, with no "Always allow", and a file outside the project still gets its own card', async (mode) => {
+    const setup = { sessionId: 'S', configOptions: [
+      { id: 'model', category: 'model', currentValue: 'm', options: [{ value: 'm', name: 'M' }] }, { id: 'mode', category: 'mode', currentValue: mode, options: [{ value: mode, name: mode }] }] };
+    const sides: any[] = [];
+    const r = rig((_n, tools) => { const server = realName(tools, 'youcoded-doc-comments'); return [out('initialize', 1), res(1), out('session/new', 2), res(2, setup), ...askTurn([
+      call(server, 'AddComment', { path: 'plan.docx' }), call(server, 'AddComment', { path: path.join(tmp, 'budget.xlsx') }, { toolCallId: 'call_2' })])]; },
+    { rules: { rulesFor: async () => [{ tool: 'mcp__youcoded-doc-comments*', action: 'allow', match: 'glob' }], remember: async () => undefined } });
+    r.manager.bindPublishers({ transcript: () => undefined, hook: (h) => r.hooks.push(h), side: (_id, u) => sides.push(u) });
+    await r.manager.create('yc-1', { cwd: project });
+    expect(sides).toContainEqual(expect.objectContaining({ kind: 'config', mode }));
+    void r.manager.send('yc-1', 'go');
+    const cards = () => r.hooks.filter((h) => h.type === 'PermissionRequest').map((h) => h.payload);
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    r.manager.respondPermission(cards()[0]._requestId as string, { decision: { behavior: 'deny' } });
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    expect(cards().map((p) => [p.external, p.permission_suggestions])).toEqual([[false, undefined], [true, undefined]]);
+  });
+
   it('a card that goes away with its chat leaves nothing a late answer could turn into a permission', async () => {
     const file = path.join(tmp, 'elsewhere.md');
     const r = rig((_n, tools) => [...OPEN, ...askTurn([call(realName(tools, 'youcoded-doc-comments'), 'ReadFileComments', { path: file })])]);

@@ -6,15 +6,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyAcpClient } from '../src/main/agy/acp-client';
-import { AgyProcessError } from '../src/main/agy/acp-types';
+import { AcpRpcError, AgyProcessError } from '../src/main/agy/acp-types';
+import type { AgyHostOptions } from '../src/main/agy/host';
 import { parseConfigOptions } from '../src/main/agy/config-options';
 import { AgyManager, type AgyPublishers } from '../src/main/agy/manager';
 import { AgyStore } from '../src/main/agy/store';
 import { claimOutsideApproval, resetOutsideCommentsForTests, setOutsideCommentsModeLookup, trackOutsideComments } from '../src/main/cc-outside-comments';
 import { createPublish } from '../src/main/publish';
 import { SessionRecords } from '../src/main/session-record';
+import type { HookEvent } from '../src/shared/types';
 import type { AgyConfigState } from '../src/shared/agy-model-types';
 import { FAKE_AGY } from './helpers/agy-acp-harness';
+import { opened, out, res, type Step } from './helpers/agy-manager-rig';
 import { recordedLines } from './helpers/agy-replay';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-modes-'));
@@ -38,11 +41,11 @@ function script(method: 'session/new' | 'session/resume', offered = MODES, push?
   fs.writeFileSync(file, lines.join('\n') + '\n');
   return file;
 }
-function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')))) {
-  const sides: Side[] = []; const logs: string[] = []; const clients: AgyAcpClient[] = [];
+function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-'))), host: Partial<AgyHostOptions> = {}) {
+  const sides: Side[] = []; const hooks: HookEvent[] = []; const logs: string[] = []; const clients: AgyAcpClient[] = [];
   const manager = new AgyManager({
-    store, resolveCommand: () => process.execPath, publish: { transcript: () => undefined, hook: () => undefined, side: (_id, u) => sides.push(u) },
-    hostOptions: () => ({ clientFactory: (o) => {
+    store, resolveCommand: () => process.execPath, publish: { transcript: () => undefined, hook: (h) => hooks.push(h), side: (_id, u) => sides.push(u) },
+    hostOptions: () => ({ ...host, clientFactory: (o) => {
       const log = path.join(tmp, `sent-${n++}.jsonl`); fs.writeFileSync(log, ''); logs.push(log);
       const client = new AgyAcpClient({ ...o, binaryPath: process.execPath, args: [FAKE_AGY, scripts[Math.min(clients.length, scripts.length - 1)]], env: { AGY_FAKE_CONFIG: '1', AGY_FAKE_LOG: log }, closeGraceMs: 5000 });
       clients.push(client);
@@ -53,7 +56,7 @@ function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tm
   managers.push(manager);
   const configs = () => sides.flatMap((s) => (s.kind === 'config' ? [s as unknown as AgyConfigState] : []));
   const rigged = {
-    beforeUse: undefined as ((client: AgyAcpClient) => void) | undefined, manager, store, clients, configs, shown: () => configs().at(-1)?.mode,
+    beforeUse: undefined as ((client: AgyAcpClient) => void) | undefined, manager, store, clients, configs, hooks, sent: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), shown: () => configs().at(-1)?.mode,
     asked: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.params?.configId === 'mode').map((m) => m.params.value),
   };
   return rigged;
@@ -142,15 +145,14 @@ describe('the choice survives', () => {
     expect(r.shown()).toBe('plan');
   });
 
-  // WHY the host directly: Clear (another piece) is a second start() of the same host, and a new conversation opens in Default.
-  it('a new conversation behind the same chat (Clear)', async () => {
+  it('Clear: the new conversation opens in Default, so the mode is set again', async () => {
     const r = rig([script('session/new')]);
     await r.manager.create('yc-1', { cwd: tmp });
     await r.manager.setMode('yc-1', 'auto');
-    const host = (r.manager as unknown as { hosts: Map<string, { start(): Promise<unknown> }> }).hosts.get('yc-1')!;
-    await host.start();
+    expect(await r.manager.clear('yc-1')).toEqual({ ok: true });
     expect(r.asked(1)).toEqual(['auto']);
     expect(r.shown()).toBe('auto');
+    expect(await saved(r.store)).toBe('auto');
   });
 
   it('a slow answer while reopening does not close the chat: it opens in the real mode, and a late change is followed', async () => {
@@ -173,6 +175,87 @@ describe('the choice survives', () => {
     expect(b.asked()).toEqual([]);
     expect(b.shown()).toBe('default');
     await vi.waitFor(async () => expect(await saved(store)).toBe('default'));
+  });
+});
+
+describe('a mode beside what else the chat can be doing', () => {
+  const steps = (...list: Step[]): string => { const file = path.join(tmp, `s-${n++}.jsonl`); fs.writeFileSync(file, list.map((s) => JSON.stringify(s)).join('\n') + '\n'); return file; };
+  const fresh = opened('S', { configOptions: reported('default') });
+  const resumed = script('session/resume', MODES, { sessionUpdate: 'x' });
+  /** What "signed in to another account" does to every open chat. */
+  const signInChanged = (r: ReturnType<typeof rig>) => (r.manager as unknown as { accountChanged(): void }).accountChanged();
+
+  it('a new sign-in replaces the process: the chat goes on in its mode', async () => {
+    const r = rig([script('session/new'), resumed]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.setMode('yc-1', 'plan');
+    signInChanged(r);
+    expect(await r.manager.send('yc-1', 'hello')).toMatchObject({ status: 'delivered' });
+    expect(r.asked(1)).toEqual(['plan']);
+    expect(r.shown()).toBe('plan');
+  });
+
+  it('chosen between a new sign-in and the next message, it really changes now, and again in the new process', async () => {
+    const r = rig([script('session/new'), resumed]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    signInChanged(r);
+    expect(await r.manager.setMode('yc-1', 'accept-edits')).toEqual({ status: 'switched' });
+    expect([r.asked(0), r.shown()]).toEqual([['accept-edits'], 'accept-edits']);
+    await r.manager.send('yc-1', 'hello');
+    expect([r.asked(1), r.shown()]).toEqual([['accept-edits'], 'accept-edits']);
+  });
+
+  it('refused by a process with an old sign-in, the person is told to send a message, not to try again', async () => {
+    const r = rig([script('session/new')]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    signInChanged(r);
+    vi.spyOn(r.clients[0], 'setConfigOption').mockRejectedValue(new AcpRpcError(-32000, 'Authentication required'));
+    expect(await r.manager.setMode('yc-1', 'plan')).toEqual({ status: 'failed', reason: 'not-live' });
+    expect(r.shown()).toBe('default');
+  });
+
+  it('a lost sign-in found while the mode is put back does not give the mode up', async () => {
+    const { store, manager } = await chosen('plan');
+    await manager.destroy('yc-1');
+    const b = rig([script('session/resume')], store);
+    b.beforeUse = (client) => { vi.spyOn(client, 'setConfigOption').mockRejectedValue(new AcpRpcError(-32000, 'Authentication required')); };
+    await expect(b.manager.resume('yc-1')).rejects.toThrow('sign in');
+    expect(await saved(store)).toBe('plan');
+  });
+
+  it('chosen during a Compact that never ends: it counts at once, and the process that replaces this one is put in it', async () => {
+    const timers: Array<() => void> = [];
+    const r = rig([steps(...fresh, out('session/prompt', 3), res(3, { stopReason: 'end_turn' }), out('session/prompt', 4), out('session/cancel')), resumed], undefined, { later: (fn) => { timers.push(fn); return () => undefined; } });
+    await r.manager.create('yc-1', { cwd: tmp });
+    await r.manager.send('yc-1', 'hello');
+    const compacting = r.manager.compact('yc-1');
+    await vi.waitFor(() => expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(2));
+    expect(await r.manager.setMode('yc-1', 'accept-edits')).toEqual({ status: 'switched' });
+    expect(r.shown()).toBe('accept-edits');
+    timers[0]();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    timers[1]();
+    expect(await compacting).toMatchObject({ ok: false });
+    await r.manager.send('yc-1', 'still there?');
+    expect([r.asked(1), r.shown()]).toEqual([['accept-edits'], 'accept-edits']);
+  });
+
+  const form = recordedLines('ask-accept').find((l) => l.msg.method === 'elicitation/create')!.msg.params as Record<string, unknown>;
+  it.each([
+    ['approval', 'session/request_permission', { toolCall: { toolCallId: 'c1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls' } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] }, { outcome: { outcome: 'selected', optionId: 'allow' } }],
+    ['question', 'elicitation/create', { ...form, toolCallId: undefined }, { action: 'decline' }],
+  ] as const)('chosen with an open %s, the card stays open and keeps its answer, and nothing answers it', async (_name, method, params, reply) => {
+    const r = rig([steps(...fresh, out('session/prompt', 3), { dir: 'in', msg: { jsonrpc: '2.0', id: 'q', method, params: { ...params, sessionId: 'S' } } }, { dir: 'out', msg: { jsonrpc: '2.0', id: 'q' } }, res(3, { stopReason: 'end_turn' }))]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    void r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.hooks).toHaveLength(1));
+    expect(await r.manager.setMode('yc-1', 'auto')).toEqual({ status: 'switched' });
+    expect(r.hooks).toHaveLength(1);
+    expect(r.manager.pendingPermissionEvents('yc-1')).toHaveLength(1);
+    const answer = () => r.sent().find((m) => m.id === 'q')?.result;
+    expect(answer()).toBeUndefined();
+    r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: method === 'elicitation/create' ? 'deny' : 'allow' } });
+    await vi.waitFor(() => expect(answer()).toEqual(reply));
   });
 });
 

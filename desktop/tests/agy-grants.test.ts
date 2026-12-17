@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { AgyPermissions } from '../src/main/agy/permissions';
+import { AgyPermissions, type AgyPermissionDeps } from '../src/main/agy/permissions';
 import { agyRuleScope, grantTargetOf, singledOut } from '../src/main/agy/grants';
 import { mayTouchAgySettings, MAX_LOOKUPS, MAX_READ, MAX_STEPS, newWork } from '../src/main/agy/settings-words';
 import { floorsCanRead, forDenyList, MAX_FLOOR_READ } from '../src/main/agy/permissions';
@@ -28,11 +28,11 @@ const mcp = (ServerName: string, ToolName: string, more: object = {}): Partial<A
 const ESCALATED = { antigravity: { autoReview: { decision: 'escalated', mode: 'auto', trigger: { type: 'default_fallback' } } } };
 
 /** One chat in `cwd` over the saved answers of `file`. `ask` says what the person would see: 'ran' (no card), 'offered', or 'card' (no Always allow on it). */
-function chat(cwd: string | undefined, file = path.join(tmp, `home-${n++}`)) {
+function chat(cwd: string | undefined, file = path.join(tmp, `home-${n++}`), appTools?: AgyPermissionDeps['appTools']) {
   const store = new PermissionStore(new NativeHome(file));
   const hooks: HookEvent[] = []; const answers: unknown[] = []; let pending: Promise<unknown> = Promise.resolve();
   const permissions = new AgyPermissions({
-    answer: (_s, _r, a) => { answers.push(a); return true; }, hook: (h) => hooks.push(h), cwdOf: () => cwd,
+    answer: (_s, _r, a) => { answers.push(a); return true; }, hook: (h) => hooks.push(h), cwdOf: () => cwd, appTools,
     rulesFor: (scope) => store.rulesFor(scope), remember: (scope, rule) => { pending = pending.then(() => store.remember(scope, rule)); return pending as Promise<void>; },
   });
   const translator = new AcpTranslator({ sessionId: 's' });
@@ -76,6 +76,31 @@ describe('an exact command', () => {
     expect(await c.ask(command('npm test', { SomethingNew: 1 }))).toBe('card');
     expect(await c.ask({ ...command('npm test'), args: { CommandLine: 'rm x' } })).toBe('card');
     expect(await c.ask({ ...command('npm test'), name: 'run_command_v2' })).not.toBe('ran');
+  });
+
+  // The card's list ("Also sent") and the saved answers each have their own list of known arguments; this holds them together.
+  it('every argument the card lists as one it has no place for keeps the ask a card without "Always allow", for each kind of step', async () => {
+    const cwd = folder(); const c = chat(cwd); const file = path.join(cwd, 'a.txt');
+    const edit = { name: 'edit_file', kind: 'edit', rawInput: { Path: file, Target: 'a', Replacement: 'b' } };
+    for (const call of [command('npm test'), write(file), edit, mcp('demo', 'send')] as Array<Partial<AcpToolCallFields>>) {
+      expect(await c.always(call), call.name).toBe('offered');
+      expect(await c.ask(call), call.name).toBe('ran');
+      for (const extra of [{ SomethingNew: 1 }, { BypassSandbox: true }, { BypassSandbox: false }]) {
+        const r = await c.raise({ ...call, rawInput: { ...call.rawInput as object, ...extra } });
+        expect(r.seen, call.name).toBe('card');
+        expect(JSON.stringify(r.card!.payload.tool_input)).toContain(Object.keys(extra)[0]);
+        const rules = JSON.stringify(await c.store.list());
+        await c.decide(r.requestId);
+        expect(JSON.stringify(await c.store.list())).toBe(rules);
+      }
+    }
+  });
+
+  it('a step of YouCoded\'s own tools is judged by their rules alone, whatever its server is called', async () => {
+    const own = { judge: () => ({ action: 'ask' as const, external: false }), answered: () => undefined, expired: () => undefined };
+    const cwd = folder(); const c = chat(cwd, undefined, own);
+    await c.store.remember(agyRuleScope(cwd), { tool: 'mcp__demo__send', action: 'allow', match: 'glob' });
+    expect(await c.ask(mcp('demo', 'send'))).toBe('card');
   });
 
   it('answering such an ask with "Always allow" anyway saves nothing', async () => {

@@ -47,8 +47,8 @@ function Whole({ text, what }: { text: string; what: string }) {
 
 /**
  * What an Antigravity approval must show whether or not the card is open: the command itself (the header shows Antigravity's summary of
- * it), a web address in full, and every argument the card has no place for (`otherArguments`, main/agy/tool-shapes.ts). Once answered,
- * only those arguments remain, in the opened card.
+ * it), a web address in full, that a command leaves Antigravity's sandbox, and every argument the card has no place for (`otherArguments`, main/agy/tool-shapes.ts). Once answered,
+ * only the last two remain, in the opened card.
  * WHY no command box once `opened`: the card's own view then shows the same command, whole and with a copy button.
  */
 export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: boolean }) {
@@ -59,11 +59,16 @@ export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: b
     : tool.toolName === 'WebFetch' && typeof url === 'string' ? <Whole text={url} what="address" />
     : null;
   // Not for a connected server's tool: there the name could be one of its own arguments, and the opened card lists them all anyway.
-  const extra = !tool.toolName.startsWith('mcp__') && others && typeof others === 'object' && Object.keys(others).length > 0 ? JSON.stringify(others, null, 2) : '';
-  if (!main && !extra) return null;
+  const listed = !tool.toolName.startsWith('mcp__') && others && typeof others === 'object' ? { ...others } as Record<string, unknown> : {};
+  // WHY a sentence of its own: the card otherwise looks the same as the one for the command's first try, inside the sandbox.
+  const unboxed = tool.toolName === 'Bash' && listed.BypassSandbox === true;
+  if (unboxed) delete listed.BypassSandbox;
+  const extra = Object.keys(listed).length > 0 ? JSON.stringify(listed, null, 2) : '';
+  if (!main && !extra && !unboxed) return null;
   return (
     <div className="px-3 pb-2 space-y-2" data-testid="agy-ask-details">
       {main}
+      {unboxed && <div className="text-xs text-fg">Runs outside Antigravity's sandbox</div>}
       {extra && (
         <div>
           <SectionLabel className="mb-1">Also sent</SectionLabel>
