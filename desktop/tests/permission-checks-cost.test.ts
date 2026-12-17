@@ -15,7 +15,7 @@ import { destructiveRmVerdict } from '../src/main/harness/tools/rm-target';
 import { secretPathVerdict } from '../src/main/harness/tools/bash-secret-paths';
 import { protectedConfigStop } from '../src/main/harness/tools/protected-config-bash';
 import { mentionsProtectedConfig } from '../src/main/harness/tools/protected-config';
-import { MAX_COMMAND } from '../src/shared/shell-words';
+import { MAX_COMMAND, tokenize } from '../src/shared/shell-words';
 import { shouldAutoApprove } from '../src/main/permission-auto-approve';
 import { PERMISSION_OVERRIDES_DEFAULT } from '../src/shared/types';
 import { judgeCommand } from '../src/main/harness/tools/command-judgement';
@@ -94,6 +94,11 @@ describe('no command makes a permission check slow', () => {
       if (two < WORK_LIMIT) expect(two).toBeLessThanOrEqual(2.6 * one + 5000); // past the limit the work stops: see below
     });
   }
+
+  it('cutting a command into words is quick by itself, also where no limit stops it (agy/grants.ts)', () => {
+    const steps = (text: string) => { const before = cost.steps; tokenize(text, true); return cost.steps - before; };
+    for (const piece of ['eval ', 'bash -c ', 'ssh h ', "echo ls | eval ", 'cat <<E | eval ']) expect(steps(`${piece.repeat(18)}x`), piece).toBeLessThan(200_000);
+  });
 
   it('a saved rule with many stars is matched in one pass', () => {
     const steps = (n: number) => { const before = cost.steps; wildcardMatches(`ls ${'a*'.repeat(n)}b`, `ls ${'a'.repeat(4 * n)}`); return cost.steps - before; };

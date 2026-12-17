@@ -600,15 +600,15 @@ const STDIN_FILE = /^(?:\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
 const READER_NAMES = ['python3', 'python', 'node', 'perl', 'ruby', 'ssh', ...SHELLS];
 
 /** `ssh host` and `ssh host bash`: the input runs on the other computer. */
-function farInput(args: string[]): 'far shell' | 'other' | null {
+function farInput(args: string[], depth: number): 'far shell' | 'other' | null {
   let k = 0;
   while (k < args.length && args[k].startsWith('-')) {
     if (/^-[a-zA-Z]*[NVGOQW]/.test(args[k])) return null; // a tunnel or a question, no shell
     k += SSH_VALUES.test(args[k]) ? 2 : 1;
   }
   if (k + 1 >= args.length) return 'far shell';
-  const there = tokenize(args.slice(k + 1).join(' '), true).tokens;
-  const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[]);
+  const there = cutIntoWords(args.slice(k + 1).join(' '), true, 'plain').tokens;
+  const run = there.some((t) => t.op !== undefined) ? null : runsInput(there as Word[], depth + 1);
   return run === 'shell' || run === 'far shell' ? 'far shell' : run;
 }
 
@@ -624,7 +624,8 @@ function runsEachLine(script: string, before: string[]): boolean {
  * Does this command run whatever comes in, because it names no script of its own? 'shell': as commands. 'other': as code of another
  * language, or as arguments. 'far shell': as commands on another computer. null: it names what it runs. Its redirects are not looked at.
  */
-function runsInput(typed: Word[]): 'shell' | 'far shell' | 'other' | null {
+function runsInput(typed: Word[], depth = 0): 'shell' | 'far shell' | 'other' | null {
+  if (depth > MAX_NESTING) return 'shell';
   const words = withoutRedirects(typed, ANY_REDIRECT);
   const w = commandIndex(words);
   const before = words.slice(0, w).map((x) => x.value);
@@ -641,7 +642,7 @@ function runsInput(typed: Word[]): 'shell' | 'far shell' | 'other' | null {
   if (name === 'source' || name === '.') return args[0] !== undefined && STDIN_FILE.test(args[0]) ? 'shell' : null;
   if (name === 'ssh') {
     if (!/^(?:\/.*)?$/.test(words[w].value.slice(0, -4))) return null; // `./ssh` is the person's own script
-    return farInput(args);
+    return farInput(args, depth);
   }
   const isShell = SHELLS.has(name);
   const reader = isShell ? undefined : CODE_READER.exec(name)?.[1];
@@ -656,9 +657,10 @@ function runsInput(typed: Word[]): 'shell' | 'far shell' | 'other' | null {
   const inner = runner || (isShell && commands === -1) ? null : inlineShellScript(name, words.slice(w + 1));
   if (inner !== null) {
     // `bash -c bash` hands its input on to the first command of its script.
-    const { tokens } = tokenize(inner, true);
+    // WHY cutIntoWords: `tokenize` asks this function about every command, so each `eval` in `eval eval eval x` would double the work.
+    const { tokens } = cutIntoWords(inner, true, 'plain');
     const end = tokens.findIndex((t) => t.op !== undefined);
-    return inner.length < MAX_COMMAND && tokens.length > 0 ? runsInput(tokens.slice(0, end === -1 ? undefined : end) as Word[]) : null;
+    return inner.length < MAX_COMMAND && tokens.length > 0 ? runsInput(tokens.slice(0, end === -1 ? undefined : end) as Word[], depth + 1) : null;
   }
   if (!isShell && reader === undefined) return null;
   if (isShell) {
@@ -768,7 +770,7 @@ function writes(typed: Word[]): { texts: string[] | null; heredoc?: boolean } {
 /** Does what stands right of a heredoc's `<<EOF` hand its text to a shell (`| bash`)? */
 function pipedIntoShell(rest: string): boolean {
   if (!rest.includes('|')) return false;
-  const { tokens } = tokenize(rest, true);
+  const { tokens } = cutIntoWords(rest, true, 'plain');
   const pipe = tokens.findIndex((t) => t.op !== undefined);
   if (tokens[pipe]?.op !== '|') return false;
   const after = tokens.slice(pipe + 1);
@@ -801,7 +803,7 @@ function shellInput(tokens: Token[], posix: boolean): { texts: string[]; unread:
       continue;
     }
     if (fed && KEYWORD_GROUPS.has(typed[0].value)) held = true;
-    const runs = readAs(typed).map(runsInput);
+    const runs = readAs(typed).map((form) => runsInput(form));
     const near = runs.includes('shell');
     if (near || runs.includes('far shell')) {
       // WHY only for a shell on this computer: the files these checks protect are here. What can be read is read either way.
