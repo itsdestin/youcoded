@@ -40,4 +40,16 @@ describe('the desktop preload replays a fill to the same listeners a live push r
     claude.session.play(replayable.map((type) => ({ type, payload: { sessionId: S } })));
     expect(reached).toEqual([...replayable]);
   });
+
+  // The phone's replay (remote-shim playPushes) hands every push to routePush, whose switch drops a kind it has no case for, as the
+  // preload's allow-list did. WHY read from the source: the list is main's (session-record.ts) and the switch the phone page's; no
+  // ast-grep rule relates a constant list in one file to case labels in another, and booting the page's shim needs a socket and a host.
+  it('the phone replays every session push the computer keeps for a late screen, too', () => {
+    const shim = readFileSync(new URL('../src/renderer/remote-shim.ts', import.meta.url), 'utf8').replace(/\r/g, '');
+    expect(shim).toMatch(/function playPushes[\s\S]*?routePush\(p\.type, p\.payload\)/);
+    const start = shim.indexOf('function routePush(');
+    const body = shim.slice(start, shim.indexOf('\n}\n', start));
+    const handled = new Set([...body.matchAll(/^\s*case '([^']+)':/gm)].map((m) => m[1]));
+    expect(SESSION_SCOPED_PUSHES.filter((t) => !handled.has(t))).toEqual([]);
+  });
 });
