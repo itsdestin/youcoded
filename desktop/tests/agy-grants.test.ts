@@ -6,7 +6,8 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyPermissions } from '../src/main/agy/permissions';
 import { agyRuleScope, grantTargetOf, singledOut } from '../src/main/agy/grants';
-import { mayTouchAgySettings } from '../src/main/agy/settings-words';
+import { mayTouchAgySettings, MAX_LOOKUPS, MAX_READ, MAX_STEPS, newWork } from '../src/main/agy/settings-words';
+import { floorsCanRead, forDenyList, MAX_FLOOR_READ } from '../src/main/agy/permissions';
 import { agyScopeFolder } from '../src/shared/agy-rule-scope';
 import { PermissionStore } from '../src/main/harness/permission-store';
 import { NativeHome } from '../src/main/native-home';
@@ -147,6 +148,73 @@ describe('what is never covered', () => {
     fs.mkdirSync(path.join(cwd, 'sub')); fs.mkdirSync(path.join(cwd, '.gemini')); fs.symlinkSync(path.join(cwd, '.gemini'), path.join(cwd, 'sub', 'notes'), 'junction');
     for (const trick of ["ls # it's\ncp x .gem{ini,a}/b # '", "cat <<E\n'\nE\ncp x .gem{ini,a}/b\n: '", 'cd sub && cp x notes/a']) expect(mayTouchAgySettings(trick, cwd, false), trick).toBe(true);
     expect(mayTouchAgySettings('npm test # quick', cwd, false)).toBe(false);
+  });
+
+  // WHY steps and not time: the reading happens in the app's main process, so one slow command would stop every chat and window.
+  it('no command can make the reading long: the work grows with its length, and past a limit it is a card', () => {
+    const cwd = folder(); const r = (s: string, times: number) => s.repeat(times);
+    const crafted = [
+      ...['*', '*a', '*?', '*[a-z]', '?', '.*', '.a*', '[', '{', '>.*'].flatMap((piece) => [`ls .${r(piece, 60)}zq`, `ls ${r(piece, 60)}zq`, `rm .g${r(piece, 60)}i`]),
+      r('eval ', 300) + 'x', r('bash -c ', 200) + 'x', r('# ', 900), `ls ${r('$(pwd)', 300)}`, r('cd a && ', 200) + 'ls',
+    ];
+    // Twice the wildcards may only cost about twice the work: with the old pattern each extra star doubled it.
+    for (const strict of [false, true]) for (const piece of ['*', '*a', '*?', '?', '.*', '.a*', '?*.', '*.g*']) {
+      const steps = (times: number) => { const work = newWork(); mayTouchAgySettings(`ls .${r(piece, times)}zq`, cwd, strict, work); return work.steps; };
+      expect(steps(80), piece).toBeLessThanOrEqual(2.2 * steps(40));
+    }
+    for (const strict of [false, true]) for (const cmd of crafted) {
+      const work = newWork();
+      mayTouchAgySettings(cmd, cwd, strict, work);
+      expect(work.steps, cmd.slice(0, 40)).toBeLessThanOrEqual(MAX_STEPS + 2 * MAX_READ);
+      expect(work.lookups).toBeLessThanOrEqual(MAX_LOOKUPS);
+    }
+    const work = newWork();
+    expect(mayTouchAgySettings('echo ' + r('a', MAX_READ), cwd, false, work)).toBe(true);
+    expect(mayTouchAgySettings(`ls${r('\n', 60)}x`, cwd, false, work)).toBe(true);
+    expect(work.steps).toBe(0); // neither is read at all
+    expect(mayTouchAgySettings('echo ' + r('a', MAX_READ - 5), cwd, false)).toBe(false);
+  });
+
+  it('a long list of files stops being looked up, whatever it is split into, and is a card', () => {
+    const cwd = folder();
+    const files = (count: number) => Array.from({ length: count }, (_, i) => `f${i}`).join(' ');
+    for (const cmd of [`cat ${files(MAX_LOOKUPS + 1)}`, `cd a && cd b && cd c && cat ${files(MAX_LOOKUPS / 3)}`, [1, 2, 3].map((k) => `bash -c 'cat ${k}${files(MAX_LOOKUPS / 2)}'`).join(';')]) {
+      const work = newWork();
+      expect(mayTouchAgySettings(cmd, cwd, false, work), cmd.slice(0, 40)).toBe(true);
+      expect(work.lookups).toBeLessThanOrEqual(MAX_LOOKUPS);
+    }
+    expect(mayTouchAgySettings(`cat ${files(40)}`, cwd, false)).toBe(false);
+  });
+
+  // WHY: native's own checks (secret files, removals, admin) run first on every command, and some spellings make them run for minutes.
+  it('native\'s checks are not given a command they could freeze on; it still gets a card, without Always allow', async () => {
+    const r = (s: string, times: number) => s.repeat(times);
+    const bad = [`cat .${r('*', 24)}zq`, `cat .env${r('*', 24)}zq`, `find . -name '${r('*', 24)}zq'`, `cat .${r('*[ a]', 12)}zq`, r('$(', 5000), r('`', 5000), 'ls ' + r('a', MAX_FLOOR_READ)];
+    for (const cmd of bad) expect(floorsCanRead(cmd), cmd.slice(0, 30)).toBe(false);
+    for (const fine of ['cat *.ts *.js *.md *.css *.html *.json *.yml', 'ls src/**/*.test.*', 'echo "$(date)" `pwd`']) expect(floorsCanRead(fine), fine).toBe(true);
+    const c = chat(folder());
+    for (const cmd of bad) expect(await c.ask(command(cmd)), cmd.slice(0, 30)).toBe('card');
+    // Long blank runs make the "always asks" list itself slow, so it reads them as one.
+    expect(forDenyList(`cd a${r('\n', 5000)}rm${r(' ', 5000)}-rf b`)).toBe('cd a\nrm -rf b');
+    const padded = await c.raise(command(`rm -rf build # ${r('a', MAX_FLOOR_READ)}`));
+    expect(padded.card!.payload.denyListed).toBe(true); // the plain "always asks" list still warns
+  });
+
+  it('$PWD, $? and $(pwd) are known, so they do not cost a command its saved answer', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('linux');
+    const cwd = folder(); const c = chat(cwd);
+    fs.mkdirSync(path.join(cwd, 'sub')); fs.mkdirSync(path.join(cwd, '.gemini'));
+    for (const at of ['notes', 'sub/notes']) fs.symlinkSync(path.join(cwd, '.gemini'), path.join(cwd, at), 'junction');
+    for (const fine of ['ls "$PWD"', 'ls $PWD/src', 'npm test; echo $?', 'docker run -v $(pwd):/app x', 'docker run -v "$(pwd)/src:/app" x', 'echo "exit=$?"', "bash -c 'npm test; echo $?'"]) {
+      await c.always(command(fine));
+      expect(await c.ask(command(fine)), fine).toBe('ran');
+    }
+    for (const trick of [
+      'cp x $PWD/.gem"ini"/a', 'cp x $(pwd)/.gem*/a', 'cp x $PWD/notes/a', 'cp x $(pwd)/notes/a', 'cd sub && cp x $PWD/notes/a', 'cp x --to=$PWD/notes/a', 'tar -v $(pwd)/notes:/app',
+      'cp x $' + '{PWD}/a', 'cp x $PWD*/a', 'cp x $(pwd)ini/a', 'cp x `pwd`/a', 'cp x $( pwd )/a', 'cp x $OLDPWD/a', 'echo $$', 'echo $!', 'cp x $(pwd -P)/a', 'cp x ~/.gem$' + '{?}ini/a',
+      "printf -v PWD %s%s .gem ini; cp x $PWD/a", "printf -v 'P'WD %s%s .gem ini; cp x $PWD/a", 'alias pwd=foo; cp x $(pwd)/a', 'function pwd { printf %s%s .gem ini; }; cp x $(pwd)/a', 'printf -v HOME %s%s .gem ini; cp x $HOME/a',
+      "printf -v HOME %s%s .gem ini; bash -c 'cp x $HOME/a'", "export -f pwd; bash -c 'cp x $(pwd)/a'",
+    ]) expect(await c.ask(command(trick)), trick).toBe('card');
   });
 
   it('a chat opened inside one of those folders', async () => {

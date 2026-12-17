@@ -37,12 +37,30 @@ export interface AgyPermissionDeps {
 
 interface OpenAsk { sessionId: string; ask: AgyPermissionAsk; cwd: string; floorStop?: FloorStop; external: boolean; denyListed: boolean; /** What "Always allow" on this card would cover; null = not offered. */ grant: GrantTarget | null }
 
+/** A longer command is not given to native's checks: some of them take seconds on one. */
+export const MAX_FLOOR_READ = 10_000;
+/**
+ * Can native's checks read this command in a moment? WHY asked: they run in the app's main process before any card is drawn, and they turn
+ * wildcards into regular expressions (bash-secret-paths.ts) and read every `$(` again from inside: 24 stars, or thousands of `$(`, stop the
+ * whole app. WHY stars are counted between spaces: a file name they compare with has no space, so stars on both sides of one cannot add up,
+ * unless the space is inside a set (`[ a]`).
+ */
+export function floorsCanRead(command: string): boolean {
+  const stars = (text: string) => text.split('*').length - 1;
+  return command.length <= MAX_FLOOR_READ && command.split(/\$\(|`/).length <= 40
+    && (command.includes('[') ? [command] : command.split(/\s+/)).every((run) => stars(run) <= 5);
+}
+
+/** The command as the "always asks" list reads it: each blank run as one. WHY: that list looks at every blank from every other (subject-glob.ts). It can only match more this way. */
+export const forDenyList = (command: string): string => command.replace(/\s+/g, (run) => (/[\n\r]/.test(run) ? '\n' : ' '));
+
 /** The first floor below every rule (the same checks native runs): removal of protected folders, secret files, saved
  *  permissions/hooks, admin commands. A floor ask is NEVER auto-answered and NEVER remembered. */
-function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { floorStop?: FloorStop; external: boolean } {
+function floorFor(toolName: string, input: Record<string, unknown>, cwd: string): { floorStop?: FloorStop; external: boolean; /** Not checked, so never remembered. */ unread?: true } {
   const home = os.homedir();
   if (toolName === 'Bash' && typeof input.command === 'string') {
     const command = input.command;
+    if (!floorsCanRead(command)) return { external: false, unread: true };
     if (adminCommandVerdict(command)) return { floorStop: 'admin', external: false };
     const rm = destructiveRmVerdict(command, { cwd, home });
     if (rm) return { floorStop: rm.kind, external: false };
@@ -107,15 +125,15 @@ export class AgyPermissions {
     const own = this.deps.appTools?.judge(sessionId, ask);
     if (own?.action === 'allow') { this.deps.answer(sessionId, ask.requestId, { optionId: this.optionFor(ask, 'allow') }); return; }
     const checked = ask.checkAs ?? ask;
-    const floor = floorFor(checked.toolName, checked.toolInput, cwd);
-    const floorStop = floor.floorStop;
+    const { floorStop, unread, ...floor } = floorFor(checked.toolName, checked.toolInput, cwd);
     const external = floor.external || own?.external === true;
     const subject = subjectOf(ask.toolName, ask.toolInput);
     const context = { cwd, powershell: strictShell() };
     // WHY computed from the real result: a floor stop or a deny-list match is exactly what native's card calls denyListed (it draws the
     // safety-stop wording). The deny-list is judged with NO remembered rules so a saved grant cannot hide the warning.
-    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
-    const grant = floorStop || external || singledOut(ask.meta) ? null : this.grantFor(ask, known);
+    const denyListed = !!floorStop || (subject !== undefined && decidePermission(ask.toolName, ask.toolName === 'Bash' ? forDenyList(subject) : subject, { presetRules: [], modeRules: [], denyList: DESTRUCTIVE_DENY_LIST, rememberedRules: [] }, context).denyListed);
+    // WHY never when `own`: YouCoded's own tools keep their own rules, and a saved answer must not stand in for them.
+    const grant = own || floorStop || external || unread || singledOut(ask.meta) ? null : this.grantFor(ask, known);
     const open: OpenAsk = { sessionId, ask, cwd, floorStop, external, denyListed, grant: fromSubAgent(ask.call) ? null : grant };
     this.open.set(ask.requestId, open);
     if (grant) {
