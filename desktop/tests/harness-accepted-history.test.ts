@@ -272,7 +272,7 @@ describe('HarnessSession accepted history', () => {
     const summary = events.find(e => e.type === 'compact-summary')!;
     expect(summary).toBeDefined();
     expect(pruned.acceptedHistory().transformation).toEqual({ kind: 'summary', summaryEventUuid: summary.uuid });
-    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Goal');
+    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Objective');
     expect(JSON.stringify(pruned.acceptedHistory().messages)).not.toContain('y'.repeat(20_000));
 
     const noOpEvents: TranscriptEvent[] = [];

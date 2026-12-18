@@ -408,7 +408,7 @@ describe('path-triggered injection', () => {
     const rule = { id: 'rule:/project/r.md', source: 'rules/r.md', body: 'MANUAL-RULE-MARKER' };
     const { markAppGenerated } = await import('../src/main/harness/compaction');
     const ruleMessage = () => markAppGenerated({ role: 'user', content: `<project-rule source="${rule.source}">\n${rule.body}\n</project-rule>` } as any);
-    const scripts = [stream(...textChunks('summary', outcome === 'failed' ? ' ' : `Summary mentions ${rule.body}`), finishChunk('stop')),
+    const scripts = [stream(...textChunks('summary', outcome === 'failed' ? ' ' : `## Objective\nSummary mentions ${rule.body}`), finishChunk('stop')),
       stream(toolCallChunk('c1', 'Read', { file_path: 'a.ts' }), finishChunk('tool-calls')),
       stream(...textChunks('reply', 'done'), finishChunk('stop'))];
     const { session, seen } = run(always(rule), scripts);

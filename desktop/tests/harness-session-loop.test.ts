@@ -57,17 +57,18 @@ describe('HarnessSession — multi-step turn driver', () => {
     ['local', { error: { type: 'exceed_context_size_error' } }, true],
     ['chatgpt', { error: { code: 'context_length_exceeded' } }, true],
     ['generic', { error: { code: 'context_length_exceeded' } }, false],
-    ['openrouter', { error: { message: 'context_length_exceeded' } }, false],
+    // Wording now counts as a second line after the structured shape (overflow-patterns.ts, pi's table): the bare code in a message is overflow too.
+    ['openrouter', { error: { message: 'context_length_exceeded' } }, true],
     ['openrouter', { error: { metadata: { error_type: 'insufficient_quota' } } }, false],
     // Anthropic via a user's own key: the id is user-chosen, so the envelope decides.
     ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 208000 tokens > 200000 maximum' } }, true],
     ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'messages: text content blocks must be non-empty' } }, false],
-    ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'The prompt is too long for this model, maybe' } }, false],
+    ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'The prompt is too long for this model, maybe' } }, true],
     // A custom endpoint: matched by TYPE (its id is random), on the OpenAI envelope's exact code only.
     ['01HRANDOMID', { error: { message: 'too long', type: 'invalid_request_error', code: 'context_length_exceeded' } }, true, 'openai-compatible'],
     ['01HRANDOMID', { error: { type: 'invalid_request_error', code: 'invalid_value' } }, false, 'openai-compatible'],
     ['01HRANDOMID', { error: { code: 'context_length_exceeded' } }, false, undefined],
-  ] as [string, unknown, boolean, string?][])('classifies structured overflow only for %s adapter', (provider, body, expected, type) => {
+  ] as [string, unknown, boolean, string?][])('classifies overflow shapes and wording per %s adapter', (provider, body, expected, type) => {
     expect(isContextOverflow({ statusCode: 400, url: 'https://example.test/responses', responseBody: JSON.stringify(body) }, provider, type)).toBe(expected);
     expect(isContextOverflow({ statusCode: 401, url: 'https://example.test/responses', responseBody: JSON.stringify(body) }, provider, type)).toBe(false);
   });
@@ -177,7 +178,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     ['second overflow', { error: { metadata: { error_type: 'context_length_exceeded' } } }, 3],
     ['auth', { error: { metadata: { error_type: 'invalid_api_key' } } }, 1],
     ['network', { error: { message: 'connection lost' } }, 1],
-    ['unrecognized', { error: { message: 'context length exceeded' } }, 1],
+    ['unrecognized', { error: { message: 'something unexpected went wrong' } }, 1],
   ])('does not replay %s indefinitely', async (_label, body, expectedCalls) => {
     const error = Object.assign(new Error('rejected'), { statusCode: 400, responseBody: JSON.stringify(body) });
     const overflow = Object.assign(new Error('rejected'), { statusCode: 400,
@@ -459,7 +460,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(progress[0].data).not.toHaveProperty('text');
     expect(progress[0].data).not.toHaveProperty('partId');
     expect(looseData(progress[0]).usageProgress).toMatchObject({ inputTokens: 10, outputTokens: 2,
-      costUsd: 14, free: false, contextLength: 8192, contextUsedTokens: 12, providerCostUsd: 12 });
+      // costUsd is the provider's own $12 (ours would be $14): the shown cost prefers what the provider reported.
+      costUsd: 12, free: false, contextLength: 8192, contextUsedTokens: 12, providerCostUsd: 12 });
     expect(looseData(progress[1]).usageProgress).toMatchObject({ inputTokens: 30, outputTokens: 5,
       costUsd: 40, free: false, contextLength: 8192, contextUsedTokens: 23 });
     expect(looseData(progress[1]).usageProgress).not.toHaveProperty('providerCostUsd');
@@ -4146,8 +4148,8 @@ describe('HarnessSession recovers from a reply cut off at the output limit', () 
     expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason).toBe('max_tokens');
   });
 
-  it('sends the provider\'s output cap: the published maximum on an Anthropic key, 32k on OpenRouter', async () => {
-    for (const [providerType, published, expected] of [['anthropic', 128_000, 128_000], ['openrouter', 128_000, 32_000], ['openrouter', 8_192, 8_192]] as const) {
+  it('sends the provider\'s output cap: the published maximum on an Anthropic key and on OpenRouter', async () => {
+    for (const [providerType, published, expected] of [['anthropic', 128_000, 128_000], ['openrouter', 128_000, 128_000], ['openrouter', 8_192, 8_192]] as const) {
       const prompts: any[] = [];
       const profile = resolveProfile({ providerType, modelId: 'm', contextLength: 1_000_000, maxOutputTokens: published });
       const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 1_000_000, profile }), async () => playing(prompts) as any);

@@ -78,7 +78,7 @@ describe('junk summaries are refused', () => {
   const seed = [{ role: 'user', content: 'old goal ' + 'x'.repeat(9000) }, { role: 'assistant', content: 'ack' },
     { role: 'user', content: 'next' }, { role: 'assistant', content: 'ack' }, { role: 'user', content: 'latest' }] as any;
   const MARKUP = '<tool_call>\n<function=Read>\n<parameter=file_path>\n/x\n</parameter>\n</function>\n</tool_call>';
-  const GOOD = '## Goal\nThe user asked about the old goal and its large file contents. '.repeat(4);
+  const GOOD = '## Objective\nThe user asked about the old goal and its large file contents. '.repeat(4);
 
   // `force` = the engine itself refused the request as too long (the only caller that forces).
   async function run(steps: any[], force = true) {
@@ -108,7 +108,7 @@ describe('junk summaries are refused', () => {
     const r = await run([{ text: MARKUP }, { text: GOOD }]);
     expect(r.result).toBe(true);
     expect(r.calls).toHaveLength(2);
-    expect((r.session as any).history[0].content).toContain('Goal');
+    expect((r.session as any).history[0].content).toContain('Objective');
   });
   it('a good first summary costs no retry', async () => {
     const r = await run([{ text: GOOD }]);
