@@ -30,9 +30,9 @@ export interface SettingSpec {
 }
 
 /** Claude Code's effort levels (the same list the picker offers). */
-export const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max', 'auto'];
+const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max', 'auto'];
 /** Both vocabularies of permission mode: Claude Code chats (the badge's names) and assistant chats. */
-export const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass', 'ask', 'auto-edit', 'full-auto'];
+const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass', 'ask', 'auto-edit', 'full-auto'];
 const SEALED_MODE = /^\d{1,9}:(normal|auto-accept|plan|auto|bypass|ask|auto-edit|full-auto)$/;
 
 /** WHY these numbers: the note limit is the app's own (session:set-note refuses more than 8000); the project description limit is PROJECT_DESCRIPTION_MAX (shared/artifacts/types.ts, 200, copied here so the Mesh imports nothing of the app). */
