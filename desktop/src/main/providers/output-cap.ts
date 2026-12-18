@@ -44,6 +44,13 @@ export function outputCapFor(type: ProfileProviderType | null | undefined, publi
   return typeof window === 'number' && window > 0 ? Math.max(1, Math.min(wanted, Math.floor(window / 2))) : wanted;
 }
 
+/** The model's own published output maximum (capped like the cap itself), or undefined when the catalog has none.
+ *  WHY separate from outputCapFor (review F3): the cap can be a guess (32k for an unknown OpenRouter model) or lowered
+ *  (half a local window); a cut-off retry may only be raised toward the REAL maximum, never past it. */
+export function publishedOutputMax(publishedMax: number | null | undefined): number | undefined {
+  return typeof publishedMax === 'number' && publishedMax > 0 ? Math.min(publishedMax, OWN_KEY_CEILING) : undefined;
+}
+
 /** The most a thinking budget may take: half the cap, leaving at least 1,024 for the answer.
  *  WHY (opencode https://github.com/sst/opencode/blob/dev/packages/ai/src/protocols/shared.ts fitThinkingBudget: "thinking counts against the output limit, so a budget
  *  near it leaves the answer, a tool call, or a summary without room"; pi: keep >= 1,024 for the reply).

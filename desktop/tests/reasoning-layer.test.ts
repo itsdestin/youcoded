@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import {
-  clampLevel, lowestEffort, levelsListedInError, isReasoningLevelRejection, retryLevelAfterRejection, normalizeLevels,
+  clampLevel, lowestEffort, levelsListedInError, isReasoningLevelRejection, normalizeLevels,
   factsFromOpenRouter, factsFromModelsDev, factsFromChatGpt, factsForLocalModel,
   resolveRequestReasoning, planFor, budgetFor, anthropicBodyFixup, optionsKeyOf, mergeProviderOptions, helperReasoning,
 } from '../src/main/harness/reasoning';
@@ -43,11 +43,6 @@ describe('the effort ladder', () => {
     expect(isReasoningLevelRejection("Invalid value: 'xhigh' for reasoning_effort. Supported values are: 'low'")).toBe(true);
     expect(isReasoningLevelRejection('Rate limit exceeded')).toBe(false);
     expect(isReasoningLevelRejection('Invalid value for temperature')).toBe(false);
-  });
-  it('retries at the nearest listed level, or from the model facts when none is listed', () => {
-    expect(retryLevelAfterRejection('xhigh', 'reasoning_effort not supported, supported levels: low, high', undefined)).toBe('high');
-    expect(retryLevelAfterRejection('xhigh', 'reasoning_effort not supported', facts({ levels: ['low', 'medium'] }))).toBe('medium');
-    expect(retryLevelAfterRejection('high', 'reasoning_effort not supported', undefined)).toBeUndefined();
   });
 });
 
@@ -141,9 +136,9 @@ describe('what each provider is sent', () => {
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'medium' })).toEqual({ openrouter: { reasoning: { effort: 'medium' } } });
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'off' })).toEqual({ openrouter: { reasoning: { effort: 'none' } } });
     const claude = facts({ levels: ['low', 'high'], canTurnOff: false });
-    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { textVerbosity: 'high' } });
+    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { verbosity: 'high' } });
     // "off" on OpenRouter Claude falls to the lowest level, never a reasoning field
-    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'off' })).toEqual({ openrouter: { textVerbosity: 'low' } });
+    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'off' })).toEqual({ openrouter: { verbosity: 'low' } });
   });
   it('DeepSeek and custom endpoints: reasoning_effort; DeepSeek/Kimi also get the thinking toggle', () => {
     const f = facts({ levels: ['low', 'high', 'max'], canTurnOff: true });
@@ -282,10 +277,12 @@ describe('the session sends the options and shows summaries', () => {
     expect(seen[0]).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } }); // Auto: summaries, no level
     expect(thinking).toEqual(['Checking the file first.']);
     chat = 'high';
-    session.stepEffortOverride = 'off';
+    // WHY the Keep-going flag: the public per-step field was removed (review F12); a thinking-retry is the one real source of an override.
+    // On Anthropic it keeps thinking ON at the lowest level (no mid-turn off/on switch, review F11), even for a model that could turn off.
+    (session as any).resumeThinkingOff = true;
     await session.send('again');
-    expect(seen[1]).toEqual({ anthropic: { thinking: { type: 'disabled' } } });
-    session.stepEffortOverride = undefined;
+    expect(seen[1].anthropic.effort).toBe('low');
+    expect(seen[1].anthropic.thinking.type).toBe('adaptive');
     await session.send('third');
     expect(seen[2].anthropic.effort).toBe('high');
   });

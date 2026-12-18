@@ -125,7 +125,13 @@ describe('thinkingRefusal (rule 6 detection)', () => {
     ['messages.1.content.0.thinking.signature: Invalid `signature` in `thinking` block', 'signature'],
     ["Item 'rs_123' of type 'reasoning' was provided without its required following item.", 'signature'],
     ['Unrecognized request argument supplied: reasoning_content', 'field'],
+    ['messages.2.reasoning: Extra inputs are not permitted', 'field'],
   ])('%s', (message, kind) => expect(thinkingRefusal(new Error(message))).toBe(kind));
+  it.each([
+    "Unsupported value: 'reasoning.effort' does not support 'xhigh' with this model.",
+    "400 reasoning_effort is not supported for this model, supported values are: low, medium, high",
+    "Invalid value: 'max'. Supported values are: 'low', 'medium', 'high' (param: reasoning.effort)",
+  ])('review F9: a refused thinking LEVEL is not a refused replay (%s)', (message) => expect(thinkingRefusal(new Error(message))).toBeNull());
   it('ignores unrelated errors and a MISSING Gemini signature', () => {
     expect(thinkingRefusal(new Error('rate limited'))).toBeNull();
     expect(thinkingRefusal(new Error('Function call is missing a thought_signature'))).toBeNull();

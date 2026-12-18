@@ -1,7 +1,7 @@
 // Capability profiles (spec §4.1, decisions 2/9). Resolved in THREE layers so a
 // known model gets curated tuning, an unknown one gets a safe fallback, and the
 // harness NEVER branches on a model-name string (only the registry matcher does).
-import { outputCapFor } from '../providers/output-cap';
+import { outputCapFor, publishedOutputMax } from '../providers/output-cap';
 import { KNOWN_MODELS, matchKnownModel, type KnownModelEntry } from './known-models';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS } from './specialists/limits';
 import { UNKNOWN_CLOUD_WINDOW, UNKNOWN_LOCAL_WINDOW } from './compaction';
@@ -55,6 +55,8 @@ export interface CapabilityProfile {
    *  published maximum on a user's own key, 32k on OpenRouter). Absent = the
    *  harness manifest's limits.maxTokens, as before. */
   outputCap?: number;
+  /** The catalog's published maximum reply size for this model, when it has one (never a guess). A cut-off retry's boost stops here. */
+  modelMaxOutput?: number;
   /** May the model-invoked Task tool be attached, to
    *  spawn a specialist subagent? Spec decision 4: a weak/unverified
    *  orchestrator does not actually parallelize delegated work — it
@@ -541,14 +543,14 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     // (output-cap.ts).
     // WHY the window is passed: a custom endpoint's cap is limited to half its window (output-cap.ts); cloud types ignore it.
     const outputCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
-    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}) };
+    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
   }
   const base = localFallback(d.contextLength);
   const known = matchKnownModel(d.modelId, registry);   // LAYER 2 overlay
   // WHY (2026-12-18): a local model now writes up to 32k per step when its window allows (was the manifest's 16k):
   // half the window at most, so a 32k-window model gets 16k and keeps room for the chat. See output-cap.ts.
   const localCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
-  const outputCapPart = localCap !== undefined ? { outputCap: localCap } : {};
+  const outputCapPart = { ...(localCap !== undefined ? { outputCap: localCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
   if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...outputCapPart };
   return {
     maxToolPresentation: known.maxToolPresentation ?? base.maxToolPresentation,

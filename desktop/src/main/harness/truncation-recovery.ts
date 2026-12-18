@@ -41,6 +41,7 @@
 // unpublishable; and DeepSeek only REQUIRES reasoning_content back when the turn made
 // tool calls, which a thinking-only step never does.
 import { boostedOutputCap } from '../providers/output-cap';
+import type { EffortLevel } from '../../shared/reasoning-types';
 
 const MAX_TRUNCATION_RECOVERIES = 2;
 
@@ -48,7 +49,7 @@ const MAX_TRUNCATION_RECOVERIES = 2;
  *  contract with the reasoning layer: it turns thinking off for THIS request only.
  *  `maxTokensOverride` replaces the planned output cap for this request only (the
  *  window room still clamps it, see runStreamOnce). */
-export interface StepOptions { stepEffortOverride?: 'off'; maxTokensOverride?: number }
+export interface StepOptions { stepEffortOverride?: EffortLevel; maxTokensOverride?: number }
 
 /** What one turn has already spent on recovery. One object per turn. */
 export interface RecoveryState {
@@ -129,10 +130,15 @@ export function truncationRecovery(step: CutOffStep, state: RecoveryState): Trun
   return { kind: 'retry-without-thinking' };
 }
 
-/** The retry's request options: thinking off, and (only when a cap is being sent at all) a bigger one.
- *  `modelMax` null/absent = unknown, so the 2x / 32k ceiling alone applies. */
-export function retryWithoutThinkingOptions(cap: number | undefined, modelMax?: number | null): StepOptions {
-  const opts: StepOptions = { stepEffortOverride: 'off' };
+/** The retry's request options: less thinking, and (only when a cap is being sent at all) a bigger cap.
+ *  `modelMax` null/absent = unknown, so the 2x / 32k ceiling alone applies.
+ *  `effort`: what to ask for. Default 'off'. `null` = no thinking change is possible or useful
+ *  (the model's facts are unknown, or the lowest level equals the chat's own), so only the cap is raised.
+ *  WHY (review F5/F6/F11): the session decides this per model (SessionReasoning.retryEffort); an "off" for a model
+ *  that cannot turn off, or an identical request, was a wasted full-allowance retry or a 400. */
+export function retryWithoutThinkingOptions(cap: number | undefined, modelMax?: number | null, effort: EffortLevel | null = 'off'): StepOptions {
+  const opts: StepOptions = {};
+  if (effort !== null) opts.stepEffortOverride = effort;
   if (cap !== undefined) opts.maxTokensOverride = boostedOutputCap(cap, 1, modelMax);
   return opts;
 }
@@ -158,6 +164,10 @@ export function reasoningMetadataIsSigned(metadata: unknown): boolean {
     if (!bag || typeof bag !== 'object') continue;
     for (const [key, value] of Object.entries(bag as Record<string, unknown>)) {
       if (value && /signature|redacted|encrypted|itemid/i.test(key)) return true;
+      // WHY (review F12): OpenRouter carries Claude/Gemini signatures inside `reasoning_details` entries
+      // ({ type: 'reasoning.encrypted' | signature: '...' }), not as a top-level key of its bag.
+      if (key === 'reasoning_details' && Array.isArray(value)
+        && value.some((d: any) => !!d && (!!d.signature || d.type === 'reasoning.encrypted' || typeof d.data === 'string'))) return true;
     }
   }
   return false;

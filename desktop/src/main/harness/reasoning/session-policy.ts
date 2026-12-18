@@ -85,6 +85,31 @@ export class SessionReasoning {
     return out;
   }
 
+  /**
+   * The thinking level a "retry with less thinking" should ask for, or `undefined` when no level would make the
+   * request any different from the chat's own (F5/F6/F11 of the 2026-12-18 review).
+   * WHY each rule:
+   *  - nothing known about the model -> undefined: never guess an "off" form (Claude Opus 5.5 and Fable answer 400 to
+   *    `thinking:disabled`); the retry then only raises the reply cap.
+   *  - Anthropic -> the lowest LEVEL, never "off": Anthropic does not allow thinking to be switched off and on again in
+   *    the middle of one assistant turn (a tool loop), so the retry keeps thinking on, at its weakest.
+   *  - everyone else -> "off" when the model can turn it off, else its lowest level.
+   *  - the request is compared with what the chat's own level would send; identical = a wasted full-allowance retry.
+   */
+  async retryEffort(o: { model: LanguageModel; maxOutputTokens?: number }): Promise<EffortLevel | undefined> {
+    if (!this.wiring) return undefined;
+    const b = this.binding();
+    const facts = await this.factsOf(b);
+    const provider = this.provider();
+    if (!facts || !provider) return undefined;
+    const candidate: EffortLevel | undefined = provider === 'anthropic' ? facts.levels[0] : lowestEffort(facts);
+    if (!candidate) return undefined;
+    const build = (effort: ChatEffort) => JSON.stringify(resolveRequestReasoning({
+      facts, provider, modelId: b.modelId, effort, maxOutputTokens: o.maxOutputTokens, optionsKey: optionsKeyOf(o.model),
+    }));
+    return build(candidate) === build(this.wiring.chatEffort()) ? undefined : candidate;
+  }
+
   /** Merge into a request's own providerOptions (the request's own values win on a clash). */
   merge(base: ReasoningProviderOptions | undefined, extra: ReasoningProviderOptions): ReasoningProviderOptions | undefined {
     return Object.keys(extra).length === 0 ? base : mergeProviderOptions(base, extra);

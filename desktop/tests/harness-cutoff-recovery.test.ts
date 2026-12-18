@@ -67,6 +67,10 @@ describe('truncationRecovery decisions', () => {
     expect(reasoningMetadataIsSigned({ openai: { itemId: 'rs_1', reasoningEncryptedContent: 'x' } })).toBe(true);
     expect(reasoningMetadataIsSigned({ anthropic: { signature: '' } })).toBe(false);
     expect(reasoningMetadataIsSigned(undefined)).toBe(false);
+    // review F12: OpenRouter's signatures live inside reasoning_details entries
+    expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.text', text: 'x', signature: 'S' }] } })).toBe(true);
+    expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.encrypted', data: 'abc' }] } })).toBe(true);
+    expect(reasoningMetadataIsSigned({ openrouter: { reasoning_details: [{ type: 'reasoning.text', text: 'plain' }] } })).toBe(false);
     expect(helperCutOffNote('max_tokens')).toContain('cut off');
     expect(helperCutOffNote('end_turn')).toBeNull();
   });
@@ -108,18 +112,20 @@ describe('HarnessSession cut-off recovery', () => {
     expect(lastStop(events)).toBe('end_turn');
   });
 
-  it('Claude-shaped signed thinking: one retry with thinking off and a boosted cap, no note', async () => {
+  it('Claude-shaped signed thinking: one retry with a boosted cap, no note, and no "off" form when nothing is known about the model (review F5)', async () => {
     const prompts: any[] = [];
     const signed = [{ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'hmm', providerMetadata: { anthropic: { signature: 'sig' } } }, { type: 'reasoning-end', id: 'r' }];
     const model = playing(prompts, stream(...signed, finishChunk('length')), stream(...textChunks('a', 'answer'), finishChunk('stop')));
-    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000, maxOutputTokens: 8_000 });
+    // No published maximum: the cap is a 32k guess, so the retry may be raised.
+    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000 });
     const session = new HarnessSession(makeOpts({ profile, contextLength: 1_000_000 }), async () => model as any);
     const events = collect(session);
     await session.send('go');
     expect(prompts).toHaveLength(2);
-    expect(prompts[1].reasoning).toBe('none');
-    expect(prompts[1].maxOutputTokens).toBe(16_000);   // 8000 doubled
-    expect(prompts[0].maxOutputTokens).toBe(8_000);
+    expect(prompts[1].reasoning).toBeUndefined();   // WHY: nothing says this model can turn thinking off; Opus 5.5 / Fable answer 400 to it
+    expect(prompts[1].providerOptions).toBeUndefined();
+    expect(prompts[0].maxOutputTokens).toBe(32_000);
+    expect(prompts[1].maxOutputTokens).toBe(64_000);
     expect(JSON.stringify(prompts[1].prompt)).not.toContain('Stop deliberating');
     expect(lastStop(events)).toBe('end_turn');
   });
@@ -136,7 +142,8 @@ describe('HarnessSession cut-off recovery', () => {
     expect(canKeepGoing('thinking_exhausted')).toBe(true);
     await session.continueTurn();
     expect(prompts).toHaveLength(3);
-    expect(prompts[2].reasoning).toBe('none');
+    expect(prompts[2].reasoning).toBeUndefined();   // unknown model: no "off" form is sent (review F5); only the cap can rise
+    expect(prompts[2].maxOutputTokens).toBeGreaterThan(prompts[0].maxOutputTokens);
     expect(lastStop(events)).toBe('end_turn');
   });
 
@@ -144,11 +151,77 @@ describe('HarnessSession cut-off recovery', () => {
     const prompts: any[] = [];
     const cutCall = stream(...[{ type: 'tool-input-start', id: 'w', toolName: 'Write' }, { type: 'tool-input-delta', id: 'w', delta: '{"file_path":"/a' }], finishChunk('length'));
     const model = playing(prompts, cutCall, stream(...textChunks('a', 'ok'), finishChunk('stop')));
-    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000, maxOutputTokens: 8_000 });
+    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000 });   // no published maximum: 32k guess
     const session = new HarnessSession(makeOpts({ profile, contextLength: 1_000_000 }), async () => model as any);
     await session.send('go');
     expect(prompts).toHaveLength(2);
-    expect(prompts[1].maxOutputTokens).toBe(16_000);
+    expect(prompts[1].maxOutputTokens).toBe(64_000);
+  });
+
+  it('review F3: a cap already at the model maximum is never boosted past it (tool cut-off, and thinking cut-off)', async () => {
+    const prompts: any[] = [];
+    const cutCall = stream(...[{ type: 'tool-input-start', id: 'w', toolName: 'Write' }, { type: 'tool-input-delta', id: 'w', delta: '{"file_path":"/a' }], finishChunk('length'));
+    const model = playing(prompts, cutCall, stream(...textChunks('a', 'ok'), finishChunk('stop')));
+    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000, maxOutputTokens: 8_000 });   // OpenRouter's cap IS the model max
+    const session = new HarnessSession(makeOpts({ profile, contextLength: 1_000_000 }), async () => model as any);
+    await session.send('go');
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1].maxOutputTokens).toBe(8_000);
+    // Thinking cut-off at the maximum, nothing known about turning thinking off: the retry would be identical, so the turn ends honestly.
+    const prompts2: any[] = [];
+    const signed = [{ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'hmm', providerMetadata: { anthropic: { signature: 'sig' } } }, { type: 'reasoning-end', id: 'r' }];
+    const model2 = playing(prompts2, stream(...signed, finishChunk('length')));
+    const s2 = new HarnessSession(makeOpts({ profile, contextLength: 1_000_000 }), async () => model2 as any);
+    const events = collect(s2);
+    await s2.send('go');
+    expect(prompts2).toHaveLength(1);   // review F6: no identical full-allowance retry
+    expect(lastStop(events)).toBe('thinking_exhausted');
+  });
+
+  // ---- review fixes (F2, F5, F6, F11, F12) -------------------------------------------------------------------
+  const signedCut = () => stream(...[{ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'hmm', providerMetadata: { anthropic: { signature: 'sig' } } }, { type: 'reasoning-end', id: 'r' }], finishChunk('length'));
+  const claudeSession = (model: any, levels: string[], canTurnOff: boolean) => new HarnessSession(makeOpts({
+    binding: { providerId: 'anthropic', modelId: 'claude-opus-4-8' },
+    profile: resolveProfile({ providerType: 'anthropic', modelId: 'claude-opus-4-8', contextLength: 1_000_000, maxOutputTokens: 8_000 }),
+    contextLength: 1_000_000,
+    reasoning: { factsFor: async () => ({ levels, canTurnOff, control: 'effort' }) as any, chatEffort: () => 'auto' },
+  }), async () => model as any);
+
+  it('review F11/F5: on Anthropic the thinking-retry keeps thinking ON at the lowest level, never the disabled form', async () => {
+    const prompts: any[] = [];
+    const model = playing(prompts, signedCut(), stream(...textChunks('a', 'answer'), finishChunk('stop')));
+    // A model that COULD be switched off still gets no mid-turn off/on switch.
+    const session = claudeSession(model, ['low', 'medium', 'high'], true);
+    await session.send('go');
+    expect(prompts).toHaveLength(2);
+    expect(JSON.stringify(prompts[1].providerOptions)).not.toContain('disabled');
+    expect(prompts[1].providerOptions.anthropic.effort).toBe('low');
+  });
+
+  it('review F6: when less thinking would send the identical request and the cap cannot rise, no identical retry is made', async () => {
+    const prompts: any[] = [];
+    const model = playing(prompts, signedCut());
+    const session = claudeSession(model, [], false);   // no levels, cannot turn off: "off" resolves to the same request
+    const events = collect(session);
+    await session.send('go');
+    expect(prompts).toHaveLength(1);
+    expect(lastStop(events)).toBe('thinking_exhausted');
+  });
+
+  it('review F2: a boosted cap the provider refuses ("can only afford N") is not resent', async () => {
+    const prompts: any[] = [];
+    const cutCall = stream(...[{ type: 'tool-input-start', id: 'w', toolName: 'Write' }, { type: 'tool-input-delta', id: 'w', delta: '{"file_path":"/a' }], finishChunk('length'));
+    let i = 0;
+    const model = new MockLanguageModelV4({ doStream: async (o: any) => {
+      prompts.push(o);
+      if (i++ === 0) return { stream: simulateReadableStream({ chunks: cutCall }) };
+      if (i === 2) throw Object.assign(new Error('This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can only afford 20000.'), { statusCode: 402 });
+      return { stream: simulateReadableStream({ chunks: stream(...textChunks('a', 'ok'), finishChunk('stop')) }) };
+    } });
+    const profile = resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: 1_000_000 });   // 32k guess -> boosted to 64k
+    const session = new HarnessSession(makeOpts({ profile, contextLength: 1_000_000 }), async () => model as any);
+    await session.send('go');
+    expect(prompts.map(p => p.maxOutputTokens)).toEqual([32_000, 64_000, 19_936]);
   });
 
   it('Stop during the no-thinking retry ends the turn cleanly (user-interrupt, no turn-complete)', async () => {

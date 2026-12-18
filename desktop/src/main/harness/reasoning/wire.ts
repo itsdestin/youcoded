@@ -150,12 +150,13 @@ function google(facts: ReasoningFacts, plan: Plan, max: number | undefined): Rea
 // Claude through OpenRouter gets NO `reasoning` field at all: any such field makes OpenRouter emit
 // `thinking:disabled`, a 400 on tool-continuation turns (Hermes https://github.com/NousResearch/hermes-agent/blob/main/plugins/model-providers/openrouter/__init__.py:183, #42991).
 // Its effort travels as the top-level `verbosity`, which OpenRouter maps to Anthropic's output_config.effort (#43432).
-// The openai-compatible client sends unknown keys of providerOptions.openrouter verbatim and reads
-// `textVerbosity` as `verbosity`.
+// WHY `verbosity` and not `textVerbosity` (review F4): OpenRouter goes through @openrouter/ai-sdk-provider, which spreads
+// providerOptions.openrouter into the request body VERBATIM (its doGenerate/doStream), so the key must be the wire name.
+// The old openai-compatible client renamed `textVerbosity`; this plug-in does not, and would have sent an unknown key.
 function openrouter(plan: Plan, modelId: string): ReasoningProviderOptions {
   if (plan.kind === 'auto') return {};
   if (modelId.startsWith('anthropic/')) {
-    return plan.kind === 'level' ? { openrouter: { textVerbosity: plan.level === 'minimal' ? 'low' : plan.level } } : {};
+    return plan.kind === 'level' ? { openrouter: { verbosity: plan.level === 'minimal' ? 'low' : plan.level } } : {};
   }
   if (plan.kind === 'off') return { openrouter: { reasoning: { effort: 'none' } } };
   return { openrouter: { reasoning: { effort: plan.level } } };

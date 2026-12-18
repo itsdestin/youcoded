@@ -9,6 +9,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { keptStepContent } from '../src/main/harness/reasoning-history';
 import { providerCostFromMetadata, servedByFromMetadata } from '../src/main/harness/pricing';
 import { cacheTokensForStep } from '../src/main/harness/cache-usage';
+import { resolveRequestReasoning } from '../src/main/harness/reasoning/wire';
 
 const DETAIL = { type: 'reasoning.text', text: 'I should read the file', format: 'anthropic-claude-v1', signature: 'SIG-OR-1', index: 0 };
 const sse = (...chunks: unknown[]) => new Response(
@@ -75,5 +76,33 @@ describe('OpenRouter plug-in round trip', () => {
     const h = new Headers(heads[0]);
     expect(h.get('http-referer')).toBe('https://youcoded.ai');
     expect(h.get('x-title')).toBe('YouCoded');
+  });
+});
+
+// Review F4: what the thinking layer hands the plug-in must be the names OpenRouter reads. The plug-in spreads
+// providerOptions.openrouter into the body verbatim, so only the wire names work.
+describe('thinking options reach the real OpenRouter request body through the plug-in', () => {
+  const run = async (modelId: string, providerOptions: any) => {
+    const bodies: any[] = [];
+    const fetchMock = (async (_u: any, init: any) => { bodies.push(JSON.parse(init.body));
+      return sse({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }] }); }) as any;
+    const model = createOpenRouter({ apiKey: 'k', fetch: fetchMock })(modelId);
+    await streamText({ model, messages: [{ role: 'user', content: 'go' }], providerOptions }).consumeStream();
+    return bodies[0];
+  };
+  const facts = (over: any = {}) => ({ levels: ['low', 'medium', 'high'], canTurnOff: false, control: 'effort', ...over });
+
+  it('Claude: the level is sent as top-level `verbosity`, with no reasoning field and no unknown key', async () => {
+    const options = resolveRequestReasoning({ facts: facts() as any, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' });
+    const body = await run('anthropic/claude-opus-4.8', options);
+    expect(body.verbosity).toBe('high');
+    expect(body.textVerbosity).toBeUndefined();
+    expect(body.reasoning).toBeUndefined();
+  });
+  it('other models: reasoning:{effort} and the "off" form reach the body', async () => {
+    const level = await run('deepseek/deepseek-v4', resolveRequestReasoning({ facts: facts() as any, provider: 'openrouter', modelId: 'deepseek/deepseek-v4', effort: 'medium' }));
+    expect(level.reasoning).toEqual({ effort: 'medium' });
+    const off = await run('deepseek/deepseek-v4', resolveRequestReasoning({ facts: facts({ canTurnOff: true }) as any, provider: 'openrouter', modelId: 'deepseek/deepseek-v4', effort: 'off' }));
+    expect(off.reasoning).toEqual({ effort: 'none' });
   });
 });

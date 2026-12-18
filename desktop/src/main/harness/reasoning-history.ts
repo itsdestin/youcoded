@@ -255,7 +255,12 @@ export function thinkingRefusal(error: unknown): 'signature' | 'field' | null {
   // A MISSING Gemini signature is the opposite problem (we dropped it); never "heal" that by dropping more.
   if (/missing a? ?thought_?signature/i.test(text)) return null;
   if (/invalid\s+`?signature`?|thinking\.signature|signature[^.]{0,40}\bthinking\b|thought_?signature|cannot be modified|expected `?thinking`? or `?redacted_thinking`?|of type 'reasoning'|reasoning item|required following item|without its required/i.test(text)) return 'signature';
-  if (/(reasoning_content|reasoning_details|\breasoning\b)[^.]{0,60}(not allowed|not permitted|unknown|unrecognized|unsupported|extra inputs|unexpected)|(unknown|unrecognized|unexpected|extra)[^.]{0,40}(reasoning_content|reasoning_details|\breasoning\b)/i.test(text)) return 'field';
+  // WHY the early exit (review F9): a refused thinking LEVEL ("Unsupported value: 'reasoning.effort' ...", "reasoning_effort
+  // is not supported", a thinking-level 400) is handled by the effort ladder's own retry; mistaking it for a refused REPLAY
+  // would strip every kept thinking block and mark the route as refusing thinking until the app restarts.
+  if (/reasoning[._\s-]?(effort|summary|enabled|max_tokens)|thinking[._\s-]?(level|budget)|\beffort\b/i.test(text)) return null;
+  // Only a refused message FIELD counts: reasoning_content / reasoning_details, or `reasoning` inside a messages path.
+  if (/(reasoning_content|reasoning_details|messages?[\w.\[\]-]{0,30}\breasoning\b)[^.]{0,60}(not allowed|not permitted|unknown|unrecognized|unsupported|extra inputs|unexpected)|(unknown|unrecognized|unexpected|extra)[^.]{0,40}(reasoning_content|reasoning_details)/i.test(text)) return 'field';
   return null;
 }
 

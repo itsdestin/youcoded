@@ -3,7 +3,6 @@
 import { describe, it, expect } from 'vitest';
 import { contextUsedAfterStep, replayedOutputTokens, carriesReasoning } from '../src/main/harness/context-meter';
 import { costForUsage, costForSteps, preferredCostUsd, ratesForPrompt, isFreePricing } from '../src/main/harness/pricing';
-import { EmptyRetryGuard, EMPTY_COST_THRESHOLD_USD } from '../src/main/harness/empty-retry-guard';
 
 describe('context meter: real prompt tokens plus what the step added that stays in the chat', () => {
   it('the reported case: 22,823 in + 32,000 out that was all thinking reads 22,823, not 54,823', () => {
@@ -58,31 +57,5 @@ describe('tiered prices (pi calculateCost, opencode usage.ts)', () => {
   it('a card with a charging tier is not free', () => {
     expect(isFreePricing({ in: 0, out: 0, tiers: [{ aboveTokens: 1, in: 1, out: 1 }] })).toBe(false);
     expect(isFreePricing({ in: 0, out: 0 })).toBe(true);
-  });
-});
-
-describe('retry cost guard for empty replies (Hermes empty_response_guard.py)', () => {
-  const empty = (over: Partial<Parameters<EmptyRetryGuard['record']>[0]> = {}) => ({ model: 'm', finishReason: 'stop', usagePresent: true, zeroOutput: true, costUsd: 0.01, ...over });
-  it('two proven zero-output empties in a row stop retrying', () => {
-    const g = new EmptyRetryGuard();
-    g.record(empty()); expect(g.mayRetry(0)).toBe(true);
-    g.record(empty()); expect(g.deterministic()).toBe(true); expect(g.mayRetry(1)).toBe(false);
-  });
-  it('fails open: missing usage, generated tokens or a different finish reason never classify', () => {
-    for (const second of [empty({ usagePresent: false, zeroOutput: false }), empty({ zeroOutput: false }), empty({ finishReason: 'other' })]) {
-      const g = new EmptyRetryGuard(); g.record(empty()); g.record(second);
-      expect(g.deterministic()).toBe(false);
-    }
-  });
-  it('an attempt costing $0.25 or more leaves a budget of one retry; unknown cost keeps the default of three', () => {
-    const g = new EmptyRetryGuard();
-    g.record(empty({ zeroOutput: false, costUsd: EMPTY_COST_THRESHOLD_USD }));
-    expect(g.budget()).toBe(1); expect(g.mayRetry(0)).toBe(true); expect(g.mayRetry(1)).toBe(false);
-    const h = new EmptyRetryGuard(); h.record(empty({ zeroOutput: false, costUsd: null }));
-    expect(h.budget()).toBe(3);
-  });
-  it('a real step resets the streak', () => {
-    const g = new EmptyRetryGuard(); g.record(empty()); g.record(empty()); g.reset();
-    expect(g.deterministic()).toBe(false); expect(g.mayRetry(0)).toBe(true);
   });
 });

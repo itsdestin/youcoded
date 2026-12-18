@@ -41,7 +41,7 @@ const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
   keptStepContent, holdsThinking, withoutThinkingMessage, withoutThinking, tagThinkingRoute, thinkingRouteOf,
-  routeKey as thinkingRouteKey, thinkingRefusal, rememberThinkingRefusal, thinkingRefusedFor, type ThinkingRoute,
+  routeKey as thinkingRouteKey, thinkingRefusal, carryableReasoning, rememberThinkingRefusal, thinkingRefusedFor, type ThinkingRoute,
 } from './reasoning-history';
 import {
   AcceptedHistoryCapture,
@@ -272,7 +272,6 @@ import { log } from '../logger';
 // Limits and honest-numbers pieces (plan 2026-12-18 §2/§4/§5). Logic lives in these modules; this file only calls them.
 import { capRetryFor } from './output-cap-retry';
 import { contextUsedAfterStep, carriesReasoning } from './context-meter';
-import { EmptyRetryGuard } from './empty-retry-guard';
 import { silentOverflowKind } from '../providers/overflow-patterns';
 import { SilentContextOverflow } from '../providers/context-overflow';
 
@@ -1055,6 +1054,11 @@ export class HarnessSession extends EventEmitter {
     // this turn (output-cap-retry.ts); never raised above the profile's own cap.
     return this.turnCapOverride !== undefined ? Math.min(base, this.turnCapOverride) : base;
   }
+  /** The reply cap this step asks for: a recovery's boost when one is set, never above a cap the provider lowered this turn. */
+  private get requestedCap(): number {
+    const o = this.stepOptions.maxTokensOverride;
+    return o !== undefined ? Math.min(o, this.turnCapOverride ?? Infinity) : this.maxOutputTokens;
+  }
   /** A reply cap a provider refusal lowered, for the rest of the current turn only (cleared when the next turn starts). */
   private turnCapOverride: number | undefined;
   /** What the failed stream attempt that just threw had spent: null when it never produced a chunk (an HTTP-level
@@ -1148,14 +1152,7 @@ export class HarnessSession extends EventEmitter {
 
   /** This chat's thinking policy (reasoning/session-policy.ts): picks the provider options for every request. */
   private reasoningPolicy: SessionReasoning;
-  /**
-   * One-step thinking override. The effort a request uses is `stepEffortOverride ?? chatEffort`, and
-   * 'off' means the provider's "off" form, or the model's lowest level when it cannot be switched
-   * off (reasoning/wire.ts documents the contract). Set by the recovery code to retry a step whose
-   * allowance went on thinking; WHOEVER SETS IT CLEARS IT (set undefined) once that step is done, so
-   * it never leaks into the next step or into helpers (titles and summaries use the lowest level anyway).
-   */
-  stepEffortOverride?: EffortLevel;
+  // WHY no public per-step effort field (review F12): `stepOptions.stepEffortOverride` is the single source of a one-step override.
 
   constructor(private opts: HarnessSessionOpts, private modelFactory: ModelFactory) {
     super();
@@ -2312,23 +2309,45 @@ export class HarnessSession extends EventEmitter {
   /** A step stopped at the output limit with nothing runnable: queue what the recovery asks for
    *  (a note, or a no-thinking bigger-cap retry) and withdraw any cut-off tool card.
    *  Returns 'continue' when the loop should ask again, else the reason the turn ends with. */
-  private recoverTruncation(step: StepResult, state: ReturnType<typeof newRecoveryState>): 'continue' | 'max_tokens' | 'thinking_exhausted' {
+  private async recoverTruncation(step: StepResult, state: ReturnType<typeof newRecoveryState>, model: LanguageModel): Promise<'continue' | 'max_tokens' | 'thinking_exhausted'> {
+    // WHY carryableReasoning is the single source for "can the thinking be carried as text" (review F8): it is
+    // route-aware (Claude, ChatGPT, Gemini and signed OpenRouter blocks never; a route that refused replayed thinking never).
+    // Anything it will not return is treated as signed, so those routes take the thinking-off retry.
+    const carry = carryableReasoning(step, this.thinkingRoute());
     const cut = truncationRecovery({ cutOffToolNames: step.pendingPreparing.map(p => p.toolName), maxTokens: this.maxOutputTokens,
-      wroteText: !!step.text?.trim(), reasoningText: step.reasoningText ?? '', reasoningSigned: step.reasoningSigned ?? false }, state);
+      wroteText: !!step.text?.trim(), reasoningText: carry ?? '', reasoningSigned: (step.reasoningSigned ?? false) || carry === undefined }, state);
     if (cut.kind === 'stop') return cut.reason;
-    this.withdrawOrphanedPreparing(step.pendingPreparing);
     if (cut.kind === 'retry-without-thinking') {
       // WHY no note: history is exactly what the failed request sent, and the retry differs only in its options.
-      // cap = the cap this provider is sent at all (ChatGPT sign-in sends none, so nothing to raise there);
-      // own-key providers already sit at the model's published maximum, so they pass it as the ceiling.
-      const own = ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '');
-      const cap = this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : this.maxOutputTokens;
-      this.pendingStepOptions = retryWithoutThinkingOptions(cap, own ? cap : null);
+      // WHY it may be refused (review F6): when less thinking would send the very same request and the cap cannot rise,
+      // a second full-allowance attempt only repeats the failure; end with the plain "used up its allowance" message + Keep going.
+      const retry = await this.thinkingRetryOptions(model);
+      if (!retry) return 'thinking_exhausted';
+      this.withdrawOrphanedPreparing(step.pendingPreparing);
+      this.pendingStepOptions = retry;
       return 'continue';
     }
-    if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '') ? this.maxOutputTokens : null) };
+    this.withdrawOrphanedPreparing(step.pendingPreparing);
+    // WHY the real model maximum (review F3): doubling a cap already at the model's own maximum is a 400.
+    if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, this.modelOutputMax()) };
     this.history.push(markAppGenerated({ role: 'user', content: cut.message })); this.historyOrigins.push(null); this.capture.mutated();
     return 'continue';
+  }
+
+  /** The model's own output maximum when known: the catalog's figure, else (own-key providers) the cap, which already is it. null = unknown. */
+  private modelOutputMax(): number | null {
+    const own = ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '');
+    return this.profile.modelMaxOutput ?? (own ? this.maxOutputTokens : null);
+  }
+
+  /** Options for a "think less, write more" retry, or null when nothing would differ from the request that just failed.
+   *  cap = the cap this provider is sent at all (ChatGPT sign-in sends none, so nothing to raise there). */
+  private async thinkingRetryOptions(model: LanguageModel): Promise<StepOptions | null> {
+    const cap = this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : this.maxOutputTokens;
+    const effort = await this.reasoningPolicy.retryEffort({ model, maxOutputTokens: cap });
+    const opts = retryWithoutThinkingOptions(cap, this.modelOutputMax(), effort ?? null);
+    const raisesCap = opts.maxTokensOverride !== undefined && opts.maxTokensOverride > this.maxOutputTokens;
+    return effort === undefined && !raisesCap ? null : opts;
   }
 
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
@@ -3017,7 +3036,6 @@ export class HarnessSession extends EventEmitter {
     let turnReasoningTokens = 0;          // subset of turnUsage.outputTokens (usage record field `reasoningTokens`)
     const turnStepUsages: StepUsage[] = [];   // per request, so a tiered rate card is applied per request (pricing.ts costForSteps)
     let turnFailedEstimate = { inputTokens: 0, outputTokens: 0 };   // estimated usage of failed attempts, already inside turnUsage
-    const emptyGuard = new EmptyRetryGuard();
     /** Fold the usage of attempts that failed and were retried into this turn's total. */
     const foldFailedAttempts = () => {
       const f = this.takeFailedAttemptUsage();
@@ -3133,7 +3151,9 @@ export class HarnessSession extends EventEmitter {
     let consecutiveEmptySteps = 0;
     const recovery = newRecoveryState();   // what this turn has spent on cut-off recovery (truncation-recovery.ts)
     // WHY: Keep going after a thinking cut-off starts with thinking off and a bigger cap (see continueTurn).
-    this.pendingStepOptions = this.resumeThinkingOff ? retryWithoutThinkingOptions(this.profile.outputCap ?? this.opts.harness.limits?.maxTokens) : undefined;
+    // WHY resolved at the first step, where the model exists (review F3/F5/F6): the retry's options depend on the model's facts and real maximum.
+    let resumeRetryPending = this.resumeThinkingOff;
+    this.pendingStepOptions = undefined;
     this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
     let stopReason = 'end_turn';
     // Latest step's partial text — the ONLY thing the catch pushes to history
@@ -3230,6 +3250,7 @@ export class HarnessSession extends EventEmitter {
         // only wrapping the call would miss them (verified ai@7 facts).
         // WHY: all retries belong to this logical step, not newly allocated steps.
         let step: StepResult;
+        if (resumeRetryPending) { resumeRetryPending = false; this.pendingStepOptions = (await this.thinkingRetryOptions(model)) ?? undefined; }
         this.stepOptions = this.pendingStepOptions ?? {}; this.pendingStepOptions = undefined;   // one request's worth
         let overflowRetried = false;
         let imageRetried = false;
@@ -3276,7 +3297,8 @@ export class HarnessSession extends EventEmitter {
             }
             // Reply too large for the account or the window, and the provider says how large it can be: retry ONCE with that
             // cap (OpenRouter 402 "can only afford N"; "max_tokens too large"). A second refusal is the real error.
-            const capFix = replayable && !capRetried ? capRetryFor(err, this.maxOutputTokens) : null;
+            // WHY the cap actually sent: a boosted step's refusal is judged against the boosted number, not the base cap.
+            const capFix = replayable && !capRetried ? capRetryFor(err, this.requestedCap) : null;
             if (capFix) {
               capRetried = true;
               this.turnCapOverride = capFix.cap;
@@ -3472,13 +3494,11 @@ export class HarnessSession extends EventEmitter {
           // That is a normal quiet ending - the finished report starts the next turn - not a failed reply.
           if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
-          // Retry cost guard (plan decisions; Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/empty_response_guard.py): record this empty attempt so a re-ask that
-          // cannot help (two proven zero-output empties in a row) or costs too much (>= $0.25 per attempt, budget 1) stops.
-          emptyGuard.record({ model: turnModelId, finishReason: step.finishReason ?? 'undefined',
-            usagePresent: !!step.measuredUsage && step.usage.inputTokens > 0,
-            zeroOutput: !!step.measuredUsage && step.usage.inputTokens > 0 && step.usage.outputTokens === 0 && (step.usage.reasoningTokens ?? 0) === 0,
-            costUsd: turnFree ? null : costForUsage(step.usage, turnPricing) });
-          if (consecutiveEmptySteps === 1 && emptyGuard.mayRetry(0)) {
+          // WHY no Hermes cost guard here (review F7): this loop re-asks an empty reply exactly ONCE (count 1 below), so
+          // a guard that stops "two empties in a row" or caps retries at 1 after an expensive attempt can never
+          // refuse anything: the one-retry rule already is its strictest setting. It was removed rather than left
+          // as code that claims a protection it cannot give.
+          if (consecutiveEmptySteps === 1) {
             // WHY: a step that THOUGHT but wrote nothing gets told so before the plain retry (Hermes);
             // a bare retry sends the same request and tends to get the same silence.
             if ((step.reasoningText ?? '').trim() || step.reasoningSigned) {
@@ -3520,7 +3540,6 @@ export class HarnessSession extends EventEmitter {
           break;
         }
         consecutiveEmptySteps = 0;   // any real step re-arms the single retry
-        emptyGuard.reset();
         if (step.finishReason !== 'length') noteProgress(recovery);   // a step that got somewhere re-arms the thinking cut-off recovery
 
         if (step.toolCalls.length === 0) {
@@ -3531,7 +3550,7 @@ export class HarnessSession extends EventEmitter {
           // The report is already in history, so the continuation request carries both.
           if (absorbReadyMessage()) continue turnLoop;   // a ready human message still wins, as before
           if (step.finishReason === 'length') {
-            const cut = this.recoverTruncation(step, recovery);
+            const cut = await this.recoverTruncation(step, recovery, model);
             if (cut === 'continue') continue turnLoop;
             if (!background) {
               // thinking_exhausted is its own ending so the footer can say the plain truth (see AssistantTurnBubble).
@@ -4001,7 +4020,8 @@ export class HarnessSession extends EventEmitter {
       fixedCost: this.requestFixedCost(), summaryOverhead: Math.ceil(summarizePrompt().length / APPROX_CHARS_PER_TOKEN),
       // WHY the override: a recovery retry asks for a bigger cap for THIS request only; planContextBudget
       // still clamps it to the room the window has left.
-      maxTokens: this.stepOptions.maxTokensOverride ?? this.maxOutputTokens,
+      // WHY min with turnCapOverride (review F2): a boosted cap the provider refused ("can only afford N") must not be resent.
+      maxTokens: this.requestedCap,
       // WHY: the pre-request gate uses the provider's measured prefix when it
       // still matches this history. The sent reply cap must use that SAME
       // occupancy, not a lower chars/4 estimate that promises extra output.
@@ -4080,18 +4100,17 @@ export class HarnessSession extends EventEmitter {
     // WHY one override source: recovery's per-step options (thinking-off retry after a thinking-only cut-off)
     // win over the public field, and the reasoning layer maps 'off' per model — the lowest level where a model
     // cannot turn thinking off (Opus 5.5 answers 400 to "disabled").
-    const stepOverride = this.stepOptions.stepEffortOverride ?? this.stepEffortOverride;
+    const stepOverride = this.stepOptions.stepEffortOverride;
     const reasoningOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: streamArgs.maxOutputTokens, stepEffortOverride: stepOverride });
     if (Object.keys(reasoningOptions).length > 0) streamArgs.providerOptions = reasoningOptions;
-    // WHY the SDK's own switch only as a fallback: when the reasoning layer knows nothing about this model it
-    // returns no options, and the AI SDK's provider-neutral 'none' is then the only way to ask for thinking off.
-    else if (stepOverride === 'off') streamArgs.reasoning = 'none';
+    // WHY no fallback "off" (review F5): with no facts about the model nothing says it CAN turn thinking off, and
+    // Claude Opus 5.5 / Fable answer 400 to it. An unknown model's retry only gets the bigger cap (see recoverTruncation).
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
     let reasoningText = '';
     // WHY sniffed from the stream's own metadata: only the provider knows whether the thinking is signed.
-    let reasoningSigned = !!dispatchBinding;
+    let reasoningSigned = !!chatGptBinding;
     let outputChars = 0;
     const toolCalls: ToolCall[] = [];
     let interrupted = false;

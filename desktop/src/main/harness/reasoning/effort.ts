@@ -60,16 +60,3 @@ export function isReasoningLevelRejection(message: string): boolean {
   if (!/(reasoning[_ .-]?effort|reasoning\.effort|thinking[_ .-]?level|effort)/.test(t)) return false;
   return /(not supported|unsupported|invalid value|invalid_value|must be one of|supported values|supported levels|is not a valid)/.test(t);
 }
-
-/**
- * Where to retry after a refusal: the nearest listed level at or below the one sent, else the
- * nearest listed level, else the model's own nearest supported level. `undefined` = nothing sensible
- * to retry (the caller then lets the error through).
- */
-export function retryLevelAfterRejection(sent: ReasoningLevel, message: string, facts: ReasoningFacts | undefined): ReasoningLevel | undefined {
-  const listed = levelsListedInError(message);
-  const pool = listed.length > 0 ? listed : (facts?.levels ?? []);
-  if (pool.length === 0) return undefined;
-  const next = clampLevel(sent, pool);
-  return next === sent ? undefined : next;
-}
