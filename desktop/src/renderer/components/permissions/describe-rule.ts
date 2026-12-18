@@ -3,6 +3,7 @@ import { describeBashRule } from '../../../shared/bash-grant-shapes';
 import { narrowedGrantNote } from '../../../shared/bash-risky-variants';
 import { runsWhatComesIn } from '../../../shared/shell-words';
 import { wildcardGrantCovers } from '../../../shared/subject-glob';
+import { wildcardMatches } from '../../../shared/wildcard-match';
 
 export interface RuleDescription {
   /** Plain-language action, e.g. "Run" or "Create or overwrite". For a scoped
@@ -288,8 +289,16 @@ export function narrowedNote(rule: PermissionRule & { grantedAt?: string }): str
 
 /** A saved `bash` or `python3` with no script runs whatever it is given, so it stopped counting (subject-glob.ts). */
 export function anyTextNote(rule: PermissionRule): string | null {
-  if (rule.tool !== 'Bash' || rule.match !== 'exact' || rule.action !== 'allow' || rule.pattern === undefined || !runsWhatComesIn(rule.pattern)) return null;
-  return 'No longer used. This runs whatever it is given, so it now asks each time.';
+  if (rule.tool !== 'Bash' || rule.action !== 'allow' || rule.pattern === undefined) return null;
+  if (rule.match === 'exact') return runsWhatComesIn(rule.pattern) ? 'No longer used. This runs whatever it is given, so it now asks each time.' : null;
+  if (rule.match !== 'glob') return null;
+  // A wildcard ("Any poetry run command") still counts, but not for a program it names with no script (`poetry run python`). WHY an
+  // example: the row lists what it covers, and the sentence shows what it no longer does.
+  const front = rule.pattern.endsWith('*') ? rule.pattern.slice(0, -1).trimEnd() : null;
+  if (front === null) return null;
+  const example = [front, ...['python', 'bash', 'python3', 'node', 'sh'].map((name) => `${front} ${name}`.trim())]
+    .find((command) => command !== '' && wildcardMatches(rule.pattern!, command) && runsWhatComesIn(command));
+  return example ? `Still used, except for commands like “${example}”: those run any text they are given, so they now ask each time.` : null;
 }
 
 /** Older "Always allow downloading with curl/wget" rows still cover a download from ANY website. New download grants
