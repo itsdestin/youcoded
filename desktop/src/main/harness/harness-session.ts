@@ -4572,7 +4572,10 @@ export class HarnessSession extends EventEmitter {
         ...cacheTokens,
         ...(typeof reasoningTokens === 'number' && reasoningTokens > 0 ? { reasoningTokens } : {}),
       },
-      reasoningReplayed: carriesReasoning(responseMessages),
+      // WHY both: ChatGPT's thinking rides responseMessages; every other model's kept thinking is taken from the
+      // raw response when "Remember the model's thinking" is on (keptAssistantMessage). The meter counts thinking
+      // only when it really goes back with the next request, so it has to see both paths.
+      reasoningReplayed: carriesReasoning(responseMessages) || (this.keepsThinking() && carriesReasoning(rawResponseMessages ?? [])),
       ...(hasMeasuredUsage ? { measuredUsage: {
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
