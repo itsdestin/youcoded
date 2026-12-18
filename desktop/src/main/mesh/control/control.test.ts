@@ -137,6 +137,45 @@ describe('a chat closed by the person (the `closed` flag)', () => {
   });
 });
 
+describe('names across two devices, before and after a move', () => {
+  const titles = async (a: Dev, b: Dev) => [(await a.log.row(CHAT)).title, (await b.log.row(CHAT)).title];
+  it('renames made on each side agree on both devices, before and after the chat moves', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true });
+    await a.log.summary(CHAT, { title: 'Generated', lastLineAt: 1, lines: 4, replyEndLines: 4 }); await w.pump();
+    await a.log.rename(CHAT, 'A renames'); await w.pump();
+    expect(await titles(a, b)).toEqual(['A renames', 'A renames']);
+    await b.log.rename(CHAT, 'B renames'); await w.pump();
+    expect(await titles(a, b)).toEqual(['B renames', 'B renames']);
+    // the chat moves: B becomes the host (a claim), and the name stays the shared one on both
+    await b.log.claim(CHAT, { head: HEAD, ranHere: true }); await w.pump();
+    expect(await titles(a, b)).toEqual(['B renames', 'B renames']);
+    // a rename made on the old host after the move shows on the new host too, and so does the next one the other way
+    await a.log.rename(CHAT, 'A after move'); await w.pump();
+    expect(await titles(a, b)).toEqual(['A after move', 'A after move']);
+    await b.log.rename(CHAT, 'B after move'); await w.pump();
+    expect(await titles(a, b)).toEqual(['B after move', 'B after move']);
+  });
+  it('a generated title never beats a person\'s rename, but a newer generated title replaces an older one', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true });
+    await a.log.summary(CHAT, { title: 'First generated', lastLineAt: 1, lines: 4, replyEndLines: 4 }); await w.pump();
+    await a.log.summary(CHAT, { title: 'Second generated', lastLineAt: 2, lines: 8, replyEndLines: 8 }); await w.pump();
+    expect(await titles(a, b)).toEqual(['Second generated', 'Second generated']);
+    await b.log.rename(CHAT, 'Person'); await w.pump();
+    await a.log.summary(CHAT, { title: 'Third generated', lastLineAt: 3, lines: 12, replyEndLines: 12 }); await w.pump();
+    expect(await titles(a, b)).toEqual(['Person', 'Person']);
+    expect((await a.log.row(CHAT)).titleSource).toBe('renamed');
+  });
+  it('flags set on either side agree too (priority and complete)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true });
+    await a.log.flag(CHAT, 'priority', true); await b.log.flag(CHAT, 'complete', true); await w.pump();
+    expect((await a.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
+    expect((await b.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
+  });
+});
+
 describe('concurrent changes converge', () => {
   it('two devices renaming at the same time (neither saw the other) end with the same name, whichever order they hear it in', async () => {
     for (const order of [0, 1]) {
@@ -153,13 +192,27 @@ describe('concurrent changes converge', () => {
     }
   });
 
-  it('the winner of two concurrent renames is the one with the lower id (rule 14)', async () => {
+  it('the winner of two concurrent renames is the LATER one by its own time; only at the same time does the lower id decide (rule 14)', () => {
     const x = generateIdentity(); const y = generateIdentity();
-    const e1 = makeEntry(x, CHAT, { kind: 'renamed', title: 'one' }, [], 1); const e2 = makeEntry(y, CHAT, { kind: 'renamed', title: 'two' }, [], 2);
-    const low = e1.id.toString('hex') < e2.id.toString('hex') ? 'one' : 'two';
-    const parse = (e: typeof e1): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: [], body: readStored(encodeEntry(e)).body });
-    expect(fold(CHAT, [parse(e1), parse(e2)]).title).toBe(low);
-    expect(fold(CHAT, [parse(e2), parse(e1)]).title).toBe(low);
+    const parse = (e: ReturnType<typeof makeEntry>): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: [], body: readStored(encodeEntry(e)).body });
+    // made without seeing each other: the later time wins whichever way the ids fall, and in either order of arrival
+    for (const [tx, ty, want] of [[1, 2, 'two'], [2, 1, 'one']] as const) {
+      const e1 = makeEntry(x, CHAT, { kind: 'renamed', title: 'one' }, [], tx); const e2 = makeEntry(y, CHAT, { kind: 'renamed', title: 'two' }, [], ty);
+      expect(fold(CHAT, [parse(e1), parse(e2)]).title).toBe(want);
+      expect(fold(CHAT, [parse(e2), parse(e1)]).title).toBe(want);
+    }
+    // the same time: the lower id, the same on every device
+    const f1 = makeEntry(x, CHAT, { kind: 'renamed', title: 'one' }, [], 5); const f2 = makeEntry(y, CHAT, { kind: 'renamed', title: 'two' }, [], 5);
+    const low = f1.id.toString('hex') < f2.id.toString('hex') ? 'one' : 'two';
+    expect(fold(CHAT, [parse(f1), parse(f2)]).title).toBe(low);
+    expect(fold(CHAT, [parse(f2), parse(f1)]).title).toBe(low);
+  });
+  it('a rename made after seeing another still beats it, even with an OLDER clock (what was seen decides first)', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const e1 = makeEntry(x, CHAT, { kind: 'renamed', title: 'first' }, [], 100);
+    const e2 = makeEntry(y, CHAT, { kind: 'renamed', title: 'second' }, [e1.id], 50);
+    const parse = (e: typeof e1, seen: string[]): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: seen, body: readStored(encodeEntry(e)).body });
+    expect(fold(CHAT, [parse(e1, []), parse(e2, [e1.id.toString('hex')])]).title).toBe('second');
   });
 
   it('PROPERTY: any order and any duplication of the same entries gives the same row; entries missing a cause wait and then count', () => {

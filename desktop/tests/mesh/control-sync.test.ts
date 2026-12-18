@@ -62,3 +62,38 @@ describe('the control log decides host and title', () => {
     await W.until(async () => (await rowOn(B))?.title === 'Garden plan', 'a real title replaces it', 5_000);
   });
 });
+
+describe('chat names from the app and from Claude Code reach the other device', () => {
+  async function twoDevices(): Promise<{ A: Awaited<ReturnType<typeof W.boot>>; B: Awaited<ReturnType<typeof W.boot>>; file: string }> {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+    const d = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
+    const file = path.join(d, `${SESSION}.jsonl`);
+    fs.writeFileSync(file, Buffer.concat([cc.user('plan the garden beds', { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => ((await rowOn(B))?.title ?? '').includes('plan the garden beds'), 'B lists the chat by its first message', 5_000);
+    return { A, B, file };
+  }
+  it("the app's automatic title shows on the other device, and a person's rename still beats a later automatic one", async () => {
+    const { A, B } = await twoDevices();
+    await A.svc.titleGenerated(CHAT, 'Garden beds');
+    await W.until(async () => (await rowOn(B))?.title === 'Garden beds', 'the automatic title shows on B', 5_000);
+    await B.svc.renameChat(CHAT, 'My garden');
+    await W.until(async () => (await rowOn(A))?.title === 'My garden', 'the rename shows on A', 5_000);
+    await A.svc.titleGenerated(CHAT, 'Another generated name');
+    await A.svc.chatFeedPoke();
+    expect((await rowOn(A))?.title).toBe('My garden');
+    expect((await rowOn(B))?.title).toBe('My garden');
+  }, 60_000);
+  it("Claude Code's /rename (a custom-title line) goes out at once and beats an earlier rename made in the app", async () => {
+    const { A, B, file } = await twoDevices();
+    await A.svc.renameChat(CHAT, 'App rename');
+    await W.until(async () => (await rowOn(B))?.title === 'App rename', 'the app rename shows on B', 5_000);
+    fs.appendFileSync(file, JSON.stringify({ type: 'custom-title', customTitle: 'Renamed in Claude Code', sessionId: SESSION }) + '\n');
+    await A.svc.chatFeedPoke();
+    await W.until(async () => (await rowOn(B))?.title === 'Renamed in Claude Code', 'the /rename shows on B', 5_000);
+    expect((await rowOn(A))?.title).toBe('Renamed in Claude Code');
+  }, 60_000);
+});

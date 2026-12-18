@@ -85,6 +85,13 @@ describe('the Resume list merge', () => {
     expect(row).toMatchObject({ name: 'A title', projectPath: '/home/x/proj', projectSlug: '-home-x-proj', lastModified: 5, provider: 'claude' });
     expect(row.mesh).toMatchObject({ contents: 'away', transcriptHere: false });
   });
+  it("a person's rename in the Mesh replaces a name saved on this device; a generated title does not (the newest human rename wins everywhere)", () => {
+    const saved = past('a', { name: 'Saved here' });                     // no nameIsFallback: the person saved this name here
+    const renamed = chatFacts([chat('a', PHONE, {}, { title: 'Renamed elsewhere', titleIsRename: true })], on());
+    expect(mergeMeshRows([saved], renamed).find((r) => r.sessionId === 'a')!.name).toBe('Renamed elsewhere');
+    const generated = chatFacts([chat('a', PHONE, {}, { title: 'Generated elsewhere' })], on());
+    expect(mergeMeshRows([saved], generated).find((r) => r.sessionId === 'a')!.name).toBe('Saved here');
+  });
   it('a chat this device runs that has no row (it is open right now) is not added back', () => {
     const facts = chatFacts([chat('open', SELF, { writer: SELF, mine: true })], on());
     expect(mergeMeshRows([], facts)).toEqual([]);

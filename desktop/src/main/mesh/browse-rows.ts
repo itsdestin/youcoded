@@ -38,7 +38,9 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY a chat that runs HERE also takes the shared title when its own name is only the first message it holds (live run 15): the device that runs a chat listed it by its first prompt while every other device showed the shared title,
     // two names for one chat. A saved topic or rename on this device still wins (nameIsFallback is absent then).
     // WHY only a fallback name is replaced, on either kind of row (review S3): a name the person saved on this device is never overridden
-    const named = s.nameIsFallback && f.title ? { name: f.title } : {};
+    // WHY the shared name also wins when it is a PERSON's rename (2026-12-17): a name saved on this device used to block every later rename from another device for good. Every rename of a chat the Mesh knows is written to the Mesh,
+    // so when the Mesh's title is a rename it is the newest one; an automatic title still never replaces a saved name.
+    const named = f.title && (s.nameIsFallback || f.titleIsRename) ? { name: f.title } : {};
     // WHY the message time too when the chat runs here (live run 15): the device that runs a chat shows the same last-message time it publishes, not a second figure from its own file's reading
     // WHY exactly the mesh's figure, not the larger of it and this file's time (live run 16): the same chat must read the same instant on every device, and this file's time may come from bookkeeping lines written after the last message
     const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};

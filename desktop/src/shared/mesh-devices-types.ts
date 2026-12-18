@@ -165,6 +165,8 @@ export interface MeshChatFact {
   /** The id the app lists the chat under (the part after the colon). */
   sessionId: string;
   title: string | null;
+  /** True when the title is a person's rename: it then replaces a name saved on this device (the newest human rename wins everywhere). */
+  titleIsRename?: boolean;
   cwd: string | null;
   lastUsedMs: number | null;
   /** When the newest message was written (its own recorded time), not when it reached this device. Absent until a copy of the chat has one. */
