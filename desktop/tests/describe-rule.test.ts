@@ -13,6 +13,7 @@ it('a saved wildcard that no longer covers a shell or interpreter with no script
   expect(saved('poetry run*')).toBe('Still used, except for commands like “poetry run python”: those run any text they are given, so they now ask each time.');
   expect(saved('*')).toMatch(/^Still used, except for commands like “python”/);
   for (const pattern of ['npm test*', 'git *', 'bash build.sh*']) expect(saved(pattern), pattern).toBeNull();
+  for (const pattern of ['python3 *', 'python3*', 'node *', 'perl *', 'ruby *', 'php *']) expect(saved(pattern), pattern).toBe(`Still used, except for commands like “${pattern.replace(/ ?\*$/, '')} -i”: those run any text they are given, so they now ask each time.`);
 });
 
 describe('describeRule', () => {
