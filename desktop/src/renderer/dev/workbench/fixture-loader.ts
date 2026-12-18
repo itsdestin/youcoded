@@ -151,7 +151,7 @@ export function loadFixture(
         };
         state = chatReducer(state, confirm);
         actions.push(confirm);
-      } else if (parsed.type === 'turn_complete' && parsed.optIn === 'stepLimit' && opts.providerError !== 'step-limit') {
+      } else if (parsed.type === 'turn_complete' && parsed.optIn === 'stepLimit' && opts.providerError !== (parsed.case ?? 'step-limit')) {
         // `?providerError=step-limit` only: a turn that stopped at its step limit (Keep going row).
         continue;
       } else if (parsed.type === 'turn_complete') {

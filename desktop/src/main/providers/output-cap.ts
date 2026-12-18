@@ -135,3 +135,4 @@ export function clampedRetryCap(available: number, failedCap: number): number | 
   const safe = Math.max(1, available - 64);
   return safe < failedCap ? safe : null;
 }
+
