@@ -99,10 +99,10 @@ export const providerChannels: MainChannelDef[] = [
     handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.skillsStatus() : null,
   }),
   // The usage card opened in an Antigravity chat. Answers when the reading is in (null: none came); the card is already on screen by then.
-  // desktopOnly: what a phone may call is a pinned list that only Destin widens (phone-open-set.test.ts). A phone is answered null, so its card
-  // keeps the last numbers; those still refresh at every turn's end.
+  // Open to a phone (Destin, Antigravity after-walkthrough Q-phone-status 2026-12-18, "both"): it reads, and the reader asks Antigravity at most
+  // once a minute whoever asks (usage.ts), so a phone's card shows the same limits as the computer's.
   defineChannel({
-    name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: null },
+    name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle',
     handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.refreshUsage() : null,
   }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.

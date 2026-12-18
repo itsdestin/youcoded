@@ -5,10 +5,11 @@
  "_added_settings_repair_notice": "2026-11-13: settings:repair-notice (the damaged-settings notice reaches phones and the Android app) — Destin, overnight deck C-1: yes.",
  "_added_browser_answer": "2026-10-26: browser:answer (answer the assistant Browser's card from a phone) — Destin, notify-user questions Q-1: \"can we just build in remote browser approvals like every other approval card?\" (card #205). Rebuilt on current code 2026-11-12.",
  "_added_cc_workflows_messaging": "2026-12-09: session:peer-titles (your titles in place of Claude Code's session codes on message cards) and session:workflow-stop (the workflow card's Stop button) — both parts of the cc-workflows-messaging design Destin approved for phones too (deck W-2, C-1); listed for his explicit sign-off on the after-build deck.",
- "total": 289,
+ "total": 291,
  "open": [
   "account:signed-in",
   "account:user",
+  "antigravity:status",
   "appearance:broadcast",
   "appearance:get",
   "appearance:get-favorite-themes",
@@ -134,12 +135,12 @@
   "native:sessions-list",
   "native:set-binding",
   "native:set-context-preferences",
+  "native:set-context-size",
   "native:set-permission-mode",
   "native:set-step-guard",
   "native:startup-action",
   "native:submit-admin-password",
   "native:switch-model",
-  "native:set-context-size",
   "openrouter:cancel-sign-in",
   "openrouter:sign-in-status",
   "pages:approve",
@@ -168,6 +169,7 @@
   "project:list-conversations",
   "project:read-context-file",
   "project:repo-info",
+  "provider:agy-refresh-usage",
   "provider:catalog",
   "provider:list",
   "provider:refresh-catalog",
@@ -297,5 +299,6 @@
   "zoom:out",
   "zoom:reset"
  ],
- "_added_ha_pages": "2026-10-05, branch session/ha-pages-connection merged into one-core: the 7 pages:socket-* / pages:video-* channels were already open to a phone on that branch (a phone's Home page holds a live connection and camera through the computer, each owned by that phone alone). Destin signed off this widening on 2026-10-05 (\"yes\", asked whether a phone may use the Home page's live updates and camera video)."
+ "_added_ha_pages": "2026-10-05, branch session/ha-pages-connection merged into one-core: the 7 pages:socket-* / pages:video-* channels were already open to a phone on that branch (a phone's Home page holds a live connection and camera through the computer, each owned by that phone alone). Destin signed off this widening on 2026-10-05 (\"yes\", asked whether a phone may use the Home page's live updates and camera video).",
+ "_added_agy_reads": "2026-12-18: antigravity:status and provider:agy-refresh-usage (read Antigravity's sign-in status and refresh its 5-hour and weekly figures) — Destin picked \"both\" on the Antigravity after-walkthrough (Q-phone-status, 2026-12-18). Only those reads: signing in or out and the plugin stay on the computer."
 }

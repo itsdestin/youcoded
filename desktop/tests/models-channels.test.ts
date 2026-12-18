@@ -33,11 +33,14 @@ describe('what is in the table and who may call it', () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
     // Card #333: the three model-folder writes are the computer's alone (a phone cannot reach its drives).
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-refresh-usage', 'provider:agy-skills-status']);
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
     // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
     expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
-    // Asking for newer Antigravity limits starts a program on this computer; a phone gets the same numbers from the status push.
-    expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
+    // Asking for newer Antigravity limits is open to a phone (Destin, Q-phone-status 2026-12-18, "both"): it reads, as the computer's card does.
+    const usage = { fiveHour: { usedPercent: 12 } };
+    const refreshUsage = vi.fn(async () => usage);
+    expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({ agy: { refreshUsage } }))).toEqual({ reply: true, payload: usage });
+    expect(refreshUsage).toHaveBeenCalledTimes(1);
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
     for (const name of refused.filter((n) => !n.startsWith('models:') && !n.startsWith('provider:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });

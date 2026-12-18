@@ -3577,8 +3577,8 @@ export function installShim(): void {
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
     },
-    // Antigravity's own Google sign-in. Refused to a visiting phone (status answers 'unknown', the verbs false): the page opens on the
-    // computer, so its cards say to sign in there. The invokes exist for parity.
+    // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
+    // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
     antigravity: {
       status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
       signIn: () => invoke('antigravity:sign-in'),

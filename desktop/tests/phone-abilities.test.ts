@@ -345,3 +345,48 @@ describe('native sessions from a phone: remote access is identical to the deskto
     expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, terminalScreenRead: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
   });
 });
+
+describe('Antigravity from a phone: it may read the sign-in status and refresh the usage figures, nothing else', () => {
+  const agy = (state = 'signed-in') => ({
+    account: { status: vi.fn(async (_refresh?: boolean) => ({ state })), signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn() },
+    refreshUsage: vi.fn(async () => ({ fiveHour: { usedPercent: 40 } })),
+    reporterPlugin: { status: vi.fn(), install: vi.fn(), remove: vi.fn() },
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('the status answers a phone with the computer\'s reading', async () => {
+    const a = agy();
+    expect(await phone('antigravity:status', undefined, phoneCtx({ runtime: { agy: a } }))).toEqual({ reply: true, payload: { state: 'signed-in' } });
+  });
+
+  it('a phone asking Antigravity afresh does so at most once a minute; in between it gets the last reading', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+    const a = agy();
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    await phone('antigravity:status', { refresh: true }, ctx);
+    await phone('antigravity:status', { refresh: true }, ctx);
+    expect(a.account.status.mock.calls.map((c) => c[0])).toEqual([true, false]);
+    vi.setSystemTime(new Date('2026-12-18T10:01:01Z'));
+    await phone('antigravity:status', { refresh: true }, ctx);
+    expect(a.account.status.mock.calls.map((c) => c[0])).toEqual([true, false, true]);
+  });
+
+  it('the usage refresh answers a phone with the newer figures', async () => {
+    const a = agy();
+    expect(await phone('provider:agy-refresh-usage', undefined, phoneCtx({ runtime: { agy: a } }))).toEqual({ reply: true, payload: { fiveHour: { usedPercent: 40 } } });
+  });
+
+  it('signing in, cancelling, signing out and the plugin stay refused, and never run', async () => {
+    const a = agy();
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    for (const name of ['antigravity:sign-in', 'antigravity:cancel-sign-in', 'antigravity:sign-out']) expect(await phone(name, undefined, ctx)).toEqual({ reply: true, payload: false });
+    for (const name of ['antigravity:plugin-status', 'antigravity:plugin-install', 'antigravity:plugin-remove']) expect((await phone(name, undefined, ctx) as any).reply).toBe(true);
+    expect(a.account.signIn).not.toHaveBeenCalled();
+    expect(a.account.signOut).not.toHaveBeenCalled();
+    expect(a.account.cancelSignIn).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.status).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.install).not.toHaveBeenCalled();
+    expect(a.reporterPlugin.remove).not.toHaveBeenCalled();
+  });
+});
