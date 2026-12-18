@@ -163,7 +163,7 @@ export async function applyRemoteTag(tagsRoot: string, id: string, fields: { lab
   const rootResolved = path.resolve(tagsRoot);
   const target = path.resolve(rootResolved, `${id}.json`);
   if (!isSafeId(id) || !target.startsWith(rootResolved + path.sep)) throw new Error(`tag-registry: invalid tag id '${id}'`);
-  fs.mkdirSync(rootResolved, { recursive: true });
+  await fs.promises.mkdir(rootResolved, { recursive: true });   // async: the main process never blocks (main-blocking-calls)
   const at = new Date(now).toISOString();
   let changed = false;
   const committed = await mutateFileUnderLock(target, (onDisk) => {
@@ -182,12 +182,12 @@ export async function applyRemoteTag(tagsRoot: string, id: string, fields: { lab
 }
 
 /** Every tag this device holds, as the Mesh's fields and the time each was last set (for the one-time import into the Mesh): nothing is written. Deleted tags are included (their tombstone must travel). */
-export function readTagsForImport(tagsRoot: string): Array<{ id: string; fields: Array<{ field: 'label' | 'color' | 'archived' | 'deleted'; value: string | boolean; at: number }> }> {
-  let names: string[]; try { names = fs.readdirSync(path.resolve(tagsRoot)); } catch { return []; }   // benign: no Tags folder means nothing to import
+export async function readTagsForImport(tagsRoot: string): Promise<Array<{ id: string; fields: Array<{ field: 'label' | 'color' | 'archived' | 'deleted'; value: string | boolean; at: number }> }>> {
+  let names: string[]; try { names = await fs.promises.readdir(path.resolve(tagsRoot)); } catch { return []; }   // benign: no Tags folder means nothing to import
   const groups = new Map<string, StoredTag[]>();
   for (const n of names) {
     if (!n.endsWith('.json')) continue;
-    try { const t = parseTag(fs.readFileSync(path.join(path.resolve(tagsRoot), n), 'utf8')); if (t) (groups.get(t.id) ?? groups.set(t.id, []).get(t.id)!).push(t); } catch { /* benign: an unreadable tag file is skipped, as list() skips it */ }
+    try { const t = parseTag(await fs.promises.readFile(path.join(path.resolve(tagsRoot), n), 'utf8')); if (t) (groups.get(t.id) ?? groups.set(t.id, []).get(t.id)!).push(t); } catch { /* benign: an unreadable tag file is skipped, as list() skips it */ }
   }
   const ms = (iso: string): number => { const v = Date.parse(iso); return Number.isNaN(v) ? 0 : v; };
   return [...groups.values()].map(([first, ...rest]) => foldTagConflicts(first, rest)).map((t) => ({

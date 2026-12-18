@@ -66,6 +66,12 @@ export type FilesEvent =
 export interface ProjectOptions {
   space: SyncSpace;
   projectId: string;
+  /**
+   * Start this project's history from a root commit that is the SAME on every device (an empty folder, a fixed author and date), when it has no history yet. WHY: a project that every device creates for itself (the personal Pages folder) would otherwise start with
+   * a different root on each device, and the carrier ignores a tip that shares no root with its own history ("diverged"). With one shared root, each device's first save sits on top of it, and the first meeting of two devices is an ordinary merge from an empty base:
+   * a file only one has is added, a file both have with the same bytes is left alone, and a file both have with different bytes is kept as two ("(from device, date)"). Nothing is ever deleted by it.
+   */
+  seedRoot?: boolean;
   /** A copy still being unpacked (the fetcher's temporary project): its folder is ours by construction, so the project-identity check is skipped and a retry under another id may rewrite the mark. */
   unpacking?: boolean;
   /** Move a file to the system trash (Electron's `shell.trashItem`, or the headless equivalent). Without it, or when it fails, removed files go to the holding place (files/trash.ts). */
@@ -239,6 +245,7 @@ export class MeshProject {
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
       await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
       await this.inner.init(this.o.space);
+      if (this.o.seedRoot) await this.seedSharedRoot();
       const bad = await inspectSyncRepo(this.mrDir, this.root, { allowedAlternates: SHARED_ALTERNATE });
       if (bad) throw untrustedRepoError(bad);
       if (!(await this.lstatOrNull(path.join(this.mrDir, 'HEAD')))) {
@@ -257,6 +264,15 @@ export class MeshProject {
       await this.loadState();
       await this.recoverLocked();
     });
+  }
+
+  private async seedSharedRoot(): Promise<void> {
+    if (await this.head() !== null) return;
+    const tree = (await this.sgit.run(['hash-object', '-w', '-t', 'tree', '--stdin'], { input: '' })).out.trim();
+    // a fixed identity and a fixed date: the commit id is then a pure function of its content, identical on every device
+    const env = { GIT_AUTHOR_NAME: 'YouCoded Mesh', GIT_AUTHOR_EMAIL: 'mesh@youcoded.invalid', GIT_COMMITTER_NAME: 'YouCoded Mesh', GIT_COMMITTER_EMAIL: 'mesh@youcoded.invalid', GIT_AUTHOR_DATE: '946684800 +0000', GIT_COMMITTER_DATE: '946684800 +0000' };
+    const root = (await this.sgit.run(['commit-tree', tree, '-m', 'shared root'], { env })).out.trim();
+    await this.sgit.run(['update-ref', 'refs/heads/main', root]);
   }
 
   private emptyTreeMade = false;

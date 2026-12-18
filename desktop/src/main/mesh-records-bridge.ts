@@ -6,6 +6,8 @@
 //   * what ARRIVES in the Mesh is written into the files by the apply functions, which never announce. So nothing echoes back.
 // On top of that every write into the Mesh first asks "does the Mesh already say this?" (MeshService.setSetting), so even a repeated or crossed message writes nothing.
 //
+// The personal Pages folder rides along (syncPersonalPages): it is carried as a shared folder, not as records.
+//
 // WHY here and not in mesh/: the Mesh code never reads the app's folders (home-guard); this file is the one place that knows both sides.
 import path from 'node:path';
 import { reportFailure } from './report-failure';
@@ -14,6 +16,7 @@ import { applyRemoteTag, readTagsForImport } from './conversations/tag-registry'
 import { applyRemoteProject, readProjectsForImport } from './sync-spaces/project-registry';
 import { repoNameForSpace } from './sync-spaces/space-manager';
 import { projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
+import { PAGES_DIR } from './pages/pages-store';
 import type { ConversationStore } from './conversations/conversation-store';
 
 /** The part of the running Mesh this file uses (MeshDevicesUi satisfies it; a test passes a double). */
@@ -25,6 +28,8 @@ export interface RecordsMesh {
   chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   onRecordChange(cb: (key: string) => void): () => void;
   knowsChat(chatId: string): Promise<boolean>;
+  /** Carry the personal Pages folder between devices (MeshService.syncPersonalPages). Absent in a test double that has no files. */
+  syncPersonalPages?(folder: string): Promise<boolean>;
 }
 export interface RecordsBridgeDeps {
   personalRoot(): string | null;
@@ -101,7 +106,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   const STICKY = new Set(['stopped', 'removed', 'deleted']);
   async function importLocal(): Promise<void> {
     const root = tagsRoot();
-    if (root) for (const t of readTagsForImport(root)) {
+    if (root) for (const t of await readTagsForImport(root)) {
       const key = tagKey(t.id); const have = await mesh.settingsOf(key); const times = await mesh.settingTimesOf(key);
       for (const f of t.fields) await putField(key, have, times, f, STICKY.has(f.field));
     }
@@ -127,6 +132,10 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const ready = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await applyAll(); });
-  return { stop: () => { stopped = true; offLocal(); offMesh(); }, ready };
+  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await applyAll(); });
+  // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
+  const pages = enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
+    const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
+  });
+  return { stop: () => { stopped = true; offLocal(); offMesh(); }, ready: Promise.all([records, pages]).then(() => undefined) };
 }
