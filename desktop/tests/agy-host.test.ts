@@ -14,7 +14,7 @@ import { FAKE_AGY, fixturePath } from './helpers/agy-acp-harness';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-host-'));
 let fixtureCount = 0;
 const hosts: AgyHost[] = [];
-afterEach(async () => { await Promise.all(hosts.splice(0).map((h) => h.destroy())); });
+afterEach(async () => { await Promise.all(hosts.splice(0).map((h) => h.destroy())); vi.restoreAllMocks(); });
 // WHY retries: a late write from a just-killed child can raise ENOTEMPTY into a passing test (test-suite-hygiene).
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
 
@@ -213,6 +213,9 @@ describe('AgyHost steering', () => {
     .filter((l, i, all) => l !== all[i - 1]); // one row per run of the same part
 
   it('a message sent while a reply streams lands after that reply, before the answer to it (real recording s9-text)', async () => {
+    // WHY a clock that moves on every read: the held line must never be stamped later than the answer it is placed before.
+    let clock = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1));
     const r = rig([{ fixture: fixturePath('s9-text') }], { modelId: MODEL });
     await r.host.start();
     await r.host.send('List 40 facts about octopuses');

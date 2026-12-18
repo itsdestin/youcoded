@@ -88,9 +88,12 @@ export class AgyAccount {
 
   constructor(private readonly deps: AgyAccountDeps) {}
 
+  /** Would a `status(true)` now really ask Antigravity? Not during a sign-in or sign-out, nor while agy is busy: their own end is newer. */
+  willCheck(): boolean { return !this.attempt && !this.signingOut && !this.deps.busy(); }
+
   /** What we know now; `refresh` asks Antigravity again first (it may have been signed in or out outside the app). Never throws. */
   async status(refresh = false): Promise<AgyAccountStatus> {
-    if (refresh && !this.attempt && !this.signingOut && !this.deps.busy()) await this.check();
+    if (refresh && this.willCheck()) await this.check();
     const seen = this.deps.observed();
     // WHY: nothing asks agy at launch, so a screen reading this first got "unknown" and hid Antigravity from someone who uses it.
     // What was true last time is said beside it, never as the state itself: `state` stays what this run observed.

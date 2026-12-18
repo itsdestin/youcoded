@@ -348,7 +348,7 @@ describe('native sessions from a phone: remote access is identical to the deskto
 
 describe('Antigravity from a phone: it may read the sign-in status and refresh the usage figures, nothing else', () => {
   const agy = (state = 'signed-in') => ({
-    account: { status: vi.fn(async (_refresh?: boolean) => ({ state })), signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn() },
+    account: { status: vi.fn(async (_refresh?: boolean) => ({ state })), willCheck: () => true, signIn: vi.fn(), signOut: vi.fn(), cancelSignIn: vi.fn() },
     refreshUsage: vi.fn(async () => ({ fiveHour: { usedPercent: 40 } })),
     reporterPlugin: { status: vi.fn(), install: vi.fn(), remove: vi.fn() },
   });
@@ -370,6 +370,21 @@ describe('Antigravity from a phone: it may read the sign-in status and refresh t
     vi.setSystemTime(new Date('2026-12-18T10:01:01Z'));
     await phone('antigravity:status', { refresh: true }, ctx);
     expect(a.account.status.mock.calls.map((c) => c[0])).toEqual([true, false, true]);
+  });
+
+  it('a fresh ask that Antigravity skips (a sign-in under way) does not use up the phone\'s minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-18T11:00:00Z'));
+    const a = agy();
+    let checks = 0;
+    let signingIn = true;
+    a.account.status.mockImplementation(async (refresh?: boolean) => { if (refresh && !signingIn) checks += 1; return { state: 'signed-in' }; });
+    a.account.willCheck = () => !signingIn;
+    const ctx = phoneCtx({ runtime: { agy: a } });
+    await phone('antigravity:status', { refresh: true }, ctx); // skipped: the sign-in is still open
+    signingIn = false;
+    await phone('antigravity:status', { refresh: true }, ctx); // a few seconds later: this one checks
+    expect(checks).toBe(1);
   });
 
   it('the usage refresh answers a phone with the newer figures', async () => {

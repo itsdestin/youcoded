@@ -30,7 +30,8 @@ export const antigravityChannels: MainChannelDef[] = [
     name: IPC.ANTIGRAVITY_STATUS, kind: 'handle',
     handler: (opts, ctx) => {
       if (!ctx.runtime) return { state: 'unknown' as const };
-      const refresh = opts?.refresh === true && (ctx.door !== 'remote' || phoneMayCheck());
+      // WHY willCheck first: a fresh ask Antigravity would skip anyway (a sign-in under way) must not use up the phones' minute.
+      const refresh = opts?.refresh === true && (ctx.door !== 'remote' || (ctx.runtime.agy.account.willCheck() && phoneMayCheck()));
       return ctx.runtime.agy.account.status(refresh);
     },
   }),

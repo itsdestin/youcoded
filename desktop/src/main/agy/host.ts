@@ -760,16 +760,19 @@ export class AgyHost {
    */
   private pass(event: TranscriptEvent): void {
     const step = arrivingStepOf(event);
-    if (this.heldSteers.length > 0 && (step === null || step !== this.arrivingStep)) this.releaseHeld();
+    if (this.heldSteers.length > 0 && (step === null || step !== this.arrivingStep)) this.releaseHeld(event.timestamp);
     this.arrivingStep = step;
     this.subagents.fromAcp(event);
   }
 
-  /** Place the waiting messages, in the order they were sent. */
-  private releaseHeld(): void {
+  /** Place the waiting messages, in the order they were sent. `before` = the time of the event they are placed ahead of (none when closing). */
+  private releaseHeld(before?: number): void {
     const held = this.heldSteers.splice(0);
-    // WHY stamped now: a reader that orders by time (history pages, search) must agree with the order the line is written in.
-    for (const line of held) this.subagents.fromAcp({ ...line, timestamp: Math.max(line.timestamp, Date.now()) });
+    // WHY stamped with the next event's time, never later: a reader that orders by time (history pages, search) must keep the message ahead of
+    // the answer it sits before, and that answer was stamped when it was translated, possibly a millisecond before now. Never earlier than
+    // the line's own send time.
+    const at = Math.min(Date.now(), before ?? Number.POSITIVE_INFINITY);
+    for (const line of held) this.subagents.fromAcp({ ...line, timestamp: Math.max(line.timestamp, at) });
   }
 
   private dropHeld(uuid: string): void { this.heldSteers = this.heldSteers.filter((line) => line.uuid !== uuid); }
