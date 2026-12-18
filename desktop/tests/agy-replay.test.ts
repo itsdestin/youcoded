@@ -151,8 +151,12 @@ describe('what each recording shows in the chat', () => {
       const later = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === (chosen.msg as any).params.value);
       const ended = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === null);
       const turnEnd = t.findIndex((e, i) => i > later && e.kind === 'event' && e.event.type === 'turn-complete');
-      expect(later, name).toBeGreaterThan(-1);
-      expect(ended, name).toBeGreaterThan(turnEnd);
+      // WHY only Auto must show it: in mode-midturn agy's answer to the change comes right at the turn's end, and under load it can be read
+      // after the reply ended; the mode is then in force for the next message and no note is due. A note shown must still end after the turn.
+      if (name === 'v160-auto-midturn') expect(later, name).toBeGreaterThan(-1);
+      if (later > -1) expect(ended, name).toBeGreaterThan(turnEnd);
+      const notes = runs[name].side.filter((u) => u.kind === 'mode-later');
+      expect(notes.length === 0 || (notes.at(-1) as any).mode === null, `${name}: a note is left after the reply`).toBe(true);
     }
   });
 
