@@ -296,8 +296,8 @@ export function anyTextNote(rule: PermissionRule): string | null {
   // example: the row lists what it covers, and the sentence shows what it no longer does.
   const front = rule.pattern.endsWith('*') ? rule.pattern.slice(0, -1).trimEnd() : null;
   if (front === null) return null;
-  // `-i` first: "Any python3 command" no longer covers `python3 -i`, which reads its code as it is typed.
-  const example = [`${front} -i`, front, ...['python', 'bash', 'python3', 'node', 'sh'].map((name) => `${front} ${name}`.trim())]
+  // `-i` first: "Any python3 command" no longer covers `python3 -i`, which reads its code as it is typed (php's is `-a`; its `-i` only prints).
+  const example = [`${front} -i`, `${front} -a`, front, ...['python', 'bash', 'python3', 'node', 'sh'].map((name) => `${front} ${name}`.trim())]
     .find((command) => command !== '' && wildcardMatches(rule.pattern!, command) && runsWhatComesIn(command));
   return example ? `Still used, except for commands like “${example}”: those run any text they are given, so they now ask each time.` : null;
 }
