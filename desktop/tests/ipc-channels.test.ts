@@ -770,6 +770,7 @@ describe('native:*/provider:* channel parity', () => {
     'native:send', 'native:interrupt', 'native:set-binding', 'native:switch-model', 'native:set-permission-mode',
     // Task 14 — read-side mode fetch that seeds the chip on create/resume.
     'native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:sessions-list',
+    'native:get-remember-thinking', 'native:set-remember-thinking',
     'native:get-context-preferences', 'native:set-context-preferences',
     // Task 11 — cancel/edit a queued-but-not-yet-sent message.
     'native:queue-remove',
@@ -786,6 +787,8 @@ describe('native:*/provider:* channel parity', () => {
     'native:set-context-preferences': 'IPC.NATIVE_SET_CONTEXT_PREFERENCES',
     'native:get-step-guard': 'IPC.NATIVE_GET_STEP_GUARD',
     'native:set-step-guard': 'IPC.NATIVE_SET_STEP_GUARD',
+    'native:get-remember-thinking': 'IPC.NATIVE_GET_REMEMBER_THINKING',
+    'native:set-remember-thinking': 'IPC.NATIVE_SET_REMEMBER_THINKING',
     'native:sessions-list': 'IPC.NATIVE_SESSIONS_LIST',
     'native:queue-remove': 'IPC.NATIVE_QUEUE_REMOVE',
     'native:queue-send-now': 'IPC.NATIVE_QUEUE_SEND_NOW',
@@ -815,7 +818,7 @@ describe('native:*/provider:* channel parity', () => {
   // WHY (2026-09-30 one-core R3-5): the request/response native channels are ONE table entry each, so a
   // phone is answered by the same body as a window and there is no second `case` to forget. Pinned: each
   // entry exists, and remote-server has no leftover case for it.
-  it.each(['native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:send', 'native:queue-remove', 'native:queue-send-now', 'native:sessions-list'])(
+  it.each(['native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:get-remember-thinking', 'native:set-remember-thinking', 'native:send', 'native:queue-remove', 'native:queue-send-now', 'native:sessions-list'])(
     '%s is a table entry with no leftover case in remote-server.ts', (channel) => {
       const constant = 'IPC.' + channel.toUpperCase().replace(/[:-]/g, '_');
       expect(read('src', 'main', 'ipc', 'native.ts')).toMatch(new RegExp(`name: ${constant.replace('.', '\\.')}, kind: 'handle'`));

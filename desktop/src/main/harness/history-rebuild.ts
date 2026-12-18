@@ -44,8 +44,13 @@ export type RebuildImageReader = (absPath: string) => ImageReadResult;
 /** Restore only from a checkpoint whose cut can be proven against the persisted
  * events. New coalesced parts carry validated UUID/range witnesses; legacy parts
  * without them can prove only their anchor, never an inferred later delta. */
+/** Thinking rebuilt from the saved chat (plan §1d rule 7). Plain-text thinking only: signed thinking cannot
+ *  come back from the public transcript, and `plain-fill` adds the single space DeepSeek/Kimi want on a
+ *  tool-calling turn that had none (rule 5). Absent = today's rebuild, which drops all thinking. */
+export interface RebuildThinking { reasoning: 'plain' | 'plain-fill' }
+
 export function restorePortableHistory(events: TranscriptEvent[], readImage?: RebuildImageReader,
-                                       onReject?: (reason: 'invalid-record') => void): {
+                                       onReject?: (reason: 'invalid-record') => void, thinking?: RebuildThinking): {
   messages: ModelMessage[]; origins: Array<string[] | null>; eventUuids: string[]; generation: number;
 } | null {
   const clear = events.reduce((last, e, i) => e.type === 'context-clear' ? i : last, -1);
@@ -106,7 +111,7 @@ export function restorePortableHistory(events: TranscriptEvent[], readImage?: Re
     }
     const suffix = [...active.slice(from, i), ...active.slice(i + 1)]
       .filter(e => e.type !== 'compact-summary');
-    const rebuilt = rebuildHistoryWithOrigins(suffix, readImage);
+    const rebuilt = rebuildHistoryWithOrigins(suffix, readImage, thinking);
     // WHY: pairing repairs in the retained suffix do not invalidate this
     // already-proven summary/cut. Rejecting it resurrects the entire retired
     // history and can overflow context. Keep repaired origins null: future
@@ -142,19 +147,24 @@ function withoutDiscardedRetryParts(events: TranscriptEvent[]): TranscriptEvent[
   return events.filter((_, index) => !removed.has(index));
 }
 
-export function rebuildHistoryWithOrigins(events: TranscriptEvent[], readImage?: RebuildImageReader): {
+export function rebuildHistoryWithOrigins(events: TranscriptEvent[], readImage?: RebuildImageReader, thinking?: RebuildThinking): {
   messages: ModelMessage[]; origins: Array<string[] | null>;
 } {
   const origins: Array<string[] | null> = [];
-  const messages = rebuildHistory(events, readImage, origins);
+  const messages = rebuildHistory(events, readImage, origins, thinking);
   return { messages, origins };
 }
 
 export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildImageReader,
-                               collectedOrigins?: Array<string[] | null>): ModelMessage[] {
+                               collectedOrigins?: Array<string[] | null>, thinking?: RebuildThinking): ModelMessage[] {
   const out: ModelMessage[] = [];
+  const stream = withoutDiscardedRetryParts(events);
+  // WHY only thinking AFTER the last model switch: thinking written by another model must not be read as
+  // this one's own (plan §1d rule 2). The resumed session runs the model of the last switch.
+  const lastSwitch = stream.reduce((last, e, i) => e.type === 'model-switch' ? i : last, -1);
+  let pendingThinking = ''; let pendingThinkingUuids: string[] = [];
   const origins: Array<string[] | null> = [];
-  let assistantParts: Array<TextPart | ToolCallPart> = [];
+  let assistantParts: Array<TextPart | ToolCallPart | { type: 'reasoning'; text: string }> = [];
   let assistantOriginUuids: string[] = [];
   let toolResults: ToolResultPart[] = [];
   let toolOriginUuids: string[] = [];
@@ -167,9 +177,18 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
     // messages and origins stay index-aligned for compaction's portable cut.)
     const blank = assistantParts.every((p) => p.type === 'text' && p.text.trim().length === 0);
     if (assistantParts.length && !blank) {
-      out.push({ role: 'assistant', content: assistantParts });
+      // Thinking goes in front of the step's text and calls, and only when something real follows it
+      // (the same rule the live keeper applies to a cut-off step).
+      if (thinking && pendingThinking.trim()) {
+        assistantParts = [{ type: 'reasoning', text: pendingThinking }, ...assistantParts];
+        assistantOriginUuids = [...pendingThinkingUuids, ...assistantOriginUuids];
+      } else if (thinking?.reasoning === 'plain-fill' && assistantParts.some(p => p.type === 'tool-call')) {
+        assistantParts = [{ type: 'reasoning', text: ' ' }, ...assistantParts];
+      }
+      out.push({ role: 'assistant', content: assistantParts as any });
       origins.push(assistantOriginUuids.length ? assistantOriginUuids : null);
     }
+    pendingThinking = ''; pendingThinkingUuids = [];
     assistantParts = []; assistantOriginUuids = [];
   };
   const flushResults = () => {
@@ -179,7 +198,7 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
       toolResults = []; toolOriginUuids = [];
     }
   };
-  for (const e of withoutDiscardedRetryParts(events)) {
+  for (const [index, e] of stream.entries()) {
     switch (e.type) {
       case 'user-message': {
         flushAssistant(); flushResults();
@@ -235,6 +254,15 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
         if (last && last.type === 'text') last.text += text;
         else assistantParts.push({ type: 'text', text });
         assistantOriginUuids.push(e.uuid);
+        break;
+      }
+      case 'assistant-thinking': {
+        const text = e.data?.text;
+        if (thinking && index > lastSwitch && typeof text === 'string' && text.length > 0 && !e.data?.dropPart) {
+          flushResults();
+          pendingThinking += text;
+          pendingThinkingUuids.push(e.uuid);
+        }
         break;
       }
       case 'tool-use':

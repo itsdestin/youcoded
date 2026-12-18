@@ -36,6 +36,10 @@ let aiSdk: AiSdk | undefined;
 const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
+  keptStepContent, holdsThinking, withoutThinkingMessage, withoutThinking, tagThinkingRoute, thinkingRouteOf,
+  routeKey as thinkingRouteKey, thinkingRefusal, rememberThinkingRefusal, thinkingRefusedFor, type ThinkingRoute,
+} from './reasoning-history';
+import {
   AcceptedHistoryCapture,
   type AcceptedHistorySeed,
   type AcceptedHistoryTransformation,
@@ -266,6 +270,9 @@ export interface HarnessSessionOpts {
   sessionId: string; cwd: string; harness: HarnessManifest; binding: ModelBinding;
   /** Host admission backstop; must run before accepting any model/history mutation. */
   assertReady?: () => void;
+  /** "Remember the model's thinking" — asked at REQUEST time so a change applies to the next request of a running chat.
+   *  Absent = off (today's behaviour); the host always passes the real reader. */
+  rememberThinking?: () => boolean;
   /** Model context window (from the catalog); null = unknown — the budget math then uses
    *  profile.assumedContextWindow (250k cloud, 32k on this computer), never stored here. */
   contextLength?: number | null;
@@ -436,6 +443,10 @@ interface StepResult {
   /** Completed, allowlisted SDK assistant messages. Empty for non-Responses
    * models and interrupted/abandoned attempts; local tool messages never enter. */
   responseMessages: ModelMessage[];
+  /** The SDK's finished assistant messages for THIS step, unfiltered (thinking blocks, signatures, partial
+   *  tool calls included). Read only by reasoning-history.ts: the history keeper and carryableReasoning(),
+   *  which the recovery helper uses for a thinking-only cut-off. Empty when interrupted or not fetched. */
+  rawResponseMessages?: ModelMessage[];
   /** What the PROVIDER itself says this one request cost, in USD — OpenRouter
    *  reports it on every response (pricing.ts's openRouterCostExtractor).
    *  `undefined` means the provider reported nothing, which is every other
@@ -1106,6 +1117,11 @@ export class HarnessSession extends EventEmitter {
     restoreMode?: 'exact' | 'reconstructed';
   }): void {
     this.history = messages;
+    // WHY tag restored/rebuilt thinking with the route it was accepted under: dropForeignThinking treats an
+    // untagged thinking block as foreign (a copied message loses its tag and must fail SAFE), so without
+    // this a resumed chat would lose its kept thinking on the first request.
+    const seededKey = seed?.continuationBinding ?? thinkingRouteKey(this.thinkingRoute());
+    for (const message of messages) if (holdsThinking(message)) tagThinkingRoute(message, seededKey);
     this.reconcileTriggerVisibility();
     // WHY: only event-by-event origins prove a portable resume cut.
     const known = new Set(seed?.eventUuids ?? []);
@@ -1248,42 +1264,84 @@ export class HarnessSession extends EventEmitter {
   }
 
   private stripOpenAIContinuation(): void {
-    // WHY the flag (fix pass, review finding 3): this runs on EVERY identity
-    // change, including the very first dispatch of a session that carries no
-    // provider-private parts at all. The rewrite below always allocates a new
-    // array, so array identity proves nothing — only a part or a message
-    // actually disappearing is a real history change. Bumping the revision for
-    // a no-op strip would invalidate a published checkpoint (and force a
-    // republish) for a history that is byte-for-byte what it was.
+    this.dropThinkingWhere(() => true);
+  }
+
+  /** Removes thinking blocks and provider-private options from every assistant message `pred` selects.
+   *  WHY one routine (thinking rules 2 and 6): a model switch, an account change, the setting turning off
+   *  and a refused-signature heal are all "take the thinking out"; they differ only in WHICH messages.
+   *
+   *  WHY the `changed` flag (fix pass, review finding 3): this runs on EVERY identity change, including the
+   *  very first dispatch of a session that carries no provider-private parts at all. The rewrite always
+   *  allocates a new array, so array identity proves nothing — only a part or a message actually
+   *  disappearing is a real history change. Bumping the revision for a no-op strip would invalidate a
+   *  published checkpoint (and force a republish) for a history that is byte-for-byte what it was. */
+  private dropThinkingWhere(pred: (message: ModelMessage) => boolean): void {
     let changed = false;
     const origins: Array<string[] | null> = [];
     this.history = this.history.flatMap((message, index) => {
-      if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+      if (!holdsThinking(message) || !pred(message)) {
         origins.push(this.historyOrigins[index] ?? null);
         return [message];
       }
-      const content = (message.content as any[]).filter(part => {
-        if (part?.type !== 'reasoning') return true;
-        changed = true;
-        return false;
-      })
-        .map(part => {
-          if (!part?.providerOptions?.openai) return part;
-          changed = true;
-          const { providerOptions: _providerOptions, ...plain } = part;
-          return plain;
-        });
-      if (content.length === 0) { changed = true; return []; }
-      origins.push(content.length !== (message.content as any[]).length ||
-        content.some((part, i) => part !== (message.content as any[])[i])
-        ? null : this.historyOrigins[index] ?? null);
-      return [{ ...message, content } as ModelMessage];
+      changed = true;
+      const next = withoutThinkingMessage(message);
+      if (!next) return [];
+      origins.push(null);
+      return [next];
     });
     this.historyOrigins = origins;
     // A strip rewrites history in place: the messages that survive no longer
     // descend byte-for-byte from the events they were accepted from, so any
     // checkpoint taken before this one is stale.
     if (changed) this.capture.mutated();
+  }
+
+  // --- Keeping the model's thinking (plan §1d; pure rules in reasoning-history.ts) ---
+
+  private thinkingRoute(): ThinkingRoute {
+    return { providerType: this.profile.providerType ?? 'openai-compatible', providerId: this.binding.providerId, modelId: this.binding.modelId };
+  }
+
+  /** The identity kept thinking belongs to: ChatGPT's account-aware string, else provider + model. */
+  private continuationKey(model: LanguageModel): string {
+    return openAIContinuationBinding(model) ?? thinkingRouteKey(this.thinkingRoute());
+  }
+
+  /** Setting on AND this route has not refused replayed thinking. ChatGPT keeps its own existing path. */
+  private keepsThinking(): boolean {
+    return this.profile.providerType !== 'chatgpt' && this.opts.rememberThinking?.() === true
+      && !thinkingRefusedFor(thinkingRouteKey(this.thinkingRoute()));
+  }
+
+  /** Rules 2 and the setting: before a request, thinking from another route (or any thinking, when the
+   *  setting is off or the route refused it) leaves the history. ChatGPT is left to its own binding logic. */
+  private dropForeignThinking(key: string, chatgpt: boolean): void {
+    // WHY the caller says whether the MODEL is ChatGPT (it owns a continuation binding) instead of reading the
+    // profile: the binding is what the ChatGPT path itself keys on, so the two can never disagree.
+    const keep = this.keepsThinking();
+    this.dropThinkingWhere(message => chatgpt
+      ? thinkingRouteOf(message) !== undefined && thinkingRouteOf(message) !== key
+      : !keep || thinkingRouteOf(message) !== key);
+  }
+
+  /** What the host passes to the history rebuild (rule 7): plain-text thinking only, only on a route that
+   *  reads it as text, only with the setting on. Signed thinking returns from the private store instead. */
+  thinkingRebuildMode(): { reasoning: 'plain' | 'plain-fill' } | undefined {
+    if (!this.keepsThinking()) return undefined;
+    const route = this.thinkingRoute();
+    if (route.providerType !== 'openai-compatible' && route.providerType !== 'local-engine') return undefined;
+    return { reasoning: /deepseek|kimi|moonshot/i.test(route.modelId) ? 'plain-fill' : 'plain' };
+  }
+
+  /** The assistant message for an accepted step when thinking is kept; `null` = use today's flat message. */
+  private keptAssistantMessage(step: StepResult, key: string): ModelMessage | null {
+    if (!this.keepsThinking()) return null;
+    const content = keptStepContent({
+      responseMessages: step.rawResponseMessages ?? [], toolCalls: step.toolCalls,
+      finishReason: step.finishReason, route: this.thinkingRoute(),
+    });
+    return content ? tagThinkingRoute({ role: 'assistant', content } as ModelMessage, key) : null;
   }
 
   /** What this session's CURRENT model costs to run, as resolved when the
@@ -2552,7 +2610,8 @@ export class HarnessSession extends EventEmitter {
     const streamArgs: Parameters<AiSdk['streamText']>[0] = {
       model,
       system: this.systemText,
-      messages: [...adaptForWire(bounded, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
+      messages: [...adaptForWire(withoutThinking(bounded), {   // WHY withoutThinking: thinking rule 8 — the summariser never reads the model's reasoning
+         nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
       maxOutputTokens: plan.summaryAllowance,
       toolChoice: 'none',
       abortSignal: this.abort!.signal,
@@ -2984,7 +3043,7 @@ export class HarnessSession extends EventEmitter {
         onPrefillProgress: (p) => this.emitPrefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
-      const modelContinuationBinding = openAIContinuationBinding(model);
+      const modelContinuationBinding = this.continuationKey(model);
       if (modelContinuationBinding !== this.continuationBinding) {
         // WHY: account refresh/switch is observable only when the next factory
         // runs. Fence old ciphertext before constructing that request even when
@@ -2992,6 +3051,8 @@ export class HarnessSession extends EventEmitter {
         if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
         this.continuationBinding = modelContinuationBinding;
       }
+      // Thinking rules 2/setting: foreign or switched-off thinking leaves before this step's request is built.
+      this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
       const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
 
       // Tracks the LAST step's real input-token count (from provider usage) so
@@ -3050,6 +3111,7 @@ export class HarnessSession extends EventEmitter {
         let step: StepResult;
         let overflowRetried = false;
         let imageRetried = false;
+        let thinkingRetried = false;
         this.overflowOutputStarted = false;
         while (true) {
           try {
@@ -3078,6 +3140,20 @@ export class HarnessSession extends EventEmitter {
               this.prefixMoved = true;
               turnUsage.expectedRebuild = true;
               continue;
+            }
+            // Thinking rule 6 (self-heal): the provider refused the replayed thinking (bad signature, field not
+            // allowed). Drop the thinking from history, remember the route, retry this step ONCE.
+            if (replayable && !thinkingRetried && thinkingRefusal(err) && this.profile.providerType !== 'chatgpt') {
+              const before = this.capture.revision;
+              this.dropThinkingWhere(() => true);
+              // Only a history that really held thinking counts: otherwise the error was about something else.
+              if (this.capture.revision !== before) {
+                rememberThinkingRefusal(thinkingRouteKey(this.thinkingRoute()));
+                thinkingRetried = true;
+                this.prefixMoved = true;
+                turnUsage.expectedRebuild = true;
+                continue;
+              }
             }
             const overflow = isContextOverflow(err, this.binding.providerId, this.profile.providerType);
             if (overflowRetried || !replayable || !overflow || !await this.maybeCompact(model, aiTools, true)) { this.windowRefused = overflow; throw err; }
@@ -3184,8 +3260,11 @@ export class HarnessSession extends EventEmitter {
           // WHY: the completed SDK response is the only faithful ordering and
           // metadata authority. Non-Responses models keep the established
           // flattened shape; SDK tool messages are never copied.
+          // WHY keptAssistantMessage first: with "Remember the model's thinking" on, the step keeps its reasoning
+          // (and the signatures the provider needs back); null falls through to today's flat text + calls.
           const response = step.responseMessages.length > 0
-            ? step.responseMessages : [this.assistantMessage(step.text, step.toolCalls)];
+            ? step.responseMessages
+            : [this.keptAssistantMessage(step, this.continuationKey(model)) ?? this.assistantMessage(step.text, step.toolCalls)];
           this.history.push(...response);
           // Multiple SDK messages cannot be matched to individual deltas without
           // a part-level correspondence. Fail closed for that response shape.
@@ -3796,7 +3875,8 @@ export class HarnessSession extends EventEmitter {
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
     // Recheck immediately before dispatch: one model serves every turn step,
     // while auth ownership can change between steps without rebuilding it.
-    const dispatchBinding = openAIContinuationBinding(model);
+    const chatGptBinding = openAIContinuationBinding(model);
+    const dispatchBinding = this.continuationKey(model);
     if (dispatchBinding !== this.continuationBinding) {
       if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
       this.continuationBinding = dispatchBinding;
@@ -4237,10 +4317,17 @@ export class HarnessSession extends EventEmitter {
     // Acceptance is fenced separately from dispatch. If auth ownership moved
     // while bytes were in flight, visible text remains but its old-generation
     // IDs/ciphertext/calls are never made eligible for a later request.
-    const acceptanceBinding = openAIContinuationBinding(model);
-    const sdkResponseMessages = dispatchBinding && acceptanceBinding === dispatchBinding
+    const acceptanceBinding = this.continuationKey(model);
+    const sdkResponseMessages = chatGptBinding && acceptanceBinding === dispatchBinding
       ? (await result.response).messages as ModelMessage[]
       : [];
+    // WHY a second, unfiltered read for every other route: thinking rules 1-5 and the recovery helper's
+    // carryableReasoning() need the step's reasoning blocks as the SDK returned them. A failed read means
+    // "nothing to keep", never a failed step.
+    let rawResponseMessages: ModelMessage[] = [];
+    if (!chatGptBinding && acceptanceBinding === dispatchBinding) {
+      try { rawResponseMessages = (await result.response).messages as ModelMessage[]; } catch { /* benign: a failed read only means this step keeps no thinking; the step itself already succeeded */ }
+    }
     const responseMessages = openAIContinuationMessages(sdkResponseMessages, reasoningTokens);
     // Match reduced execution calls back to the adapter's completed SDK parts;
     // retaining this metadata on BOTH assistant calls and locally-owned results
@@ -4270,6 +4357,7 @@ export class HarnessSession extends EventEmitter {
       toolCalls,
       requestAnchor,
       responseMessages,
+      rawResponseMessages,
       pendingPreparing,
       textPartIds: [...textPartIds],
       usage: {

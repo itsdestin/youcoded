@@ -78,6 +78,7 @@ describe('remote-shim — rejecting failures', () => {
       for (const a of ['begin', 'status', 'wait', 'retry', 'saved-copy', 'force', 'cancel', 'create-params']) out.add(`handoff:${a}`);
     const nativeEntries = read('../src/main/ipc/native.ts');
     for (const [c, constant] of [['native:get-step-guard', 'NATIVE_GET_STEP_GUARD'], ['native:set-step-guard', 'NATIVE_SET_STEP_GUARD'],
+      ['native:get-remember-thinking', 'NATIVE_GET_REMEMBER_THINKING'], ['native:set-remember-thinking', 'NATIVE_SET_REMEMBER_THINKING'],
       ['native:get-context-preferences', 'NATIVE_GET_CONTEXT_PREFERENCES'], ['native:set-context-preferences', 'NATIVE_SET_CONTEXT_PREFERENCES']])
       if (nativeEntries.includes(`IPC.${constant}`)) out.add(c);
     // WHY (2026-09-30 one-core R3-6): the engine and model-manager channels moved into the table too. A table
@@ -153,8 +154,10 @@ describe('remote-shim — rejecting failures', () => {
         'models:set-settings',
         'models:settings',
         'native:get-context-preferences',
+        'native:get-remember-thinking',
         'native:get-step-guard',
         'native:set-context-preferences',
+        'native:set-remember-thinking',
         'native:set-step-guard',
         // Check for new models (custom providers, 2026-10-21): success is { added, failed }, so a failure must
         // reject to the picker's error box — never resolve as "the model list is up to date".

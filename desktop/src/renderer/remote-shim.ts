@@ -958,6 +958,7 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // Card #333: the three folder writes answer { ok:false } on a phone; it must reach the screen's error line.
   'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
+  'native:get-remember-thinking', 'native:set-remember-thinking',
   'native:get-context-preferences', 'native:set-context-preferences',
   // Document comments watch/unwatch (T3, design §1.6): new channels with no
   // existing caller convention to match (unlike artifacts:watch-project,
@@ -3503,6 +3504,8 @@ export function installShim(): void {
       setContextPreferences: (patch: unknown) => invoke('native:set-context-preferences', { patch }),
       getStepGuard: () => invoke('native:get-step-guard'),
       setStepGuard: (value: number | null) => invoke('native:set-step-guard', { value }),
+      getRememberThinking: () => invoke('native:get-remember-thinking'),
+      setRememberThinking: (value: boolean) => invoke('native:set-remember-thinking', { value }),
       sessionsList: () => invoke('native:sessions-list'),
       // G-1: NOT gated on `supported` — a phone must be able to Stop a command
       // running on the DESKTOP, whose runtime is the one that owns it.

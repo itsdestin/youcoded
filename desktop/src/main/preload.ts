@@ -338,6 +338,8 @@ const IPC = {
   NATIVE_SET_CONTEXT_PREFERENCES: 'native:set-context-preferences',
   NATIVE_GET_STEP_GUARD: 'native:get-step-guard',
   NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
+  NATIVE_GET_REMEMBER_THINKING: 'native:get-remember-thinking',
+  NATIVE_SET_REMEMBER_THINKING: 'native:set-remember-thinking',
   NATIVE_SESSIONS_LIST: 'native:sessions-list',
   NATIVE_KILL_SHELL: 'native:kill-shell',
   NATIVE_SUBMIT_ADMIN_PASSWORD: 'native:submit-admin-password',
@@ -2177,6 +2179,8 @@ contextBridge.exposeInMainWorld('claude', {
     setContextPreferences: (patch: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_PREFERENCES, { patch }),
     getStepGuard: () => ipcRenderer.invoke(IPC.NATIVE_GET_STEP_GUARD),
     setStepGuard: (value: number | null) => ipcRenderer.invoke(IPC.NATIVE_SET_STEP_GUARD, { value }),
+    getRememberThinking: () => ipcRenderer.invoke(IPC.NATIVE_GET_REMEMBER_THINKING),
+    setRememberThinking: (value: boolean) => ipcRenderer.invoke(IPC.NATIVE_SET_REMEMBER_THINKING, { value }),
     sessionsList: () => ipcRenderer.invoke(IPC.NATIVE_SESSIONS_LIST),
     // G-1: the Bash card's Stop button. Request-response — the card needs
     // {ok, reason} to stop showing "Stopping…" when nothing was stopped.

@@ -42,6 +42,7 @@ import { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ProfileProviderType } from './harness/capability-profile';
 import { PermissionStore } from './harness/permission-store';
 import { StepGuardSettings } from './harness/step-guard-settings';
+import { ThinkingMemorySettings } from './harness/thinking-memory-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
 import { McpRegistry } from './harness/mcp/mcp-registry';
 import { McpManager } from './harness/mcp/mcp-manager';
@@ -91,7 +92,7 @@ export interface CreateRuntimeDeps {
 /** The slice of the runtime the phone door (RemoteServer) reads. */
 export type RemoteNativeRuntime = Pick<NativeRuntime,
   'nativeHost' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
-  | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
+  | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'thinkingMemorySettings' | 'contextSettings' | 'specialistCatalog'
   | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
   // WHY sessionState (2026-09-30 one-core R3-7): the artifact channels match a session's files to its conversation
   // through the ONE id map, for a window and for a phone.
@@ -109,6 +110,7 @@ export interface NativeRuntime {
   nativeHome: NativeHome;
   permissionStore: PermissionStore;
   stepGuardSettings: StepGuardSettings;
+  thinkingMemorySettings: ThinkingMemorySettings;
   contextSettings: ContextSettingsStore;
   secretsStore: SecretsStore;
   engineManager: EngineManager;
@@ -174,6 +176,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // "one store" invariant a coincidence rather than a fact.
   const permissionStore = new PermissionStore(nativeHome);
   const stepGuardSettings = new StepGuardSettings(nativeHome);
+  const thinkingMemorySettings = new ThinkingMemorySettings(nativeHome);
   const contextSettings = new ContextSettingsStore(nativeHome);
   const secretsStore = new SecretsStore(userDataDir, platform.secretStorage);
   // Plan B: the local engine. EngineManager owns acquisition + supervision; its
@@ -470,7 +473,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // owner closure calls, so what the harness accepts and what a resume looks
     // up can never disagree. It throws when ChatGPT is signed out; the host
     // treats that as a fallback to ordinary reconstruction.
-    { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding) },
+    { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding),
+      rememberThinking: () => thinkingMemorySettings.read() },
   );
 
   // admin-password: the password card's app-start wiring and its quit teardown
@@ -688,7 +692,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
   return {
-    nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
+    nativeHome, permissionStore, stepGuardSettings, thinkingMemorySettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
     searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,

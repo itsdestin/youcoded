@@ -202,8 +202,12 @@ function openRouterMetadata(cost: number | undefined, cacheWrite: number | undef
 export function servedByFromMetadata(
   meta: Record<string, Record<string, unknown>> | undefined | null,
 ): string | undefined {
-  const v = meta?.[OPENROUTER_METADATA_KEY]?.servedBy;
-  return typeof v === 'string' && v ? v : undefined;
+  // The plugin names the serving company `openrouter.provider`; the old extractor wrote `servedBy`.
+  // Bounded and stripped of control characters because it is third-party text headed for the transcript.
+  const v = meta?.[OPENROUTER_METADATA_KEY]?.servedBy ?? meta?.[OPENROUTER_METADATA_KEY]?.provider;
+  if (typeof v !== 'string') return undefined;
+  const clean = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64);
+  return clean ? clean : undefined;
 }
 
 /** The `metadataExtractor` for the LOCAL llama.cpp branch (cache follow-ups
@@ -273,7 +277,11 @@ function compatibleMetadata(hit: number | undefined) {
 export function providerCostFromMetadata(
   meta: Record<string, Record<string, unknown>> | undefined | null,
 ): number | undefined {
-  const cost = meta?.[OPENROUTER_METADATA_KEY]?.costUsd;
+  // WHY two shapes: the official @openrouter/ai-sdk-provider (the app's OpenRouter client) reports
+  // `openrouter.usage.cost`; the old metadata extractor above (still used by the evaluator's own handle)
+  // wrote `openrouter.costUsd`. Same present-vs-absent rule for both.
+  const own = meta?.[OPENROUTER_METADATA_KEY] as Record<string, any> | undefined;
+  const cost = own?.usage?.cost ?? own?.costUsd;
   return typeof cost === 'number' && Number.isFinite(cost) ? cost : undefined;
 }
 
