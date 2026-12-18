@@ -236,7 +236,7 @@ import type { AskRequest, AskDecision } from './permission-broker';
 import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
-import { planCompaction, pruneToolOutputs, summarizePrompt, estimateTokens, countImageOutputs, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, type CompactionConfig } from './compaction';
+import { planCompaction, pruneToolOutputs, summarizePrompt, estimateTokens, countImageOutputs, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE, type CompactionConfig } from './compaction';
 import { toReport, type PrefillProgress } from '../providers/prefill-progress';
 import { messageTokens, messagesTokens, requestOccupancy, requestFixedTokens, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
 import { createSkillTool } from './tools/skill';
@@ -255,12 +255,18 @@ import { retainedRuleMessages } from './injection/retained-rule-visibility';
 import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
-  costForUsage, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
+  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
   COST_DISAGREEMENT_THRESHOLD, addComparableTurn, sessionCostDisagreement, modelCostDisagreements,
   NO_SESSION_COST_TOTALS, COST_GAP_RELOG_FACTOR,
   type ModelPricing, type SessionCostTotals,
 } from './pricing';
 import { log } from '../logger';
+// Limits and honest-numbers pieces (plan 2026-12-18 §2/§4/§5). Logic lives in these modules; this file only calls them.
+import { capRetryFor } from './output-cap-retry';
+import { contextUsedAfterStep, carriesReasoning } from './context-meter';
+import { EmptyRetryGuard } from './empty-retry-guard';
+import { silentOverflowKind } from '../providers/overflow-patterns';
+import { SilentContextOverflow } from '../providers/context-overflow';
 
 export interface HarnessSessionOpts {
   sessionId: string; cwd: string; harness: HarnessManifest; binding: ModelBinding;
@@ -419,7 +425,11 @@ interface ToolCall {
 }
 // Normalized per-step usage (v7's nested cache details flattened into our fixed
 // transcript usage shape).
-interface StepUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }
+interface StepUsage {
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number;
+  /** Thinking tokens, a SUBSET of outputTokens (pi Usage.reasoning; opencode, Hermes agree). Absent = provider did not say. */
+  reasoningTokens?: number;
+}
 // What one consumed step returns to the loop.
 interface StepResult {
   text: string; toolCalls: ToolCall[]; usage: StepUsage;
@@ -443,6 +453,8 @@ interface StepResult {
    *  that is the fixed transcript token shape, and this is a dollar figure
    *  from a different source. */
   providerCostUsd?: number;
+  /** True when this step's saved assistant message carries its thinking into the next request (context-meter.ts). */
+  reasoningReplayed?: boolean;
   servedBy?: string; // card #69: company OpenRouter says served this request; diagnostic only
   /** Milliseconds from this step's FIRST real output chunk to the end of its
    *  stream — i.e. time actually spent generating. Excludes prefill (before the
@@ -1015,7 +1027,23 @@ export class HarnessSession extends EventEmitter {
    *  to size a /skill-name body, and re-resolving it there would risk drifting
    *  from what this session actually runs with (setBinding can have changed it). */
   get profileSnapshot(): Readonly<CapabilityProfile> { return this.profile; }
-  private get maxOutputTokens(): number { return this.profile.outputCap ?? this.opts.harness.limits?.maxTokens ?? 4096; }   // provider policy, else manifest
+  private get maxOutputTokens(): number {
+    const base = this.profile.outputCap ?? this.opts.harness.limits?.maxTokens ?? 4096;   // provider policy, else manifest
+    // WHY: after OpenRouter's "can only afford N" or a "max_tokens too large" refusal the cap is lowered for the rest of
+    // this turn (output-cap-retry.ts); never raised above the profile's own cap.
+    return this.turnCapOverride !== undefined ? Math.min(base, this.turnCapOverride) : base;
+  }
+  /** A reply cap a provider refusal lowered, for the rest of the current turn only (cleared when the next turn starts). */
+  private turnCapOverride: number | undefined;
+  /** What the failed stream attempt that just threw had spent: null when it never produced a chunk (an HTTP-level
+   *  refusal is not billed). Set by consumeStep, read by withRetry; estimates, since a failed stream reports no usage. */
+  private attemptSpend: (() => { inputTokens: number; outputTokens: number } | null) | null = null;
+  /** Estimated usage of attempts that failed and were retried; folded into the turn's total (plan §4: "count failed
+   *  attempts' usage"), so the status bar does not under-report what retries cost. */
+  private failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
+  private takeFailedAttemptUsage(): { inputTokens: number; outputTokens: number } {
+    const u = this.failedAttemptUsage; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 }; return u;
+  }
   /** An edge cap the PROVIDER named (Anthropic's 2000 px past 20 pictures), kept so later
    *  pictures shrink up front. Not persisted (a reopen relearns it); cleared on a model switch. */
   private tightenedEdgePx: number | null = null;
@@ -2117,13 +2145,20 @@ export class HarnessSession extends EventEmitter {
     // WHY `threw`: a request that FAILED (engine down, no network, timeout) may work in a minute, so
     // it must never be answered by dropping history — only a model that answered uselessly is.
     let threw = false;
+    // WHY (plan §6; opencode compaction.ts NUDGE): a usable answer that skipped the template headings is asked for ONCE more
+    // with the template named. The first answer is kept as the fallback: a model that cannot follow the template twice still
+    // gets its (non-junk) prose used rather than losing the summary.
+    let unstructured: { text: string; usage?: StepUsage; threw?: boolean } | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.interrupted || this.abort?.signal.aborted || this.summaryInputCannotFit) break;   // retrying cannot help these
       let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
-      try { generated = await this.generateSummary(model, span, aiTools, focus, attempt > 0); threw = generated.threw === true; } catch { threw = true; }
+      try { generated = await this.generateSummary(model, span, aiTools, focus, attempt === 0 ? false : unstructured ? 'template' : 'prose'); threw = generated.threw === true; } catch { threw = true; }
       this.addSummaryUsage(generated.usage);   // WHY: bill is owed even if this answer is junk
-      if (!isJunkSummary(generated.text, spanChars)) return generated;
+      if (isJunkSummary(generated.text, spanChars)) continue;
+      if (hasSummaryHeadings(generated.text) || attempt > 0) return generated;
+      unstructured = generated;
     }
+    if (unstructured) return unstructured;
     return { text: '', threw };
   }
 
@@ -2508,7 +2543,9 @@ export class HarnessSession extends EventEmitter {
   /** Model-generated summary of the retired span. Only the summarizer's tool
    * output copy may be shortened; the accepted history is never front-trimmed.
    * WHY: incomplete streams and failed fits must leave history untouched. */
-  private async generateSummary(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string, plainProseNudge = false): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
+  private async generateSummary(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string, nudge: false | 'prose' | 'template' = false): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
+    // The summariser reads what was said and done, never the model's thinking (pi; plan §1d item 8). Request copy only.
+    span = withoutReasoning(span);
     // Preserve the whole retired prefix. The old hard trim removed messages
     // from the front of this span, potentially losing the original request or
     // a paired tool batch before the model could summarize either.
@@ -2516,7 +2553,7 @@ export class HarnessSession extends EventEmitter {
     // byte-identical to what the provider cached (see summaryProvenanceNote).
     // WHY the nudge (retry only): the first answer was junk, often a tool call from a small model; say plainly what is wanted.
     const instruction = summarizePrompt(focus) + summaryProvenanceNote(span)
-      + (plainProseNudge ? '\n\nReply with the written summary only, as plain text. Do not call any tool or write tool-call markup.' : '');
+      + (nudge === 'prose' ? '\n\nReply with the written summary only, as plain text. Do not call any tool or write tool-call markup.' : nudge === 'template' ? `\n\n${SUMMARY_NUDGE}` : '');
     const instructionTokens = Math.ceil(instruction.length / APPROX_CHARS_PER_TOKEN);
     const plan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: requestFixedTokens(this.systemText, aiTools), summaryOverhead: instructionTokens,
@@ -2860,6 +2897,21 @@ export class HarnessSession extends EventEmitter {
 
     const startedAt = Date.now();
     const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
+    // Limits/honest-numbers state for this turn (plan 2026-12-18). A cap lowered by a provider refusal and the usage of
+    // failed attempts belong to one turn only.
+    this.turnCapOverride = undefined; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
+    let turnReasoningTokens = 0;          // subset of turnUsage.outputTokens (usage record field `reasoningTokens`)
+    const turnStepUsages: StepUsage[] = [];   // per request, so a tiered rate card is applied per request (pricing.ts costForSteps)
+    let turnFailedEstimate = { inputTokens: 0, outputTokens: 0 };   // estimated usage of failed attempts, already inside turnUsage
+    const emptyGuard = new EmptyRetryGuard();
+    /** Fold the usage of attempts that failed and were retried into this turn's total. */
+    const foldFailedAttempts = () => {
+      const f = this.takeFailedAttemptUsage();
+      if (f.inputTokens === 0 && f.outputTokens === 0) return;
+      turnUsage.inputTokens += f.inputTokens; turnUsage.outputTokens += f.outputTokens;
+      turnFailedEstimate = { inputTokens: turnFailedEstimate.inputTokens + f.inputTokens, outputTokens: turnFailedEstimate.outputTokens + f.outputTokens };
+      turnStepUsages.push({ ...f, cacheReadTokens: 0, cacheCreationTokens: 0 });
+    };
     // Display-only ledger: the final/abandoned ledger above still bills estimated
     // output for silent steps. A live event must never present that as measured.
     const measuredTurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
@@ -2890,13 +2942,15 @@ export class HarnessSession extends EventEmitter {
     const abandonedTurnUsage = (): { usage?: TranscriptUsage } => {
       if (usageReported) return {};
       usageReported = true;
+      foldFailedAttempts();
       const anyTokens = turnUsage.inputTokens > 0 || turnUsage.outputTokens > 0
         || turnUsage.cacheReadTokens > 0 || turnUsage.cacheCreationTokens > 0;
       if (!anyTokens) return {};
       return {
         usage: {
           ...turnUsage,
-          costUsd: turnFree ? null : costForUsage(turnUsage, turnPricing),
+          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
+          costUsd: shownCostUsd(),
           free: turnFree ?? false,
         },
       };
@@ -2928,6 +2982,14 @@ export class HarnessSession extends EventEmitter {
     let turnProviderCostUsd: number | undefined;
     let stepsCounted = 0;
     let stepsWithProviderCost = 0;
+    /** The turn's dollar figure to SHOW: the provider's own bill when every counted step reported one (plus our estimate
+     *  for failed attempts, which the provider's per-request figures do not include), else our estimate (pricing.ts
+     *  preferredCostUsd). `estimated` defaults to the tier-aware estimate over the whole turn. */
+    const shownCostUsd = (estimated: number | null = costForSteps(turnStepUsages, turnUsage, turnPricing)): number | null => {
+      const covered = stepsCounted > 0 && stepsWithProviderCost === stepsCounted && turnProviderCostUsd !== undefined;
+      const failedCost = costForUsage({ ...turnFailedEstimate, cacheReadTokens: 0, cacheCreationTokens: 0 }, turnPricing) ?? 0;
+      return preferredCostUsd({ free: turnFree, providerCostUsd: covered ? turnProviderCostUsd! + failedCost : undefined, estimatedCostUsd: estimated });
+    };
     const turnServedBy: string[] = []; // card #69: distinct serving companies this turn
     // Time spent GENERATING, summed over the turn's steps. Not wall-clock: a turn
     // includes prefill, tool execution and permission waits, and dividing output
@@ -3050,12 +3112,23 @@ export class HarnessSession extends EventEmitter {
         let step: StepResult;
         let overflowRetried = false;
         let imageRetried = false;
+        let capRetried = false;
         this.overflowOutputStarted = false;
         while (true) {
           try {
             step = await withChatGptRequest(this.opts.sessionId, this.opts.isSpecialistChild ? 'specialist' : 'chat', () => this.withRetry((registerRetraction) =>
               this.consumeStep(model, aiTools, (t) => { partialAssistantText = t; }, registerRetraction),
             ));
+            // WHY (plan §4; pi's overflow module, cases 2-3): some providers never report an overflow as an error. MiMo trims
+            // the prompt to fill the window and answers "length" with ZERO output; treat that as the overflow it is
+            // (summarise once, retry). The other case (z.ai accepts an over-window request and answers) already has its
+            // real prompt size in the usage, which makes the NEXT request's compaction check fire, so it is not retried.
+            if (!step.interrupted && silentOverflowKind({ finishReason: step.finishReason, inputTokens: step.usage.inputTokens,
+                cacheReadTokens: step.usage.cacheReadTokens, outputTokens: step.usage.outputTokens, contextWindow: this.opts.contextLength }) === 'filled-window-no-room'
+                && !overflowRetried && !step.text.trim() && step.toolCalls.length === 0) {
+              this.capture.abandonAttempt(step.attempt);
+              throw new SilentContextOverflow('filled-window-no-room');
+            }
             break;
           } catch (err) {
             // Only a rejected request with no emitted output is safe to replay.
@@ -3079,6 +3152,15 @@ export class HarnessSession extends EventEmitter {
               turnUsage.expectedRebuild = true;
               continue;
             }
+            // Reply too large for the account or the window, and the provider says how large it can be: retry ONCE with that
+            // cap (OpenRouter 402 "can only afford N"; "max_tokens too large"). A second refusal is the real error.
+            const capFix = replayable && !capRetried ? capRetryFor(err, this.maxOutputTokens) : null;
+            if (capFix) {
+              capRetried = true;
+              this.turnCapOverride = capFix.cap;
+              log('INFO', 'HarnessSession', 'reply cap lowered after a provider refusal, retrying once', { sessionId: this.opts.sessionId, reason: capFix.reason, cap: capFix.cap });
+              continue;
+            }
             const overflow = isContextOverflow(err, this.binding.providerId, this.profile.providerType);
             if (overflowRetried || !replayable || !overflow || !await this.maybeCompact(model, aiTools, true)) { this.windowRefused = overflow; throw err; }
             overflowRetried = true;
@@ -3088,7 +3170,10 @@ export class HarnessSession extends EventEmitter {
         }
 
         lastInputTokens = step.usage.inputTokens;   // feed the NEXT compaction check
-        lastOutputTokens = step.usage.outputTokens;
+        // WHY the replayed part only (plan §5): the meter used to add the step's WHOLE output, thinking included, so a step
+        // that thought 32,000 tokens and was cut off read as 22,823 + 32,000 = 54,823. The next request carries only what
+        // was kept (context-meter.ts).
+        lastOutputTokens = contextUsedAfterStep({ ...step.usage, reasoningReplayed: step.reasoningReplayed === true }) - step.usage.inputTokens;
         // Publish the same how-full number the turn-complete payload below
         // reports, one step at a time, so `contextUsedTokens` is readable
         // between turns (and mid-turn, stale by one step) instead of only
@@ -3102,6 +3187,9 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Accumulate this step's usage into the turn total.
+        foldFailedAttempts();   // attempts that failed before this one were billed too (plan §4)
+        turnStepUsages.push(step.usage);
+        turnReasoningTokens += step.usage.reasoningTokens ?? 0;
         turnUsage.inputTokens += step.usage.inputTokens;
         turnUsage.outputTokens += step.usage.outputTokens;
         turnUsage.cacheReadTokens += step.usage.cacheReadTokens;
@@ -3131,12 +3219,12 @@ export class HarnessSession extends EventEmitter {
             contextLength: turnContextLength ?? null,
             liveProgress: true,
             ...(step.measuredUsage && step.completeMeasuredUsage && step.measuredUsage.inputTokens > 0
-              ? { contextUsedTokens: step.measuredUsage.inputTokens + step.measuredUsage.outputTokens } : {}),
+              ? { contextUsedTokens: contextUsedAfterStep({ ...step.measuredUsage, reasoningTokens: step.usage.reasoningTokens, reasoningReplayed: step.reasoningReplayed === true }) } : {}),
             // Incomplete counters with a known rate are not an unpriced model.
             // Omit cost until all steps are measured; preserve null for truly
             // unpriced and free models, whose pricing state IS known.
             ...(!allStepsMeasured && !turnFree && turnPricing
-              ? {} : { costUsd: turnFree || !allStepsMeasured ? null : costForUsage(measuredTurnUsage, turnPricing) }),
+              ? {} : { costUsd: turnFree || !allStepsMeasured ? null : shownCostUsd(costForUsage(measuredTurnUsage, turnPricing)) }),
             free: turnFree ?? false,
             ...(stepsWithProviderCost === stepsCounted ? { providerCostUsd: turnProviderCostUsd } : {}),
           } });
@@ -3242,7 +3330,13 @@ export class HarnessSession extends EventEmitter {
           const background = await this.absorbBackgroundResults();
           if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
           consecutiveEmptySteps++;
-          if (consecutiveEmptySteps === 1) {
+          // Retry cost guard (plan decisions; Hermes empty_response_guard.py): record this empty attempt so a re-ask that
+          // cannot help (two proven zero-output empties in a row) or costs too much (>= $0.25 per attempt, budget 1) stops.
+          emptyGuard.record({ model: turnModelId, finishReason: step.finishReason ?? 'undefined',
+            usagePresent: !!step.measuredUsage && step.usage.inputTokens > 0,
+            zeroOutput: !!step.measuredUsage && step.usage.inputTokens > 0 && step.usage.outputTokens === 0 && (step.usage.reasoningTokens ?? 0) === 0,
+            costUsd: turnFree ? null : costForUsage(step.usage, turnPricing) });
+          if (consecutiveEmptySteps === 1 && emptyGuard.mayRetry(0)) {
             // Withdraw any preparing card the dead step left on screen — the
             // 'tool-calls' empty shape (announced call, dropped as malformed)
             // almost always put one up. The step re-runs INSIDE the same turn,
@@ -3279,6 +3373,7 @@ export class HarnessSession extends EventEmitter {
           break;
         }
         consecutiveEmptySteps = 0;   // any real step re-arms the single retry
+        emptyGuard.reset();
 
         if (step.toolCalls.length === 0) {
           const background = await this.absorbBackgroundResults();
@@ -3529,7 +3624,9 @@ export class HarnessSession extends EventEmitter {
       const seconds = Math.max((generationMs || (Date.now() - startedAt)) / 1000, 0.001);
       // Hoisted out of the emit below so the same number can be checked against
       // the provider's own before it ships.
-      const costUsd = turnFree ? null : costForUsage(turnUsage, turnPricing);
+      // `costUsd` here is OUR estimate (tier-aware, per request); the figure shown to the user prefers the provider's own
+      // (shownCostUsd below). The self-check keeps comparing the estimate with the provider's number.
+      const costUsd = turnFree ? null : costForSteps(turnStepUsages, turnUsage, turnPricing);
       // Published ONLY when every counted step reported one — see the counters'
       // declaration for why a partially-covered turn reports nothing.
       const providerCostUsd = stepsCounted > 0 && stepsWithProviderCost === stepsCounted
@@ -3617,6 +3714,8 @@ export class HarnessSession extends EventEmitter {
         // native-chip payload on one existing event. null when unknown.
         usage: {
           ...turnUsage,
+          // Thinking tokens, a subset of outputTokens (plan §5); absent when the provider reported none.
+          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
           tokensPerSecond: Math.round(turnUsage.outputTokens / seconds),
           contextLength: turnContextLength ?? null,
           // How full the window actually is — NOT the same as turnUsage (see the
@@ -3638,7 +3737,9 @@ export class HarnessSession extends EventEmitter {
           // happens to carry a published rate would otherwise ship
           // {"costUsd": 7, "free": true}: a turn billed $7 that also cost
           // nothing to run. Free means free; a bill is never stamped on it.
-          costUsd,
+          // WHY the provider's figure when there is one (plan §5; opencode's usage module): it is what was actually billed
+          // (routing, peak pricing, caching); our estimate is the fallback. providerCostUsd below still ships so the two compare.
+          costUsd: shownCostUsd(costUsd),
           // Reported separately from costUsd because "free to run" and "no
           // published price" are different facts with different wording — see
           // the field comment in shared/types.ts. Defaults to false: never
@@ -3771,11 +3872,12 @@ export class HarnessSession extends EventEmitter {
       // comment above explains why an uncapped request is its own hazard.
       maxOutputTokens: this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : requestPlan.replyCap,
       abortSignal: this.abort!.signal,
-      // WHY 0 for the local engine (card #333 round 3): the AI SDK retries a 5xx twice on its own, below this
-      // file's own ladder, and each request makes the router try to load the model again - a model the engine
-      // cannot read restarted the loading bar over and over. Retrying belongs in ONE place (withRetry, which
-      // knows the engine's verdict), so the SDK's copy is off for this provider only.
-      ...(this.profile.providerType === 'local-engine' ? { maxRetries: 0 } : {}),
+      // WHY 0 for EVERY provider (plan §4, 2026-12-18; Hermes sets max_retries=0 so its loop honours Retry-After): the
+      // AI SDK retries a 5xx/429 twice on its own, below this file's ladder, so a failing provider was asked up to
+      // 3 x (1 + 6) times, its Retry-After was ignored by the hidden copy, and the failed attempts' cost was invisible.
+      // Retrying belongs in ONE place (withRetry). First found for the local engine (card #333 round 3): each request
+      // makes the router try to load the model again, so a model the engine cannot read restarted the loading bar.
+      maxRetries: 0,
       // Fix (2026-08-10 incident): streamText's DEFAULT onError is
       // `({ error }) => console.error(error)` — Node's console.error on a raw
       // Error/object prints its FULL shape (stack, statusCode, responseBody,
@@ -3880,6 +3982,10 @@ export class HarnessSession extends EventEmitter {
     this.lastPrefillEmitAt = 0;   // fresh throttle window per step
     let sawFirstChunk = false;
     let firstChunkAt = 0;   // when generation actually began (see StepResult.generationMs)
+    // For withRetry's "count a failed attempt's usage": billed only once the provider produced output. An error chunk
+    // before any text or thinking is a refusal, not a generation, so it counts for nothing.
+    this.attemptSpend = () => sawFirstChunk && outputChars > 0
+      ? { inputTokens: promptTokens, outputTokens: Math.ceil(outputChars / APPROX_CHARS_PER_TOKEN) } : null;
     let warned = false;
     let parked = false;
     let stageTimer: ReturnType<typeof setTimeout> | undefined;
@@ -4279,7 +4385,9 @@ export class HarnessSession extends EventEmitter {
         // llama.cpp's cache_n and OpenRouter's cache writes arrive as provider
         // metadata instead (cache-usage.ts).
         ...cacheTokens,
+        ...(typeof reasoningTokens === 'number' && reasoningTokens > 0 ? { reasoningTokens } : {}),
       },
+      reasoningReplayed: carriesReasoning(responseMessages),
       ...(hasMeasuredUsage ? { measuredUsage: {
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
@@ -4613,9 +4721,15 @@ export class HarnessSession extends EventEmitter {
   private async withRetry<T>(fn: (registerRetraction: (retract: () => void) => void) => Promise<T>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       let retractAttempt: (() => void) | undefined;
+      this.attemptSpend = null;   // a throw before the stream starts must not read the previous attempt's spend
       try {
         return await fn((retract) => { retractAttempt = retract; });
       } catch (err: any) {
+        // WHY (plan §4): an attempt that streamed before it failed was billed. Its usage is estimated (a failed stream
+        // reports none) and folded into the turn total, whether the retry that follows succeeds or the step finally fails.
+        const spend = this.attemptSpend as (() => { inputTokens: number; outputTokens: number } | null) | null;   // (cast: TS narrows the field to null from the reset above)
+        const spent = spend?.() ?? null; this.attemptSpend = null;
+        if (spent) { this.failedAttemptUsage.inputTokens += spent.inputTokens; this.failedAttemptUsage.outputTokens += spent.outputTokens; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
         if (waitMs === null) throw err;
         // WHY (card #236): a network failure is either a blip or the computer being offline. Ask the app's

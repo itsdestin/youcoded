@@ -538,13 +538,18 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
   const providerType = d.providerType;
   if (d.providerType !== 'local-engine') {
     // Per-step output cap: a provider-type policy over the catalog's published maximum
-    // (output-cap.ts). Cloud only — a local model stays bounded by its context window.
-    const outputCap = outputCapFor(d.providerType, d.maxOutputTokens);
+    // (output-cap.ts).
+    // WHY the window is passed: a custom endpoint's cap is limited to half its window (output-cap.ts); cloud types ignore it.
+    const outputCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
     return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}) };
   }
   const base = localFallback(d.contextLength);
   const known = matchKnownModel(d.modelId, registry);   // LAYER 2 overlay
-  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType };
+  // WHY (2026-12-18): a local model now writes up to 32k per step when its window allows (was the manifest's 16k):
+  // half the window at most, so a 32k-window model gets 16k and keeps room for the chat. See output-cap.ts.
+  const localCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
+  const outputCapPart = localCap !== undefined ? { outputCap: localCap } : {};
+  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...outputCapPart };
   return {
     maxToolPresentation: known.maxToolPresentation ?? base.maxToolPresentation,
     promptVariant: known.promptVariant ?? base.promptVariant,
@@ -576,5 +581,6 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     announcePrefill,
     assumedContextWindow,
     providerType,
+    ...outputCapPart,
   };
 }

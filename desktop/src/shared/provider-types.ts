@@ -103,7 +103,9 @@ export interface CatalogModel {
    *  not every provider publishes them; absent means "not published", never
    *  "free" (see the catalog's never-guess rule). Modelling them is what keeps
    *  the session-cost chip from over-reporting a cached session (spec §5). */
-  pricing?: { in: number; out: number; cacheRead?: number; cacheWrite?: number };
+  pricing?: { in: number; out: number; cacheRead?: number; cacheWrite?: number;
+    /** Long-prompt rates (models.dev `context_over_200k`): apply when one request's whole prompt exceeds aboveTokens. */
+    tiers?: { aboveTokens: number; in: number; out: number; cacheRead?: number; cacheWrite?: number }[] };
   // Local-engine models only (Plan B/C). fit is Plan C's estimator; Plan B
   // fills sizeBytes/quant('unknown')/installed(true) from the cache scan.
   local?: { sizeBytes: number; quant: string; installed: boolean; fit?: 'fits' | 'tight' | 'too-large';

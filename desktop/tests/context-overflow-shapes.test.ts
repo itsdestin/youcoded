@@ -30,13 +30,15 @@ describe('worded context-too-long refusals', () => {
   it('the red card for each shape says too-long, which is what offers Summarise and continue', () => {
     for (const r of [DEEPSEEK, OPENROUTER_WORDS, MISTRAL_ENVELOPED]) expect(classifyFailure(r)).toEqual({ kind: 'too-long', code: 'context-too-long' });
   });
-  it('does not widen: other 400s, other statuses, near-miss sentences and unknown providers are left alone', () => {
+  it('does not widen past the wording table: other 400s and other statuses are left alone', () => {
     const near = (msg: string, status = 400) => api(status, { error: { message: msg, type: 'invalid_request_error' } });
     expect(isContextOverflow(near('Invalid value for max_tokens'), '01HRANDOMID', 'openai-compatible')).toBe(false);
     expect(isContextOverflow(near("This model's maximum context length is 65536 tokens.", 500), '01HRANDOMID', 'openai-compatible')).toBe(false);
-    expect(isContextOverflow(near('Please note: this model\'s maximum context length is 65536 tokens.'), '01HRANDOMID', 'openai-compatible')).toBe(false);
-    // Same words from a provider the app does not know the type of: no guess.
-    expect(isContextOverflow(DEEPSEEK, '01HRANDOMID', undefined)).toBe(false);
+    // WHY these two flipped (2026-12-18, plan §4): the approved plan replaces the few exact sentences with pi's
+    // provider wording table (overflow-patterns.ts), which matches the phrase anywhere in a 400 and for any provider.
+    // Rate-limit wording stays excluded (tests/overflow-patterns.test.ts).
+    expect(isContextOverflow(near('Please note: this model\'s maximum context length is 65536 tokens.'), '01HRANDOMID', 'openai-compatible')).toBe(true);
+    expect(isContextOverflow(DEEPSEEK, '01HRANDOMID', undefined)).toBe(true);
     expect(classifyFailure(near('Invalid value for max_tokens'))).toEqual({ kind: 'unknown', code: 'unknown' });
   });
 });

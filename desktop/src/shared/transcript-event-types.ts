@@ -15,6 +15,9 @@ export interface TranscriptUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  /** Native runtime only: thinking tokens, a SUBSET of outputTokens (never added to it) — pi, opencode and Hermes all
+   *  record it this way. Absent when the provider reported none. */
+  reasoningTokens?: number;
   /** Native runtime only: output tokens / stream seconds. CC never reports this. */
   tokensPerSecond?: number;
   /** Native runtime only: the session's REAL context window (resolved in main,

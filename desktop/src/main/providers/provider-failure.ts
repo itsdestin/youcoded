@@ -21,6 +21,7 @@
 // "Failed to process successful response").
 
 import { isWordedContextOverflow } from './context-overflow';
+import { isOverflowWording } from './overflow-patterns';
 import { log } from '../logger';
 
 type FailureKind =
@@ -107,6 +108,10 @@ function header(e: any, name: string): string | undefined {
 /** retry-after in seconds, or undefined. Accepts both the delta-seconds and
  *  the HTTP-date forms (RFC 9110); a past or absurd value is ignored. */
 export function retryAfterSeconds(e: any, now = Date.now()): number | undefined {
+  // WHY retry-after-ms first (2026-12-18; pi's provider-retry module, the OpenAI SDKs send it): it is the same ask in
+  // milliseconds, finer than whole seconds, and a provider that sends both means the milliseconds.
+  const ms = Number(header(e?.lastError ?? e, 'retry-after-ms'));
+  if (Number.isFinite(ms) && ms > 0 && ms < 86_400_000) return ms / 1000;
   const raw = header(e?.lastError ?? e, 'retry-after');
   if (!raw) return undefined;
   const n = Number(raw);
@@ -183,7 +188,10 @@ export function classifyFailure(error: unknown): ProviderFailure {
   if (codeField === 'context_length_exceeded' || orType === 'context_length_exceeded'
     || type === 'exceed_context_size_error' || /^prompt is too long: \d+ tokens > \d+ maximum$/.test(message)
     // Card #176: the worded refusals (DeepSeek, Mistral, ...) get the same card and Summarise button.
-    || isWordedContextOverflow(status, message)) {
+    || isWordedContextOverflow(status, message)
+    // Plan §4 (2026-12-18): pi's provider wording table, second to the status/structured checks above; rate-limit
+    // wording is excluded inside isOverflowWording, so a throttle never becomes a summary.
+    || isOverflowWording(message, status)) {
     return { kind: 'too-long', code: 'context-too-long' };
   }
 

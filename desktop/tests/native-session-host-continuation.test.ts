@@ -15,8 +15,9 @@ import { completed, richToolStep, silentReasoningStep, sse, textStep } from './h
 import { pngHeader } from './helpers/image-fixtures';
 import { imageNote } from '../src/main/harness/image-support';
 // A believable summary: the app refuses junk ones (compaction.ts isJunkSummary). Starts with the words the assertions below look for.
-const SUMMARY_TEXT = 'Compressed history. ' + 'The user and assistant agreed what to do next. '.repeat(2);
-const TINY_SUMMARY_TEXT = 'Safe memory of the chat.';
+// WHY the heading line (2026-12-18): a summary with none of the template's headings is asked for once more (compaction.ts hasSummaryHeadings).
+const SUMMARY_TEXT = '## Objective\nCompressed history. ' + 'The user and assistant agreed what to do next. '.repeat(2);
+const TINY_SUMMARY_TEXT = '## Objective\nSafe memory.';
 
 /** The identity string the registry would build for a signed-in ChatGPT account
  *  (`provider\0model\0sha256(accountId)\0credentialEpoch`) — the host never
@@ -634,7 +635,7 @@ describe('NativeSessionHost durable continuation', () => {
   it('Stop before the append cancels the candidate; destroy after append starts waits for adoption', async () => {
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], [
       textStep('one', 'first answer'), textStep('two', 'second answer'), textStep('three', 'third answer'),
-      textStep('sum-1', 'First summary. ' + SUMMARY_TEXT), textStep('sum-2', 'Second summary. ' + SUMMARY_TEXT),
+      textStep('sum-1', SUMMARY_TEXT.replace('Compressed history.', 'First summary. Compressed history.')), textStep('sum-2', SUMMARY_TEXT.replace('Compressed history.', 'Second summary. Compressed history.')),
     ]) });
     await fx.host.create({ sessionId: 'race-commit', cwd, binding: BINDING });
     for (const text of ['first', 'second', 'third']) await turn(fx.host, 'race-commit', text);
