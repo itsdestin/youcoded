@@ -192,24 +192,35 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
 }
 
 /**
- * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
- * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
- * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
+ * The Mesh's id for a chat this device is changing something on, or null when the Mesh does not know it. WHY three sources, in order: a chat this window only WATCHES is named by the version it watches; a live chat by its session;
+ * a SAVED chat (the Resume list) only by its own id, so the Mesh is asked whether it knows that id (a rename or note must never invent a chat). Shared by every change that is mirrored.
  */
-async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean }): Promise<{ ok: false; error: string } | null> {
+async function meshChatFor(sessionId: string): Promise<string | null> {
   const ui = activeMeshUi(); if (!ui) return null;
-  // WHY (2026-12-17, renames and flags of a chat that is not running on this device never travelled): the Resume list passes the SAVED chat's own id, which has no live session, so the live lookup alone answered
-  // "not a chat the Mesh knows" and the change stayed on this device. A chat that is not live is named by its id (a Claude Code id or a native one), and the Mesh is asked whether it knows it, so a rename can never invent a chat.
-  let chat = meshHost()?.chatIdForSession(sessionId) ?? null;
+  const w = remoteChats();
+  let chat = (w?.owns(sessionId) ? ui.chatOfVersion(w.versionOf(sessionId) ?? '') : null) ?? meshHost()?.chatIdForSession(sessionId) ?? null;
   if (!chat) {
     const id = ops().sessionIdMap.get(sessionId) || sessionId;
     const candidate = `${ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code'}:${id}`;
     // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
     chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
   }
+  return chat;
+}
+
+/**
+ * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
+ * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
+ * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
+ */
+async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean } | { setting: { field: string; value: string } }): Promise<{ ok: false; error: string } | null> {
+  const ui = activeMeshUi(); if (!ui) return null;
+  // WHY (2026-12-17, renames and flags of a chat that is not running on this device never travelled): the Resume list passes the SAVED chat's own id, which has no live session, so the live lookup alone answered
+  // "not a chat the Mesh knows" and the change stayed on this device. See meshChatFor.
+  const chat = await meshChatFor(sessionId);
   if (!chat) return null;
   try {
-    if ('rename' in what) await ui.renameChat(chat, what.rename); else await ui.flagChat(chat, what.flag, what.on);
+    if ('rename' in what) await ui.renameChat(chat, what.rename); else if ('flag' in what) await ui.flagChat(chat, what.flag, what.on); else await ui.setSetting(chat, what.setting.field, what.setting.value);
     return null;
   } catch (cause) {
     reportFailure({ what: 'tell the other devices about a change made from one of them', cause, where: 'mesh.chat-meta' });
@@ -708,8 +719,13 @@ const sessionEntries: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.SESSION_SET_NOTE, kind: 'handle', peerAllowed: true, scope: 'session',
-    handler: async ({ sessionId, note }) => {
-      const w = watchedCall(sessionId, 'session:set-note', { note: String(note ?? '') }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
+    handler: async ({ sessionId, note }, ctx) => {
+      // WHY a note edited while the device running the chat is OFF is written to the Mesh directly (2026-12-18): it used to fail with "not reachable". The running device applies it from the Mesh when it is back. Only when the host is known to be away
+      // (host-offline / connecting): a "no answer" may mean it WAS applied there, so that one still says so and nothing is written twice.
+      const w = watchedCall(sessionId, 'session:set-note', { note: String(note ?? '') }, async (r) => {
+        if ((r === 'host-offline' || r === 'connecting') && String(note ?? '').length <= 8000 && await meshChatFor(sessionId)) return (await mirrorToControlLog({}, sessionId, { setting: { field: 'note', value: String(note ?? '') } })) ?? { ok: true as const };
+        return { ok: false as const, error: watchFailureText(r) };
+      }); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       const text = String(note ?? '');
@@ -720,7 +736,8 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
         }
         announceMeta(resolved, { note: text });
-        return { ok: true as const };
+        // WHY the note goes to the Mesh too (2026-12-18): notes used to travel only with the old Personal-folder sync, which the Mesh switch-over stops. A chat the Mesh does not know is skipped.
+        return (await mirrorToControlLog({ peer: ctx.peer }, sessionId, { setting: { field: 'note', value: text } })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),

@@ -215,6 +215,51 @@ describe('a device with a wrong clock', () => {
   });
 });
 
+describe('settings (note, tag and project fields)', () => {
+  const TAG = 'rec:tag-def:tag_1'; const PROJ = 'rec:project:garden';
+  const parse = (e: ReturnType<typeof makeEntry>, seen: string[] = []): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: seen, body: readStored(encodeEntry(e)).body });
+  const set = (who: ReturnType<typeof generateIdentity>, key: string, field: string, value: string | boolean, at: number, seen: Buffer[] = []) => makeEntry(who, key, { kind: 'setting', field, value }, seen, at);
+  it('each field takes the newest edit; a later edit that saw the earlier one wins whatever its clock says', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const a = set(x, CHAT, 'note', 'first', 100); const b = set(y, CHAT, 'note', 'second', 50, [a.id]);
+    expect(fold(CHAT, [parse(a), parse(b, [a.id.toString('hex')])]).settings.note).toBe('second');
+    const c = set(x, CHAT, 'note', 'later', 200); const d = set(y, CHAT, 'note', 'earlier', 100);
+    expect(fold(CHAT, [parse(c), parse(d)]).settings.note).toBe('later');
+    expect(fold(CHAT, [parse(d), parse(c)]).settings.note).toBe('later');
+  });
+  it('a cleared note is a real value; a stop, a removal and a delete never go back', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    expect(fold(CHAT, [parse(set(x, CHAT, 'note', 'text', 1)), parse(set(y, CHAT, 'note', '', 2))]).settings.note).toBe('');
+    const stop = set(x, PROJ, 'stopped', true, 10); const unstop = set(y, PROJ, 'stopped', false, 99);
+    expect(fold(PROJ, [parse(stop), parse(unstop)]).settings.stopped).toBe(true);
+    expect(fold(TAG, [parse(set(x, TAG, 'deleted', true, 1)), parse(set(y, TAG, 'deleted', false, 9))]).settings.deleted).toBe(true);
+  });
+  it('a project rename and a stop made at the same time both count (different fields); the removal does not need the rename', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const row = fold(PROJ, [parse(set(x, PROJ, 'displayName', 'Renamed', 5)), parse(set(y, PROJ, 'removed', true, 4)), parse(set(y, PROJ, 'stopped', true, 4))]);
+    expect(row.settings).toEqual({ displayName: 'Renamed', removed: true, stopped: true });
+  });
+  it('a field that does not belong to its key is ignored, an unknown field is kept and ignored, and a bad value is refused', () => {
+    const x = generateIdentity();
+    expect(fold(PROJ, [parse(set(x, PROJ, 'label', 'wrong key kind', 1))]).settings).toEqual({});
+    expect(fold(CHAT, [parse(set(x, CHAT, 'label', 'a tag field on a chat', 1))]).settings).toEqual({});
+    const unknown = signEntry(x, { kind: 'setting', body: { field: 'brandNew', value: { any: 'shape' } }, seen: [], at: 1, chat: CHAT });
+    const read = readStored(encodeEntry(unknown));
+    expect(read.body).toMatchObject({ kind: 'setting', field: 'brandNew', known: false });
+    expect(fold(CHAT, [{ entry: read.entry, idHex: read.entry.id.toString('hex'), seenHex: [], body: read.body }]).settings).toEqual({});
+    expect(() => makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'x'.repeat(8001) }, [], 1)).not.toThrow();   // cut to the limit, not refused
+    const long = makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'x'.repeat(9000) }, [], 1);
+    expect((readStored(encodeEntry(long)).body as { value: string }).value.length).toBe(8000);
+    expect(() => makeEntry(x, TAG, { kind: 'setting', field: 'label', value: '' }, [], 1)).toThrow();
+    expect(() => makeEntry(x, TAG, { kind: 'setting', field: 'archived', value: 'yes' as never }, [], 1)).toThrow();
+  });
+  it('a note keeps its line breaks and loses control and direction characters', () => {
+    const x = generateIdentity();
+    const e = makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'line one\r\nline\ttwo\u202e\u0007' }, [], 1);
+    expect((readStored(encodeEntry(e)).body as { value: string }).value).toBe('line one\nline\ttwo');
+  });
+});
+
 describe('concurrent changes converge', () => {
   it('two devices renaming at the same time (neither saw the other) end with the same name, whichever order they hear it in', async () => {
     for (const order of [0, 1]) {

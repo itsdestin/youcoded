@@ -1003,3 +1003,5 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
 }
 
 export function getManagedRoots(): ManagedRoots | null { return roots; }
+/** Tell the windows the project list changed (a project was renamed, stopped or removed by another device through the Mesh). */
+export function notifyProjectsChanged(): void { broadcast({ type: 'projects-changed', spaceId: 'projects' }); }

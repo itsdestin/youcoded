@@ -114,8 +114,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let chatsThrottle: import('./trailing-throttle').TrailingThrottle | null = null;
   let tellPresence: (() => void) | null = null;
   let stopAwake: (() => void) | null = null;
+  let stopRecords: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null;
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null;
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -202,6 +203,16 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     const ui = new MeshDevicesUi(svc);
     setActiveMeshUi(ui);
     const { pushToWindows } = await import('./active');
+    // WHY here: tags, projects and notes are kept in step between devices by the Mesh now (the old Personal-folder sync is stopped or push-only after the switch-over). The bridge writes what arrives into the app's own files and sends local edits;
+    // it also copies what this device already holds into the Mesh once (and again, harmlessly, at every start). See mesh-records-bridge.ts.
+    try {
+      const { startRecordsBridge } = await import('../mesh-records-bridge');
+      const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
+      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), refreshed: (what) => {
+        if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }
+        else if (what === 'projects') sp.notifyProjectsChanged(); else cv.emitConversationMetaChanged();
+      } }).stop;
+    } catch (cause) { void import('../report-failure').then((r) => r.reportFailure({ what: 'keep tags, projects and notes in step with the other devices (they stay as they are on this one)', cause, where: 'mesh.records-bridge' })); }
     // WHY every roster change pokes the windows (it used to poke only when a NEW notice appeared): a device added or removed by THIS device's own screen makes no notice, so the Settings "Devices" row kept saying
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); };

@@ -8,7 +8,8 @@
 import type { SignedEntry } from '../crypto/roster';
 import { MAX_SEEN } from '../crypto/roster';
 import { createHash } from 'node:crypto';
-import type { ClaimBody, FlagBody, ParsedBody, RenamedBody, SegmentBody, SummaryBody } from './entries';
+import type { ClaimBody, FlagBody, ParsedBody, RenamedBody, SegmentBody, SettingBody, SummaryBody } from './entries';
+import { SETTING_FIELDS, fieldFits, type SettingValue } from './settings';
 
 export interface ParsedEntry { entry: SignedEntry; idHex: string; seenHex: string[]; body: ParsedBody | null }
 
@@ -26,6 +27,8 @@ export interface ChatControl {
   /** Latest value of each flag ever set (`complete`, ...). A flag that was switched off reads false. */
   flags: Record<string, boolean>;
   segment: { segment: number; previousHead: SegmentBody['previousHead'] } | null;
+  /** The folded value of each setting field that has been set (settings.ts). A field this build does not know, or one that does not fit this key, is not here. */
+  settings: Record<string, SettingValue>;
   /** Entries held but not yet counted because something they saw is missing. They count as soon as it arrives. */
   waiting: number;
   /** Entries of a kind this build does not read (kept, relayed, ignored). */
@@ -121,6 +124,17 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
   for (const i of of('flag')) { const n = (c.list[i].body as FlagBody).name; (byName.get(n) ?? byName.set(n, []).get(n)!).push(i); }
   for (const name of [...byName.keys()].sort()) flags[name] = body<FlagBody>(latest(c, byName.get(name) as number[]))!.on;
 
+  // settings: per field, the newest edit wins (what a later edit had seen first, then the later signed time, then the lower id); a 'sticky' field is true once any device said so.
+  // WHY an unfitting field is skipped: a `label` written under a project's key means nothing there, and must not be able to change what the project reads.
+  const settings: Record<string, SettingValue> = {};
+  const byField = new Map<string, number[]>();
+  for (const i of of('setting')) { const b = c.list[i].body as SettingBody; if (b.known && fieldFits(b.field, chat)) (byField.get(b.field) ?? byField.set(b.field, []).get(b.field)!).push(i); }
+  for (const f of [...byField.keys()].sort()) {
+    const idx = byField.get(f) as number[];
+    if (SETTING_FIELDS[f].merge === 'sticky') { if (idx.some((i) => (c.list[i].body as SettingBody).value === true)) settings[f] = true; else settings[f] = false; }
+    else settings[f] = body<SettingBody>(latest(c, idx, true))!.value as SettingValue;
+  }
+
   const title = renamed ? renamed.title : summary?.title ?? null;
   return {
     chat,
@@ -132,6 +146,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
     flags,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
+    settings,
     waiting: c.waiting,
     unknownKinds: c.list.filter((e) => e.body === null && !ignore?.has(e.idHex)).length,
     entryCount: sorted.length,

@@ -1,0 +1,174 @@
+// Tags, projects and notes between two REAL mesh services (in-memory relay, virtual clock), through the real registries and the records bridge:
+// an edit on one device reaches the other's files, concurrent edits agree, the one-time import is safe to repeat, and nothing echoes.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cc } from '../../src/main/mesh/store/fixtures';
+import { serviceWorld } from './service-world';
+import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
+import { createTagRegistry } from '../../src/main/conversations/tag-registry';
+import { createConversationStore } from '../../src/main/conversations/conversation-store';
+import { onLocalRecordChange, type RecordChange } from '../../src/main/conversations/record-changes';
+import { markProjectRemoved, readProjectRegistry, readRemovedProjects, setProjectDescription, setProjectDisplayName, setProjectStopped, ensureProjectEntry } from '../../src/main/sync-spaces/project-registry';
+import { projectKey, tagKey } from '../../src/main/mesh/control/settings';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { for (const k of Object.keys(sides)) { sides[k].stop(); delete sides[k]; } await W?.stopAll(); });
+
+const SESSION = '1c9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f11';
+const CHAT = `claude-code:${SESSION}`;
+const REPO = (n: string): string => `repo-${n}`;
+
+/** One device's side of the app: its own Personal folder, its own conversation records, a bridge to its service. Two devices share one process, so each edit is announced only to the bridge of the device making it. */
+let current = '';
+const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; stop: () => void; wrote: number; ready: Promise<void> }> = {};
+function attach(name: string, svc: RecordsMesh): void {
+  sides[name]?.stop();
+  const personal = sides[name]?.personal ?? path.join(W.dirs[name], 'Personal');
+  fs.mkdirSync(personal, { recursive: true });
+  const store = sides[name]?.store ?? createConversationStore(path.join(personal, 'Conversations'));
+  const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve() };
+  // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
+  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), knowsChat: (c) => svc.knowsChat(c),
+    setSetting: async (k, f, v, at) => { const r = await svc.setSetting(k, f, v, at); if (r) side.wrote++; return r; } };
+  const b = startRecordsBridge(counted, { personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }) });
+  side.stop = b.stop; side.ready = b.ready; sides[name] = side;
+}
+const as = async <T>(name: string, fn: () => Promise<T>): Promise<T> => { current = name; try { return await fn(); } finally { current = ''; } };
+const tagLabels = async (n: string): Promise<string[]> => (await sides[n].tags.list()).map((t) => `${t.label}|${t.color}${t.archived ? '|archived' : ''}`);
+
+async function twoDevices(): Promise<void> {
+  W = serviceWorld(['A', 'B']);
+  const A = await W.boot('A'); const B = await W.boot('B');
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+  attach('A', A.svc); attach('B', B.svc);
+  await sides.A.ready; await sides.B.ready;
+}
+async function reboot(n: string): Promise<void> { const d = await W.boot(n); attach(n, d.svc); await sides[n].ready; }
+
+describe('tags', () => {
+  it('a tag created, renamed and recoloured on one device shows the same on the other', async () => {
+    await twoDevices();
+    const t = await as('A', () => sides.A.tags.create('Taxes', 'tag-gray'));
+    await W.until(async () => (await tagLabels('B')).length === 1, 'the tag reaches B', 20_000);
+    expect(await tagLabels('B')).toEqual(['Taxes|tag-gray']);
+    await as('A', () => sides.A.tags.update(t.id, { label: 'Taxes 2027', color: 'tag-red' }));
+    await W.until(async () => (await tagLabels('B'))[0] === 'Taxes 2027|tag-red', 'the rename and colour reach B', 20_000);
+    await as('B', () => sides.B.tags.update(t.id, { archived: true }));
+    await W.until(async () => (await tagLabels('A'))[0] === 'Taxes 2027|tag-red|archived', 'B archiving it reaches A', 20_000);
+    await as('A', () => sides.A.tags.delete(t.id));
+    await W.until(async () => (await tagLabels('B')).length === 0, 'the delete reaches B', 20_000);
+  }, 120_000);
+
+  it('nothing echoes: a device that only receives a change writes no entry of its own, and a change settles after exactly its own fields', async () => {
+    await twoDevices();
+    await as('A', () => sides.A.tags.create('Echo', 'tag-gray'));
+    await W.until(async () => (await tagLabels('B')).length === 1, 'the tag reaches B', 20_000);
+    await W.elapse?.(30_000);
+    expect(sides.B.wrote).toBe(0);
+    expect(sides.A.wrote).toBe(3);            // label, color, archived: once each
+    // records are not chats: they never show in the chat list on either device
+    expect(await W.devs.A.svc.chats()).toEqual([]); expect(await W.devs.B.svc.chats()).toEqual([]);
+  }, 120_000);
+
+  it('edits made on both devices while each could not see the other end with one answer', async () => {
+    await twoDevices();
+    const t = await as('A', () => sides.A.tags.create('Base', 'tag-gray'));
+    await W.until(async () => (await tagLabels('B')).length === 1, 'the tag reaches B', 20_000);
+    // B is off while A renames; then A is off while B renames: neither saw the other's edit
+    await W.stop('B');
+    await as('A', () => sides.A.tags.update(t.id, { label: 'From A', color: 'tag-red' }));
+    // the bridge sends in the background: wait until the Mesh on A holds the edit before A goes away
+    await W.until(async () => (await W.devs.A.svc.settingsOf(tagKey(t.id))).color === 'tag-red', 'A holds its edit', 20_000);
+    await W.stop('A');
+    await reboot('B');
+    W.clock.jump(5_000);   // B's edit is later by the clock; without it both would carry the same virtual time and the lower id would decide
+    await as('B', () => sides.B.tags.update(t.id, { label: 'From B' }));
+    await W.until(async () => (await W.devs.B.svc.settingsOf(tagKey(t.id))).label === 'From B', 'B holds its edit', 20_000);
+    await reboot('A');
+    await W.until(async () => (await tagLabels('A')).join() === (await tagLabels('B')).join() && (await tagLabels('A'))[0].startsWith('From'), 'both settle on one answer', 60_000);
+    // per field: B's label was made later, A's colour was the only colour edit, so both are kept
+    expect(await tagLabels('A')).toEqual(['From B|tag-red']);
+    expect(await tagLabels('B')).toEqual(['From B|tag-red']);
+  }, 180_000);
+});
+
+describe('projects', () => {
+  it('a project rename and a new description reach the other device', async () => {
+    await twoDevices();
+    await as('A', async () => { ensureProjectEntry(sides.A.personal, { name: 'garden', repoName: REPO('garden') }); await setProjectDisplayName(sides.A.personal, 'garden', REPO('garden'), 'The Garden'); await setProjectDescription(sides.A.personal, 'garden', REPO('garden'), 'Beds and paths'); });
+    await W.until(async () => { const r = (await readProjectRegistry(sides.B.personal)).find((p) => p.name === 'garden'); return r?.displayName === 'The Garden' && r.description === 'Beds and paths'; }, 'rename and description reach B', 20_000);
+  }, 120_000);
+
+  it('a project removed on one device beats a rename made at the same time on the other', async () => {
+    await twoDevices();
+    await as('A', async () => { await setProjectDisplayName(sides.A.personal, 'garden', REPO('garden'), 'Garden'); });
+    await W.until(async () => (await readProjectRegistry(sides.B.personal)).some((p) => p.name === 'garden'), 'the project reaches B', 20_000);
+    await W.stop('B');
+    await as('A', async () => { await setProjectStopped(sides.A.personal, 'garden', REPO('garden')); await markProjectRemoved(sides.A.personal, 'garden'); });
+    await W.until(async () => (await W.devs.A.svc.settingsOf(projectKey('garden'))).removed === true, 'A holds its removal', 20_000);
+    await W.stop('A');
+    await reboot('B');
+    W.clock.jump(5_000);
+    await as('B', async () => { await setProjectDisplayName(sides.B.personal, 'garden', REPO('garden'), 'Garden renamed'); });
+    await W.until(async () => (await W.devs.B.svc.settingsOf(projectKey('garden'))).displayName === 'Garden renamed', 'B holds its rename', 20_000);
+    await reboot('A');
+    await W.until(async () => (await readRemovedProjects(sides.B.personal)).has('garden') && (await readRemovedProjects(sides.A.personal)).has('garden'), 'the removal reaches both', 60_000);
+    for (const n of ['A', 'B']) {
+      const r = (await readProjectRegistry(sides[n].personal)).find((p) => p.name === 'garden')!;
+      expect(r.state).toBe('stopped');
+    }
+    await W.until(async () => (await readProjectRegistry(sides.A.personal)).find((p) => p.name === 'garden')?.displayName === 'Garden renamed', 'both keep the rename too (it only lost its say over the removal)', 60_000);
+  }, 180_000);
+});
+
+describe('notes', () => {
+  async function withChat(): Promise<void> {
+    await twoDevices();
+    const d = path.join(W.devs.A.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, `${SESSION}.jsonl`), Buffer.concat([cc.user('plan the garden beds', { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => await W.devs.B.svc.knowsChat(CHAT), 'B knows the chat', 20_000);
+    // each device has a record of the chat (a synced one), which is where a note is kept
+    for (const n of ['A', 'B']) await sides[n].store.upsert({ id: SESSION, provider: 'claude', projectName: 'p', originalPath: '/p', title: 'plan', lastActive: new Date().toISOString() });
+  }
+  it('a note saved on one device shows on the other, and one edited while the device running the chat is off arrives when it is back', async () => {
+    await withChat();
+    await as('A', async () => { await W.devs.A.svc.setSetting(CHAT, 'note', 'buy seeds'); });
+    await W.until(async () => (await sides.B.store.get('claude', SESSION))?.note === 'buy seeds', 'the note reaches B', 20_000);
+    await W.stop('A');
+    await W.devs.B.svc.setSetting(CHAT, 'note', 'buy seeds and soil');   // what the app does for a watcher when the host is away (session.ts)
+    await reboot('A');
+    await W.until(async () => (await sides.A.store.get('claude', SESSION))?.note === 'buy seeds and soil', 'the note reaches A once it is back', 60_000);
+  }, 180_000);
+});
+
+describe('the one-time import', () => {
+  it('copies what a device already holds into the Mesh, is harmless when run again, and two devices importing the same records agree on the newer one', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+    // what the old sync left on each device BEFORE the Mesh bridge ran: the same tag with different names (B's newer), and a stopped project only A has
+    const old = (n: string, label: string, at: string): void => {
+      const dir = path.join(W.dirs[n], 'Personal', 'Tags'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'tag_old.json'), JSON.stringify({ schema: 1, id: 'tag_old', label, labelUpdatedAt: at, color: 'tag-blue', colorUpdatedAt: at, archived: false, archivedUpdatedAt: at, deleted: false, deletedUpdatedAt: at, createdAt: at }));
+    };
+    old('A', 'Older name', '2026-01-01T00:00:00.000Z'); old('B', 'Newer name', '2026-02-01T00:00:00.000Z');
+    const pdir = path.join(W.dirs.A, 'Personal', 'ProjectSync'); fs.mkdirSync(pdir, { recursive: true });
+    fs.writeFileSync(path.join(pdir, 'old-proj.json'), JSON.stringify({ schemaVersion: 1, name: 'old-proj', repoName: REPO('old-proj'), displayName: 'Old project', state: 'stopped', updatedAt: 1_700_000_000_000, description: 'was here', descriptionUpdatedAt: 1_700_000_000_000 }));
+    attach('A', A.svc); attach('B', B.svc);
+    await sides.A.ready; await sides.B.ready;
+    await W.until(async () => (await tagLabels('A'))[0] === 'Newer name|tag-blue' && (await tagLabels('B'))[0] === 'Newer name|tag-blue', 'both devices agree on the newer tag name', 60_000);
+    await W.until(async () => (await readProjectRegistry(sides.B.personal)).some((p) => p.name === 'old-proj' && p.state === 'stopped' && p.displayName === 'Old project' && p.description === 'was here'), 'B gets the stopped project A held', 60_000);
+    // run again on both: nothing new is written
+    const before = { a: sides.A.wrote, b: sides.B.wrote };
+    attach('A', W.devs.A.svc); attach('B', W.devs.B.svc);
+    await sides.A.ready; await sides.B.ready;
+    expect(sides.A.wrote).toBe(0); expect(sides.B.wrote).toBe(0);
+    expect(before.a + before.b).toBeGreaterThan(0);
+    expect(await W.devs.A.svc.settingsOf(tagKey('tag_old'))).toEqual(await W.devs.B.svc.settingsOf(tagKey('tag_old')));
+    expect(await W.devs.A.svc.settingsOf(projectKey('old-proj'))).toMatchObject({ stopped: true, displayName: 'Old project' });
+  }, 180_000);
+});
