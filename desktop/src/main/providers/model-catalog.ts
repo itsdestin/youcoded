@@ -49,8 +49,10 @@ function needsNetwork(providers: ProviderStatus[]): boolean {
 }
 
 /** One OpenRouter-shaped row → CatalogModel, or null when malformed. Shared with a custom
- *  endpoint's own /models, which many servers answer in the same shape. */
-function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
+ *  endpoint's own /models, which many servers answer in the same shape.
+ *  WHY exported (2026-12-18): the paid reasoning check (harness/eval/reasoning-live.ts) must read a catalog row
+ *  exactly the way the app does (reasoning facts, output maximum, prices), so it calls this instead of a copy. */
+export function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
   if (!isObj(row) || typeof row.id !== 'string') return null; // skip malformed
   const m: CatalogModel = {
     id: row.id,
