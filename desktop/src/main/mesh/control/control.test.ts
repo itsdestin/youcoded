@@ -260,6 +260,25 @@ describe('settings (note, tag and project fields)', () => {
   });
 });
 
+describe('an imported setting keeps its original time', () => {
+  it('is not raised above entries the writer has seen (a normal edit is), so an old value cannot out-rank a newer concurrent one', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const KEY = 'rec:tag-def:tag_1';
+    const seen = await a.log.setting(KEY, 'label', 'recent', 1_800_000_000_000); await w.pump();
+    const imported = await b.log.setting(KEY, 'color', 'tag-red', 1_000, true);
+    expect(imported.at).toBe(1_000);                                  // kept exactly, although B had seen an entry far later
+    const edited = await b.log.setting(KEY, 'color', 'tag-blue', 1_000);
+    expect(edited.at).toBe(seen.at + 1);                              // a normal edit is lifted past what it saw
+    // two concurrent values: the older original time loses even though it was written later
+    const c = new World(); const x = await c.add('X'); const y = await c.add('Y'); x.offline = true; y.offline = true;
+    await x.log.setting(KEY, 'label', 'newer original', 2_000, true);
+    await y.log.setting(KEY, 'label', 'older original', 1_000, true);
+    x.offline = false; y.offline = false; await c.sync();
+    expect((await x.log.row(KEY)).settings.label).toBe('newer original');
+    expect((await y.log.row(KEY)).settings.label).toBe('newer original');
+  });
+});
+
 describe('concurrent changes converge', () => {
   it('two devices renaming at the same time (neither saw the other) end with the same name, whichever order they hear it in', async () => {
     for (const order of [0, 1]) {

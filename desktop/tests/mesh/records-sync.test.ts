@@ -30,7 +30,7 @@ function attach(name: string, svc: RecordsMesh): void {
   const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve() };
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
   const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), knowsChat: (c) => svc.knowsChat(c),
-    setSetting: async (k, f, v, at) => { const r = await svc.setSetting(k, f, v, at); if (r) side.wrote++; return r; } };
+    settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
   const b = startRecordsBridge(counted, { personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }) });
   side.stop = b.stop; side.ready = b.ready; sides[name] = side;
 }
@@ -171,4 +171,37 @@ describe('the one-time import', () => {
     expect(await W.devs.A.svc.settingsOf(tagKey('tag_old'))).toEqual(await W.devs.B.svc.settingsOf(tagKey('tag_old')));
     expect(await W.devs.A.svc.settingsOf(projectKey('old-proj'))).toMatchObject({ stopped: true, displayName: 'Old project' });
   }, 180_000);
+});
+
+describe('a device that switches later (the import compares times, field by field)', () => {
+  const tagFile = (n: string, label: string, at: string): void => {
+    const dir = path.join(W.dirs[n], 'Personal', 'Tags'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'tag_late.json'), JSON.stringify({ schema: 1, id: 'tag_late', label, labelUpdatedAt: at, color: 'tag-blue', colorUpdatedAt: at, archived: false, archivedUpdatedAt: at, deleted: false, deletedUpdatedAt: at, createdAt: at }));
+  };
+  async function start(): Promise<{ A: Awaited<ReturnType<typeof W.boot>>; B: Awaited<ReturnType<typeof W.boot>> }> {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+    return { A, B };
+  }
+  it('a local field NEWER than the Mesh\'s goes in with its own time and wins on every device', async () => {
+    const { A, B } = await start();
+    tagFile('A', 'Desktop name', '2026-02-01T00:00:00.000Z');
+    attach('A', A.svc); await sides.A.ready;                       // the desktop switched first
+    tagFile('B', 'Laptop name, renamed since', '2026-03-01T00:00:00.000Z');
+    attach('B', B.svc); await sides.B.ready;                       // the laptop switches later, with a newer rename
+    await W.until(async () => (await tagLabels('A'))[0]?.startsWith('Laptop name') && (await tagLabels('B'))[0]?.startsWith('Laptop name'), 'the newer laptop rename wins on both', 60_000);
+    expect((await W.devs.A.svc.settingTimesOf(tagKey('tag_late'))).label).toBe(Date.parse('2026-03-01T00:00:00.000Z'));   // stamped with its original time
+  }, 120_000);
+  it('a local field OLDER than the Mesh\'s gives way, and the file takes the Mesh\'s value', async () => {
+    const { A, B } = await start();
+    tagFile('A', 'Desktop name', '2026-03-01T00:00:00.000Z');
+    attach('A', A.svc); await sides.A.ready;
+    tagFile('B', 'Laptop name, old', '2026-01-01T00:00:00.000Z');
+    attach('B', B.svc); await sides.B.ready;
+    await W.until(async () => (await tagLabels('B'))[0]?.startsWith('Desktop name') ?? false, 'the laptop takes the newer desktop name', 60_000);
+    expect((await tagLabels('A'))[0]).toBe('Desktop name|tag-blue');
+    expect(await W.devs.B.svc.settingsOf(tagKey('tag_late'))).toMatchObject({ label: 'Desktop name' });
+  }, 120_000);
 });

@@ -29,6 +29,8 @@ export interface ChatControl {
   segment: { segment: number; previousHead: SegmentBody['previousHead'] } | null;
   /** The folded value of each setting field that has been set (settings.ts). A field this build does not know, or one that does not fit this key, is not here. */
   settings: Record<string, SettingValue>;
+  /** The signed time of the entry each setting's value came from (for a sticky field, the earliest entry that said true). The one-time import compares a device's own field times with these. */
+  settingsAt: Record<string, number>;
   /** Entries held but not yet counted because something they saw is missing. They count as soon as it arrives. */
   waiting: number;
   /** Entries of a kind this build does not read (kept, relayed, ignored). */
@@ -126,13 +128,15 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
 
   // settings: per field, the newest edit wins (what a later edit had seen first, then the later signed time, then the lower id); a 'sticky' field is true once any device said so.
   // WHY an unfitting field is skipped: a `label` written under a project's key means nothing there, and must not be able to change what the project reads.
-  const settings: Record<string, SettingValue> = {};
+  const settings: Record<string, SettingValue> = {}; const settingsAt: Record<string, number> = {};
   const byField = new Map<string, number[]>();
   for (const i of of('setting')) { const b = c.list[i].body as SettingBody; if (b.known && fieldFits(b.field, chat)) (byField.get(b.field) ?? byField.set(b.field, []).get(b.field)!).push(i); }
   for (const f of [...byField.keys()].sort()) {
     const idx = byField.get(f) as number[];
-    if (SETTING_FIELDS[f].merge === 'sticky') { if (idx.some((i) => (c.list[i].body as SettingBody).value === true)) settings[f] = true; else settings[f] = false; }
-    else settings[f] = body<SettingBody>(latest(c, idx, true))!.value as SettingValue;
+    if (SETTING_FIELDS[f].merge === 'sticky') {
+      const yes = idx.filter((i) => (c.list[i].body as SettingBody).value === true);
+      settings[f] = yes.length > 0; settingsAt[f] = Math.min(...(yes.length > 0 ? yes : idx).map((i) => c.list[i].entry.at));
+    } else { const w = latest(c, idx, true)!; settings[f] = body<SettingBody>(w)!.value as SettingValue; settingsAt[f] = c.list[w].entry.at; }
   }
 
   const title = renamed ? renamed.title : summary?.title ?? null;
@@ -146,7 +150,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
     flags,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
-    settings,
+    settings, settingsAt,
     waiting: c.waiting,
     unknownKinds: c.list.filter((e) => e.body === null && !ignore?.has(e.idHex)).length,
     entryCount: sorted.length,

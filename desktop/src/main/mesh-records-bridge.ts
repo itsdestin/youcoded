@@ -19,7 +19,8 @@ import type { ConversationStore } from './conversations/conversation-store';
 /** The part of the running Mesh this file uses (MeshDevicesUi satisfies it; a test passes a double). */
 export interface RecordsMesh {
   settingsOf(key: string): Promise<Record<string, SettingValue>>;
-  setSetting(key: string, field: string, value: SettingValue, at?: number): Promise<boolean>;
+  setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt?: boolean): Promise<boolean>;
+  settingTimesOf(key: string): Promise<Record<string, number>>;
   recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   onRecordChange(cb: (key: string) => void): () => void;
@@ -85,28 +86,38 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     for (const [field, value] of Object.entries(c.fields)) if (value !== undefined) await mesh.setSetting(key, field, value as SettingValue);
   });
 
-  // ---- files -> Mesh: the one-time import (safe to run again, and on two devices at once) ----
-  // WHY only a field the Mesh does not have yet: the first device to switch must not drop what the old sync gathered from the others, but a device that switches later must not overwrite what the Mesh already settled.
-  // WHY each value keeps the time it was really set: two devices that import the same record then write the same entry content (same time, same value), and if they differ the genuinely newer one wins, on both.
+  // ---- files -> Mesh: the import (safe to run again, and on two devices at once) ----
+  // THE RULE, per field: the newer of "what this device holds" and "what the Mesh holds" wins, judged by the time each was really set.
+  //   * the Mesh has no value: the local one goes in;
+  //   * the local value is NEWER than the Mesh's: it goes in with its own original time, so it wins on every device (a tag renamed here after the other device had already switched must not be lost);
+  //   * the local value is older (or the same): it gives way, and the apply pass below then writes the Mesh's value into the file.
+  // WHY the original time is kept exactly (keepAt): the usual "at least 1 after everything seen" lift would stamp an old value as if it were new. A stopped / removed project (sticky) has no time to compare: it goes in whenever the Mesh does not already say true.
+  // WHY this is safe to repeat and for two devices at once: once a value is in, the next pass finds the same value (nothing written); two devices importing the same record write the same time and value.
+  async function putField(key: string, have: Record<string, SettingValue>, times: Record<string, number>, f: { field: string; value: SettingValue; at: number }, sticky: boolean): Promise<void> {
+    if (!(f.field in have)) { await mesh.setSetting(key, f.field, f.value, f.at, true); return; }
+    if (have[f.field] === f.value) return;
+    if (sticky ? have[f.field] !== true && f.value === true : f.at > (times[f.field] ?? 0)) await mesh.setSetting(key, f.field, f.value, f.at, true);
+  }
+  const STICKY = new Set(['stopped', 'removed', 'deleted']);
   async function importLocal(): Promise<void> {
     const root = tagsRoot();
     if (root) for (const t of readTagsForImport(root)) {
-      const key = tagKey(t.id); const have = await mesh.settingsOf(key);
-      for (const f of t.fields) if (!(f.field in have)) await mesh.setSetting(key, f.field, f.value, f.at);
+      const key = tagKey(t.id); const have = await mesh.settingsOf(key); const times = await mesh.settingTimesOf(key);
+      for (const f of t.fields) await putField(key, have, times, f, STICKY.has(f.field));
     }
     const personal = d.personalRoot();
     if (personal) for (const p of await readProjectsForImport(personal)) {
-      const key = projectKey(p.name); const have = await mesh.settingsOf(key);
-      for (const f of p.fields) if (!(f.field in have)) await mesh.setSetting(key, f.field, f.value, f.at);
+      const key = projectKey(p.name); const have = await mesh.settingsOf(key); const times = await mesh.settingTimesOf(key);
+      for (const f of p.fields) await putField(key, have, times, f, STICKY.has(f.field));
     }
     // notes: only for a chat the Mesh already knows (a note must never be what makes the Mesh list a chat)
     const store = d.store();
     if (store) for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
       if (!rec.note) continue;
       const key = `${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`;
-      if (!(await mesh.knowsChat(key)) || 'note' in (await mesh.settingsOf(key))) continue;
+      if (!(await mesh.knowsChat(key))) continue;
       const at = Date.parse(rec.noteUpdatedAt);
-      await mesh.setSetting(key, 'note', rec.note, Number.isNaN(at) ? undefined : at);
+      await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
     }
   }
   async function applyAll(): Promise<void> {

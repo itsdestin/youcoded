@@ -125,7 +125,7 @@ export class ControlLog {
   relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
   /** Set one named value (settings.ts). `at` is the time the value was really set, when that is older than now (an imported record keeps its own time, so a re-import or a second device's import says the same thing); never lower than the hybrid clock allows. */
-  setting(chat: string, field: string, value: string | boolean, at?: number): Promise<SignedEntry> { return this.make(chat, { kind: 'setting', field, value }, at); }
+  setting(chat: string, field: string, value: string | boolean, at?: number, keepAt = false): Promise<SignedEntry> { return this.make(chat, { kind: 'setting', field, value }, at, keepAt); }
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
@@ -146,13 +146,14 @@ export class ControlLog {
   /** The ids a new entry of this chat should cite, and every entry held (for the duties the service writes: relations, releases). */
   entries(chat: string): Promise<ParsedEntry[]> { return this.serial(async () => [...(await this.load(chat)).parsed]); }
 
-  private make(chat: string, n: NewEntry, atHint?: number): Promise<SignedEntry> {
+  private make(chat: string, n: NewEntry, atHint?: number, keepAt = false): Promise<SignedEntry> {
     return this.serial(async () => {
       const heads = headsOf((await this.load(chat)).parsed);
+      // WHY `keepAt` (the one-time import only): an imported value carries the time it was really set, and the hybrid lift would raise it above entries this device has seen, so an old local value could out-rank a newer value from a device whose entry has not arrived yet. The import compares times itself before it writes (mesh-records-bridge.ts), so the time is kept exactly.
       // WHY a hybrid clock: `at` breaks ties between concurrent edits (fold.ts latest byTime). Taking at least 1 more than every entry this one saw means a device whose clock is wrong can only win a race against edits it did not see;
       // it can never out-rank an edit made after seeing it (that wins by what it saw, and its own time is later still).
       const seenAt = (await this.load(chat)).parsed.reduce((m, p) => Math.max(m, p.entry.at), 0);
-      const e = makeEntry(this.#o.identity, chat, n, heads, Math.max(atHint ?? (this.#o.now ?? Date.now)(), seenAt + 1));
+      const e = makeEntry(this.#o.identity, chat, n, heads, keepAt && atHint !== undefined ? atHint : Math.max(atHint ?? (this.#o.now ?? Date.now)(), seenAt + 1));
       await this.take(e);                                   // durable first
       this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] });   // then the others (a lost send is healed by the next sum exchange)
       return e;

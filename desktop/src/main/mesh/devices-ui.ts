@@ -585,7 +585,8 @@ export class MeshDevicesUi {
   flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
-  setSetting(key: string, field: string, value: string | boolean, at?: number): Promise<boolean> { return this.#svc.setSetting(key, field, value, at); }
+  setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
+  settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }
   chatSettings(): ReturnType<MeshService['chatSettings']> { return this.#svc.chatSettings(); }
   onRecordChange(cb: (key: string) => void): () => void { return this.#svc.onRecordChange(cb); }

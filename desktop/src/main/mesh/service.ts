@@ -2319,7 +2319,9 @@ export class MeshService {
    * again writes nothing (no echo between devices, no growth from a repeat). `at` is when the value was really set (see ControlLog.setting).
    */
   async settingsOf(key: string): Promise<Record<string, SettingValue>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }
-  async setSetting(key: string, field: string, value: SettingValue, at?: number): Promise<boolean> {
+  /** The signed time of the entry behind each folded setting (see ChatControl.settingsAt). */
+  async settingTimesOf(key: string): Promise<Record<string, number>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }
+  async setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt = false): Promise<boolean> {
     const log = isRecordKey(key) ? this.#records : this.#ctl;
     if (!log) throw new Error('the control log is not running');
     if (!fieldFits(field, key)) throw new Error('that setting does not belong to this record');
@@ -2327,7 +2329,7 @@ export class MeshService {
     if (cur === value) return false;
     // WHY a sticky field is never written back to false: once a stop, a removal or a delete is in the log it stays (settings.ts), and a write of false would only add an entry that loses
     if (SETTING_FIELDS[field].merge === 'sticky' && cur === true) return false;
-    await log.setting(key, field, value, at);
+    await log.setting(key, field, value, at, keepAt);
     return true;
   }
   /** Every personal record key that has entries, with its folded settings. */
