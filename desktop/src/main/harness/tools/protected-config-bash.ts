@@ -26,7 +26,7 @@ import { homeForms, isProtectedConfigPath, isProtectedConfigDir, mentionsProtect
 import { foldersAfter, onTheWayTo, wildcardPaths, type WildcardPlaces } from './wildcard-path';
 import { spend, withinLimit } from '../../../shared/work-limit';
 
-export type BashProtectedVerdict = 'write' | 'check';
+export type BashProtectedVerdict = 'write' | 'check' | 'unread';
 interface Ctx { cwd: string; shellCwd?: string; home: string }
 /** What stays the same for one whole command. `seen` holds each word's answer, `folders` where each folder really is. */
 interface Run extends Ctx { homes: string[]; reading: Reading; places: WildcardPlaces; onTheWay: WildcardPlaces; dotglob: boolean; seen: Map<string, boolean>; folders: Map<string, string | null> }
@@ -299,8 +299,9 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
     analyse(command, [ctx.shellCwd ?? ctx.cwd], run, found);
     if (found.write) break;
   }
-  // A download, a file or a variable handed to a shell could do anything, changing these files included.
-  return found.write ? 'write' : found.check || runsUnreadText(command, process.platform !== 'win32') ? 'check' : null;
+  // A download, a file or a variable handed to a shell could do anything. WHY a verdict of its own: the card then says that, not that a
+  // settings file might change.
+  return found.write ? 'write' : found.check ? 'check' : runsUnreadText(command, process.platform !== 'win32') ? 'unread' : null;
 }
 
 /** The floor stop for one tool call, or undefined. WHY here and not in harness-session.ts: that file is
@@ -309,10 +310,10 @@ function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict |
  *  call starts. */
 export function protectedConfigStop(
   toolName: string, subject: string | undefined, cwd: string, isBash: boolean, shellCwd?: string,
-): 'protected-config' | 'protected-config-check' | undefined {
+): 'protected-config' | 'protected-config-check' | 'runs-unread' | undefined {
   if (subject === undefined) return undefined;
   if (toolName === 'Write' || toolName === 'Edit') return isProtectedConfigPath(subject, cwd) ? 'protected-config' : undefined;
   if (!isBash) return undefined;
   const v = bashProtectedConfigVerdict(subject, { cwd, shellCwd, home: os.homedir() });
-  return v === 'write' ? 'protected-config' : v === 'check' ? 'protected-config-check' : undefined;
+  return v === 'write' ? 'protected-config' : v === 'check' ? 'protected-config-check' : v === 'unread' ? 'runs-unread' : undefined;
 }
