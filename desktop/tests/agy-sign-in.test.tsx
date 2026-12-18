@@ -340,7 +340,11 @@ describe('the Settings card', () => {
   it('asks the first-use notice before installing, then installs with the answer; Cancel installs nothing', async () => {
     status = { state: 'not-installed', installHere: true };
     // The computer says the notice is needed (this window had not heard yet).
-    install.mockImplementation(async (o?: { noticeAccepted?: boolean }) => (o?.noticeAccepted ? (status = { state: 'signed-out', installHere: true }, { success: true }) : { success: false, notice: 'required', plugin: true }));
+    install.mockImplementation(async (o?: { noticeAccepted?: boolean }) => {
+      if (!o?.noticeAccepted) return { success: false, notice: 'required', plugin: true };
+      status = { state: 'signed-out', installHere: true };
+      return { success: true };
+    });
     render(<AgyNoticeDialog />);
     await show();
     await press('Install Antigravity');

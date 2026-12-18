@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,7 +72,11 @@ describe('where the in-app install is offered', () => {
 
 // WHY POSIX only: process groups and a bash fake.
 describe.skipIf(process.platform === 'win32')('an installer that runs out of time', () => {
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // WHY a zombie counts as gone: it is already killed and only waits for init to collect it, which under load comes a little later.
+  const alive = (pid: number) => {
+    try { process.kill(pid, 0); } catch { return false; }
+    try { return !/^Z/.test(execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()); } catch { return false; }
+  };
   // WHY: a failing run must not leave its `sleep 600` behind on a shared machine.
   const started: number[] = [];
   afterEach(() => { for (const pid of started.splice(0)) { try { process.kill(pid, 'SIGKILL'); } catch { /* benign: already gone */ } } });
