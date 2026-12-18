@@ -105,6 +105,23 @@ describe.skipIf(process.platform === 'win32')('an installer that runs out of tim
     expect((await ran).success).toBe(false);
     expect(alive(child)).toBe(false);
   });
+  // WHY (task-26 review): the answer used to wait for 'close', which needs every holder of the output pipes gone. A child that left the
+  // process group (setsid, like a background updater might) survives the group kill and keeps the pipe, so "Installing…" stuck until restart.
+  for (const how of ['time-out', 'app close'] as const) {
+    it(`answers after a ${how} even when a child escaped the kill and still holds its output`, async () => {
+      const pidFile = path.join(tmp, `child-${n++}.pid`);
+      const script = path.join(tmp, `escape-${n++}.sh`);
+      fs.writeFileSync(script, `#!/bin/bash\nsetsid sleep 600 &\necho $! > "${pidFile}"\nwait\n`);
+      const stop = new AbortController();
+      const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: how === 'time-out' ? 1500 : 600_000, stop: stop.signal });
+      await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy());
+      started.push(Number(fs.readFileSync(pidFile, 'utf8')));
+      if (how === 'app close') stop.abort();
+      const result = await ran;
+      expect(result.success).toBe(false);
+      expect(result.error).toBe(how === 'time-out' ? "Antigravity's installer didn't finish within 5 minutes." : 'YouCoded closed before the installer finished.');
+    }, 20_000);
+  }
 });
 
 describe('runAgyInstaller', () => {

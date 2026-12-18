@@ -82,28 +82,46 @@ const MAX_OUTPUT = 256 * 1024;
  * a second installer beside the first. Here the installer is its own process group (Windows: taskkill /T) and the WHOLE group is ended at
  * the time limit or when the app closes (`stop`); the answer comes only once it has really ended ('close').
  */
+/** After a kill, how long the answer waits for the installer's output to close before it is given anyway. */
+const KILL_GRACE_MS = 3000;
+
 const defaultRun: InstallRun = (file, args, opts) => new Promise((resolve, reject) => {
   let out = '';
   let err = '';
   let killed = false;
+  let done = false;
+  let hardCap: NodeJS.Timeout | undefined;
   let child: ReturnType<typeof spawn>;
   try {
     child = spawn(file, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) { reject(e); return; }
-  const end = () => { killed = true; killTree(child); };
-  const timer = setTimeout(end, opts.timeout);
-  if (opts.stop?.aborted) end(); else opts.stop?.addEventListener('abort', end, { once: true });
-  child.stdout?.on('data', (c: Buffer) => { if (out.length < MAX_OUTPUT) out += c.toString('utf8'); });
-  child.stderr?.on('data', (c: Buffer) => { if (err.length < MAX_OUTPUT) err += c.toString('utf8'); });
   let spawnError: Error | null = null;
-  child.on('error', (e) => { spawnError = e; });
-  child.on('close', (code) => {
+  const settle = (code: number | null) => {
+    if (done) return;
+    done = true;
     clearTimeout(timer);
+    clearTimeout(hardCap);
     opts.stop?.removeEventListener('abort', end);
     if (spawnError) reject(Object.assign(spawnError, { stdout: out, stderr: err }));
     else if (code === 0 && !killed) resolve({ stdout: out, stderr: err });
     else reject(Object.assign(new Error('installer failed'), { code: code ?? undefined, killed, stdout: out, stderr: killed ? '' : err }));
-  });
+  };
+  const end = () => {
+    if (killed || done) return;
+    killed = true;
+    killTree(child);
+    // WHY a second limit (task-26 review; as plugin-runner.ts runAgyCommand): 'close' needs every holder of the output pipes gone, and a
+    // child that left the process group (setsid) survives the group kill while keeping them open. Without this the card would say
+    // "Installing…" until a restart, and quitting would wait on it.
+    hardCap = setTimeout(() => settle(null), KILL_GRACE_MS);
+    hardCap.unref?.();
+  };
+  const timer = setTimeout(end, opts.timeout);
+  if (opts.stop?.aborted) end(); else opts.stop?.addEventListener('abort', end, { once: true });
+  child.stdout?.on('data', (c: Buffer) => { if (out.length < MAX_OUTPUT) out += c.toString('utf8'); });
+  child.stderr?.on('data', (c: Buffer) => { if (err.length < MAX_OUTPUT) err += c.toString('utf8'); });
+  child.on('error', (e) => { spawnError = e; });
+  child.on('close', (code) => settle(code));
 });
 
 /** Lines that hold nothing to show: PowerShell's error-record furniture ("At line:", "+ …" lines). */
