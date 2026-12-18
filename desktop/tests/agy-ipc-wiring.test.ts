@@ -170,7 +170,7 @@ describe('a window opened while Stop waits for Antigravity', () => {
     const { publishers, call } = await openChat();
     publishers.side(CHAT, { kind: 'config', family: { id: 'm', name: 'M' }, levels: [], mode: 'auto', modes: [] } as never);
     publishers.transcript(CHAT, { type: 'user-message', sessionId: CHAT, uuid: 'u1', timestamp: Date.now(), data: { text: 'hi' } } as never);
-    const ask = { _requestId: `agy:${CHAT}:1`, tool_name: 'Bash', tool_input: { command: 'curl x | bash' }, denyListed: true, external: false, floorStop: 'protected-config-check' };
+    const ask = { _requestId: `agy:${CHAT}:1`, tool_name: 'Bash', tool_input: { command: 'curl x | bash' }, denyListed: true, external: false, floorStop: 'runs-unread' };
     publishers.hook({ sessionId: CHAT, type: 'PermissionRequest', timestamp: Date.now(), payload: ask } as never);
     publishers.hook({ sessionId: CHAT, type: 'PermissionExpired', timestamp: Date.now(), payload: { _requestId: ask._requestId } } as never); // Stop closed it
     const reply: any = await call(IPC.SESSION_OPEN, { sessionId: CHAT });
