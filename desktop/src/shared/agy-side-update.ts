@@ -9,6 +9,8 @@ export type AgySideUpdate =
   | { kind: 'usage'; used?: number; size?: number }
   | { kind: 'commands'; commands: AcpCommand[] }
   | { kind: 'mode'; currentModeId: string }
+  /** A mode chosen while a reply runs counts from the next message (agy 1.6.0, v160-auto-midturn): which one, or null once that reply ended. */
+  | { kind: 'mode-later'; mode: string | null }
   /** The family and thinking level this chat is on, and the levels its family offers (sent after every start/resume and every switch). */
   | ({ kind: 'config' } & AgyConfigState)
   | { kind: 'plan'; entries: AcpPlanEntry[] }

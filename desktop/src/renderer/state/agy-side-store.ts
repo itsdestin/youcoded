@@ -16,6 +16,8 @@ export interface AgySideState {
   modeId?: string;
   /** A mode change was asked for and Antigravity has not answered yet. */
   modePending?: boolean;
+  /** A mode chosen during the running reply, which Antigravity applies from the next message (the chip notes it). */
+  modeLater?: string;
   /** The family and thinking level agy reports for this chat, and the levels that family offers (undefined until agy has reported). */
   config?: AgyConfigState;
 }
@@ -45,6 +47,12 @@ export function reduceAgySide(prev: AgySideState, update: AgySideUpdateEvent['up
       return prev.usage && prev.usage.used === usage.used && prev.usage.size === usage.size ? prev : { ...prev, usage };
     }
     case 'commands': return { ...prev, commands: update.commands };
+    case 'mode-later': {
+      const mode = update.mode ?? undefined;
+      if (prev.modeLater === mode) return prev;
+      const { modeLater: _drop, ...rest } = prev;
+      return mode ? { ...rest, modeLater: mode } : rest;
+    }
     // WHY the `config` report wins once it names a mode: the host sends one at every mode change, after a saved mode is put back too; this older
     // message can repeat what a conversation OPENED in (Default), and the chip would claim more asking than there is.
     case 'mode': return prev.modeId === update.currentModeId || prev.config?.mode ? prev : { ...prev, modeId: update.currentModeId };

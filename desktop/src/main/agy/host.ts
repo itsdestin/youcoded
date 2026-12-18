@@ -175,6 +175,8 @@ export class AgyHost {
   private heldSteers: Array<TranscriptEvent & { uuid: string }> = [];
   /** The step of the reply text or thinking now arriving (its message id); null once anything else was passed on. */
   private arrivingStep: string | null = null;
+  /** A mode the person chose while this reply ran: agy applies it from the next message, and the chip says so until the reply ends. */
+  private modeLater: string | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
@@ -206,6 +208,7 @@ export class AgyHost {
     if (this.state === next) return;
     this.state = next;
     if (next !== 'running') this.turnOver?.();
+    if (next !== 'running' && this.modeLater !== null) { this.modeLater = null; this.options.onSideUpdate?.({ kind: 'mode-later', mode: null }); }
     this.options.onStateChange?.(next);
   }
 
@@ -450,7 +453,11 @@ export class AgyHost {
     // WHY "not running" when only the old sign-in's process refused: the next message starts a new one, and trying again before that cannot help.
     if (!result.ok && this.stale && this.state === 'idle') return { ...result, notRunning: true };
     // WHY: agy can answer without an error and still name another mode. That is not what the person asked for, so it is not called a success.
-    return result.ok && this.config?.mode !== modeId ? { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` } : result;
+    if (result.ok && this.config?.mode !== modeId) return { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` };
+    // WHY told during a reply only: agy applies the new mode from the next message (v160-auto-midturn), so for the rest of this reply it may
+    // still ask; the chip says so instead of looking as if it were already in force. setState ends the note with the reply.
+    if (result.ok && this.state === 'running') { this.modeLater = modeId; this.options.onSideUpdate?.({ kind: 'mode-later', mode: modeId }); }
+    return result;
   }
 
   /** Follow the mode agy says the chat is in. WHY not while opening: agy first reports Default, which would overwrite the saved choice. */

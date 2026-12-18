@@ -1213,6 +1213,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           </Tooltip>
         );
       })()}
+      {/* WHY: Antigravity applies a mode chosen during a reply only from the next message (v160-auto-midturn), so for the rest of the reply it may
+          still ask. Plain muted words beside the chip, like the bar's other quiet readouts; gone when the reply ends (host 'mode-later'). */}
+      {runtime === 'antigravity' && agySide.modeLater && (
+        <span className="text-fg-muted whitespace-nowrap">
+          {`${agySide.config?.modes?.find((m) => m.value === agySide.modeLater)?.name ?? agyModeWords(agySide.modeLater)} starts with your next message`}
+        </span>
+      )}
 
       {/* Permission mode chip — always second */}
       {permissionMode && runtime !== 'antigravity' && (

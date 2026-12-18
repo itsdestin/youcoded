@@ -82,6 +82,8 @@ test copies (`accountLocked`). Not found: an install into a custom `--dir` that 
   `renderer/state/agy-mode.ts`). A mode that skips every question is filtered out (no switch for
   `--dangerously-skip-permissions`). Auto shows its first-time warning (`agy-auto` in `first-time-warnings.ts`). The mode is saved
   in the chat's header and put back after resume, Clear, a crash, a new sign-in. No agy mode ever reaches native `permissionMode`.
+  A mode chosen while a reply runs counts from the next message (agy 1.6.0, `v160-auto-midturn`): the host sends `mode-later` and the chip
+  reads "<Mode> starts with your next message" until that reply ends (`StatusBar.tsx`; awaiting Destin's approval).
 - **Approvals** (`session/request_permission`): `permissions.ts` turns each into the same PermissionRequest the native broker
   publishes, so `ToolCard.tsx` draws it unchanged; agy's own option words are shown. Arguments a card has no place for are listed
   ("Also sent", `tool-shapes.ts`); the ones agy is known to send are said in words instead: `BypassSandbox` "Runs outside Antigravity's

@@ -235,6 +235,22 @@ describe('the status bar for an Antigravity chat', () => {
     applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'default' } });
     expect(getAgySide(S).modeId).toBe('auto');
   });
+  // WHY: Antigravity applies a mode chosen during a reply only from the next message (v160-auto-midturn); the chip says so until that reply ends.
+  it('a mode chosen during a reply carries a note that it starts with the next message, in the mode\'s own name, until the reply ends', () => {
+    const modes = [{ value: 'default', name: 'Default' }, { value: 'auto', name: 'Auto' }];
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'config', family: { id: 'a', name: 'A' }, levels: [], mode: 'auto', modes } as any });
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: 'auto' } });
+    bar();
+    expect(screen.getByText('Auto starts with your next message')).toBeInTheDocument();
+    act(() => applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: null } }));
+    expect(screen.queryByText(/starts with your next message/)).toBeNull();
+  });
+  it('the note names whichever mode was chosen, in words when agy gave no name', () => {
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'mode', currentModeId: 'accept-edits' } });
+    applyAgySideUpdate({ sessionId: S, update: { kind: 'mode-later', mode: 'accept-edits' } });
+    bar();
+    expect(screen.getByText('Accept edits starts with your next message')).toBeInTheDocument();
+  });
   it('shows no context chip before agy says a size (nothing invented)', () => {
     window.localStorage.setItem('youcoded-statusbar-widgets', JSON.stringify(['context']));
     bar();

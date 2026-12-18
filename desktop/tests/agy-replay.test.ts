@@ -143,6 +143,23 @@ describe('what each recording shows in the chat', () => {
     expect(runs['v160-auto-midturn'].asks.map((a) => a.toolName)).toEqual(['Bash', 'Bash', 'Bash']); // all three reach the screen as cards
   });
 
+  // WHY: the chip notes that a mode chosen during a reply starts with the next message; the host says when that is true and when it ends.
+  it('a mode chosen during a reply is announced as starting with the next message, and the announcement ends with that reply', () => {
+    for (const name of ['v160-auto-midturn', 'mode-midturn'] as const) {
+      const t = runs[name].timeline;
+      const chosen = recordedLines(name).find((l) => l.dir === 'out' && (l.msg as any).method === 'session/set_config_option' && (l.msg as any).params.configId === 'mode')!;
+      const later = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === (chosen.msg as any).params.value);
+      const ended = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === null);
+      const turnEnd = t.findIndex((e, i) => i > later && e.kind === 'event' && e.event.type === 'turn-complete');
+      expect(later, name).toBeGreaterThan(-1);
+      expect(ended, name).toBeGreaterThan(turnEnd);
+    }
+  });
+
+  it('a mode chosen between replies carries no such announcement', () => {
+    expect(runs['mode-accept-edits'].side.filter((u) => u.kind === 'mode-later')).toEqual([]);
+  });
+
   it('cmp-all: the conversation goes on after /compact and still knows the earlier file', () => {
     const run = runs['cmp-all'];
     const lastPrompt = run.events.map((e) => e.type).lastIndexOf('user-message');

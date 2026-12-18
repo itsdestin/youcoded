@@ -56,7 +56,7 @@ const SENDS_MAX = 500;
 const WORKFLOWS_KEPT = 8;
 /** The `agy:side-update` kinds that stay true until the next one: a screen that opens later is handed the last of each (a command list, a context size,
  *  the model). The others are one moment's news (a note in the chat). `config` first: once it names a mode, the older `mode` message says nothing. */
-const AGY_LASTING = ['config', 'mode', 'usage', 'commands'] as const;
+const AGY_LASTING = ['config', 'mode', 'usage', 'commands', 'mode-later'] as const;
 /** Ids of sessions that ended, so a late event cannot resurrect a dead session's record. */
 const TOMBSTONES_MAX = 256;
 
