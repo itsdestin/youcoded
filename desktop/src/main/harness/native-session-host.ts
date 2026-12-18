@@ -23,6 +23,7 @@ import { readPersistedShells, ShellSidecar } from './shell-sidecar';
 import { ShellRegistry, persistedRunViews, formatFinishedNotice, formatLongRunningNotice, shellListLines, NOTICE_TAIL_LINES, type ShellRun } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
+import { helperCutOffNote } from './truncation-recovery';
 import type { AcceptedHistoryStore } from './accepted-history-store';
 import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from './history-rebuild';
 import { compactionSourceDigest, withLiveCompactionOperation } from './compaction-record';
@@ -2039,6 +2040,7 @@ export class NativeSessionHost extends EventEmitter {
     // once per child even if a third compaction fires later in the same run.
     let autoCompactionCount = 0;
     let steered = false;
+    let lastStopReason = '';
 
     const onEvent = (event: TranscriptEvent) => {
       // Task 7: ANY event is activity — including a text-less
@@ -2067,6 +2069,7 @@ export class NativeSessionHost extends EventEmitter {
           break;
         case 'turn-complete':
           addSpend(event.data.usage);
+          lastStopReason = String(event.data.stopReason ?? '');   // WHY: tells the parent when the helper was cut off
           break;
         // An abandoned turn is billed like any other: since 2026-09-16 the
         // harness carries what the completed steps spent on BOTH of these
@@ -2151,8 +2154,12 @@ export class NativeSessionHost extends EventEmitter {
         report = reportSoFar();
       }
       if (report === null) {
-        throw new Error(`the specialist finished without producing a report — no final message, even after one reminder (specialist session ${childId}).`);
+        // WHY the cause: silence after a cut-off is not the helper declining to answer.
+        const why = lastStopReason === 'max_tokens' ? ' It was cut off at its reply length limit.' : lastStopReason === 'thinking_exhausted' ? ' It used up its whole reply allowance thinking.' : '';
+        throw new Error(`the specialist finished without producing a report — no final message, even after one reminder.${why} (specialist session ${childId}).`);
       }
+      // WHY: a helper cut off at its reply limit used to hand back a half report as if it were whole.
+      report += helperCutOffNote(lastStopReason) ?? '';
       // +1 for the step that produced the final message (see SpecialistRunResult).
       return { report, steps: steps + 1, usage };
     } catch (err) {

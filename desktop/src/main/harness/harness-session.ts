@@ -20,7 +20,9 @@ import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
 import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
-import { truncationRecovery, CONTINUE_TURN_TEXT } from './truncation-recovery';
+import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, reasoningMetadataIsSigned, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
+import { judgeToolCall } from './tool-loop-guard';
+import { boostedOutputCap } from '../providers/output-cap';
 import { cacheTokensForStep } from './cache-usage';
 import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
@@ -461,6 +463,10 @@ interface StepResult {
    *  The empty-step retry discards them when the step's text was whitespace
    *  only — see the dropPart emit at that retry for why. */
   textPartIds?: string[];
+  /** The thinking text this step streamed ('' when hidden), and whether it carried a signature or
+   *  encrypted payload (so a cut-off block cannot be sent back). Recovery reads both (truncation-recovery.ts). */
+  reasoningText?: string;
+  reasoningSigned?: boolean;
 }
 
 // v7 stream parts carry the chunk in .text (verified against ai@7.0.22:
@@ -1015,6 +1021,11 @@ export class HarnessSession extends EventEmitter {
    *  to size a /skill-name body, and re-resolving it there would risk drifting
    *  from what this session actually runs with (setBinding can have changed it). */
   get profileSnapshot(): Readonly<CapabilityProfile> { return this.profile; }
+  /** Options for the step now being requested; set by the turn loop (recovery) and read by runStreamOnce. */
+  private stepOptions: StepOptions = {};
+  /** The last turn ended because thinking used the whole allowance; Keep going then starts with thinking off and a bigger cap. */
+  private thinkingCutoffEnded = false;
+  private resumeThinkingOff = false;
   private get maxOutputTokens(): number { return this.profile.outputCap ?? this.opts.harness.limits?.maxTokens ?? 4096; }   // provider policy, else manifest
   /** An edge cap the PROVIDER named (Anthropic's 2000 px past 20 pictures), kept so later
    *  pictures shrink up front. Not persisted (a reopen relearns it); cleared on a model switch. */
@@ -2185,14 +2196,29 @@ export class HarnessSession extends EventEmitter {
     return again ? this.fitImagesToLimits(false) : this.enforceImageLimits();
   }
 
-  /** A step stopped at the output limit: queue the continue / split message and
-   *  withdraw any cut-off tool card. False = recovery spent; end the turn as before. */
-  private recoverTruncation(step: StepResult, soFar: number): boolean {
-    const cut = truncationRecovery({ recoveriesSoFar: soFar, cutOffToolNames: step.pendingPreparing.map(p => p.toolName), maxTokens: this.maxOutputTokens, wroteText: !!step.text?.trim() });
-    if (cut.kind === 'stop') return false;
+  /** Options the NEXT request should carry (set by a recovery, taken by the turn loop at the top of the next step). */
+  private pendingStepOptions: StepOptions | undefined;
+
+  /** A step stopped at the output limit with nothing runnable: queue what the recovery asks for
+   *  (a note, or a no-thinking bigger-cap retry) and withdraw any cut-off tool card.
+   *  Returns 'continue' when the loop should ask again, else the reason the turn ends with. */
+  private recoverTruncation(step: StepResult, state: ReturnType<typeof newRecoveryState>): 'continue' | 'max_tokens' | 'thinking_exhausted' {
+    const cut = truncationRecovery({ cutOffToolNames: step.pendingPreparing.map(p => p.toolName), maxTokens: this.maxOutputTokens,
+      wroteText: !!step.text?.trim(), reasoningText: step.reasoningText ?? '', reasoningSigned: step.reasoningSigned ?? false }, state);
+    if (cut.kind === 'stop') return cut.reason;
     this.withdrawOrphanedPreparing(step.pendingPreparing);
+    if (cut.kind === 'retry-without-thinking') {
+      // WHY no note: history is exactly what the failed request sent, and the retry differs only in its options.
+      // cap = the cap this provider is sent at all (ChatGPT sign-in sends none, so nothing to raise there);
+      // own-key providers already sit at the model's published maximum, so they pass it as the ceiling.
+      const own = ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '');
+      const cap = this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : this.maxOutputTokens;
+      this.pendingStepOptions = retryWithoutThinkingOptions(cap, own ? cap : null);
+      return 'continue';
+    }
+    if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '') ? this.maxOutputTokens : null) };
     this.history.push(markAppGenerated({ role: 'user', content: cut.message })); this.historyOrigins.push(null); this.capture.mutated();
-    return true;
+    return 'continue';
   }
 
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
@@ -2649,7 +2675,11 @@ export class HarnessSession extends EventEmitter {
     }), [], true);
   }
 
-  continueTurn(): Promise<void> { return this.beginTurn(null, () => ''); }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
+  continueTurn(): Promise<void> {
+    // WHY: asking again with the same thinking and cap would only hit the same wall.
+    this.resumeThinkingOff = this.thinkingCutoffEnded;
+    return this.beginTurn(null, () => '');
+  }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
   /** WHY: keep composer text byte-identical for optimistic bubble dedup;
    * image parts ride alongside it, and paths persist for replay. */
   async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): Promise<void> {
@@ -2715,6 +2745,11 @@ export class HarnessSession extends EventEmitter {
 
   /** Host-owned drain; only the serialized driver invokes it, after accepted groups. */
   setDeliveryBoundary(drain: () => Promise<void>): void { this.deliveryBoundary = drain; }
+
+  /** A helper or background command of this chat is still running (the host's own list). */
+  private backgroundWorkRunning(): boolean {
+    try { return /\brunning\b/i.test(this.opts.toolServices?.specialists?.listStatus(this.opts.sessionId) ?? ''); } catch { return false; }
+  }
 
   /** True when the drain added anything to history (the caller then runs another step). */
   private async absorbBackgroundResults(): Promise<boolean> {
@@ -2954,7 +2989,11 @@ export class HarnessSession extends EventEmitter {
     // Consecutive contentless steps (empty-step recovery, spec 2026-08-21).
     // The single silent retry is allowed only at count 1; any real step resets
     // it, so an all-empty turn costs exactly two provider calls.
-    let consecutiveEmptySteps = 0, truncationRecoveries = 0;
+    let consecutiveEmptySteps = 0;
+    const recovery = newRecoveryState();   // what this turn has spent on cut-off recovery (truncation-recovery.ts)
+    // WHY: Keep going after a thinking cut-off starts with thinking off and a bigger cap (see continueTurn).
+    this.pendingStepOptions = this.resumeThinkingOff ? retryWithoutThinkingOptions(this.profile.outputCap ?? this.opts.harness.limits?.maxTokens) : undefined;
+    this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
     let stopReason = 'end_turn';
     // Latest step's partial text — the ONLY thing the catch pushes to history
     // (earlier steps already pushed their assistant + tool messages). Reset per
@@ -3048,6 +3087,7 @@ export class HarnessSession extends EventEmitter {
         // only wrapping the call would miss them (verified ai@7 facts).
         // WHY: all retries belong to this logical step, not newly allocated steps.
         let step: StepResult;
+        this.stepOptions = this.pendingStepOptions ?? {}; this.pendingStepOptions = undefined;   // one request's worth
         let overflowRetried = false;
         let imageRetried = false;
         this.overflowOutputStarted = false;
@@ -3241,8 +3281,16 @@ export class HarnessSession extends EventEmitter {
         if (isEmptyStep && orderlyFinish) {
           const background = await this.absorbBackgroundResults();
           if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+          // WHY (23 measured turns): the model started a background job or helper, said nothing and waited.
+          // That is a normal quiet ending - the finished report starts the next turn - not a failed reply.
+          if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
           if (consecutiveEmptySteps === 1) {
+            // WHY: a step that THOUGHT but wrote nothing gets told so before the plain retry (Hermes);
+            // a bare retry sends the same request and tends to get the same silence.
+            if ((step.reasoningText ?? '').trim() || step.reasoningSigned) {
+              this.history.push(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT })); this.historyOrigins.push(null); this.capture.mutated();
+            }
             // Withdraw any preparing card the dead step left on screen — the
             // 'tool-calls' empty shape (announced call, dropped as malformed)
             // almost always put one up. The step re-runs INSIDE the same turn,
@@ -3279,6 +3327,7 @@ export class HarnessSession extends EventEmitter {
           break;
         }
         consecutiveEmptySteps = 0;   // any real step re-arms the single retry
+        if (step.finishReason !== 'length') noteProgress(recovery);   // a step that got somewhere re-arms the thinking cut-off recovery
 
         if (step.toolCalls.length === 0) {
           const background = await this.absorbBackgroundResults();
@@ -3287,7 +3336,15 @@ export class HarnessSession extends EventEmitter {
           // would skip the continue/split request for a reply cut off at the output limit (truncation-recovery.ts).
           // The report is already in history, so the continuation request carries both.
           if (absorbReadyMessage()) continue turnLoop;   // a ready human message still wins, as before
-          if (step.finishReason === 'length' && this.recoverTruncation(step, truncationRecoveries)) { truncationRecoveries++; continue turnLoop; }
+          if (step.finishReason === 'length') {
+            const cut = this.recoverTruncation(step, recovery);
+            if (cut === 'continue') continue turnLoop;
+            if (!background) {
+              // thinking_exhausted is its own ending so the footer can say the plain truth (see AssistantTurnBubble).
+              stopReason = cut; this.thinkingCutoffEnded = cut === 'thinking_exhausted';
+              break;
+            }
+          }
           if (background) continue turnLoop;
           // Natural stop; mapStopReason handles truncated output as max_tokens.
           stopReason = mapStopReason(step.finishReason);
@@ -3742,7 +3799,9 @@ export class HarnessSession extends EventEmitter {
       ? this.fitToContext(this.history) : this.history;
     const requestPlan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: this.requestFixedCost(), summaryOverhead: Math.ceil(summarizePrompt().length / APPROX_CHARS_PER_TOKEN),
-      maxTokens: this.maxOutputTokens,
+      // WHY the override: a recovery retry asks for a bigger cap for THIS request only; planContextBudget
+      // still clamps it to the room the window has left.
+      maxTokens: this.stepOptions.maxTokensOverride ?? this.maxOutputTokens,
       // WHY: the pre-request gate uses the provider's measured prefix when it
       // still matches this history. The sent reply cap must use that SAME
       // occupancy, not a lower chars/4 estimate that promises extra output.
@@ -3791,6 +3850,9 @@ export class HarnessSession extends EventEmitter {
         console.error(`[harness] stream error: ${describeProviderError(error)}`);
       },
     };
+    // WHY: recovery asks for THIS request with thinking off (Claude / ChatGPT thinking-only cut-off).
+    // 'none' is the AI SDK's own provider-neutral switch; the reasoning layer may map it itself.
+    if (this.stepOptions.stepEffortOverride === 'off') streamArgs.reasoning = 'none';
     // Only pass tools when there are any — keeps the no-tools path byte-identical
     // to v0 (no tool plumbing reaches the SDK).
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
@@ -3817,6 +3879,9 @@ export class HarnessSession extends EventEmitter {
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
+    let reasoningText = '';
+    // WHY sniffed from the stream's own metadata: only the provider knows whether the thinking is signed.
+    let reasoningSigned = !!dispatchBinding;
     let outputChars = 0;
     const toolCalls: ToolCall[] = [];
     let interrupted = false;
@@ -4092,8 +4157,10 @@ export class HarnessSession extends EventEmitter {
             break;
           }
           case 'reasoning-delta': {
+            if (reasoningMetadataIsSigned(part.providerMetadata)) reasoningSigned = true;
             const t = deltaText(part);
             if (!t) break;
+            reasoningText += t;
             emittedAny = true;
             this.overflowOutputStarted = true;
             outputChars += t.length;
@@ -4272,6 +4339,8 @@ export class HarnessSession extends EventEmitter {
       responseMessages,
       pendingPreparing,
       textPartIds: [...textPartIds],
+      reasoningText,
+      reasoningSigned,
       usage: {
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? Math.ceil(outputChars / APPROX_CHARS_PER_TOKEN),
@@ -4339,15 +4408,14 @@ export class HarnessSession extends EventEmitter {
     // G-1: BashOutput never enters the window — see DOOM_LOOP_EXEMPT_TOOLS.
     const threshold = this.profile.doomLoopThreshold;
     if (!DOOM_LOOP_EXEMPT_TOOLS.has(call.toolName)) {
-      recentCalls.push(sig);
-      if (recentCalls.length > threshold) recentCalls.shift();
-      if (recentCalls.length === threshold && recentCalls.every((s) => s === sig)) {
+      // WHY (recovery piece): the first repeat is answered with a steering note INSIDE the result and the turn goes on;
+      // the old person question is only the backstop for a model that ignores the notes (tool-loop-guard.ts).
+      const verdict = judgeToolCall(recentCalls, sig, threshold);
+      if (verdict.kind === 'steer') return { text: verdict.text, isError: true };
+      if (verdict.kind === 'ask') {
         const d = this.opts.askUser ? await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: 'doom_loop', toolInput: { repeated: call.toolName }, denyListed: false })) : undefined;
         if (d?.behavior === 'canceled') return 'interrupted';
-        // Threshold-accurate: the doom-loop window length varies by profile (2 for
-        // small local models, 3 for cloud), so quote the ACTUAL threshold, not a
-        // hardcoded "three". Model-facing corrective text, not a user-facing error.
-        if (d?.behavior !== 'allow') return { text: `Stopped: this exact call has been repeated ${threshold} times. Try a different approach.`, isError: true };
+        if (d?.behavior !== 'allow') return { text: `Stopped: you have kept repeating the same calls even after being told. Try a different approach, or answer the user.`, isError: true };
         recentCalls.length = 0;   // allow resets the window
       }
     }

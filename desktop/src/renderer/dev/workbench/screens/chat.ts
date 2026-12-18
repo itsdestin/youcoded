@@ -302,6 +302,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // The sorted error card (error-card.questions, 2026-10-21): one per kind, on an Anthropic session.
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
   { ...chat('chat#step-limit', 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: 'step-limit' } },
+  // The other endings that also offer Keep going (recovery piece, 2026-12-18): cut off at the reply limit, thinking used the whole allowance, empty reply.
+  ...['cutoff', 'thinking', 'empty'].map((e) => ({ ...chat(`chat#${e}-keep-going`, 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: `${e}-keep-going` } })),
   ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
   // First-run setup, one entry per step (?firstRun=<STEP>). LAUNCH_WIZARD is left out: it
   // hands over to the app after 1.5 s by design.

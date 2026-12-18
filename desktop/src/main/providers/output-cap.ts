@@ -36,3 +36,16 @@ export function outputCapFor(type: ProfileProviderType | null | undefined, publi
   if (type === 'openrouter') return known ? Math.min(known, OPENROUTER_MAX_OUTPUT_TOKENS) : OPENROUTER_MAX_OUTPUT_TOKENS;
   return DEFAULT_MAX_OUTPUT_TOKENS;
 }
+
+/** The cap for a RETRY of a step that ran out of room (Hermes boosted_output_cap,
+ *  recovery piece 2026-12-18): min(max(base * 2^attempt, base), max(32768, 2 * base)),
+ *  never above the model's own published maximum. `attempt` is 1 for the first retry.
+ *  WHY the model-max guard: past it the provider answers 400, and a base already at the
+ *  maximum cannot be helped by doubling, so it is returned unchanged.
+ *  NOTE: the limits helper exports the same function from this file; the merge keeps one. */
+export function boostedOutputCap(base: number, attempt: number, modelMax?: number | null): number {
+  if (modelMax != null && modelMax > 0 && base >= modelMax) return base;
+  const doubled = base * 2 ** Math.max(0, attempt);
+  const boosted = Math.min(Math.max(doubled, base), Math.max(32_768, 2 * base));
+  return modelMax != null && modelMax > 0 ? Math.min(boosted, modelMax) : boosted;
+}
