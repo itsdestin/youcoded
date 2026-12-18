@@ -21,6 +21,7 @@ import type { ProfileProviderType } from '../capability-profile';
 import type { ChatEffort, EffortLevel, ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
 import { clampLevel, lowestEffort } from './effort';
 import { isBetweenToolsOffClaude } from './facts';
+import { thinkingBudgetFor } from '../../providers/output-cap';
 
 // `any` values: the SDK's own option type is a JSON object, and this file builds each provider's own shape.
 export type ReasoningProviderOptions = Record<string, Record<string, any>>;
@@ -184,7 +185,14 @@ function compatible(plan: Plan, modelId: string, optionsKey: string | undefined)
 // llama.cpp b13146). "Off" is the chat template's `enable_thinking:false`.
 const LOCAL_BUDGET_MESSAGE = 'Thinking budget reached. I will answer now.';
 function local(facts: ReasoningFacts, plan: Plan, max: number | undefined, optionsKey: string | undefined): ReasoningProviderOptions {
-  if (plan.kind === 'auto' || !optionsKey) return {};
+  if (!optionsKey) return {};
+  // WHY Auto still sends a budget here (Destin, 2026-12-18: "local models stop thinking in time to answer"):
+  // a local engine has no default of its own, so without one a model can think until the cap and answer
+  // nothing (a Qwen model thought 18 minutes about a 3D cat). Half the cap, leaving >= 1,024 to answer.
+  if (plan.kind === 'auto') {
+    const budget = max ? thinkingBudgetFor(max) : 0;
+    return budget > 0 ? { [optionsKey]: { thinking_budget_tokens: budget, reasoning_budget_message: LOCAL_BUDGET_MESSAGE } } : {};
+  }
   if (plan.kind === 'off') return { [optionsKey]: { chat_template_kwargs: { enable_thinking: false } } };
   const budget = budgetFor(plan.level, facts, max);
   return budget ? { [optionsKey]: { thinking_budget_tokens: budget, reasoning_budget_message: LOCAL_BUDGET_MESSAGE } } : {};

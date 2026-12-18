@@ -159,6 +159,9 @@ describe('what each provider is sent', () => {
       .toMatchObject({ thinking_budget_tokens: 4096, reasoning_budget_message: expect.any(String) });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'off', optionsKey: 'local' })).toEqual({ local: { chat_template_kwargs: { enable_thinking: false } } });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', optionsKey: 'local' })).toEqual({});
+    // Auto on a local engine still stops thinking at half the cap so the model answers (Destin, 2026-12-18).
+    expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 32768, optionsKey: 'local' }).local)
+      .toMatchObject({ thinking_budget_tokens: 16384 });
   });
   it('a token budget never takes more than half the cap and always leaves 1,024 for the answer', () => {
     const f = facts({ control: 'budget' });
