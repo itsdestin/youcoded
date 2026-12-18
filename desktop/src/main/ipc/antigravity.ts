@@ -13,7 +13,7 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 const PLUGIN_UNAVAILABLE = { ok: false as const, reason: 'failed' as const };
 
 /** How often phones may make the computer ask Antigravity afresh (each ask starts a short `agy` process). The computer's own Settings is not limited. */
-export const PHONE_STATUS_CHECK_MS = 60_000;
+const PHONE_STATUS_CHECK_MS = 60_000;
 let lastPhoneCheck = Number.NEGATIVE_INFINITY;
 
 /** WHY limited for phones only: a phone's page can re-ask on every open, and each fresh ask runs a program on the computer; in between it gets
