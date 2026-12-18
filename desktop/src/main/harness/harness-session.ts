@@ -24,6 +24,8 @@ import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress,
 import { judgeToolCall } from './tool-loop-guard';
 import { boostedOutputCap } from '../providers/output-cap';
 import { cacheTokensForStep } from './cache-usage';
+import { SessionReasoning, type SessionReasoningWiring } from './reasoning/session-policy';
+import type { EffortLevel } from '../../shared/reasoning-types';
 import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -304,6 +306,9 @@ export interface HarnessSessionOpts {
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
+  /** Thinking level per chat (src/main/harness/reasoning/): the catalog's facts for the bound model and
+   *  the chat's saved choice. Absent = nothing about thinking is ever sent (today's behaviour). */
+  reasoning?: SessionReasoningWiring;
   /** System prompt assembled ONCE at init; falls back to the
    *  harness's own systemPrompt for the Chat preset. */
   systemPrompt?: string;
@@ -1130,9 +1135,21 @@ export class HarnessSession extends EventEmitter {
    *  until the first sync runs. See syncMcpTools' header for why this exists. */
   private mcpSyncedFor: { budget: number; servers: ReadyServer[] | undefined } | undefined;
 
+  /** This chat's thinking policy (reasoning/session-policy.ts): picks the provider options for every request. */
+  private reasoningPolicy: SessionReasoning;
+  /**
+   * One-step thinking override. The effort a request uses is `stepEffortOverride ?? chatEffort`, and
+   * 'off' means the provider's "off" form, or the model's lowest level when it cannot be switched
+   * off (reasoning/wire.ts documents the contract). Set by the recovery code to retry a step whose
+   * allowance went on thinking; WHOEVER SETS IT CLEARS IT (set undefined) once that step is done, so
+   * it never leaks into the next step or into helpers (titles and summaries use the lowest level anyway).
+   */
+  stepEffortOverride?: EffortLevel;
+
   constructor(private opts: HarnessSessionOpts, private modelFactory: ModelFactory) {
     super();
     this.binding = opts.binding;
+    this.reasoningPolicy = new SessionReasoning(opts.reasoning, () => this.profile.providerType, () => this.binding);
     this.toolByName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
     this.profile = opts.profile ?? CLOUD_DEFAULT;
@@ -2621,6 +2638,9 @@ export class HarnessSession extends EventEmitter {
       abortSignal: this.abort!.signal,
     };
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
+    // A summary is a helper: the lowest thinking the model allows, so thinking cannot empty its allowance.
+    const summaryReasoning = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: plan.summaryAllowance, helper: true });
+    if (Object.keys(summaryReasoning).length > 0) streamArgs.providerOptions = summaryReasoning;
     const result = withChatGptRequest(this.opts.sessionId, 'summary', () => ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
 
     // Read fullStream so reasoning counts as activity and the final output is
@@ -3952,9 +3972,6 @@ export class HarnessSession extends EventEmitter {
         console.error(`[harness] stream error: ${describeProviderError(error)}`);
       },
     };
-    // WHY: recovery asks for THIS request with thinking off (Claude / ChatGPT thinking-only cut-off).
-    // 'none' is the AI SDK's own provider-neutral switch; the reasoning layer may map it itself.
-    if (this.stepOptions.stepEffortOverride === 'off') streamArgs.reasoning = 'none';
     // Only pass tools when there are any — keeps the no-tools path byte-identical
     // to v0 (no tool plumbing reaches the SDK).
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
@@ -3978,6 +3995,17 @@ export class HarnessSession extends EventEmitter {
       ? { history: [...this.history], revision: this.capture.revision,
           identity: this.requestSizingIdentity(), fixedCost: this.requestFixedCost() }
       : undefined;
+    // Thinking (reasoning/): the chat's level, or this step's override. Auto sends no level but still
+    // asks for summaries so thinking that already happens can be shown in the existing bubble.
+    // WHY one override source: recovery's per-step options (thinking-off retry after a thinking-only cut-off)
+    // win over the public field, and the reasoning layer maps 'off' per model — the lowest level where a model
+    // cannot turn thinking off (Opus 5.5 answers 400 to "disabled").
+    const stepOverride = this.stepOptions.stepEffortOverride ?? this.stepEffortOverride;
+    const reasoningOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: streamArgs.maxOutputTokens, stepEffortOverride: stepOverride });
+    if (Object.keys(reasoningOptions).length > 0) streamArgs.providerOptions = reasoningOptions;
+    // WHY the SDK's own switch only as a fallback: when the reasoning layer knows nothing about this model it
+    // returns no options, and the AI SDK's provider-neutral 'none' is then the only way to ask for thinking off.
+    else if (stepOverride === 'off') streamArgs.reasoning = 'none';
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
@@ -4798,6 +4826,9 @@ export class HarnessSession extends EventEmitter {
         const spend = this.attemptSpend as (() => { inputTokens: number; outputTokens: number } | null) | null;   // (cast: TS narrows the field to null from the reset above)
         const spent = spend?.() ?? null; this.attemptSpend = null;
         if (spent) { this.failedAttemptUsage.inputTokens += spent.inputTokens; this.failedAttemptUsage.outputTokens += spent.outputTokens; }
+        // A refused thinking level: learn the levels the route accepts and re-run the step once at the
+        // nearest one (reasoning/session-policy.ts noteRejection; Hermes turn_recovery.py:659).
+        if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
         if (waitMs === null) throw err;
         // WHY (card #236): a network failure is either a blip or the computer being offline. Ask the app's

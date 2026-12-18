@@ -61,6 +61,11 @@ import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './spec
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
 import { ContextSizeStore } from './context-size-store';
+import { EffortStore } from './reasoning/store';
+import { planFor } from './reasoning/wire';
+import type { SessionReasoningWiring } from './reasoning/session-policy';
+import type { ChatEffort, EffortChoices, ReasoningFacts } from '../../shared/reasoning-types';
+import { isChatEffort } from '../../shared/reasoning-types';
 import { CONTEXT_MODE_NOMINAL, type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { computeReportBudget } from './specialists/report-budget';
@@ -477,6 +482,13 @@ export class NativeSessionHost extends EventEmitter {
   // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
   private contextModeFor = new Map<string, ContextMode>();
   private contextSizes?: ContextSizeStore;
+  // Per-chat thinking level (src/main/harness/reasoning/): in memory for live chats, saved per chat on
+  // disk the same way the size is. Absent = Auto (a new chat). Specialists read their PARENT's entry.
+  private effortFor = new Map<string, ChatEffort>();
+  private efforts?: EffortStore;
+  // What the catalogs say about each model's thinking, loaded once per model and read synchronously
+  // when a session record is built (the record is assembled synchronously in several places).
+  private reasoningFacts = new Map<string, ReasoningFacts | null>();
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -2476,6 +2488,10 @@ export class NativeSessionHost extends EventEmitter {
       acceptedHistory?: AcceptedHistoryStore;
       continuationIdentityFor?: (binding: ModelBinding) => string;
     } = {},
+    // What the model catalogs say about one model's thinking (levels, default, off-switch); null = not
+    // said. Last and optional like every addition above, so existing constructions are untouched
+    // and a host without it simply never sends anything about thinking.
+    private reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
   ) {
     super();
     // Re-emit broker asks/expirations so ipc-handlers can forward them to the
@@ -2504,6 +2520,7 @@ export class NativeSessionHost extends EventEmitter {
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
+    this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
   }
 
   /** Route a renderer/remote permission response to the broker. Returns false
@@ -3114,7 +3131,7 @@ export class NativeSessionHost extends EventEmitter {
         try {
           // Card #342: the size choice rides on every copy of the record, so this re-publish
           // compares like with like and sends nothing new when only the tools settled.
-          const context = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry) };
+          const context = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
@@ -3571,8 +3588,10 @@ export class NativeSessionHost extends EventEmitter {
     try {
       // Card #342: the chat's size choice rides on the same record, so every screen
       // (the phone too) draws the Context popup from it.
-      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry) };
+      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
+      // The picker's thinking row needs the model's facts, which load without blocking the open.
+      void this.refreshEffort(sessionId, entry);
     } catch (err) {
       log('ERROR', 'NativeSessionHost', 'could not describe the session context', { sessionId, error: String(err) });
     }
@@ -3642,9 +3661,10 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.contextSizeInfo(sessionId, entry) };
+    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
     if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
-      && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)) return;
+      && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
+      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
     entry.sessionContext = next;
     this.emit('session-context', { sessionId, context: next });
   }
@@ -3737,6 +3757,7 @@ export class NativeSessionHost extends EventEmitter {
       // must release its own connection generation without waiting for a handshake.
       session = new HarnessSession(
         { sessionId: opts.sessionId, cwd: opts.cwd, harness, binding: opts.binding, contextLength, profile, pricing, free,
+          reasoning: this.reasoningWiring(opts.sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.commitCompaction(opts.sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(opts.sessionId, session),
@@ -3893,6 +3914,8 @@ export class NativeSessionHost extends EventEmitter {
     session = new HarnessSession(
       {
         sessionId: childId, cwd: workDir, binding, contextLength, profile, pricing, free,
+        // A specialist doing real work keeps the CHAT's thinking level (Destin, 2026-12-18).
+        reasoning: this.reasoningWiring(parentId),
         commitCompaction: proposal => this.commitCompaction(childId, session, proposal),
 // WHY: specialist work is bounded by its narrow tool set, parent-managed
         // lifecycle controls, and the delegation spawn backstop—not an arbitrary
@@ -4276,6 +4299,7 @@ export class NativeSessionHost extends EventEmitter {
       session = new HarnessSession(
         // `binding` (not header.binding) — same override reason as above.
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
+          reasoning: this.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
@@ -5239,6 +5263,76 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
+  // ---- Thinking level per chat (src/main/harness/reasoning/) -------------------------------------
+
+  /** This chat's saved thinking choice: in memory once read, else the saved one, else Auto (a new chat). */
+  private effortOf(sessionId: string): ChatEffort {
+    const known = this.effortFor.get(sessionId);
+    if (known) return known;
+    const saved = this.efforts?.get(sessionId) ?? 'auto';
+    this.effortFor.set(sessionId, saved);
+    return saved;
+  }
+
+  /** What a session hands its request builder: the model's facts and this chat's CURRENT choice, read
+   *  at request time so a picker change applies to the very next step. `ownerId` is the chat whose
+   *  choice applies (a specialist passes its parent's). */
+  private reasoningWiring(ownerId: string): SessionReasoningWiring {
+    return {
+      factsFor: (binding) => this.loadReasoningFacts(binding),
+      chatEffort: () => this.effortOf(ownerId),
+    };
+  }
+
+  private async loadReasoningFacts(binding: ModelBinding): Promise<ReasoningFacts | null> {
+    const key = `${binding.providerId}\u0000${binding.modelId}`;
+    const cached = this.reasoningFacts.get(key);
+    if (cached) return cached;
+    let facts: ReasoningFacts | null = null;
+    try { facts = await this.reasoningFactsLookup(binding); } catch { facts = null; }
+    // Only a real answer is kept: "not said" may just mean the catalog had not loaded yet.
+    if (facts) this.reasoningFacts.set(key, facts);
+    return facts;
+  }
+
+  /** What the picker's Effort row needs for one chat. `chosen` is what is actually SENT: a saved level
+   *  the current model cannot take is shown as the level it is clamped to (never to off), so the
+   *  chip never claims a level the request does not use. The saved choice itself is kept, so moving
+   *  back to a model that takes it restores it. */
+  private effortInfo(sessionId: string, entry: LiveEntry): EffortChoices | null {
+    const b = entry.session.binding;
+    const facts = this.reasoningFacts.get(`${b.providerId}\u0000${b.modelId}`);
+    const saved = this.effortOf(sessionId);
+    // Nothing known about the model: nothing is sent, so nothing is claimed.
+    if (!facts) return { chosen: 'auto', levels: [], canTurnOff: false };
+    const plan = planFor(facts, saved);
+    const chosen: ChatEffort = plan.kind === 'auto' ? 'auto' : plan.kind === 'off' ? 'off' : plan.level;
+    return { chosen, levels: facts.levels, canTurnOff: facts.canTurnOff };
+  }
+
+  /** Load the facts, then re-send the record so the row appears on every screen. */
+  private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
+    try {
+      await this.loadReasoningFacts(entry.session.binding);
+      if (this.live.get(sessionId) === entry) this.republishWindow(sessionId, entry);
+    } catch (err) { log('WARN', 'NativeSessionHost', 'could not describe the chat\u2019s thinking choices', { sessionId, error: String(err) }); }
+  }
+
+  /** The picker's Effort row. Applies at once (the next step reads it) and is saved for this chat.
+   *  The caller offers only levels the model supports; an unsupported one is still safe, since the
+   *  request clamps it. Best-effort save, like the permission mode. */
+  async setEffort(sessionId: string, effort: unknown): Promise<{ status: 'changed' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string }> {
+    const entry = this.live.get(sessionId);
+    if (!entry) return { status: 'failed', reason: 'not-live' };
+    if (!isChatEffort(effort)) return { status: 'failed', reason: 'error', detail: 'Unknown thinking level.' };
+    this.effortFor.set(sessionId, effort);
+    this.efforts?.set(sessionId, () => this.effortFor.get(sessionId) ?? effort).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on Auto', { sessionId, error: String(err) });
+    });
+    this.republishWindow(sessionId, entry);
+    return { status: 'changed' };
+  }
+
   /** What the Context popup needs about a chat's size. `chosen` only for a chat whose
    *  size the user picks (ChatGPT, OpenRouter); `capped` when the model holds less than
    *  the size picked by name (1M picked, the model holds 400k). `local` for a model on
@@ -5331,6 +5425,8 @@ export class NativeSessionHost extends EventEmitter {
     entry.refreshSlotsAfterTurn = slotsUnknown;
     // One-core R5-4a: the model label changes on every screen the moment the host swaps (it used to change only on the screen that picked).
     this.emit('model-changed', { sessionId, model: binding.modelId });
+    // The picker's thinking row must describe the NEW model, so its facts load before the record goes out.
+    await this.loadReasoningFacts(binding);
     this.republishWindow(sessionId, entry);
     // Cache Stage 4: a model swap changes the assembled prefix (and, for a
     // ChatGPT account swap, the identity the ciphertext was accepted under),
@@ -5730,6 +5826,7 @@ export class NativeSessionHost extends EventEmitter {
     this.live.delete(sessionId);
     // Card #342 (review F5): the size is on disk; a reopen reads it from there.
     this.contextModeFor.delete(sessionId);
+    this.effortFor.delete(sessionId);
     // Fix: drop any in-memory fallback reports still
     // queued for this parent. They can only ever be delivered by THIS
     // parent's own runTurns idle boundary (drainDeliveries reads

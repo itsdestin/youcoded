@@ -132,6 +132,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/model-picker#no-match', 'dialog'), newIn: 'after', session: 'wb-2', open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }] },
   { ...chat('chat/model-picker#refreshed', 'dialog'), newIn: 'after', session: 'wb-2', waitMs: 1500, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
   { ...chat('chat/model-picker#refresh-failed', 'dialog', 'error-state'), newIn: 'after', session: 'wb-2', params: { refresh: 'fail' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
+  // Built-in chats get the same Effort row (thinking level per chat): a model with five levels that can be
+  // switched off (medium chosen), and one that has no Off and lacks Max (greyed).
+  { ...chat('chat/model-picker#native-effort', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' } },
+  { ...chat('chat/model-picker#native-effort-no-off', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'noOff' } },
   chat('chat/model-picker/fast-mode', 'dialog'),
   chat('chat/model-picker/switch-model', 'dialog'),
   chat('chat/preferences', 'dialog'),

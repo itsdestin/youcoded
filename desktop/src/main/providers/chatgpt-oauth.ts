@@ -25,6 +25,7 @@
 
 import { createHash } from 'crypto';
 import type { CatalogModel } from '../../shared/provider-types';
+import { factsFromChatGpt } from '../harness/reasoning/facts';
 import { CHATGPT_APP_LIMIT_MESSAGE, chatGptLimitMessage, type ChatGptRouteName, type ChatGptUsage } from '../../shared/chatgpt-types';
 
 // ---------------------------------------------------------------------------
@@ -489,6 +490,9 @@ export function parseModelsManifest(json: unknown): CatalogModel[] {
       supportsTools: true,
       supportsReasoning: Array.isArray(levels) && levels.length > 0,
     };
+    // Levels, default and summary support, kept instead of the yes/no flag alone (plan §1a).
+    const reasoning = factsFromChatGpt(row);
+    if (reasoning) model.reasoning = reasoning;
     if (contextLength !== null && contextLength > 0) model.contextLength = contextLength;
     // WHY preserve both: Codex publishes a conservative default and a separate
     // opt-in ceiling. Only the user's long-context preference may select the latter.

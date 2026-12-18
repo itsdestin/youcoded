@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
-import { useChatStore } from '../state/chat-context';
+import { useChatStore, useOptionalChatStore } from '../state/chat-context';
 import type { SessionContext, TurnUsage } from '../state/chat-types';
 import { selectNativeUsage, nativeContextWindow } from '../state/usage-snapshot';
 
@@ -69,6 +69,24 @@ export function useNativeContextSize(sessionId: string | null): SessionContext['
     return store.getState().get(sid)?.sessionContext?.contextSize ?? null;
   }, [store]);
   const subscribe = useCallback((cb: () => void) => store.subscribeAll(cb), [store]);
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
+/** The model picker's Effort row for this built-in chat (the host's session record): the levels the
+ *  model supports, whether thinking can be switched off, and what the chat is set to. Same stability
+ *  rule as the size above: the record is replaced only when it changes. */
+export function useNativeEffort(sessionId: string | null): SessionContext['effort'] {
+  // WHY the optional store: the model picker renders this and is also mounted by tests and tools with no
+  // chat tree around it; there the row is simply absent, as for any chat without a record.
+  const store = useOptionalChatStore();
+  const sidRef = useRef(sessionId);
+  sidRef.current = sessionId;
+  const getSnapshot = useCallback((): SessionContext['effort'] => {
+    const sid = sidRef.current;
+    if (!sid || !store) return null;
+    return store.getState().get(sid)?.sessionContext?.effort ?? null;
+  }, [store]);
+  const subscribe = useCallback((cb: () => void) => (store ? store.subscribeAll(cb) : () => {}), [store]);
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 

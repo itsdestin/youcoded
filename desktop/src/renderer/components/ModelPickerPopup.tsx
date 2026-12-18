@@ -10,6 +10,8 @@ import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } 
 import type { NativeSwitchResult } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
+import { useNativeEffort } from '../hooks/useNativeSessionUsage';
+import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -32,6 +34,8 @@ const MODELS: { id: ModelAlias; label: string }[] = [
 // nothing rendered it since the picker moved to model/ModelPicker.
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'max', 'auto'] as const;
+// Built-in chats: the levels always shown in the row (greyed when the model lacks them), as Claude Code's row does.
+const NATIVE_ALWAYS_LISTED: readonly string[] = ['low', 'medium', 'high', 'max'];
 type EffortLevel = typeof EFFORT_LEVELS[number];
 
 // `max` effort is only accepted by the top-tier models (Opus 1M + Fable);
@@ -77,6 +81,11 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const latestFast = useRef(false);
   const latestEffort = useRef<EffortLevel>('auto');
   const [loaded, setLoaded] = useState(false);
+  // A built-in chat's own thinking choices (the host's session record) and what was just picked. The pick is
+  // shown at once and dropped when the host's record catches up, so a slow save never makes the row lag.
+  const nativeEffort = useNativeEffort(provider === 'native' ? sessionId : null);
+  const [pickedEffort, setPickedEffort] = useState<ChatEffort | null>(null);
+  useEffect(() => { setPickedEffort(null); }, [nativeEffort?.chosen, sessionId]);
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
@@ -337,6 +346,20 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     });
   };
 
+  // Built-in chats: choose how hard THIS chat's model thinks. Only what the model supports can be picked;
+  // the host keeps it per chat and the next step uses it. A failed save puts the row back and says so.
+  const updateNativeEffort = (level: ChatEffort) => {
+    if (!sessionId) return;
+    const before = pickedEffort ?? nativeEffort?.chosen ?? 'auto';
+    setPickedEffort(level);
+    Promise.resolve(window.claude.native.setEffort(sessionId, level)).then((r: any) => {
+      if (r?.status === 'failed') throw new Error(r.detail ?? 'The chat did not accept the change.');
+    }).catch((cause: unknown) => {
+      setPickedEffort(before);
+      reportFailure({ what: 'save the thinking level', cause, where: 'ModelPickerPopup.updateNativeEffort', show: 'toast' });
+    });
+  };
+
   if (!open) return null;
 
   // Native sessions get a provider-scoped model catalog (grouped by provider),
@@ -437,6 +460,40 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
               {nativeSwapping && <p className="text-xs text-fg-muted mt-2">Switching…</p>}
             </div>
+
+            {/* Built-in chats: the Effort row, reused. Auto sends nothing (the model's own default);
+                Off appears only for a model that can think less than its lowest level; a level the model
+                does not offer stays visible and greyed, like Max on a Claude Code model that lacks it.
+                Low, Medium, High and Max are always listed (greyed when missing) so the row keeps its shape
+                from model to model; Minimal and XHigh appear only on models that have them. */}
+            {isNative && nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && (
+              <div className="px-3 pt-1 pb-3 space-y-1.5">
+                <span className="block text-xs font-medium text-fg">Effort</span>
+                {/* WHY the scroll wrapper: a model with every level plus Auto and Off has up to eight options, more
+                    than the menu's width holds (the Claude Code row has five). The row keeps its natural width and
+                    scrolls sideways rather than clipping its last options or squeezing the words. */}
+                <div className="scroll-mask overflow-x-auto">
+                <SegmentedTabs
+                  variant="nested"
+                  className="w-max min-w-full"
+                  aria-label="Effort"
+                  value={pickedEffort ?? nativeEffort.chosen}
+                  onChange={(id) => updateNativeEffort(id as ChatEffort)}
+                  tabs={[
+                    { id: 'auto', label: 'Auto' },
+                    ...(nativeEffort.canTurnOff ? [{ id: 'off', label: 'Off' }] : []),
+                    ...REASONING_LEVELS
+                      .filter((l) => nativeEffort.levels.includes(l) || NATIVE_ALWAYS_LISTED.includes(l))
+                      .map((l) => {
+                        const supported = nativeEffort.levels.includes(l);
+                        const label = l === 'xhigh' ? 'XHigh' : l.charAt(0).toUpperCase() + l.slice(1);
+                        return { id: l, label, disabled: !supported, title: supported ? undefined : `This model does not offer ${label} thinking` };
+                      }),
+                  ]}
+                />
+                </div>
+              </div>
+            )}
 
             {/* Effort and Fast: Claude Code only (see above). WHY plain, not
                 cards (ui-model-picker-3#MP3-1: "i liked effort being a bare

@@ -86,6 +86,11 @@ export interface CatalogModel {
   maxOutputTokens?: number;
   supportsTools?: boolean;
   supportsReasoning?: boolean;
+  /** What the catalog says about HOW the model thinks: which levels it accepts, its default, whether
+   *  thinking can be switched off (harness/reasoning/facts.ts). Absent = the source did not say;
+   *  the harness then sends nothing about thinking. Kept from data already downloaded, where it used
+   *  to be reduced to the yes/no flag above. */
+  reasoning?: import('./reasoning-types').ReasoningFacts;
   // Whether this catalog row's model accepts image input, per the SOURCE's own
   // modality data. Two sources publish it, both under the same name
   // `architecture.input_modalities`: OpenRouter's /models (see

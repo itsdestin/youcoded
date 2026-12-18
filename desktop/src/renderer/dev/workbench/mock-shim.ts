@@ -119,7 +119,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.setEffort', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -2259,6 +2259,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
       return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
     },
+    // The Effort row (native chats). Real backend saves per chat and republishes the session record;
+    // the workbench has no record stream, so the picker keeps its own choice (ModelPickerPopup) and this just answers.
+    setEffort: async (_sessionId: string, _effort: string) => ({ status: 'changed' }),
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };
