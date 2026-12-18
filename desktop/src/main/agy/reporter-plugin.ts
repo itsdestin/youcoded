@@ -177,7 +177,7 @@ export class AgyReporterPlugin {
     const accepted = !!(await this.readState()).accepted;
     try {
       const found = await this.inTurn(async () => this.find(await this.findAgy()));
-      return { accepted, installed: !!found, enabled: !!found && found.enabled !== false, ...(this.tooOldSeen ? { oldAntigravity: this.tooOldSeen } : {}) };
+      return { accepted, installed: !!found, enabled: !!found && found.enabled !== false, ...(this.tooOldSeen ? { oldAntigravity: this.tooOldSeen, ...(this.mayUpdate() ? {} : { updatesOff: true as const }) } : {}) };
     } catch { return { accepted, installed: null, enabled: null }; /* benign: the null IS the report that we could not ask */ }
   }
 

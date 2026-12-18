@@ -147,6 +147,7 @@ describe('AgyReporterPlugin', () => {
     expect(r.count('update')).toBe(0);
     expect(r.installs()).toBe(0);
     expect(await plugin.status()).toMatchObject({ oldAntigravity: '1.5.20' });
+    expect(await plugin.status()).not.toHaveProperty('updatesOff');
   });
 
   it('a new enough Antigravity says nothing about its version', async () => {
@@ -158,9 +159,11 @@ describe('AgyReporterPlugin', () => {
     for (const value of ['true', '1']) {
       const r = rig([], { agyVersion: '1.5.29', env: { AGY_CLI_DISABLE_AUTO_UPDATE: value } });
       r.agy.updateTo = '1.6.0';
-      await r.chat();
+      const plugin = await r.chat();
       expect(r.count('update')).toBe(0);
       expect(r.installs()).toBe(0);
+      // Settings then names the switch instead of promising an update that will not come.
+      expect(await plugin.status()).toMatchObject({ oldAntigravity: '1.5.29', updatesOff: true });
     }
   });
 

@@ -36,6 +36,8 @@ export interface AgyReporterStatus {
   accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (Windows) */ notHere?: true;
   /** The last check found this Antigravity version, too old for the plugin (needs AGY_PLUGIN_OLDEST), and it could not be updated from here. */
   oldAntigravity?: string;
+  /** With oldAntigravity: the person switched Antigravity's own updates off (AGY_CLI_DISABLE_AUTO_UPDATE), so no update will come by itself. */
+  updatesOff?: true;
 }
 /** The oldest Antigravity the plugin works with (main/agy/reporter-plugin.ts OLDEST_AGY). */
 export const AGY_PLUGIN_OLDEST = '1.5.30';

@@ -245,16 +245,25 @@ describe('the plugin on the Settings card', () => {
     expect(document.body).toHaveTextContent("It's added with your first Antigravity chat.");
   });
 
-  it('an Antigravity too old for the plugin, that could not be updated from here, is said plainly, with Google\'s install page', async () => {
+  it('an Antigravity too old for the plugin, that could not be updated from here, is said plainly, with Google\'s page on its updates', async () => {
+    // WHY not the install page: Google's installer stops at "already installed" when agy is there, so that page cannot update it.
     const openExternal = vi.fn();
     (window as any).claude.shell = { openExternal };
     plugin = { accepted: true, installed: false, enabled: false, oldAntigravity: '1.5.20' };
     await show();
-    expect(within(headerButtons()).queryByRole('button', { name: /^(Add|Switch) plugin/ })).toBeNull();
+    expect(within(headerButtons()).queryByRole('button', { name: /^((Add|Switch) plugin|Open install page)/ })).toBeNull();
     await press('About Antigravity');
-    expect(document.body).toHaveTextContent('Antigravity needs updating for the YouCoded plugin. This is version 1.5.20; the plugin needs 1.5.30 or newer.');
-    await press('Open install page', headerButtons());
-    expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started#setup');
+    expect(document.body).toHaveTextContent('Antigravity needs updating for the YouCoded plugin. This is version 1.5.20; the plugin needs 1.5.30 or newer. Antigravity normally updates itself while it runs.');
+    await press('Update help', headerButtons());
+    expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/cli/troubleshooting');
+  });
+
+  it('with Antigravity\'s updates switched off, the (i) names that setting instead of promising an update', async () => {
+    plugin = { accepted: true, installed: false, enabled: false, oldAntigravity: '1.5.20', updatesOff: true };
+    await show();
+    await press('About Antigravity');
+    expect(document.body).toHaveTextContent("Antigravity's updates are switched off on this computer (AGY_CLI_DISABLE_AUTO_UPDATE).");
+    expect(document.body).not.toHaveTextContent('updates itself');
   });
 
   it('a failure is said on the card with what was said, and the button stays true', async () => {

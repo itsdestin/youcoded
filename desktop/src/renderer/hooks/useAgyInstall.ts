@@ -11,6 +11,10 @@ export const AGY_INSTALL_FAILED = "Antigravity couldn't be installed.";
 /** Google's own install instructions, where YouCoded does not install it itself (macOS and Windows for now; AgyAccountStatus.installHere). */
 export const AGY_INSTALL_PAGE = 'https://antigravity.google/docs/getting-started#setup';
 
+/** Google's page on Antigravity's own updater (its self-updater section, and the AGY_CLI_DISABLE_AUTO_UPDATE switch): for an agy that is
+ *  there but too old. WHY not AGY_INSTALL_PAGE: Google's installer stops at "already installed" when agy exists, so it cannot update one. */
+export const AGY_UPDATE_HELP_PAGE = 'https://antigravity.google/docs/cli/troubleshooting';
+
 export function useAgyInstall(): { installing: boolean; error: string | null; install: () => Promise<boolean> } {
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);

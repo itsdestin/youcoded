@@ -110,7 +110,7 @@ ACP is silent about sub-agents' own steps and web search results. `reporter-plug
   Reports may be late, doubled or missing; they only add detail and never override what ACP drew.
 - **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30. An older agy is first asked to update itself
   (`agy update`, once per app run, only when its own `--help` lists it, never when `AGY_CLI_DISABLE_AUTO_UPDATE` is set) and checked again;
-  still older, it has it switched off and Settings says it needs updating (`oldAntigravity`), with Google's install page;
+  still older, it has it switched off and Settings says it needs updating (`oldAntigravity`), with Google's updater help page (its installer stops at "already installed", so the install page cannot update it) and, when `AGY_CLI_DISABLE_AUTO_UPDATE` is set, words naming that switch (`updatesOff`);
   never on Windows (`INSTALL_ON_WINDOWS`, unrun there); replaced when `REPORTER_VERSION` rises (raise it with any change to its
   files); a copy the person removed or switched off is left alone. Settings card: one header button (Remove plugin / Add plugin / Switch plugin on), its explanation in the card's (i) and in Remove's question (`renderer/components/AgyPluginRow.tsx`).
 - **Without it** everything works; sub-agent cards say their steps are not shown, and search cards show ACP's text only.
