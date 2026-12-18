@@ -18,6 +18,7 @@ import { classifyProviderError } from '../providers/provider-error-code';
 import { isContextOverflow, ContextCannotFitError } from '../providers/context-overflow';
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
+import { attemptWasCostly } from './retry-cost';
 import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
 import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, reasoningMetadataIsSigned, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
@@ -3494,10 +3495,9 @@ export class HarnessSession extends EventEmitter {
           // That is a normal quiet ending - the finished report starts the next turn - not a failed reply.
           if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
-          // WHY no Hermes cost guard here (review F7): this loop re-asks an empty reply exactly ONCE (count 1 below), so
-          // a guard that stops "two empties in a row" or caps retries at 1 after an expensive attempt can never
-          // refuse anything: the one-retry rule already is its strictest setting. It was removed rather than left
-          // as code that claims a protection it cannot give.
+          // WHY (Destin: "retries stop after two blank replies in a row"): this loop re-asks an empty reply exactly ONCE (count 1
+          // below), so the second empty ends the turn: that rule is this code. The "costly attempt gets one retry" half lives in
+          // withRetry (retry-cost.ts), where a retry ladder can actually spend.
           if (consecutiveEmptySteps === 1) {
             // WHY: a step that THOUGHT but wrote nothing gets told so before the plain retry (Hermes);
             // a bare retry sends the same request and tends to get the same silence.
@@ -4925,6 +4925,8 @@ export class HarnessSession extends EventEmitter {
   /** Backoff for TEMPORARY provider failures only (retryWaitMs). Layers on top of
    *  the SDK's own retry. Exhaustion rethrows → the session-error path. */
   private async withRetry<T>(fn: (registerRetraction: (retract: () => void) => void) => Promise<T>): Promise<T> {
+    // WHY (Destin: a costly attempt gets one retry at most): once an attempt that streamed has cost >= $0.25, the NEXT attempt is the last.
+    let lastChance = false;
     for (let attempt = 0; ; attempt++) {
       let retractAttempt: (() => void) | undefined;
       this.attemptSpend = null;   // a throw before the stream starts must not read the previous attempt's spend
@@ -4941,6 +4943,9 @@ export class HarnessSession extends EventEmitter {
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
         if (waitMs === null) throw err;
+        // Free or local models and unpriced ones never count (cost null); a failed stream's spend is an estimate.
+        if (lastChance) throw err;
+        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
         // WHY (card #236): a network failure is either a blip or the computer being offline. Ask the app's
         // own check BEFORE the retry ladder (about a minute of waiting): offline ends the turn at once with
         // the red "No internet" card, whose Try again is the existing continue-turn. Online (or a check

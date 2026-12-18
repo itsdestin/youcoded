@@ -224,6 +224,29 @@ describe('HarnessSession cut-off recovery', () => {
     expect(prompts.map(p => p.maxOutputTokens)).toEqual([32_000, 64_000, 19_936]);
   });
 
+  // ---- Destin: "a costly attempt gets one retry at most" (retry-cost.ts, used by withRetry) --------------------
+  const failing503 = () => stream(...textChunks('t', 'partial words'), { type: 'error', error: Object.assign(new Error('temporary'), { statusCode: 503 }) });
+  const runFailing = async (pricing: any, free = false) => {
+    const prompts: any[] = [];
+    const model = playing(prompts, failing503(), failing503(), failing503(), stream(...textChunks('a', 'finally'), finishChunk('stop')));
+    const session = new HarnessSession(makeOpts({ pricing, free, retryDelays: [1, 1, 1] }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    return { prompts, events };
+  };
+  it('an attempt that streamed and cost $0.25 or more gets exactly ONE more attempt, then the error shows', async () => {
+    const { prompts, events } = await runFailing({ in: 1_000_000, out: 1_000_000 });   // any streamed attempt is far above $0.25
+    expect(prompts).toHaveLength(2);
+    expect(events.some(e => e.type === 'session-error')).toBe(true);
+  });
+  it('a cheap streamed failure, and a free or unpriced model, keep the normal retry ladder', async () => {
+    const cheap = await runFailing({ in: 0.0001, out: 0.0001 });
+    expect(cheap.prompts).toHaveLength(4);   // three failures, then the answer
+    expect(cheap.events.some(e => e.type === 'session-error')).toBe(false);
+    expect((await runFailing({ in: 1_000_000, out: 1_000_000 }, true)).prompts).toHaveLength(4);
+    expect((await runFailing(null)).prompts).toHaveLength(4);
+  });
+
   it('Stop during the no-thinking retry ends the turn cleanly (user-interrupt, no turn-complete)', async () => {
     let session!: HarnessSession; let call = 0;
     const model = new MockLanguageModelV4({ doStream: async () => {
