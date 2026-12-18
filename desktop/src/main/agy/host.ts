@@ -117,6 +117,17 @@ export type AgyResumeResult = { ok: true; via: 'resume' | 'load' } | { ok: false
 /** One of agy's own requests, still waiting for the person. Each kind has its own "nobody answered" reply (see cancelAsks). */
 type OpenAsk = { resolve: (result: unknown) => void } & ({ kind: 'permission'; options: AcpPermissionOption[]; toolUseId: string } | { kind: 'question'; toolUseId: string });
 
+/**
+ * The reply step a streamed text or thinking event belongs to (agy's message id; a thought and the text after it share one), or null for any
+ * other event. A sub-agent's own lines are not the main reply.
+ */
+function arrivingStepOf(event: TranscriptEvent): string | null {
+  if (event.type !== 'assistant-text' && event.type !== 'assistant-thinking') return null;
+  const data = event.data as { partId?: unknown; parentAgentToolUseId?: unknown };
+  if (typeof data.partId !== 'string' || !data.partId || data.parentAgentToolUseId) return null;
+  return data.partId.replace(/^thought:/, '');
+}
+
 export class AgyHost {
   private inFlight = 0;
   private acts = 0;
@@ -156,6 +167,14 @@ export class AgyHost {
   /** Every event of the chat passes through here (subagents.ts). WHY one for the chat, not per process: agy resumed after a crash can still name an old sub-agent. */
   private subagents: AgySubagents;
   private reports: AgyReportLine | null = null;
+  /**
+   * Messages sent into the running turn while a reply was still arriving, waiting for that reply to end. WHY (Destin, after-walkthrough
+   * Q-midreply 2026-12-18, "after"): agy's own record puts such a message after the reply that was streaming (phase0 s10), so placing it there
+   * live too keeps the chat the same on screen, on disk and after reopening. The screens show it in the waiting strip meanwhile.
+   */
+  private heldSteers: Array<TranscriptEvent & { uuid: string }> = [];
+  /** The step of the reply text or thinking now arriving (its message id); null once anything else was passed on. */
+  private arrivingStep: string | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
@@ -473,6 +492,8 @@ export class AgyHost {
   /** Idempotent. Answers open asks `cancelled`, closes the client (stdin end, kill after its grace) and leaves no child. */
   destroy(): Promise<void> {
     this.destroying ??= (async () => {
+      // WHY first: a message agy was already given must stay in the chat's record even though the reply it waited for never ended.
+      this.releaseHeld();
       this.destroyed = true;
       // WHY: agy's commands and sub-agents end with it, so a saved chat must not reopen with one still "running".
       this.endOfProcess();
@@ -566,10 +587,11 @@ export class AgyHost {
       this.hasContent = true;
       this.translator.beginPrompt();
       this.setState('running');
-      // WHY the user's line is emitted HERE, when the request is written: a real agy answers a steer only after it has acted on it, so
-      // stamping the line at the answer would put it AFTER the reply it influenced, in the chat and in the saved transcript.
-      // If agy then refuses the message the line is taken back (onUndelivered).
-      this.subagents.fromAcp(line);
+      // WHY the user's line is placed when the request is written, not at agy's answer: a real agy answers a steer only at the very end of
+      // all output. A steer that arrives while a reply streams waits for THAT reply to end (heldSteers), then goes in before the answer to it.
+      // If agy then refuses the message the line is taken back (onUndelivered), or never placed if it was still waiting.
+      if (steer && this.arrivingStep !== null) this.heldSteers.push(line);
+      else this.pass(line);
       client.prompt(sessionId, [{ type: 'text', text }, ...attachments]).then(
         (result) => {
           // WHY the answer proves delivery: for a steer it is the only proof (the running turn keeps streaming regardless).
@@ -582,6 +604,7 @@ export class AgyHost {
           // WHY 'not-running' is not-sent: the client refuses before writing a byte, so agy never saw the line (unlike an exit mid-write,
           // where we cannot know). Take the line back and say so, instead of leaving a possibly-lost message as "uncertain".
           if (error instanceof AgyProcessError && error.kind === 'not-running') {
+            this.dropHeld(pending.uuid);
             if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
             pending.settle({ status: 'not-sent', reason: 'Antigravity is not running for this chat.' });
             this.turnEnded(client, () => this.translator.promptFailed(error));
@@ -589,7 +612,8 @@ export class AgyHost {
           }
           if (error instanceof AgyProcessError) { pending.settle({ status: 'uncertain', reason: 'Antigravity stopped before it confirmed the message.' }); this.turnEnded(client, () => this.translator.promptFailed(error)); return; }
           const refusal = this.refusedAs(error);
-          // WHY retract: agy refused it, so the line we showed was never part of the conversation.
+          // WHY retract: agy refused it, so the line we showed was never part of the conversation. One still waiting is simply never placed.
+          this.dropHeld(pending.uuid);
           if (!pending.done) this.options.onUndelivered?.({ uuid: pending.uuid, text });
           pending.settle({ status: 'not-sent', reason: agentWords(error), ...refusal });
           if (steer) {
@@ -730,7 +754,27 @@ export class AgyHost {
     return this.clearing;
   }
 
-  /** Delivered: settle the send (the user's line was already emitted when the prompt was written). */
+  /**
+   * Every chat event goes on through here. A message waiting for the arriving reply (heldSteers) is placed just before the first event that is
+   * not more of that reply: the answer to it, a tool call, the turn's end, a crash.
+   */
+  private pass(event: TranscriptEvent): void {
+    const step = arrivingStepOf(event);
+    if (this.heldSteers.length > 0 && (step === null || step !== this.arrivingStep)) this.releaseHeld();
+    this.arrivingStep = step;
+    this.subagents.fromAcp(event);
+  }
+
+  /** Place the waiting messages, in the order they were sent. */
+  private releaseHeld(): void {
+    const held = this.heldSteers.splice(0);
+    // WHY stamped now: a reader that orders by time (history pages, search) must agree with the order the line is written in.
+    for (const line of held) this.subagents.fromAcp({ ...line, timestamp: Math.max(line.timestamp, Date.now()) });
+  }
+
+  private dropHeld(uuid: string): void { this.heldSteers = this.heldSteers.filter((line) => line.uuid !== uuid); }
+
+  /** Delivered: settle the send (the user's line was already placed, or is waiting for the reply that was arriving). */
   private markDelivered(pending: PendingSend): void {
     pending.settle({ status: 'delivered', steered: pending.steer });
   }
@@ -837,7 +881,7 @@ export class AgyHost {
     const translation = { ...given, events: given.events.map((event) => this.inPlainWords(event)) };
     // WHY not a result by itself: anything the compaction does itself starts with a card or text; a lone result is an earlier command finishing.
     if (this.compacting && translation.events.some((e) => e.type !== 'tool-result' && e.type !== 'background-task')) this.compacting.spoke = true;
-    for (const event of translation.events) this.subagents.fromAcp(event);
+    for (const event of translation.events) this.pass(event);
     for (const event of translation.events) if (event.type === 'tool-result' && event.data.isError && event.data.toolResult === AGY_NO_ANSWER) this.gaveUpOn(event.data.toolUseId);
     for (const side of translation.side) {
       if (side.kind === 'permission') {

@@ -206,16 +206,79 @@ describe('AgyHost steering', () => {
     expect(r.events.filter((e) => e.type === 'session-error')).toEqual([]);
   });
 
-  it('puts the steer\'s own line in the transcript when it is sent, before the reply it influenced', async () => {
-    const steered = script(...begin, chunk('before'), out('session/prompt', 4), chunk('after'), res(4, { stopReason: 'end_turn' }), res(3, { stopReason: 'end_turn' }));
+  // WHY (Destin, after-walkthrough Q-midreply 2026-12-18, "after"): a message sent while a reply is arriving sits after that reply, the place
+  // agy's own record gives it (phase0 s10: user, the whole list, the steer, "Understood. PINEAPPLE"), so the chat reads the same live and reopened.
+  const lines = (r: Rig) => r.events.filter((e) => e.type === 'user-message' || e.type === 'assistant-text')
+    .map((e) => e.type === 'user-message' ? `you:${(e.data as { text: string }).text}` : `reply:${(e.data as { partId?: string }).partId}`)
+    .filter((l, i, all) => l !== all[i - 1]); // one row per run of the same part
+
+  it('a message sent while a reply streams lands after that reply, before the answer to it (real recording s9-text)', async () => {
+    const r = rig([{ fixture: fixturePath('s9-text') }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('List 40 facts about octopuses');
+    // The recording takes the steer after its sixth chunk of the list.
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'assistant-text')).toHaveLength(6));
+    expect(await r.host.send('When done, say PINEAPPLE')).toEqual({ status: 'delivered', steered: true });
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    expect(lines(r)).toEqual(['you:List 40 facts about octopuses', 'reply:step-1', 'you:When done, say PINEAPPLE', 'reply:step-3']);
+    // The line is stamped when it is placed, so every reader that sorts by time agrees with the order on disk.
+    const stamps = r.events.map((e) => e.timestamp);
+    expect(stamps).toEqual([...stamps].sort((a, b) => a - b));
+  });
+
+  it('a message sent while a command runs (nothing streaming) goes in at once, after the command card (real recording s9-tool)', async () => {
+    const r = rig([{ fixture: fixturePath('s9-tool') }], { modelId: MODEL });
+    await r.host.start();
+    await r.host.send('Run sleep 14 && echo first-done');
+    await vi.waitFor(() => expect(r.asks).toHaveLength(1));
+    r.host.respondPermission(r.asks[0].requestId, 'allow');
+    await vi.waitFor(() => expect(r.host.currentState).toBe('running'));
+    expect(await r.host.send('Then say PINEAPPLE')).toEqual({ status: 'delivered', steered: true });
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    const order = r.events.filter((e) => e.type === 'user-message' || e.type === 'tool-use' || e.type === 'assistant-text').map((e) => e.type);
+    expect(order.slice(0, 3)).toEqual(['user-message', 'tool-use', 'user-message']);
+  });
+
+  it('a held message agy then refuses is never placed, and is reported taken back', async () => {
+    const step = (id: string, text: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } } } });
+    const refused = script(...begin, step('m1', 'one'), out('session/prompt', 4), fail(4, -32603, 'nope'), step('m1', ' two'), step('m2', 'next'), res(3, { stopReason: 'end_turn' }));
+    const undelivered: Array<{ uuid: string; text: string }> = [];
+    const r = rig([{ fixture: refused }], { onUndelivered: (info) => undelivered.push(info) });
+    await r.host.start();
+    await r.host.send('first');
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'assistant-text')).toBe(true));
+    expect(await r.host.send('steer')).toMatchObject({ status: 'not-sent' });
+    await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
+    expect(undelivered).toEqual([{ uuid: expect.any(String), text: 'steer' }]);
+    // WHY minus the retracted line: when agy's refusal is read in the same batch as the reply's end, the line may be placed first and then taken
+    // back (onUndelivered, as for any refused message); either way the chat ends without it.
+    r.events.splice(0, r.events.length, ...r.events.filter((e) => e.uuid !== undelivered[0].uuid));
+    expect(lines(r)).toEqual(['you:first', 'reply:m1', 'reply:m2']);
+  });
+
+  it('a held message is placed before the turn ends when the reply it waited for is the last thing said', async () => {
+    const step = (id: string, text: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } } } });
+    const steered = script(...begin, step('m1', 'one'), out('session/prompt', 4), res(3, { stopReason: 'end_turn' }), step('m1', ' two'), res(4, { stopReason: 'end_turn' }));
     const r = rig([{ fixture: steered }]);
     await r.host.start();
     await r.host.send('first');
     await vi.waitFor(() => expect(r.events.some((e) => e.type === 'assistant-text')).toBe(true));
     await r.host.send('steer');
     await vi.waitFor(() => expect(r.events.filter((e) => e.type === 'turn-complete')).toHaveLength(1));
-    const order = r.events.filter((e) => e.type === 'user-message' || e.type === 'assistant-text').map((e) => `${e.type}:${(e.data as { text: string }).text}`);
-    expect(order).toEqual(['user-message:first', 'assistant-text:before', 'user-message:steer', 'assistant-text:after']);
+    expect(r.events.map((e) => e.type).slice(-2)).toEqual(['user-message', 'turn-complete']);
+    expect(lines(r)).toEqual(['you:first', 'reply:m1', 'you:steer']);
+  });
+
+  it('closing the chat with a message still held keeps it in the record', async () => {
+    const step = (id: string, text: string): Step => ({ dir: 'in', msg: { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S', update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } } } });
+    const r = rig([{ fixture: script(...begin, step('m1', 'one'), out('session/prompt', 4)) }]);
+    await r.host.start();
+    await r.host.send('first');
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'assistant-text')).toBe(true));
+    void r.host.send('steer');
+    await vi.waitFor(() => expect(r.sent().filter((m) => m.method === 'session/prompt')).toHaveLength(2));
+    await r.host.destroy();
+    expect(lines(r)).toEqual(['you:first', 'reply:m1', 'you:steer']);
   });
 
   it('a message agy refuses is taken back: the host says which line to retract', async () => {

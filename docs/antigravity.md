@@ -30,7 +30,10 @@ drives a chat its computer hosts. Version coupling, the drift check and the know
 2. The skills sync gets a short head start (below), YouCoded's tool servers are prepared (`app-tools.ts`), `agy acp` starts,
    `initialize` declares `elicitation` (forms), `session/new` carries the tool servers, then the chosen model, thinking level and
    mode are applied (`session/set_config_option`).
-3. A message is `session/prompt`. A message sent while a reply runs is a second prompt that agy folds into the running turn.
+3. A message is `session/prompt`. A message sent while a reply runs is a second prompt that agy folds into the running turn. Its line is
+   placed after the reply text that was arriving when it was sent (where agy's own record puts it), before the answer to it; if nothing was
+   streaming (a command running, a card waiting) it goes in at once. Same order live, on disk and reopened (`host.ts` `heldSteers`; Destin
+   2026-12-18). Meanwhile the screens show it in the waiting strip.
    A message refused (a card is waiting, Compact is running, signed out) stays in the box with its files; nothing re-sends itself.
 4. Reopening: `session/resume`, else `session/load` (its replay is dropped; the chat already shows the history), else a new
    conversation seeded from YouCoded's own copy (`reseed.ts`, newest turns first, with a "context restored" note). A folder that
