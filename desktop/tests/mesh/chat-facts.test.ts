@@ -207,3 +207,19 @@ describe('pin and complete of a chat that runs on another device', () => {
     expect(row.flags).toEqual({ priority: true });
   });
 });
+
+describe('tags travel with the chat', () => {
+  const past = (id: string, over: Partial<PastSession> = {}): PastSession => ({ sessionId: id, name: id, projectSlug: 'p', projectPath: '/home/x/p', lastModified: 1, size: 10, provider: 'claude', ...over });
+  it("another device's tags show on the row as tag ids, never inside flags; a tag taken off there is gone here", () => {
+    const facts = chatFacts([chat('a', PHONE, {}, { flags: { priority: true, 'tag:work': true, 'tag:old': false } })], on());
+    const row = mergeMeshRows([past('a', { tags: ['old', 'mine'] })], facts)[0];
+    expect(row.tags).toEqual(['work']);
+    expect(row.flags).toEqual({ priority: true });
+    const only = mergeMeshRows([], chatFacts([chat('far', PHONE, { stored: 'evicted' }, { flags: { 'tag:work': true } })], on())).find((r) => r.sessionId === 'far')!;
+    expect(only.tags).toEqual(['work']);
+  });
+  it("a chat that runs here keeps this device's own tags", () => {
+    const facts = chatFacts([chat('a', SELF, { writer: SELF, mine: true }, { flags: { 'tag:work': true } })], on());
+    expect(mergeMeshRows([past('a', { tags: ['mine'] })], facts)[0].tags).toEqual(['mine']);
+  });
+});

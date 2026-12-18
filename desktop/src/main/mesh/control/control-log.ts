@@ -139,7 +139,10 @@ export class ControlLog {
   private make(chat: string, n: NewEntry): Promise<SignedEntry> {
     return this.serial(async () => {
       const heads = headsOf((await this.load(chat)).parsed);
-      const e = makeEntry(this.#o.identity, chat, n, heads, (this.#o.now ?? Date.now)());
+      // WHY a hybrid clock: `at` breaks ties between concurrent edits (fold.ts latest byTime). Taking at least 1 more than every entry this one saw means a device whose clock is wrong can only win a race against edits it did not see;
+      // it can never out-rank an edit made after seeing it (that wins by what it saw, and its own time is later still).
+      const seenAt = (await this.load(chat)).parsed.reduce((m, p) => Math.max(m, p.entry.at), 0);
+      const e = makeEntry(this.#o.identity, chat, n, heads, Math.max((this.#o.now ?? Date.now)(), seenAt + 1));
       await this.take(e);                                   // durable first
       this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] });   // then the others (a lost send is healed by the next sum exchange)
       return e;

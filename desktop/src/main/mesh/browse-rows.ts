@@ -29,7 +29,12 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   for (const f of facts) if (f.leftovers && (listed.has(f.sessionId) || (!!f.placedAs && listed.has(f.placedAs)))) for (const id of f.leftovers) if (id !== f.sessionId && id !== f.placedAs) older.add(id);
   const have = new Set<string>();
   // WHY: a chat that runs on another device is pinned / completed THERE; this device's own record of it (if any) never saw those changes, so the shared record's word wins and the list sorts and hides it as that device's list does.
-  const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...f.flags } : s.flags);
+  // WHY the two halves are split (tags travel too): a row keeps pin/complete in `flags` and its tags in `tags[]`; the shared record holds both as flags (`tag:<id>`), so the tag keys become tag ids here and never leak into `flags`.
+  const reserved = (f: MeshChatFact): PastSession['flags'] => { const o: NonNullable<PastSession['flags']> = {}; if (f.flags?.priority !== undefined) o.priority = f.flags.priority; if (f.flags?.complete !== undefined) o.complete = f.flags.complete; return o; };
+  const tagsOf = (f: MeshChatFact): string[] => Object.entries(f.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v).map(([k]) => k.slice(4));
+  const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...reserved(f) } : s.flags);
+  // a chat that runs on another device is tagged THERE: its tags replace this device's own record of them, exactly as its pin/complete do
+  const withTags = (s: PastSession, f: MeshChatFact): { tags?: string[] } => (!f.isThisDevice && f.flags ? { tags: tagsOf(f) } : s.tags ? { tags: s.tags } : {});
   const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); const flags = withFlags(s, f); 
     // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
@@ -45,7 +50,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
     // WHY exactly the mesh's figure, not the larger of it and this file's time (live run 16): the same chat must read the same instant on every device, and this file's time may come from bookkeeping lines written after the last message
     const when = f.isThisDevice && f.lastMessageMs ? { lastModified: f.lastMessageMs } : {};
     const figures = !f.isThisDevice ? { size: f.bytesTotal ?? (f.bytesHere > 0 ? f.bytesHere : s.size), lastModified: f.lastMessageMs ?? s.lastModified } : {};   // message time, else THIS file's own last time (a row never jumps back when the message time arrives except from the arrival time, which only a row with no file uses)
-    return { ...s, ...named, ...when, ...figures, ...(flags ? { flags } : {}), mesh: { ...f, transcriptHere: true } }; });
+    return { ...s, ...named, ...when, ...figures, ...(flags ? { flags } : {}), ...withTags(s, f), mesh: { ...f, transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
   for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
@@ -61,7 +66,7 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
       lastModified: f.lastMessageMs ?? f.lastUsedMs ?? 0, size: f.bytesTotal ?? f.bytesHere,
       provider: f.runtime === 'native' ? 'native' : 'claude',
       ...(f.model && f.runtime === 'claude-code' ? { lastUsedModel: { modelId: f.model, providerType: 'claude-code', providerLabel: 'Claude Code' } } : {}),
-      ...(f.flags ? { flags: { ...f.flags } } : {}),
+      ...(f.flags ? { flags: { ...reserved(f) }, ...(tagsOf(f).length ? { tags: tagsOf(f) } : {}) } : {}),
       // WHY notSyncedYet for a chat of this device: there is no transcript file to resume from yet (the card's existing wording)
       ...(f.isThisDevice ? { notSyncedYet: true } : {}),
       mesh: { ...f, transcriptHere: false },

@@ -53,6 +53,8 @@ class World {
   async sync(): Promise<void> { for (const d of this.devs.values()) if (!d.offline) await d.log.announce(); await this.pump(); }
 }
 class Dev {
+  /** This device's wall clock; a test sets it far ahead or behind to stand for a wrong clock. */
+  clock = 1_700_000_000_000;
   store!: ChatStore; log!: ControlLog; offline = false; refusals: string[] = []; changed: string[] = [];
   readonly id: DeviceIdentity = generateIdentity();
   #group = '';
@@ -61,7 +63,7 @@ class Dev {
   async open(): Promise<void> {
     this.store = await ChatStore.open(this.dir);
     this.log = new ControlLog({
-      store: this.store, identity: this.id, setId: Buffer.alloc(32, 7), now: () => 1_700_000_000_000,
+      store: this.store, identity: this.id, setId: Buffer.alloc(32, 7), now: () => this.clock,
       signKeyFor: (dev) => this.w.roster.get(dev.toString('hex')) ?? null,
       onChange: (c) => this.changed.push(c),
       link: {
@@ -173,6 +175,43 @@ describe('names across two devices, before and after a move', () => {
     await a.log.flag(CHAT, 'priority', true); await b.log.flag(CHAT, 'complete', true); await w.pump();
     expect((await a.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
     expect((await b.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
+  });
+});
+
+describe('a device with a wrong clock', () => {
+  const YEAR = 365 * 24 * 3600 * 1000;
+  it('a clock far AHEAD wins only races it did not see: a rename made after seeing it wins anyway', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 10 * YEAR;
+    await a.log.rename(CHAT, 'from the future'); await w.pump();
+    await b.log.rename(CHAT, 'made after seeing it'); await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('made after seeing it');
+    expect((await b.log.row(CHAT)).title).toBe('made after seeing it');
+  });
+  it('a race neither side saw: the far-ahead clock wins, the same on both devices', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 10 * YEAR; a.offline = true; b.offline = true;
+    await a.log.rename(CHAT, 'ahead, unseen'); await b.log.rename(CHAT, 'normal, unseen'); await w.pump();
+    a.offline = false; b.offline = false; await w.sync();
+    expect((await a.log.row(CHAT)).title).toBe('ahead, unseen');
+    expect((await b.log.row(CHAT)).title).toBe('ahead, unseen');
+  });
+  it('a clock far BEHIND still makes a rename that wins over every entry it had seen (the written time is lifted past them)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const first = await a.log.rename(CHAT, 'normal first'); await w.pump();
+    b.clock -= 10 * YEAR;
+    const e = await b.log.rename(CHAT, 'behind but later');
+    expect(e.at).toBe(first.at + 1);                                  // lifted to just past what it saw, never ten years back
+    await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('behind but later');
+    expect((await b.log.row(CHAT)).title).toBe('behind but later');
+  });
+  it('the written time is always at least 1 more than every entry the writer had seen', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 5 * YEAR;
+    const first = await a.log.rename(CHAT, 'one'); await w.pump();
+    const second = await b.log.flag(CHAT, 'complete', true);
+    expect(second.at).toBe(first.at + 1);
   });
 });
 
