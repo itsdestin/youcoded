@@ -45,6 +45,9 @@ export interface NativeChannelTypes {
   'native:set-context-preferences': { request: { patch: Partial<ContextPreferences> }; response: ContextPreferences };
   'native:get-step-guard': { request: void; response: number | null };
   'native:set-step-guard': { request: { value: number | null }; response: number | null };
+  // "Remember the model's thinking" (Settings → Assistant): default on.
+  'native:get-remember-thinking': { request: void; response: boolean };
+  'native:set-remember-thinking': { request: { value: boolean }; response: boolean };
   // Reading what is there.
   'native:sessions-list': { request: void; response: Awaited<ReturnType<NativeSessionHost['listAsync']>> };
   'native:kill-shell': { request: { sessionId: string; shellId: string }; response: { ok: true } | { ok: false; reason: string } };

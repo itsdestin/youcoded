@@ -2487,6 +2487,8 @@ export class NativeSessionHost extends EventEmitter {
     private continuation: {
       acceptedHistory?: AcceptedHistoryStore;
       continuationIdentityFor?: (binding: ModelBinding) => string;
+      /** "Remember the model's thinking" (Settings → Assistant). Read by each session at REQUEST time. */
+      rememberThinking?: () => boolean;
     } = {},
     // What the model catalogs say about one model's thinking (levels, default, off-switch); null = not
     // said. Last and optional like every addition above, so existing constructions are untouched
@@ -3470,9 +3472,12 @@ export class NativeSessionHost extends EventEmitter {
     // WHY the closure: the pixel gate is the SESSION's provider limits, and the
     // reader is the one place every resume path agrees on what is too big.
     const readImage = (p: string) => readImageFromDisk(p, session.profileSnapshot.imageLimits);
-    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage);
+    // WHY (thinking rule 7): plain-text thinking is rebuilt from the saved chat; the session says
+    // whether this route and setting allow it (signed thinking comes back only from the private sidecar).
+    const thinking = session.thinkingRebuildMode();
+    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage, thinking);
     const portable = restorePortableHistory(persisted, readImage,
-      reason => this.logContinuation(sessionId, `portable-${reason}`, 'restore'));
+      reason => this.logContinuation(sessionId, `portable-${reason}`, 'restore'), thinking);
     if (portable) this.restoredCompactionGeneration.set(session, portable.generation);
     if (store) {
       let identity: string | undefined;
@@ -3759,6 +3764,7 @@ export class NativeSessionHost extends EventEmitter {
         { sessionId: opts.sessionId, cwd: opts.cwd, harness, binding: opts.binding, contextLength, profile, pricing, free,
           reasoning: this.reasoningWiring(opts.sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
+          ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
           commitCompaction: proposal => this.commitCompaction(opts.sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(opts.sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),
@@ -3916,6 +3922,7 @@ export class NativeSessionHost extends EventEmitter {
         sessionId: childId, cwd: workDir, binding, contextLength, profile, pricing, free,
         // A specialist doing real work keeps the CHAT's thinking level (Destin, 2026-12-18).
         reasoning: this.reasoningWiring(parentId),
+        ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
         commitCompaction: proposal => this.commitCompaction(childId, session, proposal),
 // WHY: specialist work is bounded by its narrow tool set, parent-managed
         // lifecycle controls, and the delegation spawn backstop—not an arbitrary
@@ -4301,6 +4308,7 @@ export class NativeSessionHost extends EventEmitter {
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
           reasoning: this.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
+          ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
           commitCompaction: proposal => this.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),

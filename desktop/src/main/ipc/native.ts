@@ -235,6 +235,9 @@ export const nativeChannels: MainChannelDef[] = [
     handler: ({ patch }, ctx) => requireNativeEnabled(ctx).contextSettings.update(patch),
   }),
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
+  // Default ON when there is no runtime to ask.
+  defineChannel({ name: IPC.NATIVE_GET_REMEMBER_THINKING, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.thinkingMemorySettings.read() : true }),
+  defineChannel({ name: IPC.NATIVE_SET_REMEMBER_THINKING, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.thinkingMemorySettings.update(value) : true }),
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
 
   // ── Reading what is there ───────────────────────────────────────────────────
