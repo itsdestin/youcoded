@@ -208,7 +208,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setLoaded(true);
       return;
     }
-    api.get().then((m: { fast?: boolean; effort?: string }) => {
+    // WHY the chat's id: Fast mode and effort are per chat (2026-12-18); without it a chat would show the device's last choice instead of its own.
+    api.get(sessionId ? { sessionId } : undefined).then((m: { fast?: boolean; effort?: string }) => {
       latestFast.current = !!m?.fast;
       setFast(!!m?.fast);
       if (m?.effort && (EFFORT_LEVELS as readonly string[]).includes(m.effort)) {
@@ -334,7 +335,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     const api = (window.claude as any).modes;
     // WHY roll back + say so (R-1, Destin H-3: on/off settings snap back to the real value with a message): the
     // switch used to flip and a failed save was swallowed, so it read ON until the next launch put it back to OFF.
-    Promise.resolve(api?.set({ fast: v })).catch((cause: unknown) => {
+    Promise.resolve(api?.set({ fast: v, ...(sessionId ? { sessionId } : {}) })).catch((cause: unknown) => {
       if (latestFast.current === v) {
         latestFast.current = !v; setFast(!v);
         // WHY tell Claude Code too: it already got `/fast <v>`, so without this the switch says one thing and Claude Code does another.
@@ -364,7 +365,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setEffort(level);
     const api = (window.claude as any).modes;
     // WHY roll back + say so: same as applyFast (R-1, Destin H-3).
-    Promise.resolve(api?.set({ effort: level })).catch((cause: unknown) => {
+    Promise.resolve(api?.set({ effort: level, ...(sessionId ? { sessionId } : {}) })).catch((cause: unknown) => {
       if (latestEffort.current === level) {
         latestEffort.current = before; setEffort(before);
         // WHY: same as applyFast — put Claude Code back on the level the screen now shows.

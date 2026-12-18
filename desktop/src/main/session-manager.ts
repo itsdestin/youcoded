@@ -33,6 +33,8 @@ export interface CreateSessionOpts {
   /** Resume a previous session by its Claude Code session ID */
   resumeSessionId?: string;
   model?: string;
+  /** A permission mode the chat brought from another device, already capped (carried-start.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
+  startMode?: string;
   /** Which CLI backend to launch — defaults to 'claude' */
   provider?: SessionProvider;
   /** Native-runtime model binding (provider='native' only). Required for a
@@ -377,7 +379,7 @@ export class SessionManager extends EventEmitter {
     // spawns bare.
     const args: string[] = [];
     // The mode Claude Code is told to start in, and so what the badge shows at once (claude-start-mode.ts).
-    const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode());
+    const startMode = claudeStartMode(!!opts.skipPermissions, projectDefaultMode(resolvedCwd) ?? userDefaultMode(), opts.startMode);
     void refreshUserDefaultMode(); void refreshProjectDefaultMode(resolvedCwd); // for the next session (claude-start-mode.ts)
     if (!isShell) {
       args.push(...startMode.args);

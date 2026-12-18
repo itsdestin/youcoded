@@ -587,9 +587,9 @@ function AppInner() {
   // the same page (only across tabs). Fallback '' when there's no session gives
   // an empty task list via useChatState's singleton EMPTY_SESSION_STATE.
   const openTasks = useSessionTasks(sessionId ?? '');
-  // Fast + effort state — surfaced via status bar chips. Persisted to ~/.claude/youcoded-model-modes.json.
+  // Fast + effort state — surfaced via status bar chips. Per chat (chat-modes.ts); a chat with no choice of its own shows this device's last choice (youcoded-model-modes.json).
   // WHY (card #134 round 4, Destin Q-1): the chips stay hidden until the saved values are really read (see the hook).
-  const { fast: fastMode, effort: effortLevel, read: modesRead } = useModelModes(modelPickerOpen);
+  const { fast: fastMode, effort: effortLevel, read: modesRead } = useModelModes(modelPickerOpen, sessionId);
   // App-scoped marketplace destinations (NOT per-session). The full-screen
   // marketplace + library replaced the legacy three-tab modal entirely.
   const [activeView, setActiveView] = useState<'chat' | 'terminal' | 'marketplace' | 'library'>('chat');

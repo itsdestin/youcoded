@@ -67,6 +67,7 @@ import { activeMeshUi } from './active';
 import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
+import { pickCarried } from './carried-mode';
 import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -1325,13 +1326,27 @@ export class MeshService {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
+    // WHY the seal's head is read BEFORE the takeover is written (permission mode moves with the chat, mesh/carried-mode.ts): afterwards the chat's current lease is this device's own, which has no seal. Only a takeover made AT the sealed head may use the mode sealed there.
+    const sealLines = o?.final?.lines ?? (o?.reason === 'chip' ? ((await this.sealOf(chat).catch(() => null /* benign: no readable seal: the chat then starts the way this device starts any chat */))?.lines ?? null) : null);
     const entry = await this.takeOverEntry(chat, o);
+    this.#carry.set(chat, sealLines);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
     await this.#handOver?.forgetHanded(chat);
     // WHY here and not only from the control-change callback: "Continue here" is done when the chat is resumable, so the caller gets the answer after the file is placed (a kill before it is finished again at the next start)
     await this.onControlChanged(chat);
     return entry;
+  }
+  /** Chats this device took over since the last time one started here, with the head each was taken at (null: not at a seal). Memory only: if the app restarts first, the chat simply starts the way this device starts any chat. */
+  readonly #carry = new Map<string, number | null>();
+  /**
+   * The permission mode the chat had when it came here, ONCE (the first start after the takeover consumes it, so a later restart never re-applies an old, looser mode over the person's own change since). The app caps it
+   * (mesh/carried-mode.ts chooseStartMode) before using it. Null: nothing was taken over here, or nothing was recorded.
+   */
+  async carriedModeFor(chat: string): Promise<import('./carried-mode').Carried | null> {
+    if (!this.#carry.has(chat)) return null;
+    const lines = this.#carry.get(chat) ?? null; this.#carry.delete(chat);
+    return pickCarried(await this.settingsOf(chat), lines);
   }
   private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
     const p = this.#policy;
@@ -1624,6 +1639,9 @@ export class MeshService {
     // the store gives a reply end as the 0-based position of its last line; the seal, like a takeover point, counts lines (+1), and never beyond the head
     const replyEndLines = Math.min(fin.lines, ends.length ? Math.max(...ends) + 1 : 0);
     await ctl.seal(chat, { lease: mv.hostEntry, lines: fin.lines, hash: fin.hash, replyEndLines });
+    // WHY the mode is written with the seal (permission mode moves with the chat): the taker reads it only for this exact head (carried-mode.ts). A failure is only logged: the chat then starts the way the new device starts any chat, the safe direction.
+    const mode = moveHost()?.modeOf?.(chat);
+    if (mode) await this.setSetting(chat, 'sealedMode', `${fin.lines}:${mode}`).catch((e: unknown) => this.o.log('seal-mode-failed', { why: String(e).slice(0, 80) }));
     // WHY logged (run 18: a run could not confirm a seal was written): INFO, ids cut short and counts only, no chat words
     this.o.log('seal-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9), lines: fin.lines, replyEndLines });
   }

@@ -20,6 +20,8 @@ export interface MoveHostDeps {
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
   createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
+  /** The permission mode a live session is in right now (null: unknown). */
+  modeOf?(sessionId: string): string | null;
   /** The provider id a live assistant session runs on (null: none or not an assistant chat). */
   providerOf(sessionId: string): string | null;
   /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
@@ -54,6 +56,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     anyReplyRunning: () => (d.liveSessionIds?.() ?? []).some((id) => d.busy(id).reply),
     messageWaiting: (chat) => { const s = sessionOf(chat); return s ? d.busy(s).waiting : false; },
     providerOf: (chat) => { const s = sessionOf(chat); return s ? d.providerOf(s) : null; },
+    modeOf: (chat) => { const s = sessionOf(chat); return s ? d.modeOf?.(s) ?? null : null; },
     async endSession(chat) {
       const s = sessionOf(chat);
       if (!s) return { windowId: null };

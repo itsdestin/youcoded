@@ -73,11 +73,16 @@ describe('/fast and /effort of a watched chat', () => {
     const typed: string[] = []; let blocked: string | null = null;
     const ctx = { door: 'remote', peer: true, runtime: {}, sessionOps: undefined };
     const { bindSessionOps } = await import('../../src/main/ipc/session');
-    bindSessionOps({ sessionManager: { getSession: () => ({ provider: 'claude' }), sendInput: (_id: string, t: string) => { typed.push(t); return true; } }, screens: { queueInputBlock: () => blocked, boxDraft: () => '' } } as never);
+    bindSessionOps({ sessionIdMap: new Map([['s1', 'conv-1']]), sessionManager: { getSession: () => ({ provider: 'claude' }), sendInput: (_id: string, t: string) => { typed.push(t); return true; } }, screens: { queueInputBlock: () => blocked, boxDraft: () => '' } } as never);
     try {
       expect(await h({ sessionId: 's1', setting: 'fast', value: 'on' }, ctx)).toEqual({ status: 'done' });
       expect(typed).toEqual(['/fast on\r']);
       expect(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'youcoded-model-modes.json'), 'utf8'))).toMatchObject({ fast: true });   // the running device's own file (the test's temp home)
+      // and for THAT chat (per chat since 2026-12-18): a watcher asking for the chat's modes gets the chat's own value, not the device's last choice
+      expect(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'youcoded-chat-modes.json'), 'utf8')).chats['conv-1']).toEqual({ fast: true });
+      const answer = findChannel(IPC.MODELS_AVAILABLE)!.handler as (p: unknown, c: unknown) => Promise<any>;
+      await fs.promises.writeFile(path.join(os.homedir(), '.claude', 'youcoded-model-modes.json'), JSON.stringify({ fast: false, effort: 'max' }));   // the device's last choice moved on since
+      expect((await answer({ sessionId: 's1' }, ctx)).modes).toEqual({ fast: true, effort: 'max' });
       blocked = 'menu';
       expect(await h({ sessionId: 's1', setting: 'effort', value: 'low' }, ctx)).toMatchObject({ status: 'refused', reason: 'keyboard-busy' });
       expect(typed).toEqual(['/fast on\r']);

@@ -26,8 +26,13 @@ const BADGE_FOR_CC_MODE: Record<string, PermissionMode> = {
 
 export interface ClaudeStartMode { args: string[]; badge: PermissionMode }
 
-export function claudeStartMode(skipPermissions: boolean, userDefaultMode: unknown): ClaudeStartMode {
+// A mode a chat brought with it from another device (mesh/carried-mode.ts), in the badge's names -> Claude Code's own. "bypass" is not here: it goes through Skip permissions above.
+const CC_MODE_FOR_BADGE: Record<string, string> = { normal: 'default', 'auto-accept': 'acceptEdits', plan: 'plan', auto: 'auto' };
+
+export function claudeStartMode(skipPermissions: boolean, userDefaultMode: unknown, carriedMode?: string): ClaudeStartMode {
   if (skipPermissions) return { args: ['--dangerously-skip-permissions'], badge: 'bypass' };
+  // WHY before the person's own default: the chat's own mode (already capped by the caller) is a choice about THIS chat, which outranks a default for all chats
+  if (carriedMode && CC_MODE_FOR_BADGE[carriedMode]) return { args: ['--permission-mode', CC_MODE_FOR_BADGE[carriedMode]], badge: carriedMode as PermissionMode };
   const own = typeof userDefaultMode === 'string' ? BADGE_FOR_CC_MODE[userDefaultMode] : undefined;
   if (own) return { args: [], badge: own };
   return { args: ['--permission-mode', 'auto'], badge: 'auto' };

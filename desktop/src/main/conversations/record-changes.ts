@@ -5,6 +5,8 @@ import { reportFailure } from '../report-failure';
 
 export type RecordChange =
   | { kind: 'tag'; id: string; fields: { label?: string; color?: string; archived?: boolean; deleted?: boolean } }
+  // a chat's own effort level / Fast mode (chat-modes.ts); `chat` is the Mesh's id for the chat
+  | { kind: 'chat'; chat: string; fields: { effort?: string; fast?: boolean } }
   | { kind: 'project'; name: string; fields: { displayName?: string; description?: string; stopped?: boolean; removed?: boolean } };
 
 const listeners = new Set<(c: RecordChange) => void>();

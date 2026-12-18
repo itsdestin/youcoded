@@ -1061,8 +1061,8 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'settings:get': { request: { field: string }; response: unknown };
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
   'settings:repair-notice': { request: void; response: { backupPath: string } | null };
-  'modes:get': { request: void; response: ModelModes };
-  'modes:set': { request: Partial<ModelModes>; response: ModelModes | null };
+  'modes:get': { request: { sessionId?: string } | void; response: ModelModes | null };
+  'modes:set': { request: Partial<ModelModes> & { sessionId?: string }; response: ModelModes | null };
   'analytics:get-opt-in': { request: void; response: boolean };
   'analytics:set-opt-in': { request: { enabled: boolean }; response: void };
   // dev:* — Settings → Development (one-core R3-2). log-tail stays a bare number on the wire: Android reads it that way.
@@ -1465,8 +1465,9 @@ interface ClaudeApi {
   };
   // Fast mode + effort level — local-only state for the /fast and /effort UI.
   modes: {
-    get: () => Promise<ModelModes>;
-    set: (modes: Partial<ModelModes>) => Promise<ModelModes | null>;
+    // WHY a sessionId (2026-12-18): Fast mode and effort are per chat; with it `get` answers that chat's own values (null: a chat on another device that has none recorded yet) and `set` saves them for that chat too, and as this device's last choice.
+    get: (opts?: { sessionId?: string }) => Promise<ModelModes | null>;
+    set: (modes: Partial<ModelModes> & { sessionId?: string }) => Promise<ModelModes | null>;
   };
   // Settings → Development feature (bug report, contribute, known issues).
   // Shape mirrors preload.ts dev namespace and remote-shim.ts dev namespace.
