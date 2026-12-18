@@ -31,6 +31,7 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { laterOf, isConflictCopyName, extractConflictBase } from '../conversations/store-core';
 import { validateSyncName } from './guards';
 import { PROJECT_DESCRIPTION_MAX } from '../../shared/artifacts/types';
+import { emitLocalRecordChange } from '../conversations/record-changes';
 
 export const PROJECT_REGISTRY_SCHEMA = 1;
 
@@ -252,7 +253,7 @@ export function setProjectDisplayName(
       state: cur?.state ?? 'active',
       displayName, updatedAt: Date.now(),
     };
-  });
+  }).then(() => emitLocalRecordChange({ kind: 'project', name, fields: { displayName } }));   // WHY announced (record-changes.ts): the Mesh keeps a project's name in step on every device
 }
 
 /** Stop: set state=stopped + bump updatedAt, PRESERVE displayName + description. */
@@ -267,7 +268,7 @@ export function setProjectStopped(
       displayName: cur?.displayName ?? name,
       state: 'stopped', updatedAt: Date.now(),
     };
-  });
+  }).then(() => emitLocalRecordChange({ kind: 'project', name, fields: { stopped: true } }));
 }
 
 /** Describe: set description + bump ONLY descriptionUpdatedAt, PRESERVE
@@ -288,7 +289,7 @@ export function setProjectDescription(
       description: next,
       descriptionUpdatedAt: Date.now(),
     };
-  });
+  }).then(() => emitLocalRecordChange({ kind: 'project', name, fields: { description: next ?? '' } }));
 }
 
 // ── Removed projects (project switcher, redesign backlog row 10) ─────────────────────────────
@@ -311,6 +312,12 @@ function removedDir(personalRoot: string): string {
 /** Mark a project removed from every device's lists. Idempotent. Async: the main process
  *  never blocks on a click's path (performance rule 1). */
 export async function markProjectRemoved(personalRoot: string, name: string): Promise<void> {
+  await writeRemovedMarker(personalRoot, name);
+  emitLocalRecordChange({ kind: 'project', name, fields: { removed: true } });
+}
+
+/** The marker file itself, without announcing it: what arrived from another device is written through this, so it never echoes back to the Mesh. */
+async function writeRemovedMarker(personalRoot: string, name: string): Promise<void> {
   if (!isSafeName(name)) throw new Error(`project-registry: invalid name '${name}'`);
   const dir = removedDir(personalRoot);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -335,4 +342,39 @@ export async function readRemovedProjects(personalRoot: string): Promise<Set<str
     } catch { /* corrupt or vanished — skip */ }
   }));
   return out;
+}
+
+/**
+ * Write what the Mesh says a project is into its record here, WITHOUT announcing it. Only the given fields change, each only when it differs; displayName and description are stamped now on their own clocks (so a stale copy the old sync left
+ * behind loses), `stopped` can only ever turn on (it dominates), and `removed` adds the marker. A project this device has no record for yet gets one (cross-device discovery), named as the folder. Returns whether anything was written.
+ */
+export async function applyRemoteProject(personalRoot: string, name: string, repoName: string, fields: { displayName?: string; description?: string; stopped?: boolean; removed?: boolean }, now: number): Promise<boolean> {
+  let changed = false;
+  if (fields.displayName !== undefined || fields.description !== undefined || fields.stopped === true) {
+    await mutateCanonical(personalRoot, name, (cur) => {
+      const next: ProjectRegistryEntry = { ...(cur ?? { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName, displayName: name, state: 'active' as ProjectState, updatedAt: now, description: null, descriptionUpdatedAt: 0 }) };
+      if (!cur) changed = true;
+      if (typeof fields.displayName === 'string' && fields.displayName && fields.displayName !== next.displayName) { next.displayName = fields.displayName; next.updatedAt = now; changed = true; }
+      if (typeof fields.description === 'string') { const d = fields.description.trim().slice(0, PROJECT_DESCRIPTION_MAX) || null; if (d !== next.description) { next.description = d; next.descriptionUpdatedAt = now; changed = true; } }
+      if (fields.stopped === true && next.state !== 'stopped') { next.state = 'stopped'; next.updatedAt = Math.max(next.updatedAt, now); changed = true; }
+      return changed ? next : null;
+    });
+  }
+  if (fields.removed === true && !(await readRemovedProjects(personalRoot)).has(name)) { await writeRemovedMarker(personalRoot, name); changed = true; }
+  return changed;
+}
+
+/** Every project record this device holds plus the removed ones, as the Mesh's fields with the time each was set (for the one-time import into the Mesh): nothing is written. */
+export async function readProjectsForImport(personalRoot: string): Promise<Array<{ name: string; fields: Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }> }>> {
+  const out = new Map<string, Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }>>();
+  for (const e of await readProjectRegistry(personalRoot)) {
+    const f: Array<{ field: 'displayName' | 'description' | 'stopped' | 'removed'; value: string | boolean; at: number }> = [];
+    // WHY a name equal to the folder is not imported: that is the default every device already shows, and writing it would make a later real rename lose to nothing
+    if (e.displayName !== e.name) f.push({ field: 'displayName', value: e.displayName, at: e.updatedAt });
+    if (e.description) f.push({ field: 'description', value: e.description, at: e.descriptionUpdatedAt });
+    if (e.state === 'stopped') f.push({ field: 'stopped', value: true, at: e.updatedAt });
+    out.set(e.name, f);
+  }
+  for (const n of await readRemovedProjects(personalRoot)) (out.get(n) ?? out.set(n, []).get(n)!).push({ field: 'removed', value: true, at: 0 });
+  return [...out].map(([name, fields]) => ({ name, fields }));
 }

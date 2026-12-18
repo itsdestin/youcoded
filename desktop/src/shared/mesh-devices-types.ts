@@ -190,7 +190,7 @@ export interface MeshChatFact {
   /** This device runs the chat and has NO transcript file for it (checked by the service, never by reading folders on the list's path). Absent otherwise. */
   noFileHere?: true;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */
-  flags?: { priority?: boolean; complete?: boolean };
+  flags?: { priority?: boolean; complete?: boolean; [tag: `tag:${string}`]: boolean };
   /** True while the chat's running version is talk-only (its project is on another device; the control log says so). Absent otherwise. No screen reads it yet. */
   talkOnly?: true;
   /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */

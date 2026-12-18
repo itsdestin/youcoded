@@ -12,12 +12,13 @@
 // Conflict copies ("<base> (from <device>, <date>).<ext>") are OURS, written
 // after THEIRS was checked out, so mtime says nothing about which save was
 // later (review F2). data.json and page.json carry a stamp inside and fold by
-// it; page.html has none, so the sync policy stands: the checked-out file wins
-// and the copy is removed. All folding and writing goes through
+// it; page.html has none, so a differing html copy is NEVER dropped: it becomes
+// a page of its own, "<name> (from <device>)" (splitHtmlConflicts). All folding and writing goes through
 // mutateFileUnderLock, like the naming store.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { reportFailure } from '../report-failure';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { hashProgramFileCached } from './page-program';
@@ -119,6 +120,11 @@ export class PagesStore {
         if (!missing) incomplete = true;
         continue;
       }
+      // WHY before anything is read (2026-12-18): a page whose html clashed on two devices holds a copy of the other version; it must be split off into a page of its own BEFORE the manifest and data folds below
+      // (which would otherwise consume that copy's page.json and data.json), and the new folder must be in this very listing.
+      let split = false;
+      for (const e of entries) if (e.isDirectory() && safeSlug(e.name) && !e.name.startsWith('.')) split = (await this.splitHtmlConflicts(path.join(h.root, e.name))) || split;
+      if (split) { try { entries = await fs.readdir(h.root, { withFileTypes: true }); } catch { incomplete = true; continue; /* benign: the next listing reads it again; flagged incomplete so nothing is deleted on this one */ } }
       // Case-insensitive uniqueness within a home (review F11): the first
       // wins in directory order; a colliding twin is skipped, not merged.
       const seen = new Set<string>();
@@ -278,7 +284,7 @@ export class PagesStore {
   async get(id: string): Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }> {
     const loc = await this.locate(id);
     if (!loc) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
-    await this.foldHtmlCopies(loc.dir);
+    await this.splitHtmlConflicts(loc.dir);
     let html: string;
     try { html = await fs.readFile(path.join(loc.dir, 'page.html'), 'utf8'); }
     catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page file could not be read.' } }; }
@@ -386,10 +392,66 @@ export class PagesStore {
     for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 
-  /** page.html has no stamp: the sync policy stands (remote wins), so our
-   *  copies are simply removed. */
-  private async foldHtmlCopies(dir: string): Promise<void> {
-    for (const c of await this.conflictCopies(dir, 'page.html')) await fs.rm(c.file, { force: true }).catch(() => {});
+  /**
+   * A copy of page.html next to page.html means two devices saved different documents under one name (the carrier keeps both: "page (from Laptop, 2026-12-18).html").
+   * WHY it is never deleted (2026-12-18): this used to keep the checked-out file and remove the copy, which is right for two edits of one page but silently loses a whole page when two
+   * devices each made a DIFFERENT page with the same name. Now the copy becomes a page of its own, "<name> (from <device>)", in its own folder with its own data, icon and settings, so
+   * each keeps working. A copy whose html is identical to page.html is the same page and is removed silently. Data-only clashes are not touched here (the newest save wins, as before).
+   * Deterministic on purpose: both devices run this on the same merged files and write byte-identical results (no clock, a name from the copy itself), so they never clash again.
+   * Returns true when a new page folder was made.
+   */
+  private async splitHtmlConflicts(pageDir: string): Promise<boolean> {
+    const copies = await this.conflictCopies(pageDir, 'page.html');
+    if (copies.length === 0) return false;
+    let canonical: string;
+    try { canonical = await fs.readFile(path.join(pageDir, 'page.html'), 'utf8'); } catch { return false; /* benign: no page.html to compare against (mid-write); the copies stay and the next read tries again */ }
+    const home = path.dirname(pageDir); const slug = path.basename(pageDir);
+    const suffixOf = (file: string): string => { const n = path.basename(file); return n.slice('page'.length, n.length - '.html'.length); };   // " (from Laptop, 2026-12-18)"
+    const consumed: string[] = []; let made = false;
+    const distinct = new Map<string, { suffix: string; file: string; text: string }>();
+    for (const c of copies.sort((x, y) => (x.file < y.file ? -1 : 1))) {
+      if (c.text === canonical) { consumed.push(c.file); continue; }               // the same page: nothing to keep
+      if (!distinct.has(c.text)) distinct.set(c.text, { suffix: suffixOf(c.file), file: c.file, text: c.text });
+      else consumed.push(c.file);                                                    // the same other version twice (two dates)
+    }
+    const readIf = async (f: string): Promise<string | null> => fs.readFile(f, 'utf8').catch(() => null /* benign: no such file */);
+    for (const d of distinct.values()) {
+      const device = /\(from ([^,()]+),/.exec(d.suffix)?.[1]?.trim() || 'another device';
+      const pageJsonCopy = path.join(pageDir, `page${d.suffix}.json`); const dataCopy = path.join(pageDir, `data${d.suffix}.json`);
+      try {
+        // a folder of this name that already holds exactly this document is this split done before (a crash after it, before the copy was removed): reuse it
+        let target = ''; const base = `${slug}-from-${device.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'other'}`.slice(0, 60).replace(/-+$/, '');
+        for (let i = 1; i < 50; i++) {
+          const cand = path.join(home, i === 1 ? base : `${base}-${i}`);
+          const have = await readIf(path.join(cand, 'page.html'));
+          if (have === d.text) { target = cand; break; }
+          if (!(await pathExists(cand))) { target = cand; break; }
+        }
+        if (!target) continue;
+        if (!(await pathExists(path.join(target, 'page.html')))) {
+          // the other device's own settings when it sent them, else this page's; named so the two can be told apart
+          const manifestText = (await readIf(pageJsonCopy)) ?? (await readIf(path.join(pageDir, 'page.json'))) ?? '{}';
+          let m: Record<string, unknown> = {}; try { const j = JSON.parse(manifestText); if (j && typeof j === 'object') m = j as Record<string, unknown>; } catch { /* benign: unreadable settings: the page is made from its name alone */ }
+          const own = typeof m.name === 'string' && m.name.trim() ? m.name.trim() : slug; const tag = ` (from ${device})`;
+          m.name = `${own.slice(0, Math.max(1, 80 - tag.length))}${tag}`;
+          await fs.mkdir(target, { recursive: true });
+          const put = async (f: string, body: string): Promise<void> => { this.deps.noteOwnWrite?.(f); await fs.writeFile(f, body); };
+          await put(path.join(target, 'page.html'), d.text);
+          const data = (await readIf(dataCopy)) ?? (await readIf(path.join(pageDir, 'data.json')));
+          if (data !== null) await put(path.join(target, 'data.json'), data);
+          // the page's other files (images, programs) are shared by both versions, so the new page gets its own copy of them
+          for (const n of await fs.readdir(pageDir)) {
+            if (n.startsWith('.') || n === 'page.html' || n === 'page.json' || n === 'data.json' || CONFLICT_RE.test(n)) continue;
+            await fs.cp(path.join(pageDir, n), path.join(target, n), { recursive: true, errorOnExist: false, force: false });
+          }
+          await put(path.join(target, 'page.json'), JSON.stringify(m));
+          made = true;
+        }
+        consumed.push(d.file, pageJsonCopy, dataCopy);
+      } catch (cause) { reportFailure({ what: 'keep the other device\'s version of a page as a page of its own (it stays beside the page for now)', cause, where: 'pages.store' }); }
+    }
+    for (const f of consumed) await fs.rm(f, { force: true }).catch(() => { /* benign: already gone; the next read finds nothing left to remove */ });
+    return made;
   }
 
   private async conflictCopies(dir: string, base: string): Promise<Array<{ file: string; text: string }>> {

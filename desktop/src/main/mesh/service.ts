@@ -66,6 +66,8 @@ import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
 import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
+import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
+import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
 import { messageLinesOf, queuedPromptsInStore } from './store/file-messages';
@@ -434,6 +436,9 @@ export class MeshService {
   #feed: ChatFeed | null = null;
   /** The control log (claim, summary, renamed, ...): who hosts a chat and what it is called. Created with the replicator, same fence. */
   #ctl: ControlLog | null = null;
+  /** The personal records log (tags, projects): its own log beside #ctl, see control-log.ts `scope` and settings.ts. */
+  #records: ControlLog | null = null;
+  readonly #recordListeners = new Set<(key: string) => void>();
   /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
   #hostChange: HostChange | null = null;
   /** "Continue here" data step (become-host.ts): one at a time, the last answer per chat, the chats that wait for lines to arrive, and the takeover each chat was last settled for. */
@@ -471,6 +476,11 @@ export class MeshService {
   #fetchLast = new Map<string, FetchEvent & { chat: string | null }>();
   /** Folders of this device that are shared, with their project: what the answering side serves from. */
   readonly #sharedProjects = new Map<string, HeldProject>();
+  /**
+   * Folders the Mesh carries for the app itself and that are NOT the person's projects (today: the personal Pages folder). They are registered like any shared folder (one carrier, one history), but every list of projects leaves them out:
+   * the project lists, "needs attention", "Restore deleted files", the chats-by-project map and what another device may ask to copy. A folder that appeared in those lists would read as a project the person never made.
+   */
+  #listedProjects(): HeldProject[] { return [...this.#sharedProjects.values()].filter((h) => !INTERNAL_PROJECT_IDS.has(h.id)); }
   /** "Run it there" (move-chat.ts): asks another device to take a chat over, and serves the same request from them. Null while watching is not running. */
   #mover: ChatMover | null = null;
   /** What this device does when a chat it ran has moved to another device (move-follow.ts). */
@@ -631,7 +641,7 @@ export class MeshService {
     // WHY checked after every wait (review): a stop() that arrives while this restart is running must stay a stop; setting `#stopped = false` below would bring a stopped service back to life
     if (this.#halted) return;
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubTranscript = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#records = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -980,11 +990,20 @@ export class MeshService {
       store, identity: id,
       // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
       signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
-      onChange: (chat) => { this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); },
+      scope: { name: '', owns: (k) => !isRecordKey(k) },
+      onChange: (chat) => { this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); this.tellRecordListeners(chat); },
     });
+    // WHY the chat log's scope name is empty: an empty name adds nothing to its group name (controlGroup), so it keeps the name it always had. A device that has not got this build keeps talking to it exactly as before.
+    const records = new ControlLog({
+      store, identity: id, signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.quietWhenStopped,
+      scope: { name: 'records', owns: isRecordKey },
+      onChange: (key) => this.tellRecordListeners(key),
+    });
+    this.#records = records;
     this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.quietWhenStopped, sleep: (ms) => new Promise<void>((res) => this.#clock.setTimeout(() => res(), ms)), now: () => this.#clock.now() });
     this.#ctl = ctl;
     await ctl.start();
+    await records.start();
     // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
     // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
@@ -1665,8 +1684,8 @@ export class MeshService {
           const v = await this.shareVerdict(await realOrResolved(held.folder), row, { ownShared: true });
           return v.ok ? null : cannotShareWhy(v.why);
         },
-        projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
-        allProjects: () => [...this.#sharedProjects.values()],
+        projectById: (id) => this.#listedProjects().find((h) => h.id === id) ?? null,
+        allProjects: () => this.#listedProjects(),
         unsharedOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
@@ -1817,19 +1836,33 @@ export class MeshService {
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
   /** The shared project at this REAL folder (compared the way this disk compares names), or null. */
   private heldAt(real: string): HeldProject | null { const k = this.foldKey(path.resolve(real)); for (const h of this.#sharedProjects.values()) if (this.foldKey(h.folder) === k) return h; return null; }
+  /**
+   * Carry the personal Pages folder between this person's devices as one more shared folder with a fixed id (the same on every device), through the project-files carrier: it merges files, keeps history, and makes a "(from device, date)" copy for
+   * two edits of one file. Safe to call at every start (a folder already carried is returned as it is). The folder is made if it is not there. Two things are kept out of the carrier on purpose: `.pins` (which pages THIS device has pinned: per device, never
+   * shared; a `.gitignore` inside the folder says so) and the history folder itself. Returns false when project files are not running here (the caller tries again at the next start).
+   */
+  async syncPersonalPages(folder: string): Promise<boolean> {
+    if (!this.#files || !this.#link) return false;
+    await fs.promises.mkdir(folder, { recursive: true });
+    // WHY a .gitignore and not a rule in the carrier: the staging step already honours a folder's own .gitignore, and a person who reads the folder sees why `.pins` does not travel. Written only when there is none (never over the person's own).
+    const gi = path.join(folder, '.gitignore');
+    await fs.promises.writeFile(gi, '# This device\'s pinned pages stay on this device.\n.pins/\n', { flag: 'wx' }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e; });
+    await this.registerProject({ id: `project:${PERSONAL_PAGES_ID}`, kind: 'project', root: folder }, PERSONAL_PAGES_ID, { seedRoot: true });
+    return true;
+  }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
    *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
-  async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean } = {}): Promise<MeshProject> {
+  async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean; seedRoot?: boolean } = {}): Promise<MeshProject> {
     if (!this.#files || !this.#link) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     // WHY the real folder: a link or a different spelling of the same folder must be one project, and the history is written where the folder REALLY is
     const real = await realOrResolved(space.root); const key = this.foldKey(real);
     const have = this.heldAt(real); if (have) { if (opt.watch !== false) this.startWatcher(real); return have.project; }
     const flying = this.#registering.get(key); if (flying) return flying;
-    const run = this.registerNew({ ...space, root: real }, projectId, opt.watch !== false).finally(() => { this.#registering.delete(key); });
+    const run = this.registerNew({ ...space, root: real }, projectId, opt.watch !== false, opt.seedRoot === true).finally(() => { this.#registering.delete(key); });
     this.#registering.set(key, run);
     return run;
   }
-  private async registerNew(space: SyncSpace, projectId: string, watch: boolean): Promise<MeshProject> {
+  private async registerNew(space: SyncSpace, projectId: string, watch: boolean, seedRoot = false): Promise<MeshProject> {
     const files = this.#files; const link = this.#link;
     if (!files || !link) throw new Error('project files are not running (needs the replicator, project files not switched off, and a set)');
     // WHY first of all: the older sync keeps its history in the same hidden place; a folder it manages (or one inside or above such a folder) is never shared by both
@@ -1841,7 +1874,7 @@ export class MeshService {
     // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
     await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
-    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention(), oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)) } });
+    const p = files.register(space, { projectId, extra: { onAttention: () => this.#tellAttention(), oldSyncTwoWay: async () => (await (this.o.oldSyncTwoWay?.() ?? true)), ...(seedRoot ? { seedRoot: true } : {}) } });
     link.follow(`project:${projectId}`);
     try {
       await files.init(space);
@@ -1916,14 +1949,14 @@ export class MeshService {
   /** Removed files held in each registered project's holding place (files/held.ts), for "Restore deleted files". Projects whose folder is not here are left out. */
   async heldFiles(): Promise<Array<{ project: string; name: string; folder: string; files: import('./files/held').HeldFile[] }>> {
     const ids = this.#projectIds; if (!ids) return [];
-    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
     const { listHeld } = await import('./files/held'); const out = [];
     for (const [id, folder] of known) { const files = await listHeld(folder); if (files.length > 0) out.push({ project: id, name: path.basename(folder) || folder, folder, files }); }
     return out;
   }
   /** Put held files back (ids from `heldFiles`: `<project>|<file id>`). Never overwrites: see files/held.ts. */
   async restoreHeldFiles(ids: string[]): Promise<{ restored: Array<{ id: string; path: string; keptAs: string }>; failed: string[] }> {
-    const projects = await this.#projectIds?.all(); const known = new Map<string, string>(projects ?? []); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const projects = await this.#projectIds?.all(); const known = new Map<string, string>(projects ?? []); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
     const byProject = new Map<string, string[]>(); const failed: string[] = [];
     for (const id of ids) { const bar = id.indexOf('|'); const p = bar > 0 ? id.slice(0, bar) : ''; if (!known.has(p)) { failed.push(id); continue; } byProject.set(p, [...(byProject.get(p) ?? []), id.slice(bar + 1)]); }
     const { restoreHeld } = await import('./files/held'); const restored: Array<{ id: string; path: string; keptAs: string }> = [];
@@ -1934,7 +1967,7 @@ export class MeshService {
    *  so a screen can tie a chat row from another device to the local project either way. Chats that were deleted are left out. */
   async projectChats(): Promise<Array<{ id: string; folder: string; chatIds: string[]; recorded: string[] }>> {
     const ids = this.#projectIds; if (!ids) return [];
-    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
     const rows = (await this.chats()).filter((r) => !r.deleted && r.project);
     // WHY each distinct project string is looked up once (review S5): many chats share one project, and this runs on every attention change; every lookup touches the disk
     const keyOf = new Map<string, Promise<string>>();
@@ -1953,11 +1986,11 @@ export class MeshService {
   async projectAttention(): Promise<Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }>> {
     const ids = this.#projectIds; if (!ids) return [];
     // WHY the running ones too: a project registered by a path that does not record an id (a test, an old start) is still a registered project
-    const known = new Map<string, string>(await ids.all()); for (const h of this.#sharedProjects.values()) if (!known.has(h.id)) known.set(h.id, h.folder);
+    const known = new Map<string, string>(await ids.all()); for (const h of this.#listedProjects()) if (!known.has(h.id)) known.set(h.id, h.folder);
     const out: Array<{ id: string; folder: string; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> = [];
     for (const [id, folder] of known) {
       const list = new Map<string, { reason: string; path?: string; device?: string; at: number }>();
-      const running = [...this.#sharedProjects.values()].find((h) => h.id === id);
+      const running = this.#listedProjects().find((h) => h.id === id);
       if (running) for (const a of running.project.attentionNow()) list.set(`${a.reason}|${a.path ?? a.device ?? ''}`, a);
       const a = this.#absent.get(id);
       if (a) list.set(`project-root-gone:${a.told}|`, { reason: `project-root-gone:${a.told}`, at: a.at ?? this.now() });
@@ -2242,7 +2275,8 @@ export class MeshService {
   placedSessionOf(chat: string): string | null { const f = this.#boundFile.get(chat); return f ? path.basename(f).replace(/\.jsonl$/, '') : null; }
   chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
-  private announceControl(): void { this.#policy?.tick(); if (this.#ctl) { this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); this.bg('note each chat\'s main version for the audit', this.noteMainVersions()); } }
+  private announceControl(): void { this.#policy?.tick(); if (this.#ctl) { this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); this.bg('note each chat\'s main version for the audit', this.noteMainVersions()); }
+    if (this.#records) this.bg('tell the other devices which tag and project records are held (repeated on the timer)', this.#records.announce()); }
   #mainsNoted = ''; #mainsAt = 0;
   /**
    * WHY (review round 2): the audit (a separate read-only tool) cannot run the control rules, so it asked "which version is the chat's main?" with a guess (the longest). The app knows, and leaves its answer beside the store
@@ -2325,6 +2359,33 @@ export class MeshService {
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
   async flagChat(chatId: string, name: string, on: boolean): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on); }
+  /**
+   * Chat settings (the note) and personal records (tags, projects) as the Mesh holds them. `set*` writes an entry ONLY when the value differs from what the log already says, so applying what arrived, importing twice, or saving the same value
+   * again writes nothing (no echo between devices, no growth from a repeat). `at` is when the value was really set (see ControlLog.setting).
+   */
+  async settingsOf(key: string): Promise<Record<string, SettingValue>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }
+  /** The signed time of the entry behind each folded setting (see ChatControl.settingsAt). */
+  async settingTimesOf(key: string): Promise<Record<string, number>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }
+  async setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt = false): Promise<boolean> {
+    const log = isRecordKey(key) ? this.#records : this.#ctl;
+    if (!log) throw new Error('the control log is not running');
+    if (!fieldFits(field, key)) throw new Error('that setting does not belong to this record');
+    const cur = (await log.row(key)).settings[field];
+    if (cur === value) return false;
+    // WHY a sticky field is never written back to false: once a stop, a removal or a delete is in the log it stays (settings.ts), and a write of false would only add an entry that loses
+    if (SETTING_FIELDS[field].merge === 'sticky' && cur === true) return false;
+    await log.setting(key, field, value, at, keepAt);
+    return true;
+  }
+  /** Every personal record key that has entries, with its folded settings. */
+  async recordSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#records ? (await this.#records.rows()).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
+  /** Every chat that has a folded note (or any chat setting), for applying notes to this device's own records. */
+  async chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>> { return this.#ctl ? (await this.#ctl.rows()).filter((r) => Object.keys(r.settings).length > 0).map((r) => ({ key: r.chat, settings: { ...r.settings } })) : []; }
+  /** Be told when a record or chat setting may have changed (an entry made here or arrived). Returns the way to stop. */
+  private tellRecordListeners(key: string): void {
+    for (const l of this.#recordListeners) { try { l(key); } catch (cause) { reportFailure({ what: 'apply a tag, project or note change from another device (it applies at the next change)', cause, where: 'mesh.records' }); } }
+  }
+  onRecordChange(cb: (key: string) => void): () => void { this.#recordListeners.add(cb); return () => { this.#recordListeners.delete(cb); }; }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
   /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
   async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
@@ -2430,7 +2491,7 @@ export class MeshService {
     // storage-mode frames: who is a "keep everything" device right now (storage-policy.ts)
     if (f.group === GROUP_STORAGE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#policy?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
-    if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#ctl?.onFrame(f); }
+    if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#ctl?.onFrame(f); await this.#records?.onFrame(f); return; }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
     this.confirmJoin(toHex(f.header.from));
     const core = this.#core;

@@ -35,7 +35,7 @@ const KIND_CTL_SUM = 'ctl.sum';
 const KIND_CTL_HAVE = 'ctl.have';
 export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIND_CTL_SUM, KIND_CTL_HAVE]);
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
-const controlGroup = (setId: Buffer): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).digest('hex').slice(0, 32);
+const controlGroup = (setId: Buffer, scope?: string): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).update(scope ? `\0${scope}` : '').digest('hex').slice(0, 32);
 
 const MAX_ENTRIES_PER_FRAME = 32;
 const MAX_CHATS_PER_SUM = 200;
@@ -63,6 +63,11 @@ export interface ControlLogOptions {
   signKeyFor: (device: Buffer) => Buffer | null | undefined;
   link: ControlLink;
   setId: Buffer;
+  /**
+   * A SECOND log on the same link and store (the personal records: tags, projects). WHY a log of its own and not more keys in the chat log: the chat log's every key is a chat (the chat list, host duties and the move rules all walk it), and a build that
+   * does not know records must never see them as chats. Its own group name keeps its frames apart; `owns` says which keys belong to it, and the other log refuses and hides the rest.
+   */
+  scope?: { name: string; owns: (key: string) => boolean };
   /** Display time only (never used to decide anything). */
   now?: () => number;
   /** Called with the chat id whenever its row may have changed (an entry made here or taken from a peer). */
@@ -81,7 +86,10 @@ export class ControlLog {
   #queue: Promise<unknown> = Promise.resolve();
   readonly refused: Record<string, number> = {};
 
-  constructor(o: ControlLogOptions) { this.#o = o; this.#group = controlGroup(o.setId); }
+  constructor(o: ControlLogOptions) { this.#o = o; this.#group = controlGroup(o.setId, o.scope?.name); }
+  /** Does this key belong to this log? (The chat log owns every key that is not a record's.) */
+  private owns(key: string): boolean { return this.#o.scope ? this.#o.scope.owns(key) : true; }
+  private async ownedChats(): Promise<string[]> { return (await this.#o.store.controlChats()).filter((c) => this.owns(c)); }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(fn, fn);
@@ -116,6 +124,8 @@ export class ControlLog {
   }
   relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
+  /** Set one named value (settings.ts). `at` is the time the value was really set, when that is older than now (an imported record keeps its own time, so a re-import or a second device's import says the same thing); never lower than the hybrid clock allows. */
+  setting(chat: string, field: string, value: string | boolean, at?: number, keepAt = false): Promise<SignedEntry> { return this.make(chat, { kind: 'setting', field, value }, at, keepAt); }
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
   restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
@@ -132,14 +142,18 @@ export class ControlLog {
     return this.serial(async () => decide(chat, (await this.load(chat)).parsed, roster));
   }
   /** Every chat that has control entries. */
-  chats(): Promise<string[]> { return this.serial(() => this.#o.store.controlChats()); }
+  chats(): Promise<string[]> { return this.serial(() => this.ownedChats()); }
   /** The ids a new entry of this chat should cite, and every entry held (for the duties the service writes: relations, releases). */
   entries(chat: string): Promise<ParsedEntry[]> { return this.serial(async () => [...(await this.load(chat)).parsed]); }
 
-  private make(chat: string, n: NewEntry): Promise<SignedEntry> {
+  private make(chat: string, n: NewEntry, atHint?: number, keepAt = false): Promise<SignedEntry> {
     return this.serial(async () => {
       const heads = headsOf((await this.load(chat)).parsed);
-      const e = makeEntry(this.#o.identity, chat, n, heads, (this.#o.now ?? Date.now)());
+      // WHY `keepAt` (the one-time import only): an imported value carries the time it was really set, and the hybrid lift would raise it above entries this device has seen, so an old local value could out-rank a newer value from a device whose entry has not arrived yet. The import compares times itself before it writes (mesh-records-bridge.ts), so the time is kept exactly.
+      // WHY a hybrid clock: `at` breaks ties between concurrent edits (fold.ts latest byTime). Taking at least 1 more than every entry this one saw means a device whose clock is wrong can only win a race against edits it did not see;
+      // it can never out-rank an edit made after seeing it (that wins by what it saw, and its own time is later still).
+      const seenAt = (await this.load(chat)).parsed.reduce((m, p) => Math.max(m, p.entry.at), 0);
+      const e = makeEntry(this.#o.identity, chat, n, heads, keepAt && atHint !== undefined ? atHint : Math.max(atHint ?? (this.#o.now ?? Date.now)(), seenAt + 1));
       await this.take(e);                                   // durable first
       this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] });   // then the others (a lost send is healed by the next sum exchange)
       return e;
@@ -151,7 +165,7 @@ export class ControlLog {
   row(chat: string): Promise<ChatControl> { return this.serial(async () => (await this.load(chat)).chat); }
   /** Every chat that has control entries, with its row. */
   rows(): Promise<ChatControl[]> {
-    return this.serial(async () => { const out: ChatControl[] = []; for (const c of await this.#o.store.controlChats()) out.push((await this.load(c)).chat); return out; });
+    return this.serial(async () => { const out: ChatControl[] = []; for (const c of await this.ownedChats()) out.push((await this.load(c)).chat); return out; });
   }
 
   /** Cached by the number of entries the store holds; re-read only when it changed. The store is the only copy. */
@@ -181,6 +195,8 @@ export class ControlLog {
     return this.serial(async () => {
       let opened: ReturnType<typeof openEntry>;
       try { opened = openEntry(raw, this.#o.signKeyFor); } catch (e) { if (e instanceof ControlRefused) this.#o.log?.('control-refused', { why: e.why }); throw e; }
+      // WHY refused by name (not quietly dropped): an entry for a key this log does not own was sent to the wrong log, which only a broken or hostile member does
+      if (!this.owns(opened.entry.chat as string)) { this.#o.log?.('control-refused', { why: 'wrong-log' }); throw new ControlRefused('no-chat', 'wrong log'); }
       return this.take(opened.entry);
     });
   }
@@ -206,7 +222,7 @@ export class ControlLog {
   /** Tell peers (one, or all) which chats this device holds and a fingerprint of each; they ask for whatever differs. Live and best effort: it is repeated. */
   announce(to?: Buffer): Promise<void> {
     return this.serial(async () => {
-      const chats = await this.#o.store.controlChats();
+      const chats = await this.ownedChats();
       for (let i = 0; i < chats.length || i === 0; i += MAX_CHATS_PER_SUM) {
         const page: CborValue[] = [];
         for (const chat of chats.slice(i, i + MAX_CHATS_PER_SUM)) { const c = await this.load(chat); page.push({ chat, n: c.parsed.length, digest: Buffer.from(c.digest, 'hex') }); }

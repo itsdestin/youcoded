@@ -10,6 +10,7 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import {
   StoredTag, TAG_SCHEMA_VERSION, parseTag, mergeTag, foldTagConflicts, normalizeLabel,
 } from './tag-registry-core';
+import { emitLocalRecordChange } from './record-changes';
 import {
   TagColor, TagRecord, TAG_ID_PREFIX, DEFAULT_TAG_COLOR, isTagColor,
 } from '../../shared/tags';
@@ -110,6 +111,8 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
         createdAt: at,
       };
       await writeTag(tag);
+      // WHY announced here (record-changes.ts): the Mesh keeps the tag's definition in step on every device
+      emitLocalRecordChange({ kind: 'tag', id: tag.id, fields: { label: tag.label, color: tag.color, archived: false } });
       return toPublic(tag);
     },
 
@@ -135,6 +138,7 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
         return JSON.stringify(next, null, 2);
       });
       if (!committed || !result) throw new Error(`tag-registry: could not update ${id}`);
+      emitLocalRecordChange({ kind: 'tag', id, fields: { ...(patch.label !== undefined ? { label: result.label } : {}), ...(patch.color !== undefined ? { color: result.color } : {}), ...(patch.archived !== undefined ? { archived: result.archived } : {}) } });
       return toPublic(result);
     },
 
@@ -146,6 +150,52 @@ export function createTagRegistry(tagsRoot: string): TagRegistry {
         return JSON.stringify({ ...existing, deleted: true, deletedUpdatedAt: at }, null, 2);
       });
       if (!committed) throw new Error(`tag-registry: could not delete ${id}`);
+      emitLocalRecordChange({ kind: 'tag', id, fields: { deleted: true } });
     },
   };
+}
+
+/**
+ * Write what the Mesh says a tag is into its file here, WITHOUT announcing it (the file is only this device's copy of the Mesh's answer). Each given field is set to exactly that value and stamped `now`, so a stale copy the old sync left behind
+ * loses its merge to it (mergeTag: newest wins per field). Writes nothing, and returns false, when the file already says this. A tag the file does not have yet is created, but only once a label is known (a tag with no name would show as blank).
+ */
+export async function applyRemoteTag(tagsRoot: string, id: string, fields: { label?: string; color?: string; archived?: boolean; deleted?: boolean }, now: number): Promise<boolean> {
+  const rootResolved = path.resolve(tagsRoot);
+  const target = path.resolve(rootResolved, `${id}.json`);
+  if (!isSafeId(id) || !target.startsWith(rootResolved + path.sep)) throw new Error(`tag-registry: invalid tag id '${id}'`);
+  await fs.promises.mkdir(rootResolved, { recursive: true });   // async: the main process never blocks (main-blocking-calls)
+  const at = new Date(now).toISOString();
+  let changed = false;
+  const committed = await mutateFileUnderLock(target, (onDisk) => {
+    const cur = onDisk ? parseTag(onDisk) : null;
+    if (!cur && typeof fields.label !== 'string') return null;
+    const next: StoredTag = cur ? { ...cur } : { schema: TAG_SCHEMA_VERSION, id, label: fields.label as string, labelUpdatedAt: at, color: DEFAULT_TAG_COLOR, colorUpdatedAt: at, archived: false, archivedUpdatedAt: at, deleted: false, deletedUpdatedAt: at, createdAt: at };
+    if (!cur) changed = true;
+    if (typeof fields.label === 'string' && fields.label !== next.label) { next.label = fields.label; next.labelUpdatedAt = at; changed = true; }
+    if (typeof fields.color === 'string' && isTagColor(fields.color) && fields.color !== next.color) { next.color = fields.color; next.colorUpdatedAt = at; changed = true; }
+    if (typeof fields.archived === 'boolean' && fields.archived !== next.archived) { next.archived = fields.archived; next.archivedUpdatedAt = at; changed = true; }
+    if (fields.deleted === true && !next.deleted) { next.deleted = true; next.deletedUpdatedAt = at; changed = true; }
+    return changed ? JSON.stringify(next, null, 2) : null;
+  });
+  if (!committed) throw new Error(`tag-registry: could not write ${id} (lock timeout)`);
+  return changed;
+}
+
+/** Every tag this device holds, as the Mesh's fields and the time each was last set (for the one-time import into the Mesh): nothing is written. Deleted tags are included (their tombstone must travel). */
+export async function readTagsForImport(tagsRoot: string): Promise<Array<{ id: string; fields: Array<{ field: 'label' | 'color' | 'archived' | 'deleted'; value: string | boolean; at: number }> }>> {
+  let names: string[]; try { names = await fs.promises.readdir(path.resolve(tagsRoot)); } catch { return []; }   // benign: no Tags folder means nothing to import
+  const groups = new Map<string, StoredTag[]>();
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue;
+    try { const t = parseTag(await fs.promises.readFile(path.join(path.resolve(tagsRoot), n), 'utf8')); if (t) (groups.get(t.id) ?? groups.set(t.id, []).get(t.id)!).push(t); } catch { /* benign: an unreadable tag file is skipped, as list() skips it */ }
+  }
+  const ms = (iso: string): number => { const v = Date.parse(iso); return Number.isNaN(v) ? 0 : v; };
+  return [...groups.values()].map(([first, ...rest]) => foldTagConflicts(first, rest)).map((t) => ({
+    id: t.id,
+    fields: [
+      { field: 'label' as const, value: t.label, at: ms(t.labelUpdatedAt) }, { field: 'color' as const, value: t.color, at: ms(t.colorUpdatedAt) },
+      ...(t.archived ? [{ field: 'archived' as const, value: true, at: ms(t.archivedUpdatedAt) }] : []),
+      ...(t.deleted ? [{ field: 'deleted' as const, value: true, at: ms(t.deletedUpdatedAt) }] : []),
+    ],
+  }));
 }

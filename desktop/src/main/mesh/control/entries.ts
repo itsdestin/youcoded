@@ -15,6 +15,7 @@ import { MeshCryptoError, guard } from '../crypto/errors';
 import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
+import { SETTING_FIELDS, readSettingValue, type SettingValue } from './settings';
 
 const KIND_CLAIM = 'claim';
 const KIND_SUMMARY = 'summary';
@@ -31,6 +32,7 @@ const KIND_DELETED = 'deleted';
 const KIND_RESTORED = 'restored';
 const KIND_FORMAT = 'format';
 const KIND_SEAL = 'seal';
+const KIND_SETTING = 'setting';
 
 const MAX_TITLE = 200;
 const MAX_NAME = 120;
@@ -76,7 +78,12 @@ export interface FormatBody { kind: 'format'; minAppVersion: number }
  * `released` after. Old builds keep and relay it and ignore it (unknown kind), so a mixed set stays safe. Meaning: control/seal.ts.
  */
 export interface SealBody { kind: 'seal'; lease: string; lines: number; hash: string; replyEndLines: number }
-export type ParsedBody = SealBody | ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | ReleasedBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
+/**
+ * A named value the devices keep in step (settings.ts: the closed list of fields, each with its own reader and merge rule). `known` is false for a field this build does not have: the entry is kept and relayed, never read.
+ * WHY a kind of its own and not one kind per field: every new field would otherwise be a new kind older builds cannot read; this way a field is one line in the list and an older build passes it on.
+ */
+export interface SettingBody { kind: 'setting'; field: string; value: SettingValue | null; known: boolean }
+export type ParsedBody = SettingBody | SealBody | ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | ReleasedBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
 
 /** What a loud refusal is called, so a caller (and a test) can tell WHY an entry was not taken. */
 export type RefusalWhy = 'malformed' | 'unknown-author' | 'bad-signature' | 'bad-body' | 'no-chat' | 'host-not-author';
@@ -176,6 +183,14 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     if (replyEndLines > lines) throw new MeshCryptoError('malformed', 'seal: reply end beyond lines');
     return { kind: 'seal', lease: id32(m.lease, 'lease'), lines, hash: id32(m.hash, 'hash'), replyEndLines };
   },
+  [KIND_SETTING]: (b) => {
+    const m = asMap(b, 'setting'); onlyKeys(m, ['field', 'value'], 'setting');
+    const field = asText(m.field, 'field', 48);
+    if (!/^[A-Za-z0-9_]{1,48}$/.test(field)) throw new MeshCryptoError('malformed', 'setting field');
+    // an unknown field: keep, relay, ignore (value is not read at all, so a later build's value shape can never make this build refuse it)
+    if (!SETTING_FIELDS[field]) return { kind: 'setting', field, value: null, known: false };
+    return { kind: 'setting', field, value: readSettingValue(field, m.value), known: true };
+  },
   [KIND_FORMAT]: (b) => { const m = asMap(b, 'format'); onlyKeys(m, ['minAppVersion'], 'format'); return { kind: 'format', minAppVersion: asUint(m.minAppVersion, 'minAppVersion', 1 << 20) }; },
 };
 
@@ -201,7 +216,8 @@ export type NewEntry =
   | { kind: 'deleted'; version?: string | null }
   | { kind: 'restored'; deleted: string }
   | { kind: 'format'; minAppVersion: number }
-  | { kind: 'seal'; lease: string; lines: number; hash: string; replyEndLines: number };
+  | { kind: 'seal'; lease: string; lines: number; hash: string; replyEndLines: number }
+  | { kind: 'setting'; field: string; value: SettingValue };
 const bytes32 = (h: string): Buffer => Buffer.from(h, 'hex');
 
 function bodyValue(n: NewEntry): CborValue {
@@ -221,6 +237,7 @@ function bodyValue(n: NewEntry): CborValue {
     case 'deleted': return { version: n.version ? bytes32(n.version) : null };
     case 'restored': return { deleted: bytes32(n.deleted) };
     case 'format': return { minAppVersion: n.minAppVersion };
+    case 'setting': return { field: n.field, value: readSettingValue(n.field, n.value) };
     case 'seal': return { lease: bytes32(n.lease), lines: n.lines, hash: bytes32(n.hash), replyEndLines: n.replyEndLines };
   }
 }

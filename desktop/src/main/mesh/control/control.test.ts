@@ -53,6 +53,8 @@ class World {
   async sync(): Promise<void> { for (const d of this.devs.values()) if (!d.offline) await d.log.announce(); await this.pump(); }
 }
 class Dev {
+  /** This device's wall clock; a test sets it far ahead or behind to stand for a wrong clock. */
+  clock = 1_700_000_000_000;
   store!: ChatStore; log!: ControlLog; offline = false; refusals: string[] = []; changed: string[] = [];
   readonly id: DeviceIdentity = generateIdentity();
   #group = '';
@@ -61,7 +63,7 @@ class Dev {
   async open(): Promise<void> {
     this.store = await ChatStore.open(this.dir);
     this.log = new ControlLog({
-      store: this.store, identity: this.id, setId: Buffer.alloc(32, 7), now: () => 1_700_000_000_000,
+      store: this.store, identity: this.id, setId: Buffer.alloc(32, 7), now: () => this.clock,
       signKeyFor: (dev) => this.w.roster.get(dev.toString('hex')) ?? null,
       onChange: (c) => this.changed.push(c),
       link: {
@@ -173,6 +175,107 @@ describe('names across two devices, before and after a move', () => {
     await a.log.flag(CHAT, 'priority', true); await b.log.flag(CHAT, 'complete', true); await w.pump();
     expect((await a.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
     expect((await b.log.row(CHAT)).flags).toEqual({ priority: true, complete: true });
+  });
+});
+
+describe('a device with a wrong clock', () => {
+  const YEAR = 365 * 24 * 3600 * 1000;
+  it('a clock far AHEAD wins only races it did not see: a rename made after seeing it wins anyway', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 10 * YEAR;
+    await a.log.rename(CHAT, 'from the future'); await w.pump();
+    await b.log.rename(CHAT, 'made after seeing it'); await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('made after seeing it');
+    expect((await b.log.row(CHAT)).title).toBe('made after seeing it');
+  });
+  it('a race neither side saw: the far-ahead clock wins, the same on both devices', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 10 * YEAR; a.offline = true; b.offline = true;
+    await a.log.rename(CHAT, 'ahead, unseen'); await b.log.rename(CHAT, 'normal, unseen'); await w.pump();
+    a.offline = false; b.offline = false; await w.sync();
+    expect((await a.log.row(CHAT)).title).toBe('ahead, unseen');
+    expect((await b.log.row(CHAT)).title).toBe('ahead, unseen');
+  });
+  it('a clock far BEHIND still makes a rename that wins over every entry it had seen (the written time is lifted past them)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const first = await a.log.rename(CHAT, 'normal first'); await w.pump();
+    b.clock -= 10 * YEAR;
+    const e = await b.log.rename(CHAT, 'behind but later');
+    expect(e.at).toBe(first.at + 1);                                  // lifted to just past what it saw, never ten years back
+    await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('behind but later');
+    expect((await b.log.row(CHAT)).title).toBe('behind but later');
+  });
+  it('the written time is always at least 1 more than every entry the writer had seen', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 5 * YEAR;
+    const first = await a.log.rename(CHAT, 'one'); await w.pump();
+    const second = await b.log.flag(CHAT, 'complete', true);
+    expect(second.at).toBe(first.at + 1);
+  });
+});
+
+describe('settings (note, tag and project fields)', () => {
+  const TAG = 'rec:tag-def:tag_1'; const PROJ = 'rec:project:garden';
+  const parse = (e: ReturnType<typeof makeEntry>, seen: string[] = []): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: seen, body: readStored(encodeEntry(e)).body });
+  const set = (who: ReturnType<typeof generateIdentity>, key: string, field: string, value: string | boolean, at: number, seen: Buffer[] = []) => makeEntry(who, key, { kind: 'setting', field, value }, seen, at);
+  it('each field takes the newest edit; a later edit that saw the earlier one wins whatever its clock says', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const a = set(x, CHAT, 'note', 'first', 100); const b = set(y, CHAT, 'note', 'second', 50, [a.id]);
+    expect(fold(CHAT, [parse(a), parse(b, [a.id.toString('hex')])]).settings.note).toBe('second');
+    const c = set(x, CHAT, 'note', 'later', 200); const d = set(y, CHAT, 'note', 'earlier', 100);
+    expect(fold(CHAT, [parse(c), parse(d)]).settings.note).toBe('later');
+    expect(fold(CHAT, [parse(d), parse(c)]).settings.note).toBe('later');
+  });
+  it('a cleared note is a real value; a stop, a removal and a delete never go back', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    expect(fold(CHAT, [parse(set(x, CHAT, 'note', 'text', 1)), parse(set(y, CHAT, 'note', '', 2))]).settings.note).toBe('');
+    const stop = set(x, PROJ, 'stopped', true, 10); const unstop = set(y, PROJ, 'stopped', false, 99);
+    expect(fold(PROJ, [parse(stop), parse(unstop)]).settings.stopped).toBe(true);
+    expect(fold(TAG, [parse(set(x, TAG, 'deleted', true, 1)), parse(set(y, TAG, 'deleted', false, 9))]).settings.deleted).toBe(true);
+  });
+  it('a project rename and a stop made at the same time both count (different fields); the removal does not need the rename', () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const row = fold(PROJ, [parse(set(x, PROJ, 'displayName', 'Renamed', 5)), parse(set(y, PROJ, 'removed', true, 4)), parse(set(y, PROJ, 'stopped', true, 4))]);
+    expect(row.settings).toEqual({ displayName: 'Renamed', removed: true, stopped: true });
+  });
+  it('a field that does not belong to its key is ignored, an unknown field is kept and ignored, and a bad value is refused', () => {
+    const x = generateIdentity();
+    expect(fold(PROJ, [parse(set(x, PROJ, 'label', 'wrong key kind', 1))]).settings).toEqual({});
+    expect(fold(CHAT, [parse(set(x, CHAT, 'label', 'a tag field on a chat', 1))]).settings).toEqual({});
+    const unknown = signEntry(x, { kind: 'setting', body: { field: 'brandNew', value: { any: 'shape' } }, seen: [], at: 1, chat: CHAT });
+    const read = readStored(encodeEntry(unknown));
+    expect(read.body).toMatchObject({ kind: 'setting', field: 'brandNew', known: false });
+    expect(fold(CHAT, [{ entry: read.entry, idHex: read.entry.id.toString('hex'), seenHex: [], body: read.body }]).settings).toEqual({});
+    expect(() => makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'x'.repeat(8001) }, [], 1)).not.toThrow();   // cut to the limit, not refused
+    const long = makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'x'.repeat(9000) }, [], 1);
+    expect((readStored(encodeEntry(long)).body as { value: string }).value.length).toBe(8000);
+    expect(() => makeEntry(x, TAG, { kind: 'setting', field: 'label', value: '' }, [], 1)).toThrow();
+    expect(() => makeEntry(x, TAG, { kind: 'setting', field: 'archived', value: 'yes' as never }, [], 1)).toThrow();
+  });
+  it('a note keeps its line breaks and loses control and direction characters', () => {
+    const x = generateIdentity();
+    const e = makeEntry(x, CHAT, { kind: 'setting', field: 'note', value: 'line one\r\nline\ttwo\u202e\u0007' }, [], 1);
+    expect((readStored(encodeEntry(e)).body as { value: string }).value).toBe('line one\nline\ttwo');
+  });
+});
+
+describe('an imported setting keeps its original time', () => {
+  it('is not raised above entries the writer has seen (a normal edit is), so an old value cannot out-rank a newer concurrent one', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const KEY = 'rec:tag-def:tag_1';
+    const seen = await a.log.setting(KEY, 'label', 'recent', 1_800_000_000_000); await w.pump();
+    const imported = await b.log.setting(KEY, 'color', 'tag-red', 1_000, true);
+    expect(imported.at).toBe(1_000);                                  // kept exactly, although B had seen an entry far later
+    const edited = await b.log.setting(KEY, 'color', 'tag-blue', 1_000);
+    expect(edited.at).toBe(seen.at + 1);                              // a normal edit is lifted past what it saw
+    // two concurrent values: the older original time loses even though it was written later
+    const c = new World(); const x = await c.add('X'); const y = await c.add('Y'); x.offline = true; y.offline = true;
+    await x.log.setting(KEY, 'label', 'newer original', 2_000, true);
+    await y.log.setting(KEY, 'label', 'older original', 1_000, true);
+    x.offline = false; y.offline = false; await c.sync();
+    expect((await x.log.row(KEY)).settings.label).toBe('newer original');
+    expect((await y.log.row(KEY)).settings.label).toBe('newer original');
   });
 });
 

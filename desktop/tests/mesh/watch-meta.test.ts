@@ -125,11 +125,35 @@ describe('on the watching device', () => {
   });
 });
 
+describe('a note on a watched chat while the device running it is away', () => {
+  async function noteWorld(reason: string) {
+    const x = await world();
+    x.rc.hostCall = async () => ({ ok: false, reason });
+    const written: unknown[][] = [];
+    setActiveMeshUi({ chatOfVersion: () => 'claude-code:host-claude', knowsChat: async () => false, setSetting: async (c: string, f: string, v: unknown) => { written.push([c, f, v]); return true; } } as never);
+    const { sessionChannels, bindSessionOps } = await import('../../src/main/ipc/session');
+    bindSessionOps({ sessionIdMap: new Map(), nativeHost: { isNativeSessionId: () => false } } as never);
+    const note = sessionChannels.find((d) => d.name === IPC.SESSION_SET_NOTE)!.handler as (p: unknown, c: unknown) => Promise<any>;
+    return { note, written };
+  }
+  it('is written to the Mesh directly, so the device running the chat gets it when it is back', async () => {
+    const x = await noteWorld('host-offline');
+    expect(await x.note({ sessionId: HOST_SESSION, note: 'buy seeds' }, { door: 'desktop' })).toEqual({ ok: true });
+    expect(x.written).toEqual([['claude-code:host-claude', 'note', 'buy seeds']]);
+  });
+  it('is NOT written when the host merely did not answer (it may have taken it); the screen is told', async () => {
+    const x = await noteWorld('no-answer');
+    expect(await x.note({ sessionId: HOST_SESSION, note: 'buy seeds' }, { door: 'desktop' })).toMatchObject({ ok: false, error: expect.stringContaining('did not confirm') });
+    expect(x.written).toEqual([]);
+  });
+});
+
 describe('on the device running the chat, for a change another device made', () => {
   async function host() {
     const { sessionChannels, bindSessionOps } = await import('../../src/main/ipc/session');
     const log: Array<[string, ...unknown[]]> = [];
     setActiveMeshUi({ renameChat: async (c: string, t: string) => { log.push(['rename', c, t]); }, flagChat: async (c: string, n: string, on: boolean) => { log.push(['flag', c, n, on]); },
+      setSetting: async (c: string, f: string, v: unknown) => { log.push(['setting', c, f, v]); return true; },
       knowsChat: async (c: string) => c === 'claude-code:old-claude-id' } as never);   // the Mesh knows one saved chat (not live here)
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'desk-1' ? 'claude-code:claude-1' : null) } as never);
     bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
@@ -154,6 +178,13 @@ describe('on the device running the chat, for a change another device made', () 
     expect(await x.h(IPC.SESSION_SET_TAG)({ sessionId: 'desk-1', tagId: 'tag_work', value: true }, own)).toEqual({ ok: true });
     expect(await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'desk-1', title: 'Renamed here' }, own)).toEqual({ ok: true, name: 'Renamed here' });
     expect(x.log).toEqual([['flag', 'claude-code:claude-1', 'complete', true], ['flag', 'claude-code:claude-1', 'tag:tag_work', true], ['rename', 'claude-code:claude-1', 'Renamed here']]);
+    x.done();
+  });
+  it('a note saved at the host\'s own screen, or from a watching device, is written to the control log too, for a live chat and for a saved one', async () => {
+    const x = await host();
+    expect(await x.h(IPC.SESSION_SET_NOTE)({ sessionId: 'desk-1', note: 'live note' }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_SET_NOTE)({ sessionId: 'old-claude-id', note: 'saved chat note' }, { door: 'remote', peer: true, deviceId: 'phone' })).toEqual({ ok: true });
+    expect(x.log).toEqual([['setting', 'claude-code:claude-1', 'note', 'live note'], ['setting', 'claude-code:old-claude-id', 'note', 'saved chat note']]);
     x.done();
   });
   it('a SAVED chat with no live session here, which the Mesh knows, is renamed and flagged through the control log too (Resume list, priority, complete)', async () => {
