@@ -53,8 +53,11 @@ function basename(fp: string): string {
 }
 
 function parentDir(fp: string): string {
-  const parts = fp.replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.slice(0, -1).join('/');
+  const norm = fp.replace(/\\/g, '/');
+  const dir = norm.split('/').filter(Boolean).slice(0, -1).join('/');
+  // WHY the leading slash is kept (as DeliverablesCard's parentDir): "home/destin/youcoded-dev/youcoded/" reads as a folder inside the
+  // project, which a file outside it is not (owner's dev window, 2026-12-18).
+  return norm.startsWith('/') && dir ? `/${dir}` : dir;
 }
 
 // Reveal literal \n / \" that JSON.stringify would otherwise hide, and collapse
@@ -178,7 +181,9 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);
   const dir = parentDir(labelPath);
-  const projectRoot = deriveProjectRoot(fp, artifact);
+  // WHY the chat's folder for a file outside it: that is where the record of it is kept, and the thumbnail's read needs it. With '' the
+  // read found nothing and the square stayed blank.
+  const projectRoot = artifact.kind === 'internal' ? deriveProjectRoot(fp, artifact) : (cwd ?? '');
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
@@ -730,7 +735,7 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   if (rows.length > 0) {
     rangeLabel = `lines ${rows[0].lineNo}–${rows[rows.length - 1].lineNo}`;
   } else if (offset != null && limit != null) {
-    rangeLabel = `lines ${offset}–${offset + limit}`;
+    rangeLabel = `lines ${offset}–${offset + limit - 1}`; // WHY - 1: see ToolCard's Read heading
   }
 
   return (

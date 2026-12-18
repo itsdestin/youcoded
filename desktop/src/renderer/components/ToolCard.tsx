@@ -246,8 +246,10 @@ export function friendlyToolDisplay(
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
       const pages = asString(input.pages);
+      // WHY `- 1`: offset is the first line read and limit how many (Claude Code's and the native Read's meaning), so 1 and 300 are
+      // lines 1-300; this said "1-301".
       if (offset != null && limit != null) {
-        detail += ` lines ${offset}-${offset + limit}`;
+        detail += ` lines ${offset}-${offset + limit - 1}`;
       } else if (offset != null) {
         detail += ` from line ${offset}`;
       } else if (limit != null) {

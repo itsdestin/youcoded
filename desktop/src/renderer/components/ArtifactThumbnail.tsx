@@ -151,7 +151,8 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
         // A thumbnail shows a few lines. Over-cap files now return a real
         // multi-MB prefix instead of null, so slice before it lands in state —
         // otherwise every visible tile parks megabytes in React.
-        if (res && res.ok) setContent((res.content ?? '').slice(0, 2000));
+        // WHY only text: an answer with no content (a file not found) left '' here, which drew an empty square in place of the letters.
+        if (res && res.ok && typeof res.content === 'string') setContent(res.content.slice(0, 2000));
       })
       .catch(() => {});
     return () => { cancelled = true; };

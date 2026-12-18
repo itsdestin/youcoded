@@ -191,9 +191,13 @@ function kindKey(toolName: string): string {
   return toolName;
 }
 
-/** Was this write sent with permission to replace the file? Only Antigravity says so up front (main/agy/tool-shapes.ts). */
+/**
+ * Was this write sent with permission to replace the file, or to add to its end? Either way the file may already be there, so it is not
+ * called "created". Only Antigravity says so up front (main/agy/tool-shapes.ts).
+ */
 export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
-  return (input?.otherArguments as Record<string, unknown> | undefined)?.Overwrite === true;
+  const others = input?.otherArguments as Record<string, unknown> | undefined;
+  return others?.Overwrite === true || others?.Append === true;
 }
 
 /** A CALL's bucket: the native Task tool is a hire only when it names no `task_id` and

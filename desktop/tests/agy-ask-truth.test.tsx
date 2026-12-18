@@ -49,11 +49,11 @@ describe('arguments a card has no place for', () => {
     ['run_command', 'execute', { CommandLine: 'make clean', Cwd: '/other', Env: { A: 'b' } }, ['"Cwd": "/other"', '"A": "b"']],
     ['invoke_subagent', 'other', { Prompt: 'do it', Role: 'R', TypeName: 'research', Workspace: '/other' }, ['"Workspace": "/other"']],
     ['manage_task', 'other', { Action: 'list', Purge: true }, ['"Purge": true']],
-    ['search_web', 'search', { query: 'node', domain: 'nodejs.org' }, ['"domain": "nodejs.org"']],
+    ['search_web', 'search', { query: 'node', Region: 'eu' }, ['"Region": "eu"']],
     ['send_message', 'other', { Recipient: 'r', Message: 'hi', Attach: '/w/secret' }, ['"Attach": "/w/secret"']],
     ['call_mcp_tool', 'execute', { ServerName: 's', ToolName: 't', Arguments: {}, AsUser: 'root' }, ['"AsUser": "root"']],
     ['update_steps', 'other', { steps: [{ title: 'a', status: 'done' }], Note: 'n' }, ['"Note": "n"']],
-    ['read_file', 'read', { Path: '/w/a.ts', StartLine: 5 }, ['"StartLine": 5']],
+    ['read_file', 'read', { Path: '/w/a.ts', StartLine: 5, Encoding: 'latin1' }, ['"Encoding": "latin1"']],
   ] as const)('%s: shown on the ask', async (name, kind, rawInput, shown) => {
     const text = await asked({ name, kind, rawInput: rawInput as Record<string, unknown> });
     for (const part of shown) expect(text).toContain(part);
@@ -119,6 +119,46 @@ describe('arguments a card has no place for', () => {
     const url = `https://example.com/${'a'.repeat(200)}?send=everything`;
     const { container } = render(<ChatProvider><ToolCard tool={await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'read_url_content', kind: 'fetch', rawInput: { Url: url } }), options: [] })} sessionId={S} /></ChatProvider>);
     expect(container.querySelector('[data-testid="agy-ask-details"]')).toHaveTextContent(url);
+  });
+});
+
+// The owner's dev window (2026-12-18): "Reading a file · README.md" showed an "Also sent" box with {"EndLine": 300, "StartLine": 1}. Fields
+// agy sends that we understand are said in words, on the heading or in the details; only fields we do not know stay listed as they came.
+describe('arguments we know, in words', () => {
+  it.each([
+    [{ StartLine: 1, EndLine: 300 }, 'lines 1-300'],
+    [{ StartLine: 101, EndLine: 249 }, 'lines 101-249'],
+    [{ StartLine: 5 }, 'from line 5'],
+    [{ EndLine: 40 }, 'lines 1-40'],
+  ])('a read of %o says %s on its heading, with no "Also sent"', async (range, words) => {
+    const { container } = render(<ChatProvider><ToolCard tool={await new Chat().ask(1, { sessionId: 's', toolCall: call({ name: 'read_file', kind: 'read', rawInput: { Path: '/w/README.md', ...range } }), options: [] })} sessionId={S} /></ChatProvider>);
+    expect(container.textContent).toContain(`README.md ${words}`);
+    expect(container.textContent).not.toMatch(/Also sent|StartLine|EndLine/);
+  });
+
+  it('a range that is not plain numbers stays listed as it came', async () => {
+    const text = await asked({ name: 'read_file', kind: 'read', rawInput: { Path: '/w/a.ts', StartLine: 'top', EndLine: 9 } });
+    expect(text).toContain('"StartLine": "top"');
+    expect(text).not.toMatch(/lines \d/);
+  });
+
+  it('a write that adds to the end of a file says so', async () => {
+    const text = await asked({ name: 'write_file', kind: 'edit', rawInput: { Path: '/w/notes.txt', Content: 'line two', Append: true } });
+    expect(text).toContain('Adds to the end of the file');
+    expect(text).not.toMatch(/Also sent|"Append"/);
+  });
+
+  it('a web search kept to one website names it', async () => {
+    const text = await asked({ name: 'search_web', kind: 'search', rawInput: { query: 'node lts', domain: 'nodejs.org' } });
+    expect(text).toContain('Only on nodejs.org');
+    expect(text).not.toMatch(/Also sent|"domain"/);
+  });
+
+  it('a known field next to an unknown one: the known in words, the unknown listed', async () => {
+    const text = await asked({ name: 'search_web', kind: 'search', rawInput: { query: 'node', domain: 'nodejs.org', Region: 'eu' } });
+    expect(text).toContain('Only on nodejs.org');
+    expect(text).toContain('"Region": "eu"');
+    expect(text).not.toContain('"domain"');
   });
 });
 

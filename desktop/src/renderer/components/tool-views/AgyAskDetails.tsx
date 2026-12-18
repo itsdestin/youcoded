@@ -66,13 +66,20 @@ export function AgyAskDetails({ tool, opened }: { tool: ToolCallState; opened: b
   // The one argument that changes what an approved write does to a file that is already there.
   const replaces = tool.toolName === 'Write' && listed.Overwrite === true;
   if (replaces) delete listed.Overwrite;
+  // WHY these two in words: they are agy's own (recorded 1.6.0) and say plainly what the step does; listed raw they read as code.
+  const appends = tool.toolName === 'Write' && listed.Append === true;
+  if (appends) delete listed.Append;
+  const site = tool.toolName === 'WebSearch' && typeof listed.domain === 'string' && listed.domain.trim() ? listed.domain.trim() : '';
+  if (site) delete listed.domain;
   const extra = Object.keys(listed).length > 0 ? JSON.stringify(listed, null, 2) : '';
-  if (!main && !extra && !unboxed && !replaces) return null;
+  if (!main && !extra && !unboxed && !replaces && !appends && !site) return null;
   return (
     <div className="px-3 pb-2 space-y-2" data-testid="agy-ask-details">
       {main}
       {unboxed && <div className="text-xs text-fg">Runs outside Antigravity's sandbox</div>}
       {replaces && <div className="text-xs text-fg">Replaces the file if it exists</div>}
+      {appends && <div className="text-xs text-fg">Adds to the end of the file</div>}
+      {site && <div className="text-xs text-fg">Only on {site}</div>}
       {extra && (
         <div>
           <SectionLabel className="mb-1">Also sent</SectionLabel>

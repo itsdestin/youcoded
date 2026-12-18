@@ -112,6 +112,18 @@ function severalEdits(list: unknown): { edits: Array<{ old_string: string; new_s
 }
 
 /**
+ * agy's `StartLine`/`EndLine` (1-based, both lines included; recorded 1.6.0) as a Read's `offset`/`limit`. Null when either is there but is
+ * not a whole number of 1 or more, or the end is before the start: the card then lists them as they came.
+ */
+function lineRange(start: unknown, end: unknown): { offset: number; limit?: number } | null {
+  const line = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1;
+  if ((start !== undefined && !line(start)) || (end !== undefined && !line(end)) || (start === undefined && end === undefined)) return null;
+  const from = (start as number | undefined) ?? 1;
+  if (end === undefined) return { offset: from };
+  return (end as number) < from ? null : { offset: from, limit: (end as number) - from + 1 };
+}
+
+/**
  * Name and input in the vocabulary our tool cards already draw: tools known by name first (tool-shapes.ts), then by ACP `kind`.
  * Anything else, and any call whose one telling argument is missing, keeps agy's tool name and raw arguments: an approval must
  * never show an empty command, page or file.
@@ -157,7 +169,11 @@ export function toolShape(call: AcpToolCallFields): { toolName: string; toolInpu
     }
     case 'read': {
       const file = pick('Path', 'path', 'AbsolutePath', 'TargetFile');
-      return file && isOneOf('read_file', 'view_file') ? { toolName: 'Read', toolInput: withOthers(call, [file.key], { file_path: file.value }) } : unknownToolShape(call);
+      if (!file || !isOneOf('read_file', 'view_file')) return unknownToolShape(call);
+      // WHY as Claude Code's offset/limit: the Read card already words those on its heading ("lines 1-300"), so agy's range reads the
+      // same and never lands in "Also sent" as {"EndLine": 300, "StartLine": 1} (owner's dev window, 2026-12-18).
+      const range = lineRange(raw.StartLine, raw.EndLine);
+      return { toolName: 'Read', toolInput: withOthers(call, [file.key, ...(range ? ['StartLine', 'EndLine'] : [])], { file_path: file.value, ...range }) };
     }
     case 'fetch': {
       const url = pick('Url', 'url', 'URL');
