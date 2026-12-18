@@ -16,13 +16,15 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
   const home = tempDir();
   dirs.push(home);
   const calls: string[] = [];
-  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, whileInstalling: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>(), updateTo: undefined as string | undefined, updateCode: 0 };
+  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, whileInstalling: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>(), updateTo: undefined as string | undefined, updateCode: 0, helpListsUpdate: true };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const run: AgyRunner = async (_program, args, env) => {
     calls.push(args[0] === 'plugin' ? args[1] : args[0]);
     agy.homes.add(env.HOME);
     if (args[0] === '--version') return ok(`${agy.version}\n`);
     // `agy update`: its own words on 1.6.0 (from the program's text): "Update successful! Please restart agy." / "You are already on the latest version."
+    // `agy --help`: Go's usage text, then "Available subcommands:" (1.6.0). An older agy may not list `update`.
+    if (args[0] === '--help') return { code: 0, stdout: '', stderr: `Usage of agy:\n  --continue  Continue\n\nAvailable subcommands:\n  acp             Start the ACP server\n${agy.helpListsUpdate ? '  update          Update CLI\n' : ''}  usage           Show account quota usage\n` };
     if (args[0] === 'update') {
       if (agy.updateCode) return { code: agy.updateCode, stdout: '', stderr: 'failed to check for updates' };
       if (agy.updateTo) { agy.version = agy.updateTo; return ok('Update successful! Please restart agy.\n'); }
@@ -120,7 +122,7 @@ describe('AgyReporterPlugin', () => {
     const r = rig([], { agyVersion: '1.5.29' });
     r.agy.updateTo = '1.6.0';
     await r.chat();
-    expect(r.calls).toEqual(['--version', 'update', '--version', 'list', 'install']);
+    expect(r.calls).toEqual(['--version', '--help', 'update', '--version', 'list', 'install']);
     expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
   });
 
@@ -134,6 +136,22 @@ describe('AgyReporterPlugin', () => {
       expect(r.count('update')).toBe(1);
       expect(r.installs()).toBe(0);
     }
+  });
+
+  it('runs `agy update` only when that Antigravity\'s own help lists it; otherwise it says plainly that it needs updating', async () => {
+    const r = rig([], { agyVersion: '1.5.20' });
+    r.agy.helpListsUpdate = false;
+    r.agy.updateTo = '1.6.0';
+    const plugin = await r.chat();
+    expect(r.count('--help')).toBe(1);
+    expect(r.count('update')).toBe(0);
+    expect(r.installs()).toBe(0);
+    expect(await plugin.status()).toMatchObject({ oldAntigravity: '1.5.20' });
+  });
+
+  it('a new enough Antigravity says nothing about its version', async () => {
+    const r = rig([ours()]);
+    expect(await (await r.chat()).status()).toEqual({ accepted: true, installed: true, enabled: true });
   });
 
   it('never asks for an update where the person switched Antigravity\'s updates off', async () => {

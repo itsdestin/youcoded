@@ -245,6 +245,18 @@ describe('the plugin on the Settings card', () => {
     expect(document.body).toHaveTextContent("It's added with your first Antigravity chat.");
   });
 
+  it('an Antigravity too old for the plugin, that could not be updated from here, is said plainly, with Google\'s install page', async () => {
+    const openExternal = vi.fn();
+    (window as any).claude.shell = { openExternal };
+    plugin = { accepted: true, installed: false, enabled: false, oldAntigravity: '1.5.20' };
+    await show();
+    expect(within(headerButtons()).queryByRole('button', { name: /^(Add|Switch) plugin/ })).toBeNull();
+    await press('About Antigravity');
+    expect(document.body).toHaveTextContent('Antigravity needs updating for the YouCoded plugin. This is version 1.5.20; the plugin needs 1.5.30 or newer.');
+    await press('Open install page', headerButtons());
+    expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started#setup');
+  });
+
   it('a failure is said on the card with what was said, and the button stays true', async () => {
     const { container } = await show();
     answer = { ok: false, reason: 'failed', detail: 'agy plugin uninstall: no room' };

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog } from './ui';
 import { noteAgyPluginHere } from '../state/agy-notice';
 import { useScreenOpen } from '../shoot-mode';
-import type { AgyReporterResult, AgyReporterStatus } from '../../shared/agy-notice';
+import { AGY_PLUGIN_OLDEST, type AgyReporterResult, type AgyReporterStatus } from '../../shared/agy-notice';
+import { AGY_INSTALL_PAGE } from '../hooks/useAgyInstall';
 
 // YouCoded's optional plugin inside Antigravity, on the Antigravity settings card: is it there, put it back, remove it.
 // WHY a header button and not a row of its own (Destin, after-walkthrough 2026-12-18, on the "YouCoded plugin added" box: "this is
@@ -66,17 +67,22 @@ export function useAgyPlugin(shown: boolean): AgyPlugin {
 
   // The state stays readable: the button names what pressing it does, and so says what is there now; the (i) says it in a sentence.
   let state: string;
-  let press: { label: string; verb: 'add' | 'remove' } | null = null;
+  let press: { label: string; verb: 'add' | 'remove' | 'page' } | null = null;
   if (plugin === null || plugin.installed === null) state = "Couldn't check the YouCoded plugin.";
   else if (plugin.installed && plugin.enabled) { state = 'The YouCoded plugin is added.'; press = { label: 'Remove plugin', verb: 'remove' }; }
-  else if (!plugin.accepted) state = "The YouCoded plugin isn't added yet. It's added with your first Antigravity chat.";
+  else if (plugin.oldAntigravity) {
+    // WHY Google's page and not Install Antigravity: Google's installer leaves an agy that is already there alone ("already installed"), so it
+    // cannot update one. This Antigravity's own help lists no `update` (or its updates are switched off); its background updater may still come.
+    state = `Antigravity needs updating for the YouCoded plugin. This is version ${plugin.oldAntigravity}; the plugin needs ${AGY_PLUGIN_OLDEST} or newer.`;
+    press = { label: 'Open install page', verb: 'page' };
+  } else if (!plugin.accepted) state = "The YouCoded plugin isn't added yet. It's added with your first Antigravity chat.";
   else if (plugin.installed) { state = 'The YouCoded plugin is switched off in Antigravity.'; press = { label: 'Switch plugin on', verb: 'add' }; }
   else { state = "The YouCoded plugin isn't added."; press = { label: 'Add plugin', verb: 'add' }; }
 
   const button = working
     ? <Button variant="secondary" size="sm" disabled>{working === 'add' ? 'Adding plugin…' : 'Removing plugin…'}</Button>
     : press && (
-      <Button variant="secondary" size="sm" onClick={() => (press.verb === 'remove' ? setAsking(true) : void run('add'))}>{press.label}</Button>
+      <Button variant="secondary" size="sm" onClick={() => { if (press.verb === 'page') void window.claude.shell.openExternal(AGY_INSTALL_PAGE); else if (press.verb === 'remove') setAsking(true); else void run('add'); }}>{press.label}</Button>
     );
   // Same small window as Sign out's question (AntigravityBlock.tsx); adding back needs no question.
   const dialog = (

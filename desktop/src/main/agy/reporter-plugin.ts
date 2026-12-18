@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgyNotice, AgyReporterResult, AgyReporterStatus } from '../../shared/agy-notice';
+import { AGY_PLUGIN_OLDEST, type AgyNotice, type AgyReporterResult, type AgyReporterStatus } from '../../shared/agy-notice';
 import { atomicWrite } from '../atomic-write';
 import { buildAgyEnv } from './acp-client';
 import { isRecord } from './acp-types';
@@ -22,7 +22,7 @@ export const REPORTER_STATE_FILE = 'agy-reporter.json';
  * The oldest Antigravity the plugin is used with. From its own change list: before 1.5.30 a hook's plain `{}` could count as a refusal,
  * before 1.5.25 a failing hook blocked the tool, before 1.5.22 a hook was not told the result or whose sub-agent it ran in.
  */
-const OLDEST_AGY = '1.5.30';
+const OLDEST_AGY = AGY_PLUGIN_OLDEST;
 /**
  * SWITCH: false = never installed on Windows. WHY: there the hook runs in the foreground (Antigravity waits for it) and has never been
  * run on a Windows computer. Before turning this on, run it there and make WINDOWS_COMMAND return at once, as POSIX_COMMAND does.
@@ -154,6 +154,8 @@ export class AgyReporterPlugin {
   private readonly stateFile: string;
   /** WHY once per app run: a failed or pointless update must not run again before every chat. */
   private updateAsked = false;
+  /** The version the last check read, when it was too old for the plugin (status() says so; no program is started for it). */
+  private tooOldSeen: string | null = null;
 
   constructor(private readonly opts: AgyReporterPluginOptions) { this.stateFile = path.join(opts.youcodedDir, REPORTER_STATE_FILE); }
 
@@ -175,7 +177,7 @@ export class AgyReporterPlugin {
     const accepted = !!(await this.readState()).accepted;
     try {
       const found = await this.inTurn(async () => this.find(await this.findAgy()));
-      return { accepted, installed: !!found, enabled: !!found && found.enabled !== false };
+      return { accepted, installed: !!found, enabled: !!found && found.enabled !== false, ...(this.tooOldSeen ? { oldAntigravity: this.tooOldSeen } : {}) };
     } catch { return { accepted, installed: null, enabled: null }; /* benign: the null IS the report that we could not ask */ }
   }
 
@@ -259,16 +261,23 @@ export class AgyReporterPlugin {
    * their choice. A failed update only leaves the plugin out, as before; it is logged by kind.
    */
   private async currentVersion(agy: string): Promise<string> {
-    const version = await this.agyVersion(agy);
+    const version = await this.seen(await this.agyVersion(agy));
     if (!olderThan(version, OLDEST_AGY) || this.updateAsked || !this.mayUpdate()) return version;
     this.updateAsked = true;
+    // WHY its own help first: `update` was seen only in 1.6.0's help, and this runs only on versions older than 1.5.30, which nobody here
+    // has inspected. An agy that does not list it is left to its own background updater; Settings says it needs updating (oldAntigravity).
+    // `--help` is Go's flag handling, which every version answers with its usage and the list of its commands.
+    const help = await this.command(agy, ['--help']).catch(() => null /* benign: unknown means no update is run */);
+    if (!help || !/^\s*update\s/m.test(`${help.stdout}\n${help.stderr}`)) return version;
     const updated = await this.command(agy, ['update'], UPDATE_TIMEOUT_MS).catch((error: unknown) => {
       this.opts.log?.('antigravity could not be asked to update', { error: failureKind(error) });
       return null;
     });
     if (updated && updated.code !== 0) this.opts.log?.('antigravity update did not finish', { error: failureKind(new AgyCommandError('update', updated)) });
-    return this.agyVersion(agy);
+    return this.seen(await this.agyVersion(agy));
   }
+
+  private seen(version: string): string { this.tooOldSeen = olderThan(version, OLDEST_AGY) ? version : null; return version; }
 
   private mayUpdate(): boolean {
     const off = (this.opts.parentEnv ?? process.env).AGY_CLI_DISABLE_AUTO_UPDATE?.trim().toLowerCase();
