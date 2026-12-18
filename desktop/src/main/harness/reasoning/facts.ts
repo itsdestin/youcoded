@@ -4,7 +4,7 @@
 // WHY (plan §1a): the catalogs used to be reduced to one "reasons: yes/no" flag that nothing read.
 // The level list, the default level and "can it be switched off" were thrown away at download time.
 // Ported from pi `thinkingLevelMap` / opencode's variant table (level lists) and Hermes
-// `anthropic_adapter.py` (which Claude families cannot be switched off).
+// `https://github.com/NousResearch/hermes-agent/blob/main/agent/anthropic_adapter.py` (which Claude families cannot be switched off).
 import type { ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
 import { isReasoningLevel } from '../../../shared/reasoning-types';
 import { normalizeLevels } from './effort';
@@ -13,7 +13,7 @@ function isObj(x: unknown): x is Record<string, any> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
-// ---- Claude families (Hermes anthropic_adapter.py:100-110) ----------------------------------
+// ---- Claude families (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/anthropic_adapter.py:100-110) ----------------------------------
 // Thinking is mandatory: `thinking:{type:"disabled"}` answers HTTP 400. A missing entry here 400s the
 // turn; a spurious one only leaves thinking on, so when in doubt a family belongs in this list.
 const MANDATORY_THINKING = ['claude-fable', 'claude-mythos', 'claude-opus-5-5', 'claude-opus-5.5'];

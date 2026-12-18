@@ -17,7 +17,7 @@
 // - OpenRouter: the model's published maximum too (Destin, 2026-12-18: the old fixed 32,000 ceiling is gone —
 //   it cut off long code replies, e.g. the South Park request). The reason the ceiling existed, OpenRouter
 //   holding credit for the whole allowance up front, is now handled where it happens: a 402 "can only afford N"
-//   is retried ONCE at N (affordableTokensFrom402 below; Hermes agent/turn_recovery.py _clamp_to_affordable_budget).
+//   is retried ONCE at N (affordableTokensFrom402 below; Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py _clamp_to_affordable_budget).
 //   32,000 stays only as the guess for a model the catalog has no maximum for (opencode OUTPUT_TOKEN_FALLBACK).
 // - Local engine and custom endpoints: up to 32,000 (was 16,000) when the window allows — never more than
 //   half the window, so a small local model keeps room for the conversation. Never above the model's own published maximum.
@@ -45,7 +45,7 @@ export function outputCapFor(type: ProfileProviderType | null | undefined, publi
 }
 
 /** The most a thinking budget may take: half the cap, leaving at least 1,024 for the answer.
- *  WHY (opencode protocols/shared.ts fitThinkingBudget: "thinking counts against the output limit, so a budget
+ *  WHY (opencode https://github.com/sst/opencode/blob/dev/packages/ai/src/protocols/shared.ts fitThinkingBudget: "thinking counts against the output limit, so a budget
  *  near it leaves the answer, a tool call, or a summary without room"; pi: keep >= 1,024 for the reply).
  *  The reasoning layer uses this for local llama.cpp's `thinking_budget_tokens`. A cap too small to leave
  *  1,024 for the answer gets a budget of 0 — better no thinking than no answer. */
@@ -55,7 +55,7 @@ export function thinkingBudgetFor(cap: number): number {
 }
 
 /** Output cap for retry number `attempt` (1-based) after a cut-off, never above the model's own maximum.
- *  Hermes agent/turn_truncation.py boosted_output_cap: min(max(base * 2^n, cap), max(32768, 2 * cap)), then the
+ *  Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_truncation.py boosted_output_cap: min(max(base * 2^n, cap), max(32768, 2 * cap)), then the
  *  model limit. `base` is the configured cap, `cap` the cap the failed request actually used (they differ when it
  *  was clamped to the window). Already at the model limit: doubling cannot help, so the cap comes back as-is. */
 export function boostedOutputCap(base: number, attempt: number, modelMax?: number | null, cap: number = base): number {
@@ -71,7 +71,7 @@ export function boostedOutputCap(base: number, attempt: number, modelMax?: numbe
 /** OpenRouter's credit-limited 402 names how many tokens the balance covers: "...You requested up to 65536
  *  tokens, but can only afford 56272. To increase, visit .../settings/credits" (Hermes's affordable-402
  *  main-loop test quotes this wording; regex and the 64-token margin / 512-token floor are
- *  Hermes agent/auxiliary_client.py _affordable_max_tokens_from_error). Returns the cap to retry with, or null
+ *  Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/auxiliary_client.py _affordable_max_tokens_from_error). Returns the cap to retry with, or null
  *  when the message names no count or the budget is too small to be useful (then it is a real out-of-credit). */
 const AFFORDABLE_TOKENS = /can only afford\s+([0-9][0-9,]*)/i;
 const AFFORDABLE_MARGIN_TOKENS = 64;
@@ -87,7 +87,7 @@ export function affordableTokensFrom402(message: string): number | null {
 
 /** "max_tokens too large": the prompt fits but prompt + requested output does not. Returns the output tokens
  *  the provider says are available, or null when the message is not one of these (or says only that the prompt is
- *  too long, which is a different fix: summarise). Wordings and order follow Hermes agent/model_metadata.py
+ *  too long, which is a different fix: summarise). Wordings and order follow Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/model_metadata.py
  *  parse_available_output_tokens_from_error, trimmed to the shapes with a number we can use. */
 const OUTPUT_CAP_SIGNALS: string[][] = [
   ['max_tokens', 'available_tokens'], ['max_tokens', 'available tokens'],
@@ -130,7 +130,7 @@ export function availableOutputTokensFromError(message: string): number | null {
 }
 
 /** The cap to retry with after "max_tokens too large": the provider's number less a small margin (Hermes
- *  turn_overflow.py _clamp_output_cap subtracts 64), never raising the cap that just failed. */
+ *  https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_overflow.py _clamp_output_cap subtracts 64), never raising the cap that just failed. */
 export function clampedRetryCap(available: number, failedCap: number): number | null {
   const safe = Math.max(1, available - 64);
   return safe < failedCap ? safe : null;

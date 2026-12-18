@@ -1,8 +1,8 @@
 // The effort ladder: clamp an unsupported level, find the lowest level a model allows, and read
 // the level list out of a provider's error message.
 //
-// Ported from Hermes `agent/reasoning_effort.py` (clamp_effort, rejection_listed_efforts) and pi
-// `ai/src/models.ts` (getSupportedThinkingLevels). The clamp rule is Hermes's: an unsupported level
+// Ported from Hermes `https://github.com/NousResearch/hermes-agent/blob/main/agent/reasoning_effort.py` (clamp_effort, rejection_listed_efforts) and pi
+// `https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/models.ts` (getSupportedThinkingLevels). The clamp rule is Hermes's: an unsupported level
 // goes to the nearest WEAKER supported level, never to "off" (it would silently switch thinking
 // off) and never upward (a clamp must never raise cost).
 import { REASONING_LEVELS, isReasoningLevel, type EffortLevel, type ReasoningFacts, type ReasoningLevel } from '../../../shared/reasoning-types';

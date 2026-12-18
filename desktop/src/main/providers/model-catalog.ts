@@ -300,7 +300,7 @@ export class ModelCatalog {
         if (typeof row.cost.cache_read === 'number') m.pricing.cacheRead = row.cost.cache_read;
         if (typeof row.cost.cache_write === 'number') m.pricing.cacheWrite = row.cost.cache_write;
         // WHY (plan §5): models.dev publishes the long-prompt rate as cost.context_over_200k (opencode
-        // config/provider.ts); the status bar prices a request over 200k tokens at it. Same never-guess rule: only published fields.
+        // https://github.com/sst/opencode/blob/dev/packages/schema/src/config/provider.ts); the status bar prices a request over 200k tokens at it. Same never-guess rule: only published fields.
         const long = row.cost.context_over_200k;
         if (isObj(long) && typeof long.input === 'number' && typeof long.output === 'number') {
           const tier: NonNullable<NonNullable<CatalogModel['pricing']>['tiers']>[number] = { aboveTokens: 200_000, in: long.input, out: long.output };

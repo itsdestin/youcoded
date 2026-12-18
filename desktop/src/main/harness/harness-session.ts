@@ -3393,7 +3393,7 @@ export class HarnessSession extends EventEmitter {
           // That is a normal quiet ending - the finished report starts the next turn - not a failed reply.
           if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
-          // Retry cost guard (plan decisions; Hermes empty_response_guard.py): record this empty attempt so a re-ask that
+          // Retry cost guard (plan decisions; Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/empty_response_guard.py): record this empty attempt so a re-ask that
           // cannot help (two proven zero-output empties in a row) or costs too much (>= $0.25 per attempt, budget 1) stops.
           emptyGuard.record({ model: turnModelId, finishReason: step.finishReason ?? 'undefined',
             usagePresent: !!step.measuredUsage && step.usage.inputTokens > 0,
@@ -4827,7 +4827,7 @@ export class HarnessSession extends EventEmitter {
         const spent = spend?.() ?? null; this.attemptSpend = null;
         if (spent) { this.failedAttemptUsage.inputTokens += spent.inputTokens; this.failedAttemptUsage.outputTokens += spent.outputTokens; }
         // A refused thinking level: learn the levels the route accepts and re-run the step once at the
-        // nearest one (reasoning/session-policy.ts noteRejection; Hermes turn_recovery.py:659).
+        // nearest one (reasoning/session-policy.ts noteRejection; Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py:659).
         if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
         if (waitMs === null) throw err;

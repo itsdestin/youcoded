@@ -33,7 +33,7 @@
 //  - plain-text thinking (DeepSeek, OpenRouter text, local, custom): the thinking is
 //    carried into the next request and the model is told to stop deliberating;
 //  - signed or encrypted thinking (Claude, ChatGPT: a cut-off block cannot be sent
-//    back): retry ONCE with thinking off and a boosted cap (Hermes turn_truncation.py);
+//    back): retry ONCE with thinking off and a boosted cap (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_truncation.py);
 //  - a second thinking-only cut-off ends the turn with a plain message ('thinking_exhausted').
 // WHY the thinking rides in a history-only note and not as a reasoning part: the
 // accepted-history store only publishes assistant parts it can trace to transcript

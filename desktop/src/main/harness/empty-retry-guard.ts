@@ -1,6 +1,6 @@
 // Retry cost guard for EMPTY replies (plan decisions: "Retry cost guard as Hermes"; §3 item 4).
 //
-// Ported from Hermes agent/empty_response_guard.py (MIT, a16b96b1). An empty reply is re-asked, and every re-ask
+// Ported from Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/empty_response_guard.py (MIT, a16b96b1). An empty reply is re-asked, and every re-ask
 // bills the whole prompt again. Two guards, both failing OPEN (missing usage or any generated tokens never classify):
 //  1. Deterministic empty: two empties in a row, same model and finish reason, both with usage present and ZERO
 //     output (reasoning counts as output) -> stop retrying at once; the same request will answer the same way.

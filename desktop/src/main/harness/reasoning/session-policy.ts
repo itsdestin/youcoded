@@ -92,7 +92,7 @@ export class SessionReasoning {
 
   /**
    * A failed request: was it the provider refusing the thinking level we sent? If so, remember which
-   * levels the route accepts (Hermes turn_recovery.py:659 — read them from the message, else drop the
+   * levels the route accepts (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py:659 — read them from the message, else drop the
    * refused level and everything stronger) and answer true ONCE so the caller retries the step.
    * A second refusal at a different level is allowed to learn again; the same level is never retried,
    * so a refusal that does not change the request ends the turn with the provider's own error.

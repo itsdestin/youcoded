@@ -2,11 +2,11 @@
 // retry per step with a lowered cap; a second refusal is the real error (the existing low-credit or failure card).
 //
 //  - OpenRouter 402 "...You requested up to 65536 tokens, but can only afford 56272": the account HAS credit, the
-//    reply allowance was too large. Retry at the affordable number (Hermes turn_recovery.py _clamp_to_affordable_budget).
+//    reply allowance was too large. Retry at the affordable number (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py _clamp_to_affordable_budget).
 //    The fixed 32k ceiling that used to prevent this refusal is gone (output-cap.ts), so this is what keeps a long
 //    allowance from turning into a "not enough credit" error on a small balance.
 //  - "max_tokens too large" (prompt fits, prompt + reply allowance does not): retry with the room the provider says
-//    is left (Hermes turn_overflow.py _clamp_output_cap).
+//    is left (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_overflow.py _clamp_output_cap).
 import { affordableTokensFrom402, availableOutputTokensFromError, clampedRetryCap } from '../providers/output-cap';
 
 export interface CapRetry { cap: number; reason: 'afford-402' | 'too-large' }

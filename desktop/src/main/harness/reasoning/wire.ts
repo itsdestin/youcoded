@@ -148,7 +148,7 @@ function google(facts: ReasoningFacts, plan: Plan, max: number | undefined): Rea
 // ---- OpenRouter ------------------------------------------------------------------------------
 // `reasoning:{effort}`; "off" = effort "none" (facts.canTurnOff already limits it to models that list it).
 // Claude through OpenRouter gets NO `reasoning` field at all: any such field makes OpenRouter emit
-// `thinking:disabled`, a 400 on tool-continuation turns (Hermes openrouter/__init__.py:183, #42991).
+// `thinking:disabled`, a 400 on tool-continuation turns (Hermes https://github.com/NousResearch/hermes-agent/blob/main/plugins/model-providers/openrouter/__init__.py:183, #42991).
 // Its effort travels as the top-level `verbosity`, which OpenRouter maps to Anthropic's output_config.effort (#43432).
 // The openai-compatible client sends unknown keys of providerOptions.openrouter verbatim and reads
 // `textVerbosity` as `verbosity`.
@@ -164,7 +164,7 @@ function openrouter(plan: Plan, modelId: string): ReasoningProviderOptions {
 // ---- DeepSeek, Kimi and other custom endpoints -----------------------------------------------
 // `reasoning_effort` (the SDK's `reasoningEffort`, read under the fixed key `openaiCompatible`).
 // DeepSeek and Moonshot also want `thinking:{type}` every request, and Moonshot 400s when both a
-// toggle and an effort are sent (Hermes reasoning_effort.py thinking_toggle_extras), so for those
+// toggle and an effort are sent (Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/reasoning_effort.py thinking_toggle_extras), so for those
 // "off" is the toggle alone.
 const TOGGLE_FAMILY = /deepseek|kimi|moonshot/i;
 function compatible(plan: Plan, modelId: string, optionsKey: string | undefined): ReasoningProviderOptions {

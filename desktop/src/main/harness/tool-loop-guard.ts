@@ -1,5 +1,5 @@
 // Repeated-tool-call guard (recovery piece, 2026-12-18; ported from Hermes
-// agent/tool_guardrails.py). Pure: the tool loop keeps the window, this judges it.
+// https://github.com/NousResearch/hermes-agent/blob/main/agent/tool_guardrails.py). Pure: the tool loop keeps the window, this judges it.
 //
 // BEFORE: the third identical call in a row raised a "keep repeating?" question to the
 // person (or, with nobody to ask, failed the call), and a loop that ALTERNATED calls

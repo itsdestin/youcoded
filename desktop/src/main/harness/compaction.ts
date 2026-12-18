@@ -406,7 +406,7 @@ export function hasSummaryHeadings(text: string): boolean {
 /** Appended to the instruction for the one re-ask (opencode compaction.ts NUDGE). */
 export const SUMMARY_NUDGE = 'The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.';
 
-/** The summariser's copy of a span without any thinking (pi compaction/utils.ts serializeConversation omits it).
+/** The summariser's copy of a span without any thinking (pi https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/src/core/compaction/utils.ts serializeConversation omits it).
  *  WHY: reasoning is the model's private working notes, often opaque ciphertext that costs tokens and says nothing a
  *  reader of a summary needs; the summary is of what was said and done. Returns the same message objects when nothing
  *  changes. Only the request copy — accepted history is never rewritten. */

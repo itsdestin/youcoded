@@ -1,6 +1,6 @@
 // "Is this provider error really 'the conversation is too long for the window'?" — the wording table.
 //
-// Ported from pi-mono packages/ai/src/utils/overflow.ts (MIT, fae6210, 2026-12-18): about 28 provider-labelled
+// Ported from pi-mono https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/utils/overflow.ts (MIT, fae6210, 2026-12-18): about 28 provider-labelled
 // patterns, rate-limit lookalikes excluded, plus the two overflows a provider never reports as an error.
 // WHY (plan §4): ours matched a handful of exact sentences, so every provider not in that handful (xAI, Google,
 // Groq, Together, llama.cpp, LM Studio, Kimi, Mistral variants ...) showed a red "failed" card instead of
