@@ -11,7 +11,7 @@ import os from 'os';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, PERSONAL_KEPT_HERE, conflictCopyName, isNeverSyncPath } from './guards';
+import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, PERSONAL_KEPT_HERE, conflictCopyName, isNeverSyncPath, isPersonalKeptHere } from './guards';
 import { nextGcCounter } from './gc-policy';
 import { GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { matchGitCorruption, isNetworkFailureStderr, stderrTail, REPO_CORRUPT_ERROR_CODE } from '../sync-error-classifier';
@@ -910,6 +910,12 @@ export class GitTransport implements SyncTransport {
         this.assertLocalOk(space, 'ls-files', staged);
         const sides = new Set(staged.stdout.split('\0').filter(Boolean).map((e) => e.split(/\s+/)[2]));
         if (sides.size === 0) throw new Error(`no conflict stages listed for ${rel}`);
+        if (space.kind === 'personal' && isPersonalKeptHere(rel)) {
+          // WHY: a computer on an older build changed a file this one already took out of the sync copy. It stays out: the repo keeps the
+          // removal, and this computer's own bytes (held across the pull, holdUnmanaged) go back at their own name, never as a "(from …)" copy.
+          this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '--ignore-unmatch', '--', rel]));
+          continue;
+        }
         if (isNeverSyncPath(rel)) {
           // WHY: a "(from …)" copy of a secret would be a NEW file carrying
           // this device's secret into the merge commit. The repo takes the
@@ -1007,6 +1013,14 @@ export class GitTransport implements SyncTransport {
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
     const add = await this.git(space, ['add', '-A']);
     if (add.code !== 0) return add;
+    if (space.kind === 'personal') {
+      // WHY: ignoring a folder does not take back what git already tracks, so records and names an earlier build sent kept travelling. Taking
+      // them out of the index (never off the disk) makes the next commit remove them from the sync copy. Every pull stages first, so a
+      // computer has taken its own copies out before another computer's removal can reach it, and git then leaves its files alone.
+      const kept = await this.git(space, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...PERSONAL_KEPT_HERE.map((d) => d.slice(0, -1))]);
+      // Not lock-benign either way: callers treat a non-zero result like a lost `add` race, and must not commit the leftovers' changes.
+      if (kept.code !== 0) return kept;
+    }
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
     const secret = staged.stdout.split('\0').filter((rel) => rel && isNeverSyncPath(rel));
@@ -1075,7 +1089,8 @@ export class GitTransport implements SyncTransport {
         if (bytes === null) { if (now !== null) await fs.promises.rm(full); continue; }
         if (now !== null && now.equals(bytes)) continue;
         let target = full;
-        if (now !== null && !isNeverSyncPath(rel)) {
+        // WHY kept-here files too: they no longer sync, so the remote's bytes are not "theirs" to keep; this computer's stay at their name.
+        if (now !== null && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel))) {
           const copyRel = this.freeCopyName(space, rel);
           copies.push(copyRel);
           target = path.join(space.root, copyRel);

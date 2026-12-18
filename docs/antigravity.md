@@ -128,9 +128,14 @@ show (`renderer/state/phone-actions.ts`). Compact's limit uses the same fallback
 
 - YouCoded's own copy, the source of truth for display, search and Resume: `~/.youcoded/antigravity-sessions/<slug>/<id>.jsonl`
   (`store.ts`; header = agy's conversation id, model, thinking level, mode, title). agy's private store is never read.
-- **No sync in v1** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize; records stay in
-  `~/YouCoded/Personal/Conversations/antigravity/`, kept out of the Personal space's git (`sync-spaces/guards.ts`
-  `PERSONAL_KEPT_HERE`). Why: reopening on another computer used the first computer's folder path and failed with a false
+- **No sync in v1** (`syncsTranscript: false`): no copy at turn end, no flush, no sweep, no materialize. Nothing about the chat leaves the
+  computer through sync: its record (folder, tags, note) in `~/YouCoded/Personal/Conversations/antigravity/`, its name in
+  `ConversationNames/antigravity/` and any `Handoffs/antigravity/` are kept out of the Personal space's git and out of the daily cloud backup
+  (`sync-spaces/guards.ts` `PERSONAL_KEPT_HERE`, `daily-backup.ts` `backupExcludes`). Files an earlier build already sent are taken out of the
+  sync copy at the next sync (`git-transport.ts` `stageAll`, `git rm --cached`: off the index, never off the disk); a change to one from a
+  computer still on such a build stays out too, and this computer's copy keeps its bytes. Destin (2026-12-18): not even the name travels.
+  Known: a computer still on a build from before this change, receiving the removal, loses its own copies of those files (only test builds of
+  this branch ever sent them). Why: reopening on another computer used the first computer's folder path and failed with a false
   "couldn't start"; a new chat takes no hold, so two computers could write one chat and the larger file would silently win; a
   refused message could come back. Destin (2026-12-16): v1 ships before chats move between devices (Mesh).
 

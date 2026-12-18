@@ -50,14 +50,22 @@ export const DEFAULT_IGNORES: string[] = [
 ];
 
 /**
- * Personal-space folders that stay on this computer: the chat records of a provider whose conversations are not copied to other computers
- * (PROVIDER_CAPS.syncsTranscript false; today Antigravity). WHY: another computer could neither show nor open such a chat. WHY only providers
- * that have a conversation file: one without (a terminal) has no records to keep. gitignore syntax; the inner "/" anchors it to the space root.
- * Written to the Personal space's info/exclude only (git-transport init). Records an earlier build already sent stay tracked, and need no clean-up.
+ * Personal-space folders that stay on this computer: everything of a provider whose conversations are not copied to other computers
+ * (PROVIDER_CAPS.syncsTranscript false; today Antigravity): its records (folder, tags, note), its names and any hand-off receipt.
+ * WHY: another computer could neither show nor open such a chat, and Destin does not want even its name to travel (after-walkthrough
+ * 2026-12-18, "i dont like"). WHY only providers that have a conversation file: one without (a terminal) has no records to keep.
+ * gitignore syntax; the inner "/" anchors it to the space root. Written to the Personal space's info/exclude only (git-transport init). What an
+ * earlier build already sent is taken out of the sync copy at the next sync, leaving the files on disk (git-transport stageAll).
  */
 export const PERSONAL_KEPT_HERE: string[] = (Object.keys(PROVIDER_CAPS) as Array<keyof typeof PROVIDER_CAPS>)
   .filter((p) => !PROVIDER_CAPS[p].syncsTranscript && PROVIDER_CAPS[p].hasTranscriptFile)
-  .map((p) => `Conversations/${p}/`);
+  .flatMap((p) => [`Conversations/${p}/`, `ConversationNames/${p}/`, `Handoffs/${p}/`]);
+
+/** True for a Personal-space path inside one of those folders (or the folder itself). Forward or back slashes. */
+export function isPersonalKeptHere(relPath: string): boolean {
+  const rel = relPath.replace(/\\/g, '/');
+  return PERSONAL_KEPT_HERE.some((dir) => rel === dir.slice(0, -1) || rel.startsWith(dir));
+}
 
 /** Bare folder names DEFAULT_IGNORES skips wherever they appear ('build/' →
  *  'build'). WHY: the sync watcher's `ignored` check is synchronous, so it
