@@ -450,7 +450,7 @@ export class PagesStore {
         consumed.push(d.file, pageJsonCopy, dataCopy);
       } catch (cause) { reportFailure({ what: 'keep the other device\'s version of a page as a page of its own (it stays beside the page for now)', cause, where: 'pages.store' }); }
     }
-    for (const f of consumed) await fs.rm(f, { force: true }).catch(() => {});
+    for (const f of consumed) await fs.rm(f, { force: true }).catch(() => { /* benign: already gone; the next read finds nothing left to remove */ });
     return made;
   }
 
