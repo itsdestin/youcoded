@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
-import { AGY_INSTALL_SCRIPT_POSIX, AGY_INSTALL_SCRIPT_WINDOWS, agyInstallPaths, agyInstallerCommand, findAgyProgram, runAgyInstaller, type InstallRun } from '../src/main/agy/install';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { AGY_INSTALL_SCRIPT_POSIX, AGY_INSTALL_SCRIPT_WINDOWS, agyInstallPaths, agyInstallerCommand, findAgyProgram, inAppInstallHere, runAgyInstaller, type InstallRun } from '../src/main/agy/install';
 import { AgyManager } from '../src/main/agy/manager';
 
 // Installing Antigravity with Google's own installer, and finding it where that installer puts it (Google's getting-started and
@@ -39,14 +39,16 @@ describe('findAgyProgram', () => {
 });
 
 describe("Google's installer command", () => {
-  it('pipes install.sh to bash on Linux and macOS, with wget when there is no curl', () => {
+  it('downloads install.sh whole over https only (curl, else wget), then runs it with bash', () => {
     for (const platform of ['linux', 'darwin'] as const) {
       const c = agyInstallerCommand(platform)!;
+      const script = c.args.join(' ');
       expect(c.file).toBe('bash');
-      expect(c.args.join(' ')).toContain(AGY_INSTALL_SCRIPT_POSIX);
-      expect(c.args.join(' ')).toMatch(/curl -fsSL "\$url"/);
-      expect(c.args.join(' ')).toMatch(/wget -qO- "\$url"/);
-      expect(c.args.join(' ')).toMatch(/\| bash$/);
+      expect(script).toContain(AGY_INSTALL_SCRIPT_POSIX);
+      expect(script).toMatch(/curl --proto '=https' --tlsv1\.2 -fsSL -o "\$f" "\$url"/);
+      expect(script).toMatch(/wget --https-only -qO "\$f" "\$url"/);
+      expect(script).toMatch(/bash "\$f"/);
+      expect(script).not.toMatch(/\| bash/); // WHY: a stream cut short would already have run its first lines
     }
     expect(AGY_INSTALL_SCRIPT_POSIX).toBe('https://antigravity.google/cli/install.sh');
   });
@@ -57,6 +59,47 @@ describe("Google's installer command", () => {
     expect(AGY_INSTALL_SCRIPT_WINDOWS).toBe('https://antigravity.google/cli/install.ps1');
   });
   it('has none for a system Google does not support', () => { expect(agyInstallerCommand('freebsd')).toBeNull(); });
+});
+
+describe('where the in-app install is offered', () => {
+  it('is Linux only for now (never run on macOS or Windows)', () => {
+    expect(inAppInstallHere('linux')).toBe(true);
+    expect(inAppInstallHere('darwin')).toBe(false);
+    expect(inAppInstallHere('win32')).toBe(false);
+  });
+});
+
+// WHY POSIX only: process groups and a bash fake.
+describe.skipIf(process.platform === 'win32')('an installer that runs out of time', () => {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  // WHY: a failing run must not leave its `sleep 600` behind on a shared machine.
+  const started: number[] = [];
+  afterEach(() => { for (const pid of started.splice(0)) { try { process.kill(pid, 'SIGKILL'); } catch { /* benign: already gone */ } } });
+  it('is stopped whole, its children too, before the answer comes back', async () => {
+    const pidFile = path.join(tmp, `child-${n++}.pid`);
+    const script = path.join(tmp, `slow-${n++}.sh`);
+    // A stand-in for curl | bash | agy install: a child that would outlive a kill of the parent alone.
+    fs.writeFileSync(script, `#!/bin/bash\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`);
+    const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: 1500 });
+    await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy());
+    const child = Number(fs.readFileSync(pidFile, 'utf8'));
+    started.push(child);
+    expect(await ran).toEqual({ success: false, error: "Antigravity's installer didn't finish within 5 minutes." });
+    expect(alive(child)).toBe(false);
+  });
+  it('is stopped whole when the app closes', async () => {
+    const pidFile = path.join(tmp, `child-${n++}.pid`);
+    const script = path.join(tmp, `slow-${n++}.sh`);
+    fs.writeFileSync(script, `#!/bin/bash\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`);
+    const stop = new AbortController();
+    const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, stop: stop.signal });
+    await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy());
+    const child = Number(fs.readFileSync(pidFile, 'utf8'));
+    started.push(child);
+    stop.abort();
+    expect((await ran).success).toBe(false);
+    expect(alive(child)).toBe(false);
+  });
 });
 
 describe('runAgyInstaller', () => {
@@ -81,6 +124,23 @@ describe('runAgyInstaller', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/^bash was not found/);
   });
+  it("picks PowerShell's own sentence out of its error record, not the `+ FullyQualifiedErrorId` line", async () => {
+    const stderr = [
+      'Invoke-Install : Fatal: Failed to download release manifest from https://example/manifests/windows_amd64.json. Network or DNS issue?',
+      'At line:150 char:5',
+      '+     Invoke-Install $args',
+      '+     ~~~~~~~~~~~~~~~~~~~~',
+      '    + CategoryInfo          : NotSpecified: (:) [Write-Error], WriteErrorException',
+      '    + FullyQualifiedErrorId : Microsoft.PowerShell.Commands.WriteErrorException,Invoke-Install',
+      'Fatal: Failed to download manifest.',
+      'At line:166 char:9',
+      '+         throw "Fatal: Installation failed."',
+      '    + FullyQualifiedErrorId : Fatal: Failed to download manifest.',
+    ].join('\r\n');
+    expect(await runAgyInstaller({ platform: 'win32', run: failing({ code: 1, stderr }) })).toEqual({
+      success: false, error: 'Fatal: Failed to download release manifest from https://example/manifests/windows_amd64.json. Network or DNS issue?',
+    });
+  });
   it('refuses a system Google does not support, saying so', async () => {
     expect(await runAgyInstaller({ platform: 'freebsd', run: async () => ({ stdout: '', stderr: '' }) })).toEqual({ success: false, error: "Google's Antigravity installer doesn't support this system (freebsd)." });
   });
@@ -100,8 +160,17 @@ describe.skipIf(process.platform === 'win32')('AgyManager.install, with a fake i
     const installer = () => { runs++; return runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] } }); };
     return { installer, target, runs: () => runs };
   }
-  const manager = (home: string, installer: () => ReturnType<typeof runAgyInstaller>, accountLocked = false) =>
-    new AgyManager({ accountLocked, installer, findProgram: () => findAgyProgram({ resolveCommand: (c) => c, platform: 'linux', env: {}, home }) });
+  let noticeNeeded = false;
+  const accepts: number[] = [];
+  const reporter = {
+    plugin: {
+      accept: async () => { accepts.push(1); noticeNeeded = false; }, notice: async () => ({ needed: noticeNeeded, plugin: true }),
+      status: async () => ({ accepted: true, installed: false, enabled: false }), install: async () => ({ ok: true as const }), remove: async () => ({ ok: true as const }), beforeChat: async () => {},
+    },
+    channel: { open: async () => { throw new Error('unused'); } },
+  } as unknown as NonNullable<ConstructorParameters<typeof AgyManager>[0]['reporter']>;
+  const manager = (home: string, installer: () => ReturnType<typeof runAgyInstaller>, accountLocked = false, platform: NodeJS.Platform = 'linux') =>
+    new AgyManager({ accountLocked, installer, platform, reporter, findProgram: () => findAgyProgram({ resolveCommand: (c) => c, platform: 'linux', env: {}, home }) });
 
   it("runs the installer, then finds the program where it put it, with no restart", async () => {
     const home = freshHome();
@@ -145,6 +214,32 @@ describe.skipIf(process.platform === 'win32')('AgyManager.install, with a fake i
     const m = manager(home, fake.installer);
     expect(await Promise.all([m.install(), m.install()])).toEqual([{ success: true }, { success: true }]);
     expect(fake.runs()).toBe(1);
+  });
+
+  it('asks for the first-use notice before installing, and installs once it is accepted', async () => {
+    const home = freshHome();
+    const fake = fakeInstaller(home);
+    const m = manager(home, fake.installer);
+    noticeNeeded = true;
+    expect(await m.install()).toEqual({ success: false, notice: 'required', plugin: true });
+    expect(fake.runs()).toBe(0);
+    expect(await m.install({ noticeAccepted: true })).toEqual({ success: true });
+    expect(accepts.length).toBeGreaterThan(0);
+    expect(fake.runs()).toBe(1);
+  });
+
+  it('is not offered, and refuses, on macOS and Windows', async () => {
+    for (const platform of ['darwin', 'win32'] as const) {
+      const home = freshHome();
+      const fake = fakeInstaller(home);
+      const m = manager(home, fake.installer, false, platform);
+      expect((await m.install()).success).toBe(false);
+      expect(fake.runs()).toBe(0);
+      expect((await m.account.status()).installHere).toBeUndefined();
+    }
+    const linux = manager(freshHome(), async () => ({ success: true }));
+    await linux.findAgy(); // nothing there: observed "not installed"
+    expect((await linux.account.status()).installHere).toBe(true);
   });
 
   it('a test copy of the app never installs (it would install on the real computer)', async () => {

@@ -3584,7 +3584,7 @@ export function installShim(): void {
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
       signOut: () => invoke('antigravity:sign-out'),
-      install: () => invoke('antigravity:install'),
+      install: (opts?: { noticeAccepted?: boolean }) => invoke('antigravity:install', opts),
       pluginStatus: () => invoke('antigravity:plugin-status'),
       installPlugin: () => invoke('antigravity:plugin-install'),
       removePlugin: () => invoke('antigravity:plugin-remove'),

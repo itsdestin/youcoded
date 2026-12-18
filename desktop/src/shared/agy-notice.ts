@@ -27,7 +27,17 @@ export function agyNoticeWords(plugin: boolean | undefined): string[] {
   ];
 }
 
+/** Installing Antigravity (main/agy/install.ts). `error` = the installer's own words. `notice: 'required'` = the first-use notice must be
+ *  accepted first (installing accepts Google's terms); `plugin` = its words name the plugin. */
+export interface AgyInstallResult { success: boolean; error?: string; notice?: 'required'; plugin?: boolean }
+
 /** `installed` / `enabled` are null when Antigravity could not be asked: "unknown" must not read as "not installed". */
-export interface AgyReporterStatus { accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (Windows) */ notHere?: true }
+export interface AgyReporterStatus {
+  accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (Windows) */ notHere?: true;
+  /** The last check found this Antigravity version, too old for the plugin (needs AGY_PLUGIN_OLDEST), and it could not be updated from here. */
+  oldAntigravity?: string;
+}
+/** The oldest Antigravity the plugin works with (main/agy/reporter-plugin.ts OLDEST_AGY). */
+export const AGY_PLUGIN_OLDEST = '1.5.30';
 /** `detail` is what went wrong in Antigravity's own words, or ours when it never ran. */
 export type AgyReporterResult = { ok: true } | { ok: false; reason: 'not-accepted' | 'not-on-windows' | 'old-antigravity' | 'failed'; detail?: string };

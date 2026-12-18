@@ -1478,7 +1478,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
   const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
-  let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in' };
+  // `?agyInstallHere=0` = a Mac or Windows computer, where YouCoded links Google's install page instead of installing it.
+  const agyInstallHere = typeof location === 'undefined' || new URLSearchParams(location.search).get('agyInstallHere') !== '0';
+  let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in', ...(agyInstallHere ? { installHere: true as const } : {}) };
   let agyTimer: ReturnType<typeof setTimeout> | null = null;
   // YouCoded's plugin inside Antigravity: there by default; `?agyPlugin=removed|waiting` pins "removed" and "comes with the first chat".
   const pluginPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyPlugin') : null;
@@ -1495,10 +1497,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
     signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
     // Google's installer, faked: `?agyInstall=fail` answers with the installer's own words, as main does.
-    install: async () => {
+    install: async (_opts?: { noticeAccepted?: boolean }) => {
       await new Promise((r) => setTimeout(r, 1500));
       if (new URLSearchParams(location.search).get('agyInstall') === 'fail') return { success: false, error: 'Fatal: Could not connect to the release server to download the manifest. Please check your internet connection or firewall settings.' };
-      agyStatus = { state: 'signed-out' };
+      agyStatus = { state: 'signed-out', installHere: true };
       return { success: true };
     },
     pluginStatus: async () => agyPlugin,

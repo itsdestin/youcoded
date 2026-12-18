@@ -43,8 +43,21 @@ Update this table after each check.
 | `agy plugin install/list --json/enable/disable/uninstall`, `plugin import claude`, `~/.gemini/config/import_manifest.json` | `reporter-plugin.ts`, `skills-sync.ts` | plugin or skills not added, or not removed |
 | Hook payload fields (`hookEventName`, `toolCall`, `result`, `conversationId`, `rootConversationId`, `fullyIdle`), hooks run through `sh -c` in the plugin folder | `reporter-plugin.ts` (the embedded script), `report-channel.ts` | sub-agent steps and search results stop showing |
 | agy's data folder `~/.gemini/antigravity-cli/` | `own-files.ts` | its housekeeping reads show as the person's files |
-| Google's installer `https://antigravity.google/cli/install.sh` / `install.ps1`, its folders `~/.local/bin/agy` and `%LOCALAPPDATA%\agy\bin\agy.exe`, its last line on failure | `install.ts` | Install Antigravity fails, or installs where the app does not look ("not installed" after a good install) |
-| `agy update` (answers "Update successful!…" / "already on the latest version"), `AGY_CLI_DISABLE_AUTO_UPDATE` | `reporter-plugin.ts` `currentVersion` | an agy older than 1.5.30 waits for its own background update before the plugin comes |
+| Google's installer `https://antigravity.google/cli/install.sh` / `install.ps1`, its folders `~/.local/bin/agy` and `%LOCALAPPDATA%\agy\bin\agy.exe`, its failure sentences (`Fatal:`, `Security Halt:`, `Write Error:`…) | `install.ts` | Install Antigravity fails, shows the wrong line, or installs where the app does not look ("not installed" after a good install) |
+| `agy --help` lists `update`; `agy update` (answers "Update successful!…" / "already on the latest version"); `AGY_CLI_DISABLE_AUTO_UPDATE` | `reporter-plugin.ts` `currentVersion` | an agy older than 1.5.30 waits for its own background update; Settings says it needs updating |
+
+## Before offering the in-app install on macOS or Windows
+
+`install.ts` `inAppInstallHere` allows Linux only: the install has never run anywhere else, so macOS and Windows link Google's install
+page. To allow one, run Install Antigravity from a test copy started with `run-dev.sh --with antigravity`, on a real computer of that kind
+with no agy, and check:
+1. It installs with no admin prompt, and the button turns into Sign in with Google with no restart (Windows: found at
+   `%LOCALAPPDATA%\agy\bin\agy.exe` even though the app's PATH lacks it; macOS: no Gatekeeper block on first run).
+2. A failure shows a readable sentence: turn the network off, and on Windows block the manifest host. The line must not be PowerShell's
+   `+ FullyQualifiedErrorId …` (`installerWords`; the record shape is pinned only from documented PowerShell output, never observed).
+3. Time-out and quit end every process: no `powershell`, `curl`, `bash` or `agy install` left (Windows uses `taskkill /T`).
+4. What `agy install` changed: shell profiles (macOS `.zshrc`) or the user PATH, and what its "alias purging" removed.
+5. Then flip `inAppInstallHere` and pin the system in `tests/agy-install.test.ts`.
 | Environment names it reads (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `CLOUD_CODE_URL`…) | `acp-client.ts` `buildAgyEnv` | a stray key or server override changes the account in use |
 | Its own sub-agent approval timeout (60 s on 1.6.0) | `acp-translator.ts`, `subagents.ts` | card stays open after agy gave up |
 

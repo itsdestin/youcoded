@@ -52,7 +52,7 @@ export const antigravityChannels: MainChannelDef[] = [
   // WHY desktopOnly: it installs a program on the computer running YouCoded; a visiting phone's card is hidden and is told to use the computer.
   defineChannel({
     name: IPC.ANTIGRAVITY_INSTALL, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: INSTALL_UNAVAILABLE },
-    handler: async (_p, ctx) => (await ctx.runtime?.agy.install()) ?? INSTALL_UNAVAILABLE,
+    handler: async (opts, ctx) => (await ctx.runtime?.agy.install({ noticeAccepted: opts?.noticeAccepted === true })) ?? INSTALL_UNAVAILABLE,
   }),
   // null = cannot say (no runtime yet, or a phone): the card then shows nothing about the plugin.
   defineChannel({

@@ -11,7 +11,7 @@ import { agyNoticeWords } from '../../shared/agy-notice';
 import { AgyTermsLink } from './AgyTermsLink';
 import { useAgyPlugin } from './AgyPluginRow';
 import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
-import { AGY_INSTALL_FAILED, useAgyInstall } from '../hooks/useAgyInstall';
+import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
 // WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
@@ -80,7 +80,8 @@ export function AntigravityBlock() {
   } else if (missing) {
     // WHY both halves: the app looks for the program and checks it can run; either failing lands here.
     line = agyInstall.installing ? <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Installing Antigravity…</span> : "Antigravity isn't installed, or can't be run";
-    detail = { text: "Installs with Google's own installer. Then sign in here." };
+    // WHY two ways: YouCoded installs it itself only where that has been run (Linux for now, status.installHere); elsewhere Google's page.
+    detail = { text: status?.installHere ? "Installs with Google's own installer. Then sign in here." : 'Install it from Google, then sign in here.' };
   } else if (status) line = "Signed-in state couldn't be read";
   if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };
   if (signIn.phase === 'failed') detail = { text: signIn.message };
@@ -125,8 +126,10 @@ export function AntigravityBlock() {
           <Button variant="secondary" size="sm" disabled={signingOut} onClick={() => setSignOutOpen(true)}>Sign out</Button>
         ) : status?.state === 'signed-out' ? (
           <Button size="sm" onClick={() => void startSignIn('antigravity')}>Sign in with Google</Button>
-        ) : missing ? (
+        ) : missing && status?.installHere ? (
           <Button size="sm" disabled={agyInstall.installing} onClick={() => void installAgy()}>{agyInstall.installing ? 'Installing…' : 'Install Antigravity'}</Button>
+        ) : missing ? (
+          <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.openExternal(AGY_INSTALL_PAGE)}>Open install page</Button>
         ) : status ? (
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
         ) : null)}

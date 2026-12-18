@@ -585,7 +585,8 @@ export const IPC = {
   ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
   ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
   ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
-  // Runs Google's own Antigravity installer on this computer (main/agy/install.ts) → { success, error? }, error = the installer's own words.
+  // Runs Google's own Antigravity installer on this computer (main/agy/install.ts, Linux only for now). Payload {noticeAccepted?: true} = the
+  // first-use notice was just accepted on this screen. → { success, error? (the installer's own words), notice?: 'required', plugin? }.
   ANTIGRAVITY_INSTALL: 'antigravity:install',
   // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts): status → AgyReporterStatus or null; the verbs → AgyReporterResult.
   ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',

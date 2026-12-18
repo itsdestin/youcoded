@@ -28,8 +28,6 @@ export interface FirstRunState {
   // 'local': the run-a-model-on-this-computer setup is open (design
   // 2026-09-14-first-run-local-models, Q-1/Q-2) — no account, no browser.
   authMode: 'none' | 'oauth' | 'apikey' | 'chatgpt' | 'openrouter' | 'antigravity' | 'local';
-  /** Google's Antigravity installer is running, before Antigravity's own sign-in (main/first-run.ts handleAntigravityLogin). */
-  agyInstalling?: boolean;
   /** Whether auth completed successfully */
   authComplete: boolean;
   /** The native provider setup finished on (first-run local models, 2026-09-14):

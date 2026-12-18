@@ -8,7 +8,7 @@
 // WHY a tiny store and not React state in App: the buddy window, the forms and App's own start all share one open question (floating-notices.ts
 // does the same for notices). <AgyNoticeDialog> draws it.
 import { parseAgyError } from '../../shared/agy-errors';
-import type { AgyNotice } from '../../shared/agy-notice';
+import type { AgyInstallResult, AgyNotice } from '../../shared/agy-notice';
 import type { SessionCreateArgs } from '../../shared/session-create-args';
 import { startedHere } from './screen-place';
 
@@ -90,6 +90,25 @@ export async function createWithAgyNotice(args: SessionCreateArgs, stillWanted: 
       accepted = false;
       set({ needed: true, plugin: refused.detail === 'plugin' });
     } finally { accepted = false; } // told, or never arrived: then the computer asks again. Never kept for another computer's chat.
+  }
+}
+
+/**
+ * Install Antigravity (Google's installer, on the computer), asking the notice first, as a first chat does: installing accepts Google's terms.
+ * WHY the same loop as createWithAgyNotice: this window may not have heard yet that the notice is needed; the computer then refuses, and the
+ * question is asked here. Accepted = remembered by the computer, so the first chat does not ask again. 'declined' = Cancel; nothing ran.
+ */
+export async function installWithAgyNotice(running?: () => void): Promise<AgyInstallResult | 'declined'> {
+  const api = (window as any).claude?.antigravity as { install?: (o?: { noticeAccepted?: boolean }) => Promise<AgyInstallResult> } | undefined;
+  if (!api?.install) return { success: false };
+  for (;;) {
+    if (state.needed && !await ask()) return 'declined';
+    let result: AgyInstallResult;
+    running?.(); // WHY here: the screen says "Installing…" only once the notice is out of the way
+    try { result = await api.install(accepted ? { noticeAccepted: true } : undefined); }
+    finally { accepted = false; }
+    if (result.notice !== 'required') return result;
+    set({ needed: true, plugin: result.plugin === true });
   }
 }
 

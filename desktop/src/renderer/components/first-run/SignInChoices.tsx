@@ -31,16 +31,17 @@ interface Group {
 }
 
 /** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
-function antigravityWay(state: AgyAccountStatus['state']): Group['ways'][number] {
+function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean): Group['ways'][number] {
   if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
-  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: 'YouCoded installs it from Google first, then you log in.' };
+  // WHY two notes: YouCoded installs it itself only where that has been run (Linux for now); elsewhere the button opens Google's page.
+  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: installHere ? 'YouCoded installs it from Google first, then you log in.' : "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
   return { id: 'antigravity', label: 'Log in with Antigravity' };
 }
 
 // WHY these words: every fact is something the user can check for themselves, and none
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
-function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null): Group[] {
+function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
   return [
     {
       id: 'plan',
@@ -52,7 +53,7 @@ function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null)
         { kind: 'privacy', text: antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity)] : [])],
+      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
     },
     {
       id: 'payg',
@@ -212,7 +213,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   );
 }
 
-export function SignInChoices({ chatGpt, antigravity, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
   // WHY the local-model row cannot be opened on a phone: the phone cannot run a model yet (the old page spun on
   // "Checking this computer…" forever, 2026-11-01 test, #11), so it shows as "Coming soon" instead (2026-11-25).
   // A phone paired to a computer is not 'phone' here, so that case is unchanged.
@@ -220,7 +221,7 @@ export function SignInChoices({ chatGpt, antigravity, onPick, offline, lastWay }
   // app's address never carries it, so it always opens on the three rows.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
   const phone = deviceNoun() === 'phone';
-  const list = groups(chatGpt, antigravity).map((g) => (g.id === 'local' && phone
+  const list = groups(chatGpt, antigravity, antigravityInstallHere).map((g) => (g.id === 'local' && phone
     ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
     : g));
   return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;

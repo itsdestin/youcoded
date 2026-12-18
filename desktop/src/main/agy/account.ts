@@ -75,6 +75,8 @@ export interface AgyAccountDeps {
   accountChanged(): void;
   /** A test copy of the app: it may look, never sign in or out (agyAccountLocked). */
   locked(): boolean;
+  /** YouCoded installs Antigravity itself on this computer (install.ts inAppInstallHere). */
+  installHere?(): boolean;
   log?(message: string, data?: unknown): void;
   timeoutMs?: number;
 }
@@ -104,6 +106,8 @@ export class AgyAccount {
       ...(this.attempt ? { signingIn: true as const } : {}),
       ...(this.failure ? { signInFailed: this.failure } : {}),
       ...(this.deps.locked() ? { testCopy: true as const } : {}),
+      // WHY only when missing: it is the only state with an install button, and every other answer stays as it was.
+      ...(seen === 'not-installed' && this.deps.installHere?.() ? { installHere: true as const } : {}),
     };
   }
 

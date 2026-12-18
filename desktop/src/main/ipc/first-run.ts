@@ -104,8 +104,7 @@ export const firstRunChannels: MainChannelDef[] = [
           await m.handleOpenRouterLogin(nativeDeps().openRouterSignIn);
         } else if (mode === 'antigravity' && ctx.runtime) {
           // The same account the Settings card uses, so a sign-in finished here is signed in everywhere.
-          const agy = ctx.runtime.agy;
-          await m.handleAntigravityLogin(agy.account, () => agy.install());
+          await m.handleAntigravityLogin(ctx.runtime.agy.account);
         }
       } catch (e) { log('ERROR', 'FirstRun', 'Auth failed', { error: String(e) }); }
     },

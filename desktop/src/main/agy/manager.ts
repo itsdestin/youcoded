@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findAgyProgram, runAgyInstaller, type AgyInstallResult } from './install';
+import { findAgyProgram, inAppInstallHere, runAgyInstaller, type AgyInstallResult } from './install';
 import { MODELS_RETRY_MS } from '../providers/chatgpt-auth';
 import type { AgySkillsSync } from './skills-sync';
 import type { AgyReporterPlugin } from './reporter-plugin';
@@ -86,8 +86,10 @@ export interface AgyManagerDeps {
   resolveCommand?: (command: string) => string;
   /** Default: `install.ts` findAgyProgram, the app's PATH and then Google's install folder. Resolves the bare name when not found. */
   findProgram?: () => Promise<string>;
-  /** Runs Google's installer (default `install.ts` runAgyInstaller). Tests give a fake one. */
-  installer?: () => Promise<AgyInstallResult>;
+  /** Runs Google's installer (default `install.ts` runAgyInstaller). `stop` = the app is closing. Tests give a fake one. */
+  installer?: (stop: AbortSignal) => Promise<AgyInstallResult>;
+  /** Default: this computer's (tests). Decides where the in-app install is offered. */
+  platform?: NodeJS.Platform;
   /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
   /** The app's own data folder (keeps the tool servers' name ending). Absent = a new ending each run (unit tests). */
@@ -143,6 +145,8 @@ export class AgyManager {
   private readonly appTools: AgyAppTools;
   private agyPath: Promise<string> | null = null;
   private installing: Promise<AgyInstallResult> | null = null;
+  /** Aborted at quit: a running installer is ended whole (install.ts), never left behind. */
+  private readonly installStop = new AbortController();
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private readonly lastState: AgyLastState | null;
   private probing: Promise<AgyModelCacheData | null> | null = null;
@@ -196,6 +200,7 @@ export class AgyManager {
     accountChanged: () => this.accountChanged(),
     // WHY locked unless told otherwise: forgetting to say so must never let a test copy change the real sign-in.
     locked: () => this.deps.accountLocked !== false,
+    installHere: () => inAppInstallHere(this.deps.platform ?? process.platform),
     log: (message, data) => this.deps.log?.(message, data as Record<string, unknown>),
   });
 
@@ -292,15 +297,26 @@ export class AgyManager {
    * the welcome screen, or two windows) share one run. Nothing runs when it is already there.
    * WHY refused in a test copy: the program goes into the computer's own folders, exactly what a dev window must not change (account.ts).
    */
-  install(): Promise<AgyInstallResult> {
-    if (this.deps.accountLocked !== false) return Promise.resolve({ success: false, error: AGY_INSTALL_TEST_COPY_MESSAGE });
+  async install(opts: { noticeAccepted?: boolean } = {}): Promise<AgyInstallResult> {
+    // WHY refused outside Linux: it has never run on macOS or Windows (install.ts); their screens link Google's page instead.
+    if (!inAppInstallHere(this.deps.platform ?? process.platform)) return { success: false, error: "YouCoded can't install Antigravity on this system yet. Install it from Google's page." };
+    if (this.deps.accountLocked !== false) return { success: false, error: AGY_INSTALL_TEST_COPY_MESSAGE };
+    // WHY the notice first, as before a first chat: installing accepts Google's terms (their preamble), which the notice links. Accepted here
+    // = remembered for the computer, so it is not asked again before the first chat.
+    try { await this.requireNotice(opts.noticeAccepted === true); }
+    catch (error) {
+      if (error instanceof AgyCreateError && error.code === 'notice-required') return { success: false, notice: 'required', plugin: error.detail === 'plugin' };
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    // WHY one run shared, and cleared only when the installer has really ended (install.ts ends its whole process group): Try again never
+    // starts a second installer beside a running one.
     this.installing ??= this.runInstall().finally(() => { this.installing = null; });
     return this.installing;
   }
 
   private async runInstall(): Promise<AgyInstallResult> {
     if (await this.findAgy()) return { success: true };
-    const result = await (this.deps.installer ?? runAgyInstaller)();
+    const result = await (this.deps.installer ?? ((stop) => runAgyInstaller({ stop })))(this.installStop.signal);
     if (!result.success) return result;
     const found = await this.findAgy();
     if (!found) return { success: false, error: "Antigravity's installer finished, but YouCoded still can't find or run the program." };
@@ -788,6 +804,7 @@ export class AgyManager {
     for (const mark of this.opening.values()) mark.closed = true;
     const ids = [...this.hosts.keys()];
     this.deps.usage?.dispose();
-    await Promise.all([this.account.cancelSignIn(), ...ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ }))]);
+    this.installStop.abort();
+    await Promise.all([this.installing?.catch(() => undefined /* benign: the installer's own answer is no longer wanted */), this.account.cancelSignIn(), ...ids.map((id) => this.destroy(id).catch(() => { /* benign: the host's own destroy swallows its close errors */ }))]);
   }
 }

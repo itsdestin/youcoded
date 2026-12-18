@@ -11,4 +11,7 @@ export interface AgyAccountStatus {
   signInFailed?: string;
   /** This is a test copy of the app, which must not change the computer's sign-in: signing in and out are refused. */
   testCopy?: true;
+  /** Only with `not-installed`: YouCoded can install Antigravity itself on this computer (main/agy/install.ts inAppInstallHere: Linux for now);
+   *  without it, Google's install page is linked. */
+  installHere?: true;
 }

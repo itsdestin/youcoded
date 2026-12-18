@@ -66,13 +66,14 @@ owner's real one in or out. `scripts/run-dev.sh --with antigravity` (workspace) 
 `install.ts`. **Found** on the app's PATH, else in Google's install folder (`~/.local/bin/agy`; Windows `%LOCALAPPDATA%\agy\bin\agy.exe`),
 so an install made while the app is open, or a Windows install whose PATH change only a restart would bring, is found at once
 (`manager.resolveAgy`, used by chats, sign-in, limits, skills and the plugin alike). Never another name: Google's editor installs an
-`antigravity` launcher that is not the CLI. **Installed** by Google's own installer, run unchanged (`curl … install.sh | bash`, or
-PowerShell `irm … install.ps1 | iex`): no admin rights, the download checked by the installer, then its own `agy install` adds the folder
-to shell profiles / the user PATH. Install Antigravity on the welcome screen (after the first-use notice, then the sign-in follows:
-`first-run.ts` `handleAntigravityLogin`), the Settings card and a chat that could not start (`hooks/useAgyInstall.ts`, IPC
-`antigravity:install`, desktop only). A failure shows the installer's own last line. One run at a time; nothing runs when it is
-there. Refused in test copies (`accountLocked`), which would install on the owner's computer. Not found: an install into a custom
-`--dir` that is not on the app's PATH.
+`antigravity` launcher that is not the CLI. **Installed, Linux only** (`inAppInstallHere`; macOS and Windows link Google's install page
+until a real test there, `agy-dependencies.md`): Google's own `install.sh`, downloaded whole over HTTPS, then run by bash; no admin rights;
+its own `agy install` adds the folder to shell profiles. Offered as Install Antigravity on the welcome screen (then the sign-in follows),
+the Settings card and a chat that could not start (`hooks/useAgyInstall.ts`, IPC `antigravity:install`, desktop only;
+`AgyAccountStatus.installHere` says where). **The first-use notice comes first** wherever install starts (`installWithAgyNotice`; main
+refuses with `notice: 'required'` until it is accepted, and remembers the answer). A failure shows the installer's own failure sentence.
+One run at a time; at the time limit (5 min) or quit the whole process group is ended before Try again can start another. Refused in
+test copies (`accountLocked`). Not found: an install into a custom `--dir` that is not on the app's PATH.
 
 ## Modes and Always allow
 
@@ -108,7 +109,8 @@ ACP is silent about sub-agents' own steps and web search results. `reporter-plug
 - **Private channel:** one local socket for the app, one secret per `agy` process, so no other program or chat can report into a chat.
   Reports may be late, doubled or missing; they only add detail and never override what ACP drew.
 - **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30. An older agy is first asked to update itself
-  (`agy update`, once per app run, never when `AGY_CLI_DISABLE_AUTO_UPDATE` is set) and checked again; still older, it has it switched off;
+  (`agy update`, once per app run, only when its own `--help` lists it, never when `AGY_CLI_DISABLE_AUTO_UPDATE` is set) and checked again;
+  still older, it has it switched off and Settings says it needs updating (`oldAntigravity`), with Google's install page;
   never on Windows (`INSTALL_ON_WINDOWS`, unrun there); replaced when `REPORTER_VERSION` rises (raise it with any change to its
   files); a copy the person removed or switched off is left alone. Settings card: one header button (Remove plugin / Add plugin / Switch plugin on), its explanation in the card's (i) and in Remove's question (`renderer/components/AgyPluginRow.tsx`).
 - **Without it** everything works; sub-agent cards say their steps are not shown, and search cards show ACP's text only.

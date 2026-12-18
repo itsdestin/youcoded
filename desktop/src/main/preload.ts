@@ -2292,7 +2292,7 @@ contextBridge.exposeInMainWorld('claude', {
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
     signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
     // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
-    install: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke(IPC.ANTIGRAVITY_INSTALL),
+    install: (opts?: { noticeAccepted?: boolean }): Promise<{ success: boolean; error?: string; notice?: 'required'; plugin?: boolean }> => ipcRenderer.invoke(IPC.ANTIGRAVITY_INSTALL, opts),
     // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts).
     pluginStatus: (): Promise<AgyReporterStatus | null> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_STATUS),
     installPlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_INSTALL),

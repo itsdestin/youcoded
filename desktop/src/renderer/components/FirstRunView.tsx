@@ -13,6 +13,7 @@ import type { KeyService } from './first-run/recognise-key';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { deviceNoun, getCapabilities } from '../platform';
 import { gateAgyNotice } from '../state/agy-notice';
+import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 
@@ -31,18 +32,21 @@ function isChatGptSupported(): boolean {
  * Asked when the choices are on screen, so agy is never started before the window; and again when the window comes back while it is
  * missing (it may have been installed in a terminal meanwhile; the settings card does the same).
  */
-function useAntigravityOffer(): AgyAccountStatus['state'] | null {
+function useAntigravityOffer(): { state: AgyAccountStatus['state'] | null; installHere: boolean; look: () => void } {
   const api = (window as any).claude?.antigravity as { status(o?: { refresh?: boolean }): Promise<AgyAccountStatus> } | undefined;
   const shown = !!api && deviceNoun() !== 'phone' && getCapabilities().openExternal;
   const [state, setState] = useState<AgyAccountStatus['state']>('unknown');
-  const look = useCallback(() => { void api?.status({ refresh: true }).then((s) => setState(s.state), () => setState('unknown')); }, [api]);
+  const [installHere, setInstallHere] = useState(false);
+  const look = useCallback(() => {
+    void api?.status({ refresh: true }).then((s) => { setState(s.state); setInstallHere(s.installHere === true); }, () => setState('unknown'));
+  }, [api]);
   useEffect(() => { if (shown) look(); }, [shown, look]);
   useEffect(() => {
     if (state !== 'not-installed') return;
     window.addEventListener('focus', look);
     return () => window.removeEventListener('focus', look);
   }, [state, look]);
-  return shown ? state : null;
+  return { state: shown ? state : null, installHere, look };
 }
 
 /* ------------------------------------------------------------------ */
@@ -69,7 +73,6 @@ function ProgressBar({ percent }: { percent: number }) {
 function AuthScreen({
   authMode,
   claudeInstalling,
-  agyInstalling,
   onOAuth,
   onChatGpt,
   onOpenRouter,
@@ -95,13 +98,13 @@ function AuthScreen({
   onApiKey: (key: string, service: KeyService) => void;
   // S-1: Claude Code installs after "Log in with Claude", not before the screen.
   claudeInstalling: boolean;
-  /** Google's Antigravity installer is running, before Antigravity's sign-in (the same strip as Claude Code's). */
-  agyInstalling?: boolean;
   // The wait screen's way back (Destin, 2026-10-03): without it, changing your mind after
   // pressing a sign-in button meant restarting the app.
   onCancel: () => void;
 }) {
-  const antigravity = useAntigravityOffer();
+  const offer = useAntigravityOffer();
+  const antigravity = offer.state;
+  const agyInstall = useAgyInstall();
   const [localOpen, setLocalOpen] = useState(authMode === 'local');
   // Round 3 review (A-7): the API key opens its own page, like Use a local model.
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
@@ -124,7 +127,7 @@ function AuthScreen({
     );
   }
 
-  if (authMode === 'antigravity' && agyInstalling) {
+  if (agyInstall.installing) {
     return (
       <div className={card}>
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
@@ -170,17 +173,20 @@ function AuthScreen({
     else if (w === 'openrouter') onOpenRouter();
     else if (w === 'antigravity') {
       // WHY before the sign-in: what Antigravity does with a chat belongs before handing it a Google account. Cancel leaves these choices as they
-      // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there. WHY also before an install: main
-      // installs a missing Antigravity with Google's own installer before its sign-in (first-run.ts), and installing it accepts Google's terms,
-      // which the notice links.
-      gateAgyNotice(onAntigravity);
+      // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there.
+      // Missing: on Linux YouCoded installs it first (useAgyInstall asks the same notice before, as installing accepts Google's terms), then
+      // the sign-in follows; elsewhere Google's install page opens and the choices look again when the window comes back.
+      if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
+      else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); gateAgyNotice(onAntigravity); } });
+      else gateAgyNotice(onAntigravity);
     }
     else if (w === 'local') setLocalOpen(true);
     else setKeyOpen(true);
   };
   return (
     <div className="w-full flex flex-col gap-3">
-      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} onPick={pick} offline={offline} lastWay={lastWay} />
+      <SignInChoices chatGpt={isChatGptSupported()} antigravity={antigravity} antigravityInstallHere={offer.installHere} onPick={pick} offline={offline} lastWay={lastWay} />
+      {agyInstall.error !== null && <FieldError as="p" size="2xs" className="text-center">{`${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim()}</FieldError>}
       {/* WHY the backup warning is gone from here (deck first-run-4 P4-2, Destin: "remove
           the copy at the bottom about backups. this is a weird place for that warning").
           The line about changing it later takes its place. */}
@@ -413,7 +419,6 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
-                agyInstalling={state.agyInstalling === true}
               />
             )}
 
