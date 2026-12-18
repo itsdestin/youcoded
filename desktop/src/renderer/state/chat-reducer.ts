@@ -69,6 +69,9 @@ function isCompactCommandEcho(text: string): boolean {
   return /^\/compact(\s|$)/.test(text.trim());
 }
 
+/** The computer's time and a phone's own clock are compared in one place (COMPACTION_COMPLETE); a phone running slightly ahead must not strand its spinner. */
+const CLOCK_SLACK_MS = 120_000;
+
 /** A message's text minus every space, tab and line break (see sameUserMessage). */
 function visibleText(s: string): string {
   return s.replace(/\s+/g, '');
@@ -3468,7 +3471,12 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     case 'COMPACTION_COMPLETE': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      const matchesPending = matchingCompaction(session, action.operationId, action.recorded === true);
+      // WHY the second half: "Resume from summary" raises this screen's own spinner with no host operation behind it. A boundary
+      // Claude Code wrote after the spinner began is that compaction's end; without this the divider would sit beside a spinner
+      // that three minutes later claims it failed. A host-owned spinner still ends only by its own operation.
+      const matchesPending = matchingCompaction(session, action.operationId, action.recorded === true)
+        || (action.ccTrigger === 'manual' && action.operationId === undefined && !!session.compactionPending
+          && !session.compactionPending.hostOwned && (action.timestamp ?? 0) + CLOCK_SLACK_MS >= session.compactionPending.startedAt);
       // WHY: a terminal failure belongs only to its operation; recorded success
       // is durable and may restore a boundary without owning this screen's spinner.
       if (action.aborted ? !matchesPending : !session.compactionPending && !action.auto && !action.recorded) return state;
@@ -3491,9 +3499,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         label = 'Compaction may have failed';
       } else if (before != null && after != null && before > after) {
         const freed = before - after;
-        label = `Compacted · freed ${freed.toLocaleString()} tokens`;
+        label = `${action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Compacted'} · freed ${freed.toLocaleString()} tokens`;
       } else {
-        label = 'Conversation compacted';
+        label = action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Conversation compacted';
       }
       const marker: SystemMarker = {
         id: action.markerId, timestamp: action.timestamp ?? Date.now(), label,

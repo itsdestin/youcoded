@@ -34,7 +34,8 @@ import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
-import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
+import { autoCompactSizes } from '../claude-auto-compact';
+import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
 import { readTranscriptPage } from '../transcript-page';
 import { menuAnswerLock } from '../menu-answer-lock';
@@ -283,6 +284,9 @@ const sessionEntries: MainChannelDef[] = [
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
       const o = ops(); const records = ctx.runtime?.records;
+      const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
+      // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
+      if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
@@ -291,6 +295,7 @@ const sessionEntries: MainChannelDef[] = [
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
       o.liveFacts?.directCommandFinished(sessionId, request, result);
+      if (newSize !== null && result.status === 'accepted') autoCompactSizes.noteSet(sessionId, newSize);
       return result;
     },
   }),

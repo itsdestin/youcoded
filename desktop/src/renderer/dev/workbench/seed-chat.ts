@@ -290,6 +290,15 @@ export function buildHydratePayload(): SerializedChatState {
     state.set('wb-2', { ...wb2, assistantTurns: turns, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
   }
 
+  // `?autoCompact=` also puts an automatic-compaction divider in the practice Claude Code chat, above its last message.
+  const wb1 = typeof location !== 'undefined' && new URLSearchParams(location.search).has('autoCompact') ? state.get('wb-1') : undefined;
+  if (wb1) {
+    const marker = { kind: 'system-marker' as const, marker: { id: 'auto-compact-demo', timestamp: Date.now() - 240_000, label: 'Compacted automatically · freed 322,740 tokens', variant: 'compact' as const, summary: 'You are building a study planner. The calendar view is finished; the reminder settings are next.' } };
+    const lastUser = wb1.timeline.map((e) => e.kind).lastIndexOf('user');
+    const at = lastUser > 0 ? lastUser : wb1.timeline.length;
+    state.set('wb-1', { ...wb1, timeline: [...wb1.timeline.slice(0, at), marker, ...wb1.timeline.slice(at)] });
+  }
+
   cached = serializeChatState(state);
   // `?controlFailure=compact|compact-summary|compact-interrupted|compact-detail|clear|clear-detail` (waiting-notice T4): the red "Couldn't
   // compact / clear" card in the practice native chat. WHY added AFTER serialising: the card is on-screen only and serializeChatState

@@ -29,6 +29,8 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { readTranscriptPage } from './transcript-page';
 import { mergeWithLastKnown } from './last-known';
+import { readSettings } from './claude-settings';
+import { autoCompactSizes, withAutoCompact } from './claude-auto-compact';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // Native runtime (platform roadmap Phase 1 Plan A) — the first-party harness
 // stack: provider CRUD + key management, model catalog, and the live-session
@@ -1233,7 +1235,8 @@ export function registerIpcHandlers(
     const home = os.homedir();
     // Every file read for one push is issued at once and awaited together;
     // the per-session trio below likewise. Nothing here blocks the loop.
-    const [usage, announcement, syncWarnings, syncMarkerRaw, backupMeta, syncLockIsDir, perSession] = await Promise.all([
+    const [claudeSettings, usage, announcement, syncWarnings, syncMarkerRaw, backupMeta, syncLockIsDir, perSession] = await Promise.all([
+      readSettings(),
       readJsonFile(usageCachePath),
       readJsonFile(announcementCachePath),
       readSyncWarnings(),
@@ -1290,6 +1293,12 @@ export function registerIpcHandlers(
       perSession.map((p) => ({ desktopId: p.desktopId, raw: p.stats })),
       lastSessionStatsByDesktopId,
     );
+    autoCompactSizes.keepOnly(sessionIdMap);
+    for (const [desktopId, stats] of Object.entries(sessionStatsMap)) {
+      const fixed = withAutoCompact(desktopId, stats, contextMap[desktopId], claudeSettings, process.env);
+      sessionStatsMap[desktopId] = fixed.stats;
+      if (fixed.percentLeft !== undefined) contextMap[desktopId] = fixed.percentLeft;
+    }
 
     // Per-session attention state populated by the `remote:attention-changed`
     // IPC listener. Remote browsers diff this on receipt to update StatusDot
@@ -1332,6 +1341,7 @@ export function registerIpcHandlers(
     deliverTo: (windowId, data) => { const wc = webContents.fromId(windowId); if (wc && !wc.isDestroyed()) wc.send(IPC.STATUS_DATA, data); },
     mainWindow, windowRegistry, remoteServer,
   });
+  const offAutoCompact = autoCompactSizes.onChange(() => statusPush.push()); // a new size shows at once, not on the next 10 s tick
   setSyncHealthGate(statusPush.hasAudience); const offUpdateStatus = updateService.onStatusChange(() => statusPush.push()); /* WHY kept (review F8): the update service is one shared object, so a listener never removed kept pushing for a registration that was over */ // 2nd: WHY (#183 T2, E13) "ready to restart" shows the moment a background download lands, not up to 10 s later // the sync health check asks the same question (audit W12)
   // WHY (one-core R5-1): the per-session summary rides its own push beside attentionMap; a phone's dots and attention sound read it (R5-3).
   const summaryPush = startSessionSummaryPush({
@@ -2589,6 +2599,7 @@ export function registerIpcHandlers(
     stopThemeWatcher();
     statusPush.stop();
     offUpdateStatus();
+    offAutoCompact();
     summaryPush.stop();
     transcriptWatcher.stopAll();
     // The runtime's half of quit (sign-in listener, native sessions, admin-password asks,

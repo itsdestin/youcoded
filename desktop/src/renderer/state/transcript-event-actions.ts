@@ -392,7 +392,8 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       // of those unless this screen actually has a live /compact pending.
       const recorded = (!opts.live && opts.restoreCompaction === true) || ev.data.contextUsedAfter !== undefined || ev.data.contextUsedBefore !== undefined
         || ev.data.usage !== undefined || ev.data.autoCompaction !== undefined
-        || ev.data.retainedFromUuid !== undefined || ev.data.compactionRecord !== undefined || ev.data.operationId !== undefined;
+        || ev.data.retainedFromUuid !== undefined || ev.data.compactionRecord !== undefined || ev.data.operationId !== undefined
+        || ev.data.boundary !== undefined;
       if (recorded || (opts.live && opts.allowLegacyCompaction === true && opts.compactionPending)) {
         out.push({
           type: 'COMPACTION_COMPLETE',
@@ -407,11 +408,12 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
           markerId: `compact-done-${uuid}`,
           // The harness's own pair wins where it exists. The statusline is Claude
           // Code's and a NATIVE session never writes it.
-          afterContextTokens: ev.data.contextUsedAfter ?? opts.fallbackContextTokens ?? null,
-          beforeContextTokens: ev.data.contextUsedBefore,
+          afterContextTokens: ev.data.contextUsedAfter ?? ev.data.boundary?.tokensAfter ?? opts.fallbackContextTokens ?? null,
+          beforeContextTokens: ev.data.contextUsedBefore ?? ev.data.boundary?.tokensBefore,
           // Summary text makes the marker click-to-expand.
           ...(ev.data.summary ? { summary: ev.data.summary } : {}),
           ...(ev.data.autoCompaction ? { auto: true } : {}),
+          ...(ev.data.boundary ? { ccTrigger: ev.data.boundary.trigger } : {}),
           // Native only: where the kept tail starts, so only older messages dim.
           ...(ev.data.retainedFromUuid !== undefined ? { retainedFromUuid: ev.data.retainedFromUuid } : {}),
         } as ChatAction);

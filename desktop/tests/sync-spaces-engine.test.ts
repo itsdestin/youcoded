@@ -805,8 +805,13 @@ describe('two devices sharing one bare remote (real git)', () => {
 
     fs.writeFileSync(path.join(lSpace.root, 'CLAUDE.md'), '# project instructions\n');
     // Laptop watcher debounces → pushes; desktop poll loop pulls.
-    await waitFor(() => fs.existsSync(path.join(dSpace.root, 'CLAUDE.md')), 20_000);
-    expect(fs.readFileSync(path.join(dSpace.root, 'CLAUDE.md'), 'utf8')).toBe('# project instructions\n');
+    // WHY wait for the contents, not the file (2026-12-17): git's checkout creates the file and then
+    // writes it, so a check that lands in between read '' (CI, once). A pull that never delivers the
+    // words still fails, at the timeout, with what the file held.
+    const dFile = path.join(dSpace.root, 'CLAUDE.md');
+    const held = () => (fs.existsSync(dFile) ? fs.readFileSync(dFile, 'utf8') : '<no file>');
+    await waitFor(() => held() === '# project instructions\n', 20_000).catch(() => { throw new Error(`desktop copy never matched; it held ${JSON.stringify(held())}`); });
+    expect(held()).toBe('# project instructions\n');
 
     await lEngine.stop(); await dEngine.stop();
   }, 30_000);

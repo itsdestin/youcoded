@@ -172,6 +172,9 @@ export class SessionLiveFacts {
     if (request.command === 'model' && request.args) this.modelRequested(sessionId, request.args, false);
   }
 
+  /** Claude Code is writing a summary it was asked for, so it will not act on another command yet. */
+  isCompacting(sessionId: string): boolean { return this.compactsRunning.has(sessionId); }
+
   /** Capture BEFORE handoff, not when a possibly delayed receipt arrives. */
   directStopTargeted(sessionId: string, requestId: string, userUuid?: string | null): void {
     if (!this.deps.isClaude(sessionId)) return;

@@ -225,6 +225,7 @@ interface SessionStats {
   cacheReadTokens: number | null;
   cacheCreationTokens: number | null;
   contextTokens: number | null;
+  contextUsedTokens?: number | null;
   duration: number | null;       // seconds (converted from ms in statusline.sh)
   apiDuration: number | null;    // seconds (converted from ms in statusline.sh)
   linesAdded: number | null;
@@ -1582,7 +1583,7 @@ function AppInner() {
       // Did THIS window just run /compact? (A native automatic compaction needs no flag.)
       compactionPending: (sid: string) => !!chatStateMapRef.current.get(sid)?.compactionPending,
       // Claude Code's statusline reading: the marker's "after" figure when the event has none.
-      fallbackContextTokens: (sid: string) => statusData.sessionStatsMap[sid]?.contextTokens ?? null,
+      fallbackContextTokens: (sid: string) => statusData.sessionStatsMap[sid]?.contextUsedTokens ?? null,
     };
     // The listener itself is shared with the buddy (state/screen-feed.ts); `onLiveActivity` is the main window's first-page nudge.
     const transcriptOff = attachTranscriptFeed({
@@ -1604,7 +1605,7 @@ function AppInner() {
     // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
-      contextTokens: (sid) => statusData.sessionStatsMap[sid]?.contextTokens ?? null,
+      contextTokens: (sid) => statusData.sessionStatsMap[sid]?.contextUsedTokens ?? null,
       isNative: (sid) => sessionsRef.current.find((x) => x.id === sid)?.provider === 'native',
       setChipModel: (sid, alias) => setSessionModels((prev) => (prev.get(sid) === alias ? prev : new Map(prev).set(sid, alias as ModelAlias))),
       setSessionModel: (sid, model) => setSessions((prev) => prev.map((x) => (x.id === sid && x.model !== model ? { ...x, model } : x))),

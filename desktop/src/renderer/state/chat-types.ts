@@ -1281,6 +1281,8 @@ export type ChatAction =
       // compactionPending flag to satisfy the stale-event guard, so this bypasses
       // it to insert the marker. CC's paths never set it.
       auto?: boolean;
+      /** Claude Code's own record of who started it; 'auto' is named in the divider so it never looks like something the user did. */
+      ccTrigger?: 'auto' | 'manual';
       // Native compaction: the kept tail's first user message (see SystemMarker).
       retainedFromUuid?: string | null;
     }

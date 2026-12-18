@@ -26,7 +26,9 @@ export interface StatuslineStats {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheCreationTokens: number | null;
+  /** The window, not a count of what is in it: see contextUsedTokens. */
   contextTokens: number | null;
+  contextUsedTokens?: number | null;
   duration: number | null;
   apiDuration: number | null;
   linesAdded: number | null;
@@ -248,7 +250,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
     outputTokens: fromTotals(totals?.outputTokens),
     cacheReadTokens: fromTotals(totals?.cacheReadTokens),
     cacheCreationTokens: fromTotals(totals?.cacheCreationTokens),
-    contextTokens: stats?.contextTokens ?? null,
+    // What the chat HOLDS: its one reader is the "freed N tokens" line, which the window's size made wrong.
+    contextTokens: stats?.contextUsedTokens ?? null,
     // Byte-for-byte the bar's own precedence (StatusBar.tsx's ContextPopup:
     // `contextPercent ?? nativeChips?.contextPct ?? null`). Written as one
     // expression on purpose — the bar and the card resolving context two

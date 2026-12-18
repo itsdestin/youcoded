@@ -191,7 +191,12 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
     // would otherwise re-run this accounting on them.
     const pageUsage = emptyTurnUsageTally();
     for (const { offset, text } of lines) {
-      if (offset < startByte) continue;
+      if (offset < startByte) {
+        // WHY read these two kinds above the page: a message queued while Claude Code compacted is recorded BETWEEN the boundary
+        // and its summary, and a page can start on it. Without the boundary the summary in this page would draw no divider.
+        if (format === 'claude' && /"subtype":"compact_boundary"|"isCompactSummary":true/.test(text)) parseTranscriptLine(text.trim(), sessionId, pageUsage, 'recorded');
+        continue;
+      }
       const line = text.trim();
       if (!line) continue;
       // WHY 'recorded': a page is history; stamping it with the read time showed every

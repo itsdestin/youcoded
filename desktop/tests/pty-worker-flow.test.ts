@@ -546,7 +546,13 @@ describe.skipIf(!canRun)('pty-worker flow control over a real PTY', () => {
     // when the brake went on have landed before the frozen point is read.
     expect(await r.until(() => r.state.sent > 100_000, 60000)).toBe(true);
     // settle (negative assertion): what is in flight lands; the brake then holds the count below the bound.
-    await new Promise((res) => setTimeout(res, 1000));
+    // WHY until it has been still for a second, not one fixed second (2026-12-16): the reads in flight landed after it
+    // (352,840 then 553,321, both far below the bound) in a run the computer's sleep most likely cut through. A brake that does not hold never goes still, and passes the bound.
+    let last = -1; let since = 0;
+    expect(await r.until(() => {
+      if (r.state.sent !== last) { last = r.state.sent; since = performance.now(); }
+      return r.state.sent >= 200_000 + 700_000 || performance.now() - since >= 1000;
+    }, 20000)).toBe(true);
     const frozenAt = r.state.sent;
     expect(frozenAt).toBeLessThan(200_000 + 700_000);              // nowhere near the ~11 MB the program wants to print
     // settle: a NEGATIVE check — output that resumed would show up in this second; none should.
