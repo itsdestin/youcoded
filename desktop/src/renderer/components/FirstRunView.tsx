@@ -12,7 +12,6 @@ import { LocalModelSetup } from './first-run/LocalModelSetup';
 import type { KeyService } from './first-run/recognise-key';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { deviceNoun, getCapabilities } from '../platform';
-import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
 import { gateAgyNotice } from '../state/agy-notice';
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
@@ -29,8 +28,8 @@ function isChatGptSupported(): boolean {
 
 /**
  * This computer's Antigravity, for the sign-in choices: null where the app cannot run it (the settings card hides on the same test).
- * Asked when the choices are on screen, so agy is never started before the window; and again when the person comes back from Google's
- * install page (the settings card does the same).
+ * Asked when the choices are on screen, so agy is never started before the window; and again when the window comes back while it is
+ * missing (it may have been installed in a terminal meanwhile; the settings card does the same).
  */
 function useAntigravityOffer(): AgyAccountStatus['state'] | null {
   const api = (window as any).claude?.antigravity as { status(o?: { refresh?: boolean }): Promise<AgyAccountStatus> } | undefined;
@@ -70,6 +69,7 @@ function ProgressBar({ percent }: { percent: number }) {
 function AuthScreen({
   authMode,
   claudeInstalling,
+  agyInstalling,
   onOAuth,
   onChatGpt,
   onOpenRouter,
@@ -95,6 +95,8 @@ function AuthScreen({
   onApiKey: (key: string, service: KeyService) => void;
   // S-1: Claude Code installs after "Log in with Claude", not before the screen.
   claudeInstalling: boolean;
+  /** Google's Antigravity installer is running, before Antigravity's sign-in (the same strip as Claude Code's). */
+  agyInstalling?: boolean;
   // The wait screen's way back (Destin, 2026-10-03): without it, changing your mind after
   // pressing a sign-in button meant restarting the app.
   onCancel: () => void;
@@ -117,6 +119,16 @@ function AuthScreen({
       <div className={card}>
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Claude Code…
+        </StatusStrip>
+      </div>
+    );
+  }
+
+  if (authMode === 'antigravity' && agyInstalling) {
+    return (
+      <div className={card}>
+        <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
+          Installing Antigravity…
         </StatusStrip>
       </div>
     );
@@ -157,10 +169,11 @@ function AuthScreen({
     else if (w === 'chatgpt') onChatGpt();
     else if (w === 'openrouter') onOpenRouter();
     else if (w === 'antigravity') {
-      if (antigravity === 'not-installed') void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
       // WHY before the sign-in: what Antigravity does with a chat belongs before handing it a Google account. Cancel leaves these choices as they
-      // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there. The install link asks nothing.
-      else gateAgyNotice(onAntigravity);
+      // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there. WHY also before an install: main
+      // installs a missing Antigravity with Google's own installer before its sign-in (first-run.ts), and installing it accepts Google's terms,
+      // which the notice links.
+      gateAgyNotice(onAntigravity);
     }
     else if (w === 'local') setLocalOpen(true);
     else setKeyOpen(true);
@@ -400,6 +413,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
+                agyInstalling={state.agyInstalling === true}
               />
             )}
 

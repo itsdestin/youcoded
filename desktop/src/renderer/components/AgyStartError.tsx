@@ -6,7 +6,8 @@ import { Callout, ErrorState } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';
 import { useSignInCard } from './SignInNotices';
 import { getCapabilities } from '../platform';
-import { AGY_INSTALL_PAGE, type AgyErrorCopy } from '../utils/agy-error-copy';
+import { type AgyErrorCopy } from '../utils/agy-error-copy';
+import { AGY_INSTALL_FAILED, useAgyInstall } from '../hooks/useAgyInstall';
 import { resetSignIn, useSignInPhase } from '../state/provider-sign-in-store';
 
 interface Props {
@@ -19,16 +20,22 @@ interface Props {
 
 export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = 'inline' }: Props) {
   const [reporting, setReporting] = useState(false);
+  const agyInstall = useAgyInstall();
   if (copy.code === 'auth-required' && onSignedIn && getCapabilities().openExternal) return <AgyStartSignIn copy={copy} onSignedIn={onSignedIn} />;
   const retry = copy.canRetry ? onRetry : undefined;
   // WHY the fallback: ErrorState refuses an error with no action; a code that cannot be retried or reported still gets Report bug.
   const report = copy.canReport || !retry ? () => setReporting(true) : undefined;
   const actions = retry ? { onRetry: retry, ...(report ? { onReportBug: report } : {}) } : { onReportBug: () => setReporting(true) };
-  const moreActions = copy.code === 'not-installed'
-    ? [{ label: 'Open install page', onClick: () => { void window.claude.shell.openExternal(AGY_INSTALL_PAGE); } }] : undefined;
+  // WHY Google's installer here, where the old button opened its install page: the chat starts again by itself once it is installed.
+  // Only on the computer itself (a phone's install is refused: it would run on the computer, out of sight).
+  const canInstall = copy.code === 'not-installed' && getCapabilities().openExternal;
+  const installThenRetry = async () => { if (await agyInstall.install()) onRetry?.(); };
+  const moreActions = canInstall ? [{ label: agyInstall.installing ? 'Installing…' : 'Install Antigravity', onClick: () => { void installThenRetry(); } }] : undefined;
+  const failed = canInstall && agyInstall.error !== null;
   return (
     <>
-      <ErrorState variant={variant} message={copy.message} details={copy.details} moreActions={moreActions} {...actions} />
+      <ErrorState variant={variant} message={failed ? AGY_INSTALL_FAILED : copy.message} details={failed ? agyInstall.error || copy.details : copy.details}
+        moreActions={moreActions} busy={agyInstall.installing} {...actions} />
       {reporting && <BugReportPopup open onClose={() => setReporting(false)} context={{ surface: 'Starting an Antigravity chat' }} />}
     </>
   );

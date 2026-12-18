@@ -22,17 +22,19 @@ const signIn = vi.fn(async () => { status = { state: 'signed-out', signingIn: tr
 const cancel = vi.fn(async () => { status = { state: 'signed-out' }; return true; });
 const signOut = vi.fn(async () => { status = { state: 'signed-out' }; return true; });
 const openExternal = vi.fn(async () => {});
+let installAnswer: { success: boolean; error?: string };
+const install = vi.fn(async () => { if (installAnswer.success) status = { state: 'signed-out' }; return installAnswer; });
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const press = async (name: string, root: { getByRole: typeof screen.getByRole } = screen) => { fireEvent.click(root.getByRole('button', { name })); await tick(); };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  status = { state: 'signed-out' }; online = true;
+  status = { state: 'signed-out' }; online = true; installAnswer = { success: true };
   (window as any).claude = {
     capabilities: DESKTOP_WINDOW_CAPABILITIES,
     network: { check: async () => ({ online }) },
     shell: { openExternal },
-    antigravity: { pluginStatus: async () => null, status: vi.fn(async () => status), signIn, cancelSignIn: cancel, signOut },
+    antigravity: { pluginStatus: async () => null, status: vi.fn(async () => status), signIn, cancelSignIn: cancel, signOut, install },
   };
 });
 afterEach(() => { cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); resetFloatingNotices(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });
@@ -118,11 +120,28 @@ describe('a chat that could not start', () => {
     expect(container.textContent).toContain('No internet connection.');
   });
 
-  it("not installed is told apart and opens Google's install page", async () => {
-    render(<AgyStartError copy={agyErrorCopy(formatAgyError('not-installed', 'x', ''))!} onRetry={() => {}} />);
+  it('not installed is told apart: Install Antigravity runs the installer, then starts the chat again', async () => {
+    const retry = vi.fn();
+    render(<AgyStartError copy={agyErrorCopy(formatAgyError('not-installed', 'x', ''))!} onRetry={retry} />);
     expect(screen.queryByRole('button', { name: 'Sign in with Google' })).toBeNull();
-    await press('Open install page');
-    expect(openExternal).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started#setup');
+    await press('Install Antigravity');
+    expect(install).toHaveBeenCalledOnce();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("an install that failed says the installer's own words, and can be tried again", async () => {
+    installAnswer = { success: false, error: 'Fatal: Could not connect to the release server.' };
+    const retry = vi.fn();
+    const { container } = render(<AgyStartError copy={agyErrorCopy(formatAgyError('not-installed', 'x', ''))!} onRetry={retry} />);
+    await press('Install Antigravity');
+    expect(container.textContent).toContain("Antigravity couldn't be installed.");
+    fireEvent.click(screen.getByText('Details')); await tick(); // the installer's words are folded inside the box, as every error's details
+    expect(container.textContent).toContain('Fatal: Could not connect to the release server.');
+    expect(retry).not.toHaveBeenCalled();
+    installAnswer = { success: true };
+    await press('Install Antigravity');
+    expect(retry).toHaveBeenCalledOnce();
   });
 });
 
@@ -264,12 +283,31 @@ describe('the Settings card', () => {
     status = { state: 'not-installed' };
     const first = await show();
     expect(first.container.textContent).toContain("isn't installed");
-    expect(screen.getByRole('button', { name: 'Open install page' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Install Antigravity' })).toBeInTheDocument();
     first.unmount();
     status = { state: 'unknown' };
     const second = await show();
     expect(second.container.textContent).not.toContain('Not signed in');
     expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+
+  it("Install Antigravity runs Google's installer and then shows the sign-in", async () => {
+    status = { state: 'not-installed' };
+    const { container } = await show();
+    await press('Install Antigravity');
+    expect(install).toHaveBeenCalledOnce();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Not signed in');
+    expect(screen.getByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
+  });
+
+  it("a failed install shows the installer's own words and the button again", async () => {
+    status = { state: 'not-installed' };
+    installAnswer = { success: false, error: 'Fatal: Unsupported architecture: i686.' };
+    const { container } = await show();
+    await press('Install Antigravity');
+    expect(container.textContent).toContain("Antigravity couldn't be installed. Fatal: Unsupported architecture: i686.");
+    expect(screen.getByRole('button', { name: 'Install Antigravity' })).toBeInTheDocument();
   });
 
   it('a test copy of the app says it leaves the account alone, and offers no button', async () => {

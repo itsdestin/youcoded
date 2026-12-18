@@ -33,7 +33,7 @@ interface Group {
 /** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
 function antigravityWay(state: AgyAccountStatus['state']): Group['ways'][number] {
   if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
-  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
+  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: 'YouCoded installs it from Google first, then you log in.' };
   return { id: 'antigravity', label: 'Log in with Antigravity' };
 }
 

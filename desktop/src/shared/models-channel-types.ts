@@ -54,6 +54,7 @@ export interface ModelsChannelTypes {
   'antigravity:sign-in': { request: void; response: boolean };
   'antigravity:cancel-sign-in': { request: void; response: boolean };
   'antigravity:sign-out': { request: void; response: boolean };
+  'antigravity:install': { request: void; response: { success: boolean; error?: string } };
   'antigravity:plugin-status': { request: void; response: AgyReporterStatus | null };
   'antigravity:plugin-install': { request: void; response: AgyReporterResult };
   'antigravity:plugin-remove': { request: void; response: AgyReporterResult };

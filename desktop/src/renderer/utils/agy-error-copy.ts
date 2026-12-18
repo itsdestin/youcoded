@@ -4,8 +4,6 @@
 import { parseAgyError, type AgyErrorCode } from '../../shared/agy-errors';
 import { getCapabilities } from '../platform';
 
-/** Google's own install instructions for Antigravity (every system, kept current by Google). */
-export const AGY_INSTALL_PAGE = 'https://antigravity.google/docs/getting-started#setup';
 /** WHY "needs you to sign in", never "expired": Antigravity says only that a sign-in is required, not whether there was one before. */
 export const AGY_SIGN_IN_LINE = 'Antigravity needs you to sign in.';
 /** A phone or browser connected to the computer: the Google page opens on the computer, so it is finished there. */
@@ -32,7 +30,7 @@ export interface AgyErrorCopy {
 const COPY: Record<AgyErrorCode, Omit<AgyErrorCopy, 'code' | 'details'>> = {
   'not-installed': {
     // WHY "or can't be run": main raises this code both when no `agy` is found and when one is found but will not run (its path is the detail).
-    message: "Antigravity isn't installed on this computer, or can't be run. Install it from Google's install page, then try again.",
+    message: "Antigravity isn't installed on this computer, or can't be run.",
     canRetry: true, canReport: false,
   },
   'auth-required': {

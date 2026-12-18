@@ -1494,6 +1494,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
     cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
     signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
+    // Google's installer, faked: `?agyInstall=fail` answers with the installer's own words, as main does.
+    install: async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (new URLSearchParams(location.search).get('agyInstall') === 'fail') return { success: false, error: 'Fatal: Could not connect to the release server to download the manifest. Please check your internet connection or firewall settings.' };
+      agyStatus = { state: 'signed-out' };
+      return { success: true };
+    },
     pluginStatus: async () => agyPlugin,
     installPlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: true, enabled: true }; return { ok: true as const }; },
     removePlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: false, enabled: false }; return { ok: true as const }; },

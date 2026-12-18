@@ -35,7 +35,6 @@ import { PageCreateDialog, THEME_NEW_CHAT } from '../src/renderer/components/pag
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { formatAgyError } from '../src/shared/agy-errors';
 import { defaultRuntime } from '../src/renderer/components/RuntimeBinding';
-import { AGY_INSTALL_PAGE } from '../src/renderer/utils/agy-error-copy';
 import { resetSignIn } from '../src/renderer/state/provider-sign-in-store';
 
 vi.mock('../src/renderer/components/FolderSwitcher', () => ({
@@ -94,6 +93,20 @@ describe('choosing Antigravity on the welcome screen (computer half)', () => {
     const m = atAuth();
     await m.handleAntigravityLogin(account('signed-out', end as End));
     expect(m.getState()).toMatchObject({ currentStep: 'AUTHENTICATE', authMode: 'none', lastError: line });
+  });
+  it("not installed: Google's installer runs first, then Google's page opens", async () => {
+    const m = atAuth(); const a = account('not-installed');
+    const install = vi.fn(async () => { a.status.mockResolvedValue({ state: 'signed-out' }); expect(m.getState().agyInstalling).toBe(true); return { success: true }; });
+    await m.handleAntigravityLogin(a, install);
+    expect(install).toHaveBeenCalledOnce();
+    expect(a.signIn).toHaveBeenCalledTimes(1);
+    expect(m.getState()).toMatchObject({ currentStep: 'COMPLETE', authMode: 'antigravity', agyInstalling: false });
+  });
+  it("an install that failed puts the choices back with the installer's own words", async () => {
+    const m = atAuth(); const a = account('not-installed');
+    await m.handleAntigravityLogin(a, async () => ({ success: false, error: 'Fatal: Could not connect to the release server.' }));
+    expect(a.signIn).not.toHaveBeenCalled();
+    expect(m.getState()).toMatchObject({ authMode: 'none', agyInstalling: false, lastError: "Antigravity couldn't be installed. Fatal: Could not connect to the release server." });
   });
   it('a sign-in that could not start says Antigravity\'s own reason', async () => {
     const m = atAuth(); const a = account('not-installed');
@@ -158,13 +171,22 @@ describe('the welcome screen', () => {
     expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
     expect(antigravity.status).toHaveBeenCalledWith({ refresh: true }); // what the launch check used may be old
   });
-  it('not installed: says so and opens Google\'s install page, then looks again when the window comes back', async () => {
-    const { firstRun, openExternal, antigravity } = open({ state: 'not-installed' });
+  it('not installed: "Install Antigravity" installs it here and then signs in, with no web page to visit', async () => {
+    const { firstRun, openExternal } = open({ state: 'not-installed' });
     await plans();
-    expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here.")).toBeTruthy();
+    expect(await screen.findByText('YouCoded installs it from Google first, then you log in.')).toBeTruthy();
     fireEvent.click(screen.getByText('Install Antigravity'));
-    expect(openExternal).toHaveBeenCalledWith(AGY_INSTALL_PAGE);
-    expect(firstRun.startAuth).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
+  });
+  it('while it installs, says so', async () => {
+    open({ state: 'not-installed' }, { authMode: 'antigravity', agyInstalling: true });
+    expect(await screen.findByText('Installing Antigravity…')).toBeTruthy();
+  });
+  it('still looks again when the window comes back (installed in a terminal meanwhile)', async () => {
+    const { antigravity } = open({ state: 'not-installed' });
+    await plans();
+    await screen.findByText('Install Antigravity');
     antigravity.status.mockResolvedValue({ state: 'signed-out' });
     act(() => { window.dispatchEvent(new Event('focus')); });
     expect(await screen.findByText('Log in with Antigravity')).toBeTruthy();

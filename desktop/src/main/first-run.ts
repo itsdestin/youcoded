@@ -801,15 +801,33 @@ export class FirstRunManager extends EventEmitter {
 
   /** "Log in with Antigravity" / "Use Antigravity". Antigravity keeps its own sign-in, so one made earlier (or in a terminal) finishes setup
    *  at once; otherwise it opens Google's page itself and this waits. Never sees a token. */
-  async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
+  async handleAntigravityLogin(auth: AntigravitySignInAuth, install?: () => Promise<{ success: boolean; error?: string }>): Promise<void> {
     const round = ++this.authRound;
     this.updateState({ authMode: 'antigravity', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     const finished = { authMode: 'antigravity' as const };
     if ((await auth.status()).state === 'signed-in') { if (round === this.authRound) this.finishNativeSetup(finished); return; }
     if (await this.stoppedForNoInternet(round)) return;
     // WHY asked once more: the screen may not have heard yet that this computer is signed in, and a second sign-in page would be for nothing.
-    const now = await auth.status(true);
+    let now = await auth.status(true);
     if (round !== this.authRound) return; // the person pressed Cancel meanwhile
+    // WHY installed here, after the click (the same as Claude Code's install after "Log in with Claude"): Antigravity is missing, so
+    // Google's own installer runs (agy/install.ts) and the sign-in follows, with no install page to visit. A failure keeps the
+    // installer's own words. Cancelled meanwhile: the install is kept, the sign-in is skipped.
+    if (now.state === 'not-installed' && install) {
+      this.updateState({ agyInstalling: true, statusMessage: 'Installing Antigravity…' });
+      const installed = await install();
+      this.updateState({ agyInstalling: false });
+      if (round !== this.authRound) return;
+      if (!installed.success) {
+        log('ERROR', 'first-run', 'Antigravity install failed', { error: installed.error });
+        this.updateState({ authMode: 'none', lastError: `Antigravity couldn't be installed. ${installed.error ?? ''}`.trim() });
+        this.noteSetupFailure('antigravity');
+        return;
+      }
+      this.updateState({ statusMessage: 'Waiting for you to sign in…' });
+      now = await auth.status(true);
+      if (round !== this.authRound) return;
+    }
     if (now.state === 'signed-in') { this.finishNativeSetup(finished); return; }
     await this.browserRound(round, 'antigravity', 'Antigravity', auth, finished);
   }

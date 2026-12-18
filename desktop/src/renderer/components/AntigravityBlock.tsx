@@ -11,7 +11,7 @@ import { agyNoticeWords } from '../../shared/agy-notice';
 import { AgyTermsLink } from './AgyTermsLink';
 import { useAgyPlugin } from './AgyPluginRow';
 import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
-import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
+import { AGY_INSTALL_FAILED, useAgyInstall } from '../hooks/useAgyInstall';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
 // WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
@@ -38,6 +38,7 @@ export function AntigravityBlock() {
   const pluginHere = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const agyInstall = useAgyInstall();
   useScreenOpen('settings/assistant/cloud/antigravity/sign-out', () => setSignOutOpen(true));
 
   // `refresh` asks Antigravity itself: it may have been signed in or out in a terminal since the app last heard.
@@ -53,7 +54,7 @@ export function AntigravityBlock() {
   }, []);
   useEffect(() => { if (shown) void refresh(); }, [shown, refresh]);
   useEffect(() => { if (shown && signIn.phase === 'signed-in') void refresh(); }, [shown, signIn.phase, refresh]);
-  // Coming back from Google's install page: look again (finding the program costs nothing).
+  // Coming back to the window while it is missing (installed in a terminal meanwhile?): look again (finding the program costs nothing).
   const missing = status?.state === 'not-installed';
   useEffect(() => {
     if (!missing) return;
@@ -78,13 +79,16 @@ export function AntigravityBlock() {
     detail = { text: "Your Google plan's models, run by Antigravity." };
   } else if (missing) {
     // WHY both halves: the app looks for the program and checks it can run; either failing lands here.
-    line = "Antigravity isn't installed, or can't be run";
-    detail = { text: 'Install it from Google, then sign in here.' };
+    line = agyInstall.installing ? <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Installing Antigravity…</span> : "Antigravity isn't installed, or can't be run";
+    detail = { text: "Installs with Google's own installer. Then sign in here." };
   } else if (status) line = "Signed-in state couldn't be read";
   if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };
   if (signIn.phase === 'failed') detail = { text: signIn.message };
   if (plugin.error) detail = { text: plugin.error, tone: 'bad' };
   if (note) detail = { text: note, tone: 'bad' };
+  if (missing && agyInstall.error !== null) detail = { text: `${AGY_INSTALL_FAILED} ${agyInstall.error}`.trim(), tone: 'bad' };
+  // WHY refresh after: the card then reads Antigravity's own answer (signed out, usually) instead of assuming it.
+  const installAgy = async () => { if (await agyInstall.install()) await refresh(); };
 
   const signOut = async () => {
     setSigningOut(true);
@@ -122,7 +126,7 @@ export function AntigravityBlock() {
         ) : status?.state === 'signed-out' ? (
           <Button size="sm" onClick={() => void startSignIn('antigravity')}>Sign in with Google</Button>
         ) : missing ? (
-          <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.openExternal(AGY_INSTALL_PAGE)}>Open install page</Button>
+          <Button size="sm" disabled={agyInstall.installing} onClick={() => void installAgy()}>{agyInstall.installing ? 'Installing…' : 'Install Antigravity'}</Button>
         ) : status ? (
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
         ) : null)}

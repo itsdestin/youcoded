@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveCommand as resolveOnPath } from '../prerequisite-installer';
+import { findAgyProgram, runAgyInstaller, type AgyInstallResult } from './install';
 import { MODELS_RETRY_MS } from '../providers/chatgpt-auth';
 import type { AgySkillsSync } from './skills-sync';
 import type { AgyReporterPlugin } from './reporter-plugin';
@@ -40,6 +40,8 @@ import type { HookEvent, TranscriptEvent } from '../../shared/types';
  * handshake failure is `start-failed` with agy's own words, never a guessed cause. `not-installed` = no `agy` on this
  * computer's PATH (found before anything is spawned). `no-saved-chat` = resume found no saved copy of the chat in our lane.
  */
+const AGY_INSTALL_TEST_COPY_MESSAGE = "This is a test copy of YouCoded, so it can't install Antigravity on this computer.";
+
 /** The file is there and may be run. */
 const runnable = (file: string): Promise<boolean> => fs.promises.access(file, fs.constants.X_OK).then(() => true, () => false);
 
@@ -80,8 +82,12 @@ export type AgyReporterControls = Pick<AgyReporterPlugin, 'accept' | 'notice' | 
 export interface AgyManagerDeps {
   /** Optional at construction: createRuntime builds the manager before the door that owns the real publishers exists; `bindPublishers` fills them in. */
   publish?: AgyPublishers;
-  /** Default: the app's PATH lookup (`prerequisite-installer.resolveCommand`). Returns the bare name when not found. */
+  /** A PATH lookup to use instead of the app's own (tests). Returns the bare name when not found. Wins over `findProgram`. */
   resolveCommand?: (command: string) => string;
+  /** Default: `install.ts` findAgyProgram, the app's PATH and then Google's install folder. Resolves the bare name when not found. */
+  findProgram?: () => Promise<string>;
+  /** Runs Google's installer (default `install.ts` runAgyInstaller). Tests give a fake one. */
+  installer?: () => Promise<AgyInstallResult>;
   /** Saved "Always allow" rules (the app wires its PermissionStore). Absent = no remembered rules: every ask is a card. */
   rules?: Pick<AgyPermissionDeps, 'rulesFor' | 'remember'>;
   /** The app's own data folder (keeps the tool servers' name ending). Absent = a new ending each run (unit tests). */
@@ -136,6 +142,7 @@ export class AgyManager {
   private readonly questions: AgyQuestions;
   private readonly appTools: AgyAppTools;
   private agyPath: Promise<string> | null = null;
+  private installing: Promise<AgyInstallResult> | null = null;
   private observed: AgyStatus = { state: 'unknown', at: 0 };
   private readonly lastState: AgyLastState | null;
   private probing: Promise<AgyModelCacheData | null> | null = null;
@@ -261,7 +268,9 @@ export class AgyManager {
       });
     }
     this.agyPath = (async () => {
-      const found = (this.deps.resolveCommand ?? resolveOnPath)('agy');
+      // WHY Google's install folder too (findAgyProgram): on Windows it is not on the app's PATH until a restart, and an install made
+      // while the app is open (ours below, or the person's in a terminal) must be found at once.
+      const found = this.deps.resolveCommand ? this.deps.resolveCommand('agy') : await (this.deps.findProgram ?? findAgyProgram)();
       // resolveCommand answers the bare name when nothing was found.
       if (!path.isAbsolute(found)) throw new AgyCreateError('not-installed', 'Antigravity (agy) is not installed on this computer.');
       if (!await runnable(found)) throw new AgyCreateError('not-installed', 'Antigravity (agy) was found but cannot be run.', found);
@@ -277,6 +286,28 @@ export class AgyManager {
 
   /** The resolved `agy` path, or null when it is not installed. Never throws; the skills sync uses the same lookup as chats. */
   findAgy(): Promise<string | null> { return this.resolveAgy().catch(() => null /* benign: not installed is an answer (null), already recorded as the observed status */); }
+
+  /**
+   * Install Antigravity with Google's own installer (install.ts), as Claude Code's card installs Claude Code. Two presses (Settings and
+   * the welcome screen, or two windows) share one run. Nothing runs when it is already there.
+   * WHY refused in a test copy: the program goes into the computer's own folders, exactly what a dev window must not change (account.ts).
+   */
+  install(): Promise<AgyInstallResult> {
+    if (this.deps.accountLocked !== false) return Promise.resolve({ success: false, error: AGY_INSTALL_TEST_COPY_MESSAGE });
+    this.installing ??= this.runInstall().finally(() => { this.installing = null; });
+    return this.installing;
+  }
+
+  private async runInstall(): Promise<AgyInstallResult> {
+    if (await this.findAgy()) return { success: true };
+    const result = await (this.deps.installer ?? runAgyInstaller)();
+    if (!result.success) return result;
+    const found = await this.findAgy();
+    if (!found) return { success: false, error: "Antigravity's installer finished, but YouCoded still can't find or run the program." };
+    // WHY unknown, not ready: it is installed, but whether anyone is signed in is only known once agy is asked (account.status refresh).
+    this.observe('unknown');
+    return { success: true };
+  }
 
   /** The saved result of the last skills import (null before any Antigravity chat). Reads one small file; starts nothing. */
   skillsStatus(): Promise<import('../../shared/agy-skills-status').AgySkillsStatus | null> { return this.deps.skills?.status?.() ?? Promise.resolve(null); }

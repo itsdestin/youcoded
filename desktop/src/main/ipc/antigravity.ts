@@ -10,6 +10,7 @@
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
+const INSTALL_UNAVAILABLE = { success: false as const, error: 'Install Antigravity on the computer running YouCoded.' };
 const PLUGIN_UNAVAILABLE = { ok: false as const, reason: 'failed' as const };
 
 /** How often phones may make the computer ask Antigravity afresh (each ask starts a short `agy` process). The computer's own Settings is not limited. */
@@ -47,6 +48,11 @@ export const antigravityChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ANTIGRAVITY_SIGN_OUT, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
     handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.account.signOut() : false,
+  }),
+  // WHY desktopOnly: it installs a program on the computer running YouCoded; a visiting phone's card is hidden and is told to use the computer.
+  defineChannel({
+    name: IPC.ANTIGRAVITY_INSTALL, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: INSTALL_UNAVAILABLE },
+    handler: async (_p, ctx) => (await ctx.runtime?.agy.install()) ?? INSTALL_UNAVAILABLE,
   }),
   // null = cannot say (no runtime yet, or a phone): the card then shows nothing about the plugin.
   defineChannel({

@@ -151,8 +151,8 @@ describe('each stable error code has its own accurate words and the right button
     expect(agyErrorCopy(undefined)).toBeNull();
   });
 
-  it('not-installed points at the install page; auth-required asks for the sign-in and never for a terminal', () => {
-    expect(agyErrorCopy(wrap('not-installed'))!.message).toMatch(/isn't installed.*install page/i);
+  it('not-installed says only that (the box offers Install Antigravity); auth-required asks for the sign-in and never for a terminal', () => {
+    expect(agyErrorCopy(wrap('not-installed'))!.message).toBe("Antigravity isn't installed on this computer, or can't be run.");
     bridge();
     expect(agyErrorCopy(wrap('auth-required'))!.message).toBe('Antigravity needs you to sign in.');
     for (const code of codes) expect(agyErrorCopy(wrap(code))!.message).not.toMatch(/terminal|run agy/i);
