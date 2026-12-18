@@ -55,11 +55,24 @@ Google runs agy's own ACP `authenticate` (`oauth-personal`) in a short-lived `ag
 and two chats share one browser page; agy opens the browser on the computer, YouCoded learns only "done" or "not done" (10 min
 backstop). Sign out is ACP `logout`. An agy answer of JSON-RPC `-32000` (only that) means signed out: the chat shows the sign-in
 card (`renderer/components/SignInNotices.tsx`, `renderer/state/agy-sign-in-retry.ts`) and the message stays in the box. "Not installed"
-is told apart and links Google's install page. What the app last saw is kept in `~/.youcoded/agy-last-state.json` so setup
+is told apart and offers Install Antigravity (below). What the app last saw is kept in `~/.youcoded/agy-last-state.json` so setup
 (`main/first-run.ts`) can let an Antigravity-only person in without starting agy. Settings card:
 `renderer/components/AntigravityBlock.tsx`.
 **Test copies cannot change the sign-in** (`accountLocked`): the keychain is the computer's, so a dev window would sign the
 owner's real one in or out. `scripts/run-dev.sh --with antigravity` (workspace) is the only way to allow it.
+
+## Installing, and finding the program
+
+`install.ts`. **Found** on the app's PATH, else in Google's install folder (`~/.local/bin/agy`; Windows `%LOCALAPPDATA%\agy\bin\agy.exe`),
+so an install made while the app is open, or a Windows install whose PATH change only a restart would bring, is found at once
+(`manager.resolveAgy`, used by chats, sign-in, limits, skills and the plugin alike). Never another name: Google's editor installs an
+`antigravity` launcher that is not the CLI. **Installed** by Google's own installer, run unchanged (`curl … install.sh | bash`, or
+PowerShell `irm … install.ps1 | iex`): no admin rights, the download checked by the installer, then its own `agy install` adds the folder
+to shell profiles / the user PATH. Install Antigravity on the welcome screen (after the first-use notice, then the sign-in follows:
+`first-run.ts` `handleAntigravityLogin`), the Settings card and a chat that could not start (`hooks/useAgyInstall.ts`, IPC
+`antigravity:install`, desktop only). A failure shows the installer's own last line. One run at a time; nothing runs when it is
+there. Refused in test copies (`accountLocked`), which would install on the owner's computer. Not found: an install into a custom
+`--dir` that is not on the app's PATH.
 
 ## Modes and Always allow
 
@@ -94,7 +107,8 @@ ACP is silent about sub-agents' own steps and web search results. `reporter-plug
   macOS/Linux, and exits at once outside a YouCoded chat (no `YC_AGY_REPORT_SOCKET`). It runs on the app's own program as Node.
 - **Private channel:** one local socket for the app, one secret per `agy` process, so no other program or chat can report into a chat.
   Reports may be late, doubled or missing; they only add detail and never override what ACP drew.
-- **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30 (an older one has it switched off);
+- **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30. An older agy is first asked to update itself
+  (`agy update`, once per app run, never when `AGY_CLI_DISABLE_AUTO_UPDATE` is set) and checked again; still older, it has it switched off;
   never on Windows (`INSTALL_ON_WINDOWS`, unrun there); replaced when `REPORTER_VERSION` rises (raise it with any change to its
   files); a copy the person removed or switched off is left alone. Settings card: one header button (Remove plugin / Add plugin / Switch plugin on), its explanation in the card's (i) and in Remove's question (`renderer/components/AgyPluginRow.tsx`).
 - **Without it** everything works; sub-agent cards say their steps are not shown, and search cards show ACP's text only.

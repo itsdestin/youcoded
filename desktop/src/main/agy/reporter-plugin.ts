@@ -135,6 +135,8 @@ export interface AgyReporterPluginOptions {
 }
 
 const COMMAND_TIMEOUT_MS = 10_000;
+/** `agy update` downloads a new program (tens of MB); a slow line must not cut it off half way. */
+const UPDATE_TIMEOUT_MS = 3 * 60_000;
 
 /** True when dotted version `a` is older than `b`. */
 function olderThan(a: string, b: string): boolean {
@@ -150,6 +152,8 @@ export class AgyReporterPlugin {
   private turn: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private readonly stateFile: string;
+  /** WHY once per app run: a failed or pointless update must not run again before every chat. */
+  private updateAsked = false;
 
   constructor(private readonly opts: AgyReporterPluginOptions) { this.stateFile = path.join(opts.youcodedDir, REPORTER_STATE_FILE); }
 
@@ -181,7 +185,7 @@ export class AgyReporterPlugin {
     if (!(await this.readState()).accepted) return { ok: false, reason: 'not-accepted' };
     return this.acting(async () => {
       const agy = await this.findAgy();
-      if (olderThan(await this.agyVersion(agy), OLDEST_AGY)) return { ok: false, reason: 'old-antigravity' };
+      if (olderThan(await this.currentVersion(agy), OLDEST_AGY)) return { ok: false, reason: 'old-antigravity' };
       await this.put(agy);
       await this.must(agy, ['plugin', 'enable', REPORTER_PLUGIN]); // measured: installing over a disabled copy leaves it disabled
       return { ok: true };
@@ -211,7 +215,7 @@ export class AgyReporterPlugin {
 
   private async ensure(): Promise<void> {
     const agy = await this.findAgy();
-    const tooOld = olderThan(await this.agyVersion(agy), OLDEST_AGY);
+    const tooOld = olderThan(await this.currentVersion(agy), OLDEST_AGY);
     const found = await this.find(agy);
     const state = await this.readForSaving();
     // We installed it and it is gone, so the person removed it; or they removed it here, whatever we had noted about a version.
@@ -244,6 +248,31 @@ export class AgyReporterPlugin {
     const agy = await this.opts.resolveAgy();
     if (!agy) throw new Error('agy was not found');
     return agy;
+  }
+
+  /**
+   * agy's version; an Antigravity too old for the plugin is first asked to update itself, with its own `agy update` (listed in `agy help`
+   * as "Update CLI"; it answers "Update successful! Please restart agy." or "You are already on the latest version."), then asked again.
+   * WHY: Antigravity updates itself anyway (in the background, at most every 15 minutes, on any command), so this only makes now what
+   * would happen soon; the plugin then comes in the same check instead of a later chat. Chats already open keep the program they started.
+   * Never where the person switched Antigravity's own updates off (AGY_CLI_DISABLE_AUTO_UPDATE, Google's troubleshooting page): that is
+   * their choice. A failed update only leaves the plugin out, as before; it is logged by kind.
+   */
+  private async currentVersion(agy: string): Promise<string> {
+    const version = await this.agyVersion(agy);
+    if (!olderThan(version, OLDEST_AGY) || this.updateAsked || !this.mayUpdate()) return version;
+    this.updateAsked = true;
+    const updated = await this.command(agy, ['update'], UPDATE_TIMEOUT_MS).catch((error: unknown) => {
+      this.opts.log?.('antigravity could not be asked to update', { error: failureKind(error) });
+      return null;
+    });
+    if (updated && updated.code !== 0) this.opts.log?.('antigravity update did not finish', { error: failureKind(new AgyCommandError('update', updated)) });
+    return this.agyVersion(agy);
+  }
+
+  private mayUpdate(): boolean {
+    const off = (this.opts.parentEnv ?? process.env).AGY_CLI_DISABLE_AUTO_UPDATE?.trim().toLowerCase();
+    return !off || off === 'false' || off === '0';
   }
 
   /** WHY an unreadable version throws: not knowing must never lead to installing. */
@@ -292,10 +321,10 @@ export class AgyReporterPlugin {
     return done;
   }
 
-  private command(agy: string, args: string[]): Promise<RunOutcome> {
+  private command(agy: string, args: string[], timeoutMs = COMMAND_TIMEOUT_MS): Promise<RunOutcome> {
     // WHY the home is set, not inherited: agy must change the same home this object was given.
     const env = buildAgyEnv(this.opts.parentEnv ?? process.env, { HOME: this.opts.homeDir, USERPROFILE: this.opts.homeDir });
-    return (this.opts.run ?? runAgyPlugin)(agy, [...(this.opts.argsPrefix ?? []), ...args], env, this.opts.homeDir, COMMAND_TIMEOUT_MS);
+    return (this.opts.run ?? runAgyPlugin)(agy, [...(this.opts.argsPrefix ?? []), ...args], env, this.opts.homeDir, timeoutMs);
   }
 
   /** A file that cannot be read for now reads as "not accepted": nothing is installed, and the notice is asked. */

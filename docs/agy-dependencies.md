@@ -43,6 +43,8 @@ Update this table after each check.
 | `agy plugin install/list --json/enable/disable/uninstall`, `plugin import claude`, `~/.gemini/config/import_manifest.json` | `reporter-plugin.ts`, `skills-sync.ts` | plugin or skills not added, or not removed |
 | Hook payload fields (`hookEventName`, `toolCall`, `result`, `conversationId`, `rootConversationId`, `fullyIdle`), hooks run through `sh -c` in the plugin folder | `reporter-plugin.ts` (the embedded script), `report-channel.ts` | sub-agent steps and search results stop showing |
 | agy's data folder `~/.gemini/antigravity-cli/` | `own-files.ts` | its housekeeping reads show as the person's files |
+| Google's installer `https://antigravity.google/cli/install.sh` / `install.ps1`, its folders `~/.local/bin/agy` and `%LOCALAPPDATA%\agy\bin\agy.exe`, its last line on failure | `install.ts` | Install Antigravity fails, or installs where the app does not look ("not installed" after a good install) |
+| `agy update` (answers "Update successful!…" / "already on the latest version"), `AGY_CLI_DISABLE_AUTO_UPDATE` | `reporter-plugin.ts` `currentVersion` | an agy older than 1.5.30 waits for its own background update before the plugin comes |
 | Environment names it reads (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `CLOUD_CODE_URL`…) | `acp-client.ts` `buildAgyEnv` | a stray key or server override changes the account in use |
 | Its own sub-agent approval timeout (60 s on 1.6.0) | `acp-translator.ts`, `subagents.ts` | card stays open after agy gave up |
 

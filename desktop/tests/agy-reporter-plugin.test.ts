@@ -12,16 +12,22 @@ const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) removeDir(d); });
 
 interface Listed { name: string; enabled: boolean; version: string }
-function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJS.Platform; agyVersion?: string } = {}) {
+function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJS.Platform; agyVersion?: string; env?: NodeJS.ProcessEnv } = {}) {
   const home = tempDir();
   dirs.push(home);
   const calls: string[] = [];
-  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, whileInstalling: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>() };
+  const agy = { listed, version: opts.agyVersion ?? '1.5.32', listAnswer: undefined as string | undefined, whileListing: async () => { /* nothing happens meanwhile */ }, whileInstalling: async () => { /* nothing happens meanwhile */ }, installCode: 0, staged: {} as Record<string, string>, homes: new Set<string | undefined>(), updateTo: undefined as string | undefined, updateCode: 0 };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const run: AgyRunner = async (_program, args, env) => {
     calls.push(args[0] === 'plugin' ? args[1] : args[0]);
     agy.homes.add(env.HOME);
     if (args[0] === '--version') return ok(`${agy.version}\n`);
+    // `agy update`: its own words on 1.6.0 (from the program's text): "Update successful! Please restart agy." / "You are already on the latest version."
+    if (args[0] === 'update') {
+      if (agy.updateCode) return { code: agy.updateCode, stdout: '', stderr: 'failed to check for updates' };
+      if (agy.updateTo) { agy.version = agy.updateTo; return ok('Update successful! Please restart agy.\n'); }
+      return ok('You are already on the latest version.\n');
+    }
     switch (args[1]) {
       case 'list': await agy.whileListing(); return ok(agy.listAnswer ?? JSON.stringify(agy.listed));
       case 'uninstall': agy.listed = agy.listed.filter((p) => p.name !== args[2]); return ok();
@@ -38,7 +44,7 @@ function rig(listed: Listed[] = [], opts: { accepted?: boolean; platform?: NodeJ
   const logs: string[] = [];
   /** A fresh run of the app. */
   const app = (resolveAgy: () => Promise<string | null> = async () => '/bin/agy') =>
-    new AgyReporterPlugin({ resolveAgy, youcodedDir: yc, homeDir: home, run, platform: opts.platform ?? 'linux', parentEnv: { HOME: '/somewhere/else' }, log: (m) => logs.push(m) });
+    new AgyReporterPlugin({ resolveAgy, youcodedDir: yc, homeDir: home, run, platform: opts.platform ?? 'linux', parentEnv: { HOME: '/somewhere/else', ...opts.env }, log: (m) => logs.push(m) });
   /** A fresh run of the app that starts one chat. */
   const chat = async () => {
     const plugin = app();
@@ -108,6 +114,42 @@ describe('AgyReporterPlugin', () => {
     expect(r.agy.listed).toEqual([other, ours()]);
     expect(r.installs()).toBe(0);
     expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
+  });
+
+  it('an older Antigravity is asked to update itself, and gets the plugin in the same check once it has', async () => {
+    const r = rig([], { agyVersion: '1.5.29' });
+    r.agy.updateTo = '1.6.0';
+    await r.chat();
+    expect(r.calls).toEqual(['--version', 'update', '--version', 'list', 'install']);
+    expect(r.state()).toEqual({ accepted: true, version: REPORTER_VERSION });
+  });
+
+  it('an update that fails or changes nothing is asked once per app run, and the plugin stays out', async () => {
+    for (const fails of [true, false]) {
+      const r = rig([], { agyVersion: '1.5.29' });
+      if (fails) r.agy.updateCode = 1;
+      const plugin = await r.chat();
+      await plugin.beforeChat();
+      expect(await plugin.install()).toEqual({ ok: false, reason: 'old-antigravity' });
+      expect(r.count('update')).toBe(1);
+      expect(r.installs()).toBe(0);
+    }
+  });
+
+  it('never asks for an update where the person switched Antigravity\'s updates off', async () => {
+    for (const value of ['true', '1']) {
+      const r = rig([], { agyVersion: '1.5.29', env: { AGY_CLI_DISABLE_AUTO_UPDATE: value } });
+      r.agy.updateTo = '1.6.0';
+      await r.chat();
+      expect(r.count('update')).toBe(0);
+      expect(r.installs()).toBe(0);
+    }
+  });
+
+  it('a new enough Antigravity is never asked to update', async () => {
+    const r = rig();
+    await r.chat();
+    expect(r.count('update')).toBe(0);
   });
 
   it('a copy the person had switched off stays off when Antigravity is updated', async () => {
