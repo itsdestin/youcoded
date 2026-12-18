@@ -129,7 +129,8 @@ describe('on the device running the chat, for a change another device made', () 
   async function host() {
     const { sessionChannels, bindSessionOps } = await import('../../src/main/ipc/session');
     const log: Array<[string, ...unknown[]]> = [];
-    setActiveMeshUi({ renameChat: async (c: string, t: string) => { log.push(['rename', c, t]); }, flagChat: async (c: string, n: string, on: boolean) => { log.push(['flag', c, n, on]); } } as never);
+    setActiveMeshUi({ renameChat: async (c: string, t: string) => { log.push(['rename', c, t]); }, flagChat: async (c: string, n: string, on: boolean) => { log.push(['flag', c, n, on]); },
+      knowsChat: async (c: string) => c === 'claude-code:old-claude-id' } as never);   // the Mesh knows one saved chat (not live here)
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'desk-1' ? 'claude-code:claude-1' : null) } as never);
     bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
       naming: { rename: async (_id: string, title: string) => ({ ok: true, name: title }) } } as never);
@@ -155,9 +156,18 @@ describe('on the device running the chat, for a change another device made', () 
     expect(x.log).toEqual([['flag', 'claude-code:claude-1', 'complete', true], ['flag', 'claude-code:claude-1', 'tag:tag_work', true], ['rename', 'claude-code:claude-1', 'Renamed here']]);
     x.done();
   });
-  it('a past chat with no live session on this device writes nothing to the control log (it has no chat id to name)', async () => {
+  it('a SAVED chat with no live session here, which the Mesh knows, is renamed and flagged through the control log too (Resume list, priority, complete)', async () => {
+    const x = await host(); const own = { door: 'desktop', windowId: 1 };
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'old-claude-id', flag: 'complete', value: true }, own)).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'old-claude-id', flag: 'priority', value: true }, own)).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'old-claude-id', title: 'Renamed from the list' }, own)).toEqual({ ok: true, name: 'Renamed from the list' });
+    expect(x.log).toEqual([['flag', 'claude-code:old-claude-id', 'complete', true], ['flag', 'claude-code:old-claude-id', 'priority', true], ['rename', 'claude-code:old-claude-id', 'Renamed from the list']]);
+    x.done();
+  });
+  it('a saved chat the Mesh does NOT know writes nothing to the control log (a rename must never invent a chat)', async () => {
     const x = await host();
-    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'old-claude-id', flag: 'complete', value: true }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'never-synced', flag: 'complete', value: true }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'never-synced', title: 'Local only' }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true, name: 'Local only' });
     expect(x.log).toEqual([]);
     x.done();
   });

@@ -583,6 +583,10 @@ export class MeshDevicesUi {
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
   renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
   flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
+  /** Does the Mesh know this chat (so a rename or flag of it should travel)? */
+  knowsChat(chatId: string): Promise<boolean> { return this.#svc.knowsChat(chatId); }
+  /** The app's own automatic title for a chat that runs here (never beats a person's rename). */
+  titleGenerated(chatId: string, title: string): Promise<void> { return this.#svc.titleGenerated(chatId, title); }
   /** The chat a watched version belongs to (or null): the window knows only the version. */
   chatOfVersion(version: string): string | null { return this.#svc.chatOfVersion(version); }
   /** The person closed this chat: every device closes it (service.userClosedChat). */

@@ -322,6 +322,21 @@ async function transcriptCwds(dir: string): Promise<string[]> {
 /** A pairing was asked for while no relay address is set (a typed error, so callers never match on its words). */
 /** The failures a service that is finishing for good is expected to see (a store or link that was closed under it): not the others, which stay reported. */
 const endOfService = (cause: unknown): boolean => /\b(closed|stopped|not connected)\b/i.test(cause instanceof Error ? cause.message : String(cause ?? ''));
+/** The newest `custom-title` (Claude Code's /rename) in a chat file, read from its last 256 KiB; null when there is none. Read-only, never throws (a missing or unreadable file is "none"). */
+async function lastCustomTitle(file: string): Promise<string | null> {
+  let h: fs.promises.FileHandle | null = null;
+  try {
+    h = await fs.promises.open(file, 'r'); const size = (await h.stat()).size; const len = Math.min(size, 256 * 1024);
+    const buf = Buffer.alloc(len); await h.read(buf, 0, len, size - len);
+    let found: string | null = null;
+    for (const line of buf.toString('utf8').split('\n')) {
+      if (!line.includes('"custom-title"')) continue;
+      try { const o = JSON.parse(line) as { type?: string; customTitle?: unknown }; if (o.type === 'custom-title' && typeof o.customTitle === 'string' && o.customTitle.trim()) found = o.customTitle; } catch { /* benign: a cut first line of the window or a damaged line is skipped */ }
+    }
+    return found;
+  } catch { /* benign: the file is gone or unreadable: no custom title to report */ return null; } finally { await h?.close().catch(() => undefined); }
+}
+
 export class NoRelayConfiguredError extends Error { constructor() { super('no relay configured'); this.name = 'NoRelayConfiguredError'; } }
 
 export class MeshService {
@@ -1005,7 +1020,10 @@ export class MeshService {
       await writeFeedBase(this.dir, feedBase);
       const feed = new ChatFeed({ placedCopyOf: (c) => this.#aliasOf.get(c) ?? null, dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, compareMaxBytes: this.o.feedCompareMaxBytes, compareMaxLines: this.o.feedCompareMaxLines, onChatIngested: (c) => this.recordChat(c), onAppended: async (chat) => {
           // WHY a chat this device does NOT host speaks for its late lines (one writer per chat): its file may still grow after the seal (a stray write, a slow exit); the duty pass writes the release that keeps a real late message as a labelled side version. (A device that learned of the move from the log has no memory of handing the chat away, so the host entries decide.)
+          // WHY the baseline is taken before the host check (2026-12-17): the first look at a chat can come before this device knows it runs it; a /rename written after that first look must still count as new.
+          await this.customTitleBaseline(chat);
           if (!this.#hostEntries.get(chat)) { await this.#hostChange?.duties(chat); return; }
+          await this.customTitleIfHost(chat).catch((cause) => reportFailure({ what: 'send a /rename to the other devices (it stays on this one)', cause, where: 'mesh.service' }));
           await this.summaryIfHost(chat);
         }, binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed; this.#feedAt = this.now();
@@ -1107,7 +1125,8 @@ export class MeshService {
     this.#summarizedReplies.set(chat, sum.replyEnds);
     // WHY the first-message name as the last resort (review): a chat with no generated title shows its first message on the device that holds the file (session-browser), but "Untitled" everywhere else, because only the first summary carried that name and a chat whose first line was not there yet published none.
     // The name is read once per chat (from the file the feed follows, the same reader the local list uses) and kept; a chat that still has none is looked at again at the next finished reply only. A real title replaces it through the first two terms. The name is chat text: never logged.
-    const title = sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
+    // WHY the app's own generated title first (2026-12-17): it is the name this device's list shows; see titleGenerated
+    const title = this.#generatedTitles.get(chat) ?? sum.title ?? last?.title ?? await this.fallbackTitleOf(chat, sum.lines);
     await ctl.summary(chat, { title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
   /** The first-message name of a chat, as this device's own list shows it, remembered per chat once found. Null when the file has no usable first message yet. */
@@ -2307,6 +2326,44 @@ export class MeshService {
   /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
   async flagChat(chatId: string, name: string, on: boolean): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on); }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+  /** WHY (2026-12-17, names that did not sync): does the control log hold anything for this chat? A rename or flag of a chat nobody here knows must not invent log entries for it, so callers that only have an id ask first. */
+  async knowsChat(chatId: string): Promise<boolean> { return !!this.#ctl && (await this.#ctl.row(chatId)).entryCount > 0; }
+  /**
+   * WHY (2026-12-17): the app's own automatic title (it names a chat after a few messages) only ever reached this device's list; other devices showed the first message. It goes out as the chat's SUMMARY title,
+   * the lowest-ranking name: a person's rename (a `renamed` entry) always beats it, and a newer generated title replaces an older one. Only the device the chat runs on writes it (one writer per chat).
+   * Without a summary yet it is kept and goes out with the first one (summaryIfHost).
+   */
+  async titleGenerated(chatId: string, title: string): Promise<void> {
+    const ctl = this.#ctl; const hc = this.#hostChange;
+    if (!ctl || !hc || !this.#hostEntries.get(chatId) || !title.trim()) return;
+    this.#generatedTitles.set(chatId, title);
+    const control = (await hc.decision(chatId)).control;
+    if (control.titleSource === 'renamed' || control.title === title) return;       // a person's rename stays; nothing to say twice
+    const last = control.summary; if (!last) return;                                 // no summary yet: the first one carries it
+    await ctl.summary(chatId, { title, projectId: last.projectId, projectName: last.projectName, lastLineAt: last.lastLineAt, lines: last.lines, replyEndLines: last.replyEndLines, model: last.model });
+  }
+  readonly #generatedTitles = new Map<string, string>();
+  /**
+   * WHY (2026-12-17): Claude Code's /rename writes a `custom-title` line in the chat file. That is a PERSON's rename, but the mesh only read it as a summary title, which loses to any earlier rename made in the app (so the
+   * /rename vanished), and it went out only after the next finished reply. Now a NEW custom title in the file is written at once as a rename: it sees every earlier entry, so it beats them all. The title already in the file when
+   * this device first looks is the baseline and is not re-sent (an old /rename must never beat a newer rename made since).
+   */
+  private async customTitleBaseline(chat: string): Promise<void> {
+    if (this.#customSeen.has(chat)) return;
+    const file = this.#feed?.pathOf(chat); if (!file) return;
+    this.#customSeen.set(chat, await lastCustomTitle(file));
+  }
+  private async customTitleIfHost(chat: string): Promise<void> {
+    const ctl = this.#ctl; const file = this.#feed?.pathOf(chat);
+    if (!ctl || !file || !this.#hostEntries.get(chat)) return;
+    const custom = await lastCustomTitle(file);
+    if (!this.#customSeen.has(chat)) { this.#customSeen.set(chat, custom); return; }
+    if (custom === null || custom === this.#customSeen.get(chat)) return;
+    this.#customSeen.set(chat, custom);
+    if ((await this.#hostChange?.decision(chat))?.control.title === custom) return;
+    await ctl.rename(chat, custom);
+  }
+  readonly #customSeen = new Map<string, string | null>();
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */

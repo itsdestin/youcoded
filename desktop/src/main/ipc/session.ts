@@ -197,8 +197,17 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
  * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
  */
 async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean }): Promise<{ ok: false; error: string } | null> {
-  const ui = activeMeshUi(); const chat = meshHost()?.chatIdForSession(sessionId);
-  if (!ui || !chat) return null;
+  const ui = activeMeshUi(); if (!ui) return null;
+  // WHY (2026-12-17, renames and flags of a chat that is not running on this device never travelled): the Resume list passes the SAVED chat's own id, which has no live session, so the live lookup alone answered
+  // "not a chat the Mesh knows" and the change stayed on this device. A chat that is not live is named by its id (a Claude Code id or a native one), and the Mesh is asked whether it knows it, so a rename can never invent a chat.
+  let chat = meshHost()?.chatIdForSession(sessionId) ?? null;
+  if (!chat) {
+    const id = ops().sessionIdMap.get(sessionId) || sessionId;
+    const candidate = `${ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code'}:${id}`;
+    // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
+    chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
+  }
+  if (!chat) return null;
   try {
     if ('rename' in what) await ui.renameChat(chat, what.rename); else await ui.flagChat(chat, what.flag, what.on);
     return null;

@@ -42,7 +42,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
+import { bindMeshHost, meshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyTranscriptStart as notifyMeshTranscriptStart, shouldReportTranscriptStart, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
@@ -1666,6 +1666,10 @@ export function registerIpcHandlers(
   runtime.onTitleApplied((desktopId, title) => {
     sendForSession(desktopId, IPC.SESSION_RENAMED, [desktopId, title]);
     broadcastRename(desktopId, title);
+    // WHY (2026-12-17, names did not sync): the automatic title reached only this device's windows and phones; the other devices showed the chat's first message. Tell the Mesh as well, as its lowest-ranking
+    // name (a person's rename always beats it). Only for a chat that runs here; a failure is reported, never thrown into the title path.
+    const chat = meshHost()?.chatIdForSession(desktopId);
+    if (chat) void activeMeshUi()?.titleGenerated(chat, title).catch((cause) => reportFailure({ what: 'tell the other devices the new automatic chat name (it shows on this one)', cause, where: 'mesh.chat-title' }));
   });
 
   // Native transcript events ride the SAME channel as CC's — the reducer
