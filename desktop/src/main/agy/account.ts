@@ -94,7 +94,7 @@ export class AgyAccount {
     const seen = this.deps.observed();
     // WHY: nothing asks agy at launch, so a screen reading this first got "unknown" and hid Antigravity from someone who uses it.
     // What was true last time is said beside it, never as the state itself: `state` stays what this run observed.
-    const lastTime = seen === 'unknown' && await this.deps.signedInLastTime?.().catch(() => false);
+    const lastTime = seen === 'unknown' && await this.deps.signedInLastTime?.().catch(() => false /* benign: only a hint; `state` still says unknown and the screen asks afresh */);
     return {
       state: seen === 'ready' ? 'signed-in' : seen,
       ...(lastTime ? { signedInLastTime: true as const } : {}),
