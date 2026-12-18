@@ -124,12 +124,29 @@ describe('get', () => {
     await expect(fs.stat(copy)).rejects.toBeTruthy();
   }, 15000);
 
-  it('keeps the checked-out page.html on a conflict (remote wins) and removes our copy', async () => {
-    const dir = await writePage(personal, 'planner', { html: '<html>theirs</html>' });
+  it('keeps a different page.html copy as a page of its own, named for the device, with its own data', async () => {
+    const dir = await writePage(personal, 'planner', { html: '<html>theirs</html>', name: 'Planner' });
     await fs.writeFile(path.join(dir, 'page (from laptop, 2026-09-17).html'), '<html>ours</html>');
+    await fs.writeFile(path.join(dir, 'data (from laptop, 2026-09-17).json'), JSON.stringify({ savedAt: '2026-09-17T11:00:00Z', data: 'laptop data' }));
+    const list = await store.list();
+    expect(list.map((p) => p.name).sort()).toEqual(['Planner', 'Planner (from laptop)']);
+    const kept = list.find((p) => p.name === 'Planner (from laptop)')!;
+    const r = await store.get(kept.id);
+    expect(r.ok && r.page.html).toBe('<html>ours</html>');
+    expect(r.ok && r.page.data).toBe('laptop data');
+    const orig = await store.get('personal:planner');
+    expect(orig.ok && orig.page.html).toBe('<html>theirs</html>');
+    expect((await fs.readdir(dir)).filter((n) => n.includes(' (from '))).toEqual([]);
+    expect((await store.list()).length).toBe(2);   // doing it again changes nothing
+  });
+
+  it('removes a copy whose page.html is identical without making a page', async () => {
+    const dir = await writePage(personal, 'planner', { html: '<html>same</html>' });
+    await fs.writeFile(path.join(dir, 'page (from laptop, 2026-09-17).html'), '<html>same</html>');
     const r = await store.get('personal:planner');
-    if (r.ok) expect(r.page.html).toBe('<html>theirs</html>');
+    expect(r.ok).toBe(true);
     expect((await fs.readdir(dir)).filter((n) => n.endsWith('.html'))).toEqual(['page.html']);
+    expect((await store.list()).length).toBe(1);
   });
 });
 

@@ -47,11 +47,21 @@ describe('the personal Pages folder over the real services', () => {
     await W.until(async () => { await settle(1); return (await slugs(a)).includes('only-on-b') && (await slugs(b)).includes('only-on-a'); }, 'each device gets the other\'s page', 120_000, 500);
     await settle();
     expect(await slugs(a)).toEqual(expect.arrayContaining(['only-on-a', 'only-on-b', 'both']));
-    // the clash on page.html of "both": one name keeps one version, the other is kept as a "(from device, date)" copy (the same on both devices)
-    const htmls = (s: Side): string[] => fs.readdirSync(path.join(s.pages, 'both')).filter((f) => f.endsWith('.html')).sort();
-    expect(htmls(a)).toEqual(htmls(b));
-    expect(htmls(a).length).toBe(2);
-    expect(htmls(a).filter((f) => / \(from [^,()]+, [^()]+\)\.html$/.test(f)).length).toBe(1);   // exactly ONE copy, not two
+    // the clash on page.html of "both": the name keeps one version and the other version is kept as a page of its own, "<name> (from <device>)", the same on both devices
+    const names = async (x: Side): Promise<string[]> => (await x.store.list()).map((p) => p.name).sort();
+    await W.until(async () => { await settle(1); return JSON.stringify(await names(a)) === JSON.stringify(await names(b)) && (await names(a)).length === 4; }, 'both devices list the same four pages', 120_000, 500);
+    const listed = await names(a);
+    expect(listed.filter((n) => / \(from [^()]+\)$/.test(n)).length).toBe(1);
+    // both documents survive, each in a visible page, and no stray "(from ..., date)" file is left behind
+    const texts = (x: Side): string[] => fs.readdirSync(x.pages).filter((f) => f.startsWith('both')).map((f) => fs.readFileSync(path.join(x.pages, f, 'page.html'), 'utf8')).sort();
+    expect(texts(a)).toEqual(['<p>from A</p>', '<p>from B</p>']);
+    expect(texts(b)).toEqual(texts(a));
+    for (const f of fs.readdirSync(a.pages).filter((n) => n.startsWith('both'))) expect(visible(path.join(a.pages, f)).filter((n) => n.includes(' (from '))).toEqual([]);
+    // the new page keeps working on its own: it has its own saved data
+    const other = (await a.store.list()).find((p) => / \(from [^()]+\)$/.test(p.name))!;
+    expect(await a.store.setData(other.id, { mine: true })).toEqual({ ok: true });
+    const own = await a.store.get('personal:both');
+    expect(own.ok && JSON.stringify(own.page.data ?? null)).toBe('null');
   }, 400_000);
 
   it('a page made on one device appears on the other; its saved data and a delete follow, and the page store reads the new data', async () => {
@@ -78,15 +88,15 @@ describe('the personal Pages folder over the real services', () => {
     const t = Date.now(); while (Date.now() === t) { /* a later stamp for B's save: the pages store keeps the newer data */ }
     await b.store.setData('personal:todo', { by: 'B' });
     await W.until(async () => { await settle(1); return visible(path.join(a.pages, 'todo')).length === visible(path.join(b.pages, 'todo')).length && visible(path.join(a.pages, 'todo')).length >= 4; }, 'both devices hold the clash copies', 180_000, 500);
-    const copies = (s: Side): string[] => visible(path.join(s.pages, 'todo')).filter((f) => f.includes(' (from '));
-    expect(copies(a)).toEqual(copies(b));
-    expect(copies(a).length).toBe(2);                                  // one for page.html and one for data.json, never two for the same file
-    // the pages store folds what it knows how to (the newer data), then everything settles to the same files
+    // the pages store folds the data (the newer save wins, as before) and keeps the clashing page.html as a page of its own instead of dropping it
     const ga = await a.store.get('personal:todo'); const gb = await b.store.get('personal:todo');
     expect(ga.ok && gb.ok && JSON.stringify(ga.page.data) === '{"by":"B"}' && JSON.stringify(gb.page.data) === '{"by":"B"}').toBe(true);
-    await settle(8);
-    expect(fs.readFileSync(path.join(a.pages, 'todo', 'page.html'), 'utf8')).toBe(fs.readFileSync(path.join(b.pages, 'todo', 'page.html'), 'utf8'));
-    expect(visible(path.join(a.pages, 'todo'))).toEqual(visible(path.join(b.pages, 'todo')));
+    await W.until(async () => { await settle(1); const la = await a.store.list(); const lb = await b.store.list(); return la.length === 2 && lb.length === 2; }, 'both devices list the page and the kept version', 120_000, 500);
+    await settle(6);
+    const todoTexts = (x: Side): string[] => fs.readdirSync(x.pages).filter((f) => f.startsWith('todo')).map((f) => fs.readFileSync(path.join(x.pages, f, 'page.html'), 'utf8')).sort();
+    expect(todoTexts(a).join('|')).toMatch(/A edit/); expect(todoTexts(a).join('|')).toMatch(/B edit/);
+    expect(todoTexts(a)).toEqual(todoTexts(b));
+    for (const x of [a, b]) for (const f of fs.readdirSync(x.pages).filter((n) => n.startsWith('todo'))) expect(visible(path.join(x.pages, f)).filter((n) => n.includes(' (from '))).toEqual([]);
   }, 500_000);
 
   it('pins stay on the device that made them', async () => {
@@ -112,6 +122,23 @@ describe('the personal Pages folder over the real services', () => {
       expect((await d.svc.projectChats()).map((p) => p.id)).not.toContain('personal-pages');
       expect((await d.svc.heldFiles()).map((p) => p.project)).not.toContain('personal-pages');
     }
+  }, 400_000);
+});
+
+describe('a deleted page', () => {
+  it('stays in the folder\'s hidden history so it can be brought back later', async () => {
+    const { a, b, settle } = await two();
+    writePage(a, 'keepsake', '<p>precious</p>', 'Keepsake');
+    await W.until(async () => { await settle(1); return (await slugs(b)).includes('keepsake'); }, 'the page reaches B', 120_000, 500);
+    fs.rmSync(path.join(a.pages, 'keepsake'), { recursive: true });
+    await W.until(async () => { await settle(1); return !(await slugs(b)).includes('keepsake'); }, 'the delete reaches B', 120_000, 500);
+    await settle(2);
+    // the hidden history (a git folder inside Pages) still holds the file
+    const { execFileSync } = await import('node:child_process');
+    const gitDir = path.join(b.pages, '.youcoded', 'sync.git');
+    const out = execFileSync('git', ['--git-dir', gitDir, 'log', '--all', '--format=%H', '--', 'keepsake/page.html'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+    const shown = out.map((h) => { try { return execFileSync('git', ['--git-dir', gitDir, 'show', `${h}:keepsake/page.html`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return ''; } });
+    expect(shown).toContain('<p>precious</p>');
   }, 400_000);
 });
 
