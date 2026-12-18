@@ -418,8 +418,10 @@ export class AgyHost {
   }
 
   /**
-   * Put the open conversation in one of agy's own modes (ACP `session/set_config_option` mode); allowed while a turn runs (measured: it
-   * counts from the next step). Nothing changes on screen until agy's answer says so.
+   * Put the open conversation in one of agy's own modes (ACP `session/set_config_option` mode); allowed while a turn runs, and agy
+   * confirms it at once. Measured on 1.6.0: Accept edits counted from the next step (mode-midturn), but Auto did NOT: every later
+   * command of that turn still asked, and only the next message asked nothing (v160-auto-midturn). Nothing changes on screen until
+   * agy's answer says so.
    * WHY refused with no process, unlike a model: the mode decides what runs without asking, so it is never shown on a promise.
    */
   async setMode(modeId: string): Promise<{ ok: true } | { ok: false; reason: string; notRunning?: true }> {

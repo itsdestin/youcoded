@@ -129,6 +129,20 @@ describe('what each recording shows in the chat', () => {
     expect(run.cards().find((c) => c.name === 'Write')).toMatchObject({ open: false, isError: false });
   });
 
+  // WHY pinned: the owner switched a chat to Auto during a reply and was still asked before each command. YouCoded sent Auto and agy
+  // confirmed it; agy 1.6.0 itself applies Auto only from the next message (scripts/diag/agy-e2e autoMidTurn).
+  it('v160-auto-midturn: Auto chosen during a turn still asks for the rest of that turn, and asks nothing from the next message', () => {
+    const lines = recordedLines('v160-auto-midturn');
+    const modes = lines.filter((l) => l.dir === 'out' && (l.msg as any).method === 'session/set_config_option' && (l.msg as any).params.configId === 'mode');
+    expect(modes.map((l) => (l.msg as any).params.value)).toEqual(['auto']);
+    const prompts = lines.filter((l) => l.dir === 'out' && (l.msg as any).method === 'session/prompt').map((l) => l.t);
+    const asksAt = lines.filter((l) => l.dir === 'in' && (l.msg as any).method === 'session/request_permission').map((l) => l.t);
+    expect(prompts).toHaveLength(2);
+    expect(asksAt.filter((t) => t < prompts[1])).toHaveLength(3); // the first, asked in Default, and two more after Auto was confirmed
+    expect(asksAt.filter((t) => t > prompts[1])).toEqual([]);
+    expect(runs['v160-auto-midturn'].asks.map((a) => a.toolName)).toEqual(['Bash', 'Bash', 'Bash']); // all three reach the screen as cards
+  });
+
   it('cmp-all: the conversation goes on after /compact and still knows the earlier file', () => {
     const run = runs['cmp-all'];
     const lastPrompt = run.events.map((e) => e.type).lastIndexOf('user-message');

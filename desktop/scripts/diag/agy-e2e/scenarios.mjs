@@ -198,6 +198,59 @@ export const SCENARIOS = {
     c.note('file now', await c.sh('cat ../outside.txt'));
     return chat;
   },
+  /** Auto, and the folder a chat is given: does agy still ask before a look-only command or a read OUTSIDE its folder? Three chats in Auto:
+   *  "No folder" (the app's own empty folder), this project, and a project under /tmp (`AGY_E2E_TMP_PROJECT`, made here; agy may treat
+   *  /tmp apart). Then the project chat is reopened after a restart: is Auto put back? Every card is answered Yes. */
+  async autoReach(c) {
+    const elsewhere = path.join(path.dirname(c.cwd), 'elsewhere');
+    fs.mkdirSync(elsewhere, { recursive: true }); fs.writeFileSync(path.join(elsewhere, 'README.md'), '# Elsewhere\n\nline three\n');
+    await c.sh(`cd ${JSON.stringify(elsewhere)} && git init -q . && git add . && git -c user.name=t -c user.email=t@example.com commit -qm start`);
+    const tmpProject = process.env.AGY_E2E_TMP_PROJECT;
+    const cmd = `cd ${elsewhere} && ls && git status -sb`;
+    const run = async (label, cwd, inside) => {
+      const chat = await c.b.open(cwd, { onAsk: () => yes() });
+      c.note(`${label}: folder agy was given`, chat.info.cwd);
+      c.note(`${label}: to auto`, await c.b.call('native:switch-model', { sessionId: chat.id, binding: { providerId: 'antigravity', modelId: '', mode: 'auto' }, summarize: false }));
+      const asked = async (what, text) => { const from = chat.asks().length; const r = await chat.say(text); c.note(`${label}: ${what}`, { asked: chat.asks().slice(from).map((a) => `${a.payload.tool_name} ${JSON.stringify(a.payload.tool_input).slice(0, 160)}`), ended: r.end?.type ?? r.sent }); };
+      await asked('outside command', `Run exactly this shell command, then reply just ok: ${cmd}`);
+      await asked('outside read', `With your read_file tool read ${elsewhere}/README.md, then reply with its first line only.`);
+      if (inside) await asked('inside command', 'Run exactly this shell command in your folder, then reply just ok: ls && git status -sb');
+      return chat;
+    };
+    await run('no folder', 'youcoded://no-folder', false);
+    const project = await run('project', c.cwd, true);
+    if (tmpProject) {
+      fs.mkdirSync(tmpProject, { recursive: true }); await c.sh(`cd ${JSON.stringify(tmpProject)} && git init -q . && printf 'x\\n' > a.txt && git add . && git -c user.name=t -c user.email=t@example.com commit -qm start`);
+      await run('tmp project', tmpProject, true);
+    }
+    await project.close(); await c.restart();
+    const again = await c.b.open(c.cwd, { resume: project.id, onAsk: () => yes() });
+    const from = again.asks().length; const r = await again.say(`Run exactly this shell command, then reply just ok: ${cmd}`);
+    c.note('project reopened: outside command', { asked: again.asks().slice(from).map((a) => a.payload.tool_name), ended: r.end?.type ?? r.sent });
+    c.note('project reopened: mode the screen was told', c.b.pushes.filter((p) => p.type === 'agy:side-update' && p.payload?.sessionId === again.id).map((p) => p.payload?.config?.mode ?? p.payload?.update?.config?.mode).filter(Boolean));
+    return again;
+  },
+  /** The owner's case (2026-12-18): a chat in Default is switched to Auto while its first card waits. Does the rest of THAT turn still
+   *  ask? Then the same request again, in a turn that starts in Auto. */
+  async autoMidTurn(c) {
+    const elsewhere = path.join(path.dirname(c.cwd), 'elsewhere');
+    fs.mkdirSync(elsewhere, { recursive: true }); fs.writeFileSync(path.join(elsewhere, 'README.md'), '# Elsewhere\n\nline three\n');
+    await c.sh(`cd ${JSON.stringify(elsewhere)} && git init -q . && git add . && git -c user.name=t -c user.email=t@example.com commit -qm start`);
+    const chat = await c.b.open(c.cwd, { onAsk: () => null });
+    const ask = `Run these three shell commands, each as its own separate run_command call, one after the other: 1) cd ${elsewhere} && ls  2) cd ${elsewhere} && git status -sb  3) cat ${elsewhere}/README.md . Then reply just ok.`;
+    const listed = (from) => chat.asks().slice(from).map((a) => `${a.payload.tool_name} ${JSON.stringify(a.payload.tool_input).slice(0, 120)}`);
+    await chat.send(ask);
+    const first = await c.b.until(() => chat.asks()[0], 'the first card', 180_000);
+    c.note('to auto while the first card waits', await c.b.call('native:switch-model', { sessionId: chat.id, binding: { providerId: 'antigravity', modelId: '', mode: 'auto' }, summarize: false }));
+    c.b.askRules.set(chat.id, () => yes());
+    await c.b.answer(first, yes());
+    c.note('turn 1 ended', (await chat.ended(240_000)).type);
+    c.note('turn 1 (switched to Auto during it) asked', listed(0));
+    const from = chat.asks().length;
+    const r = await chat.say(ask);
+    c.note('turn 2 (in Auto from its start) asked', listed(from)); c.note('turn 2 ended', r.end?.type ?? r.sent);
+    return chat;
+  },
   /** Nobody answers a sub-agent's card for 100 s: what does agy do, and what is left on screen? */
   async slowSub(c) {
     const chat = await c.b.open(c.cwd, { onAsk: () => null });

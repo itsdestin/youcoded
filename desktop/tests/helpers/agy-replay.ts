@@ -24,12 +24,13 @@ const FIXTURES = fileURLToPath(new URL('../fixtures/agy/', import.meta.url));
 
 /** Recordings of the ACP conversation (what `replayAgy` takes). */
 export const AGY_RECORDINGS = ['code', 'web', 'mcp', 'ask', 'ask-all', 'ask-accept', 'ask-many', 'ask-decline', 'sub', 'h-sub', 'sub-ask', 'sub-deny', 'many-tools', 'plan-all', 'cmp-all', 'misc', 'daemon', 'cancel', 'img-all', 'auth-nokeyring',
-  'mode-auto', 'mode-auto-mcp', 'mode-accept-edits', 'mode-midturn', 'mode-plan-reply', 'v160-outside', 'v160-sub-timeout', 'v160-ask', 'v160-modes'] as const;
+  'mode-auto', 'mode-auto-mcp', 'mode-accept-edits', 'mode-midturn', 'mode-plan-reply', 'v160-outside', 'v160-sub-timeout', 'v160-ask', 'v160-modes', 'v160-auto-midturn'] as const;
 /** `v160-*` (agy 1.6.0, 2026-12-17, scripts/diag/agy-e2e scenarios outside/slowSub/questions/modes). WHY kept beside the 1.5.32 ones: what
  * 1.6.0 changed. `outside`: it now asks before reading a file outside the project (request_permission read_file), an outside write in
  * Accept edits carries _meta.antigravity.autoReview.trigger {type:"default_grant"}, and write_file has Append. `sub-timeout`: nobody answers
  * a sub-agent's card, and after 60 s agy fails the step itself ("permission check failed … timed out") and ends the turn. `ask` and `modes`:
- * questions and the four modes on 1.6.0. */
+ * questions and the four modes on 1.6.0. `auto-midturn` (scenario autoMidTurn, 2026-12-18): a chat in Default switched to Auto
+ * while its first card waits; agy confirms Auto, yet every later command of THAT turn still asks; the next message asks nothing. */
 /** `mode-*` (1.5.32, 2026-12-16): what each mode asks about, a mode changed during a turn, and a plan answered with "Go ahead".
  * `daemon` (1.5.32): a command that outlives its turn and is stopped later, a server tool loaded up front, its resources, manage_task.
  * `cancel`: Stop while a background command and an ordinary one run. `sub-deny`: "No" to one of two sub-agents. `many-tools`: one edit_file
