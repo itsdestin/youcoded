@@ -1485,8 +1485,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   const peer = usePeerMessage(sessionId, tool);
   const display = ask ? { label: ask.label, detail: ask.detail ?? '' }
     // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
-    // ("Sent a link", before anything was approved).
-    : argumentsAsk && tool.toolName.startsWith('mcp__') ? mcpToolDisplay(tool.toolName, tool.input)
+    // ("Sent a link", before anything was approved). YouCoded's own comment and Pages tools are known by their exact server names
+    // (app-tool-words.ts matches only ours), so their ask reads in plain words, still in the "-ing" form: nothing has happened yet.
+    : argumentsAsk && tool.toolName.startsWith('mcp__') ? (appToolDisplay(tool.toolName, tool.input, 'active') ?? mcpToolDisplay(tool.toolName, tool.input))
     : friendlyToolDisplay(tool, {
     taskTargetTitle: taskTarget?.title,
     taskTargetRunning: taskTarget ? taskTarget.status === 'running' : undefined,

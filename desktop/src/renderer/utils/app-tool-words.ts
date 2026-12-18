@@ -5,7 +5,6 @@
 // `mcp__youcoded-doc-comments-<id>__MoveComment` (Antigravity's random server name is shown as the plain one, main/agy/mcp-calls.ts);
 // a native chat names them bare (`MoveComment`). One table here, read by the single card (ToolCard friendlyToolDisplay) and the group
 // headline (tool-group-summary.ts), so the two cannot word the same step differently. The Browser has its own (browser-tool-display.ts).
-import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 
 export type AppToolKind = 'comments' | 'pages';
 
@@ -26,15 +25,22 @@ const PAGE_WORDS: Record<string, Words> = {
   UpdatePageData: { done: 'Updated a page', active: 'Updating a page', notDone: "Didn't update a page" },
 };
 
+/** Our comment server, as Claude Code names it and as Antigravity chats show it: always eight hex characters after the prefix
+ *  (shared/doc-comments-mcp.ts). WHY strict, not the shared `bareDocCommentsToolName` (which takes any ending): another program's
+ *  server named like ours ("youcoded-doc-comments-evil", or the "… (not YouCoded)" mark main/agy/mcp-calls.ts gives it) must keep its
+ *  own name, not be drawn as one of our tools (review of task 24, Important 2). */
+const COMMENTS_TOOL = /^mcp__youcoded-doc-comments-[0-9a-f]{8}__(\w+)$/;
+
 /** Claude Code's fixed Pages server (main/claude-code-pages-mcp.ts), and the same with an ending, as another chat type may name it. */
 const PAGES_TOOL = /^mcp__youcoded-pages(?:-[0-9a-f]+)?__(\w+)$/;
 
 /** Which of YouCoded's own tools this is, in any chat type's spelling, or null. An unknown tool keeps the card's fallback. */
 export function appToolOf(toolName: string): { kind: AppToolKind; bare: string } | null {
-  const comment = bareDocCommentsToolName(toolName);
-  if (comment) return { kind: 'comments', bare: comment };
+  // A native chat names them bare (`MoveComment`); the others `mcp__<our server>__MoveComment`.
+  const comment = COMMENTS_TOOL.exec(toolName)?.[1] ?? toolName;
+  if (Object.hasOwn(COMMENT_WORDS, comment)) return { kind: 'comments', bare: comment };
   const page = PAGES_TOOL.exec(toolName)?.[1];
-  if (page && PAGE_WORDS[page]) return { kind: 'pages', bare: page };
+  if (page && Object.hasOwn(PAGE_WORDS, page)) return { kind: 'pages', bare: page };
   return null;
 }
 

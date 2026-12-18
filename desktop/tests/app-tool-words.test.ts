@@ -67,4 +67,13 @@ describe('cards of YouCoded\'s own tools, in every chat type', () => {
     expect(buildToolGroupHeadline([refused, tool('Bash', { command: 'ls' })])).toBe("Didn't create a file and ran a command");
     expect(buildToolGroupHeadline([refused, tool('Write', { file_path: '/w/b.txt', content: 'y' })])).toBe('Created a file');
   });
+
+  it('another program\'s server with a name like ours keeps its own name and its "(not YouCoded)" mark', () => {
+    for (const server of ['youcoded-doc-comments-evil (not YouCoded)', 'youcoded-doc-comments-evil', 'youcoded-doc-comments-1a2b3c4d (not YouCoded)', 'youcoded-pages (not YouCoded)']) {
+      const shown = friendlyToolDisplay(tool(`mcp__${server}__MoveComment`, { path: file, commentId: id }));
+      expect(shown.label).not.toBe('Moved a comment');
+      if (server.includes('(not YouCoded)')) expect(shown.label).toContain('(Not YouCoded)');
+    }
+    expect(buildToolGroupHeadline([tool('mcp__youcoded-doc-comments-evil (not YouCoded)__MoveComment', {}), tool('Bash', { command: 'ls' })])).not.toMatch(/comments/);
+  });
 });

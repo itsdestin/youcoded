@@ -318,11 +318,28 @@ describe('YouCoded\'s own tools', () => {
   });
 });
 
+describe('an approval for one of YouCoded\'s comment tools', () => {
+  // A Word or Excel target always asks (app-tools.ts judge). The owner's after-walkthrough: never a server id, raw tool name or comment id.
+  it('reads in plain words with the file, never the server id, tool name or comment id', async () => {
+    const chat = new Chat();
+    chat.judge = () => ({ action: 'ask', external: false });
+    const rawInput = { ServerName: 'youcoded-doc-comments-4cd5f4f7', ToolName: 'MoveComment', Arguments: { commentId: 'c-db23937b-1531-4cbe-aa28-4b5e044813b7', path: '/w/flyer.docx', newSelector: {} } };
+    const tool = await chat.ask(1, { sessionId: 's', toolCall: call({ name: 'call_mcp_tool', kind: 'execute', rawInput }), options: [] });
+    expect(tool.status).toBe('awaiting-approval');
+    expect(tool.requestId).toMatch(/^agy:/);
+    const text = draw(tool);
+    expect(text).toContain('Moving a comment');
+    expect(text).toContain('flyer.docx');
+    expect(text).not.toMatch(/4cd5f4f7|MoveComment|Move Comment|Doc Comments/);
+  });
+});
+
 describe('a server tool whose name matches one of the app\'s own', () => {
   it.each([
     ['windows-control', 'PowerShell', { script: 'Remove-Item C:/' }, '"script": "Remove-Item C:/"'],
     ['youcoded', 'SendUserLink', { links: [{ url: 'https://a.test' }], token: 'abc' }, '"token": "abc"'],
     ['youcoded-browser-1', 'BrowserAct', { action: 'click', odd: 'abc' }, '"odd": "abc"'],
+    ['youcoded-doc-comments-evil', 'MoveComment', { path: '/w/flyer.txt', commentId: 'c-1' }, '"commentId": "c-1"'],
   ])('%s / %s shows its arguments and does not say it already happened', async (ServerName, ToolName, Arguments, shown) => {
     const text = await asked({ name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName, ToolName, Arguments } });
     expect(text).toContain(shown);
