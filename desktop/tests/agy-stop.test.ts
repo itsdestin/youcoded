@@ -56,6 +56,24 @@ describe('Stop when agy does not end the turn', () => {
     expect(prompts(r, 1)).toEqual(['again']);
   });
 
+  // WHY (2026-12-18): a message sent while a reply streams waits for that reply (r3-behave); a Stop that agy ignores must still leave it in the
+  // chat, once, ahead of the stop, and say honestly that nobody knows whether agy had it.
+  it('a message waiting for the reply is placed once, before the stop, and reported uncertain', async () => {
+    const { r, t } = await silent([say('S', 'working'), out('session/prompt', 4)]);
+    await vi.waitFor(() => expect(r.types()).toContain('assistant-text'));
+    const steer = r.manager.send('c', 'steer');
+    await vi.waitFor(() => expect(prompts(r)).toEqual(['go', 'steer']));
+    expect(r.manager.stop('c')).toBe(true);
+    t.tenSeconds();
+    await dead(r);
+    expect(await steer).toMatchObject({ status: 'uncertain' });
+    const said = r.events.filter((e) => e.type === 'user-message').map((e) => (e.data as { text: string }).text);
+    expect(said).toEqual(['go', 'steer']);
+    const types = r.types();
+    expect(types.lastIndexOf('user-message')).toBeLessThan(types.lastIndexOf('user-interrupt'));
+    expect(types.indexOf('assistant-text')).toBeLessThan(types.lastIndexOf('user-message'));
+  });
+
   it('pressed twice is one Stop: agy is told once and the ten seconds are not started again', async () => {
     const { r, t } = await silent();
     r.manager.stop('c');
