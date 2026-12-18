@@ -4681,31 +4681,30 @@ function createPagesMock(scenario: string): PagesBridge {
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number') {
           w.__shootInflight += 1;
-          // WHY 30 s, not 8 (2026-10-22): this hold ends the moment focus lands, so the long cap only matters on a very busy machine.
+          // WHY 30 s, not 8 (2026-10-22): this hold ends the moment the page has the keyboard, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
-          const until = performance.now() + 30000;
-          // WHY until the page SAYS it has the keyboard, not until the frame element is focused (2026-12-18, verify at load ~80: list
-          // open, keyboard on the page's body, frame not focused, for the full 30 s): on a busy machine the focus could land while the
-          // frame still held its first blank document, before the sandboxed page replaced it, and the page then never had it. Asked
-          // again every 250 ms (blur first: focusing an already-focused element does nothing) until kit-pieces-page.ts posts back.
-          // WHY the page's own frame: `title` is the page's name (PageHost.tsx); the first iframe on the screen need not be it.
-          let arrived = false;
+          // WHY the app gives the focus when the PAGE asks, and the hold ends when the page says it has the keyboard
+          // (2026-12-18, the flake's cause, reproduced 3/3 by focusing the frame the moment it was inserted): a focus given
+          // before the sandboxed page's own document has replaced the frame's first blank one is lost — this side still sees
+          // the frame focused (the old "until activeElement is the IFRAME" ended here), the page never gets the keyboard, and
+          // its list stays open with the keyboard on its body for the whole 30 s. The page asks only once it has loaded and
+          // only while it lacks the keyboard (kit-pieces-page.ts), so this never blurs a frame whose list holds the keyboard.
+          // WHY blur first: focusing an element that is already focused does nothing, and a lost focus looks focused here.
+          // WHY at most every 500 ms: the page asks every 100 ms, so an ask already on its way when the focus arrives must not
+          // blur the frame again (that would close the list it just opened); a real loss is still answered half a second later.
+          let held = true, lastGive = -Infinity;
+          const release = () => { if (!held) return; held = false; window.removeEventListener('message', heard); w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1; };
           const heard = (e: MessageEvent) => {
-            if ((e.data as { type?: unknown } | null)?.type !== 'yc-workbench-frame-keyboard') return;
-            arrived = true;
-            // The page keeps re-opening its list until this answer, so a list a late re-focus closed comes back.
-            try { (e.source as Window | null)?.postMessage({ type: 'yc-workbench-frame-keyboard-ok' }, '*'); } catch { /* benign: the frame went away */ }
+            const type = (e.data as { type?: unknown } | null)?.type;
+            if (type !== 'yc-workbench-frame-keyboard' && type !== 'yc-workbench-frame-wants-keyboard') return;
+            const frame = [...document.querySelectorAll('iframe')].find((f) => f.contentWindow === e.source);
+            if (!frame) return;
+            if (type === 'yc-workbench-frame-keyboard') { release(); return; }
+            if (document.activeElement !== frame) { frame.focus(); lastGive = performance.now(); }
+            else if (performance.now() - lastGive >= 500) { frame.blur(); frame.focus(); lastGive = performance.now(); }
           };
           window.addEventListener('message', heard);
-          let last = 0;
-          const poll = () => {
-            const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="${page?.name ?? ''}"]`) ?? document.querySelector('iframe');
-            if (!arrived && frame && performance.now() - last > 250) { last = performance.now(); if (document.activeElement === frame) frame.blur(); frame.focus(); }
-            if (!arrived && performance.now() < until) { setTimeout(poll, 50); return; }
-            window.removeEventListener('message', heard);
-            w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
-          };
-          setTimeout(poll, 50);
+          setTimeout(release, 30000);
         }
       }
       return page
