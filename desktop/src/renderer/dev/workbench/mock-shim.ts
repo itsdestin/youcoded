@@ -4628,8 +4628,16 @@ function createPagesMock(scenario: string): PagesBridge {
           // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
+          // WHY the app focuses its own frame (2026-12-18, a screen that took 31 s and failed under load): current
+          // Chrome ignores `focus()` called from INSIDE a sandboxed page frame (its own process) unless a person has
+          // pressed something in it, so the frame's own focus retries (kit-pieces-page.ts) never landed and this hold
+          // ran its full 30 s on every run. The app page may focus the frame element itself, and the frame's own
+          // `load` handler (which opens the list) has finished by the time the frame element's `load` fires here.
+          const focusFrame = (ev: Event) => { if ((ev.target as Element | null)?.tagName === 'IFRAME') (ev.target as HTMLElement).focus(); };
+          document.addEventListener('load', focusFrame, true);
           const poll = () => {
             if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
+            document.removeEventListener('load', focusFrame, true);
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };
           setTimeout(poll, 50);
