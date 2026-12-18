@@ -1013,7 +1013,9 @@ export class GitTransport implements SyncTransport {
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
     const add = await this.git(space, ['add', '-A']);
     if (add.code !== 0) return add;
-    if (space.kind === 'personal') {
+    // WHY only with something to take out: `git rm` given no paths refuses ("No pathspec was given"), and a refusal here stops the commit, so an
+    // empty list (no provider left whose chats stay on this computer) would stop every Personal-space sync.
+    if (space.kind === 'personal' && PERSONAL_KEPT_HERE.length > 0) {
       // WHY: ignoring a folder does not take back what git already tracks, so records and names an earlier build sent kept travelling. Taking
       // them out of the index (never off the disk) makes the next commit remove them from the sync copy. Every pull stages first, so a
       // computer has taken its own copies out before another computer's removal can reach it, and git then leaves its files alone.

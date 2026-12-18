@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { GitTransport } from '../src/main/sync-spaces/git-transport';
+import { PERSONAL_KEPT_HERE } from '../src/main/sync-spaces/guards';
 import type { SyncSpace } from '../src/main/sync-spaces/types';
 import { describeTransportContract, TransportHarness } from './sync-transport-contract';
 
@@ -98,6 +99,39 @@ describe('GitTransport specifics', () => {
       await transport.init(project);
       expect(fs.readFileSync(path.join((transport as any).gitDir(project), 'info', 'exclude'), 'utf8')).not.toContain('antigravity');
     } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  });
+
+  it('the Personal space still syncs when no provider keeps its chats on this computer', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-nokept-'));
+    // WHY emptied in place: git-transport reads this same list; an empty one is what a build would have if every provider synced its chats.
+    const kept = PERSONAL_KEPT_HERE.splice(0);
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const tree = () => execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+      const device = async (name: string) => {
+        const transport = new GitTransport({ deviceName: name });
+        const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
+        fs.mkdirSync(space.root, { recursive: true });
+        await transport.init(space);
+        await transport.setRemote(space, bare);
+        return { transport, space };
+      };
+      const a = await device('A');
+      fs.mkdirSync(path.join(a.space.root, 'Conversations', 'claude'), { recursive: true });
+      fs.writeFileSync(path.join(a.space.root, 'Conversations', 'claude', 'a.json'), '{"title":"x"}');
+      await a.transport.push(a.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json']);
+      const b = await device('B');
+      await b.transport.pull(b.space);
+      expect(fs.readFileSync(path.join(b.space.root, 'Conversations', 'claude', 'a.json'), 'utf8')).toBe('{"title":"x"}');
+      fs.writeFileSync(path.join(b.space.root, 'note.md'), 'hi');
+      await b.transport.push(b.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json', 'note.md']);
+    } finally {
+      PERSONAL_KEPT_HERE.push(...kept);
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   });
 
   // An earlier build sent Antigravity records and names before they were kept here. Ignoring a folder does not take back what git already
