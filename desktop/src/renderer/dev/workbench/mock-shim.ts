@@ -4674,7 +4674,7 @@ function createPagesMock(scenario: string): PagesBridge {
       // WHY (2026-10-21, `shoot --check` failed once under heavy load, then passed): the `#menu-open` screen opens the
       // kit's dropdown INSIDE the page frame on the frame's load event, after the screen already counts as showing. A
       // busy machine let the check press Escape before the list was open, so Escape closed the whole page. The screen's
-      // `frameReady` waits for the list; this hold waits for the frame to have the focus, so Escape goes to the list.
+      // `frameReady` waits for the list; this hold waits for the page to say it has the keyboard, so Escape goes to the list.
       // WHY the app gives the focus (2026-12-16): Chrome refuses it to a sandboxed page nobody has pressed in yet, however
       // often the page asks, so waiting for the page to take it ran out every time. A person's press gives it the same way.
       if (id === 'page-kit-pieces' && (page?.data as { demoMenu?: string } | null)?.demoMenu) {
