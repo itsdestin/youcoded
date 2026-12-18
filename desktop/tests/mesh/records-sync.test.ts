@@ -8,7 +8,7 @@ import { serviceWorld } from './service-world';
 import { startRecordsBridge, type RecordsMesh } from '../../src/main/mesh-records-bridge';
 import { createTagRegistry } from '../../src/main/conversations/tag-registry';
 import { createConversationStore } from '../../src/main/conversations/conversation-store';
-import { onLocalRecordChange, type RecordChange } from '../../src/main/conversations/record-changes';
+import { emitLocalRecordChange, onLocalRecordChange, type RecordChange } from '../../src/main/conversations/record-changes';
 import { markProjectRemoved, readProjectRegistry, readRemovedProjects, setProjectDescription, setProjectDisplayName, setProjectStopped, ensureProjectEntry } from '../../src/main/sync-spaces/project-registry';
 import { projectKey, tagKey } from '../../src/main/mesh/control/settings';
 
@@ -21,17 +21,19 @@ const REPO = (n: string): string => `repo-${n}`;
 
 /** One device's side of the app: its own Personal folder, its own conversation records, a bridge to its service. Two devices share one process, so each edit is announced only to the bridge of the device making it. */
 let current = '';
-const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; stop: () => void; wrote: number; ready: Promise<void> }> = {};
+const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; stop: () => void; wrote: number; ready: Promise<void>; modes: Record<string, { effort?: string; fast?: boolean }> }> = {};
 function attach(name: string, svc: RecordsMesh): void {
   sides[name]?.stop();
   const personal = sides[name]?.personal ?? path.join(W.dirs[name], 'Personal');
   fs.mkdirSync(personal, { recursive: true });
   const store = sides[name]?.store ?? createConversationStore(path.join(personal, 'Conversations'));
-  const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve() };
+  const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve(), modes: sides[name]?.modes ?? {} };
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
   const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), knowsChat: (c) => svc.knowsChat(c),
     settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
-  const b = startRecordsBridge(counted, { personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }) });
+  const b = startRecordsBridge(counted, { personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
+    // each device keeps its own chat settings (two devices share one process, so the app's real file would be shared)
+    chatModes: { of: async (id) => ({ ...(side.modes[id] ?? {}) }), apply: async (id, p) => { const b = side.modes[id] ?? {}; const n = { ...b, ...(p.effort !== undefined ? { effort: p.effort } : {}), ...(p.fast !== undefined ? { fast: p.fast } : {}) }; const changed = JSON.stringify(n) !== JSON.stringify(b); side.modes[id] = n; return changed; } } });
   side.stop = b.stop; side.ready = b.ready; sides[name] = side;
 }
 const as = async <T>(name: string, fn: () => Promise<T>): Promise<T> => { current = name; try { return await fn(); } finally { current = ''; } };
@@ -204,4 +206,42 @@ describe('a device that switches later (the import compares times, field by fiel
     expect((await tagLabels('A'))[0]).toBe('Desktop name|tag-blue');
     expect(await W.devs.B.svc.settingsOf(tagKey('tag_late'))).toMatchObject({ label: 'Desktop name' });
   }, 120_000);
+});
+
+describe('effort and Fast mode of a chat', () => {
+  // the same chat on both devices, each with a record of it
+  async function withChat(): Promise<void> {
+    await twoDevices();
+    const d = path.join(W.devs.A.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, `${SESSION}.jsonl`), Buffer.concat([cc.user('plan the garden beds', { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => await W.devs.B.svc.knowsChat(CHAT), 'B knows the chat', 20_000);
+    // each device has a record of the chat (the one-time carry of local values walks these)
+    for (const n of ['A', 'B']) await sides[n].store.upsert({ id: SESSION, provider: 'claude', projectName: 'p', originalPath: '/p', title: 'plan', lastActive: new Date().toISOString() });
+  }
+  it('a change made for a chat on one device reaches the other, and never echoes back', async () => {
+    await withChat();
+    await as('A', async () => emitLocalRecordChange({ kind: 'chat', chat: CHAT, fields: { effort: 'high', fast: true } }));
+    await W.until(async () => JSON.stringify(sides.B.modes[SESSION]) === JSON.stringify({ effort: 'high', fast: true }), 'the chat\'s effort and Fast mode reach B', 20_000);
+    await as('B', async () => emitLocalRecordChange({ kind: 'chat', chat: CHAT, fields: { effort: 'low' } }));
+    await W.until(async () => sides.A.modes[SESSION]?.effort === 'low', 'B\'s change reaches A', 20_000);
+    expect(sides.A.modes[SESSION]).toEqual({ effort: 'low', fast: true });
+    await W.elapse?.(30_000);
+    expect(sides.A.wrote).toBe(2); expect(sides.B.wrote).toBe(1);    // A: effort + fast; B: effort. Nothing written back by the receiving side.
+  }, 180_000);
+  it('a value from a build that does not know the limits is refused, so no device holds an effort that is not a level', async () => {
+    await withChat();
+    await expect(W.devs.A.svc.setSetting(CHAT, 'effort', 'extreme')).rejects.toBeTruthy();
+    await expect(W.devs.A.svc.setSetting(CHAT, 'fast', 'on' as never)).rejects.toBeTruthy();
+    expect(sides.B.modes[SESSION]?.effort).toBeUndefined();
+  }, 120_000);
+  it('a chat\'s values set before the Mesh knew about them are carried once at the next start, and never over a value the Mesh already has', async () => {
+    await withChat();
+    sides.A.modes[SESSION] = { effort: 'medium', fast: false };
+    await W.devs.A.svc.setSetting(CHAT, 'effort', 'max');    // already in the Mesh: must win over A's older local value
+    await W.stop('A'); await reboot('A');
+    await W.until(async () => sides.B.modes[SESSION]?.fast === false, 'the missing value reaches B', 30_000);
+    expect(sides.B.modes[SESSION]).toEqual({ effort: 'max', fast: false });
+    expect(sides.A.modes[SESSION]).toEqual({ effort: 'max', fast: false });
+  }, 180_000);
 });

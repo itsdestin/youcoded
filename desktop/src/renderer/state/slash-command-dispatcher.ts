@@ -264,12 +264,12 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
         const on = /^(on|true|1)$/i.test(args.trim());
         // WHY a pop-up on failure (R-1, Destin H-1): the chip follows the saved value, so a failed save used to
         // leave it silently out of step with what Claude Code was just told.
-        Promise.resolve(modesApi.set({ fast: on })).catch((cause: unknown) =>
+        Promise.resolve(modesApi.set({ fast: on, ...(input.sessionId ? { sessionId: input.sessionId } : {}) })).catch((cause: unknown) =>
           reportFailure({ what: 'save Fast mode', cause, where: 'slash-command-dispatcher./fast', show: 'toast' }));
       } else if (cmd === '/effort' && modesApi) {
         const lvl = args.trim().toLowerCase();
         if (['low', 'medium', 'high', 'max', 'auto'].includes(lvl)) {
-          Promise.resolve(modesApi.set({ effort: lvl })).catch((cause: unknown) =>
+          Promise.resolve(modesApi.set({ effort: lvl, ...(input.sessionId ? { sessionId: input.sessionId } : {}) })).catch((cause: unknown) =>
             reportFailure({ what: 'save the effort level', cause, where: 'slash-command-dispatcher./effort', show: 'toast' }));
         }
       }

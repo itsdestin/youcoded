@@ -209,6 +209,16 @@ async function meshChatFor(sessionId: string): Promise<string | null> {
 }
 
 /**
+ * The ids a per-chat setting (effort, Fast mode: chat-modes.ts) is kept under, for a window's tab id: the conversation id (what this device stores it under), the Mesh's id for the chat (null: the Mesh does not know it), and whether the chat
+ * runs on ANOTHER device (this window only watches it; then the Mesh's copy is the only record here).
+ */
+export async function chatKeysFor(sessionId: string): Promise<{ conversationId: string; meshChat: string | null; watched: boolean }> {
+  const watched = remoteChats()?.owns(sessionId) === true;
+  const meshChat = await meshChatFor(sessionId);
+  return { conversationId: watched ? sessionId : (ops().sessionIdMap.get(sessionId) || sessionId), meshChat, watched };
+}
+
+/**
  * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
  * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
  * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.

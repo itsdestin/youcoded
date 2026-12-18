@@ -1707,8 +1707,8 @@ contextBridge.exposeInMainWorld('claude', {
   },
   // Fast mode + effort level — local-only state for /fast and /effort UI.
   modes: {
-    get: (): Promise<{ fast: boolean; effort: string }> => ipcRenderer.invoke(IPC.MODES_GET),
-    set: (modes: { fast?: boolean; effort?: string }): Promise<any> => ipcRenderer.invoke(IPC.MODES_SET, modes),
+    get: (opts?: { sessionId?: string }): Promise<{ fast: boolean; effort: string } | null> => ipcRenderer.invoke(IPC.MODES_GET, opts),
+    set: (modes: { fast?: boolean; effort?: string; sessionId?: string }): Promise<any> => ipcRenderer.invoke(IPC.MODES_SET, modes),
   },
   folders: {
     list: (): Promise<any[]> => ipcRenderer.invoke(IPC.FOLDERS_LIST),

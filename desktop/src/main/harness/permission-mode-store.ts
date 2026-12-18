@@ -43,6 +43,14 @@ export class PermissionModeStore {
     return VALID.includes(mode) ? mode : null;
   }
 
+  /** Forget the saved mode for this conversation (a chat that moved in from another device starts from the preset's default, not from an older mode this device once held for it). */
+  async clear(sessionId: string): Promise<void> {
+    await this.home.mutateJson(FILE, (current) => {
+      const modes = modesOf(current); delete modes[sessionId];
+      return { v: 1, modes } satisfies ModeFile;
+    });
+  }
+
   /** `latest` is read INSIDE the file lock. WHY: two quick chip clicks start
    *  two saves that can take the lock in either order; writing the value
    *  captured at call time could let the older click land last, and a

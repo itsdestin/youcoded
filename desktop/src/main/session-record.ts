@@ -260,6 +260,13 @@ export class SessionRecords {
    * timer, which is far too slow for a dot a phone now draws from it alone; the attention sound would also play ten seconds late.
    * It fires on a CHANGE, not on every event (a streamed answer is thousands of events and no summary changes), so it is cheap.
    */
+  /**
+   * Tell `listener` each time a session reports its permission mode (a Claude Code chat's, read off its footer; an assistant chat's, from its host). WHY (2026-12-18): the Mesh keeps the latest one per chat, so a chat taken over while its
+   * device is off can start in a mode no looser than the new device's own default (mesh/carried-mode.ts). One slot, like onSummaryChange.
+   */
+  onModeChange(listener: ((sessionId: string, mode: string) => void) | null): void { this.modeListener = listener; }
+  private modeListener: ((sessionId: string, mode: string) => void) | null = null;
+
   onSummaryChange(listener: ((sessionId: string) => void) | null): void { this.summaryListener = listener; }
 
   // WHY a second, additive listener (Android background notifications, 2026-11-01): onSummaryChange is a single slot that ipc-handlers owns
@@ -413,7 +420,9 @@ export class SessionRecords {
     const seq = ++rec.headSeq;
     const at = this.now();
     rec.facts.lastActivityAt = at;
+    const modeBefore = rec.facts.permissionMode;
     this.fold(rec, type, payload);
+    if (rec.facts.permissionMode && rec.facts.permissionMode !== modeBefore) this.modeListener?.(sessionId, rec.facts.permissionMode);
     this.announceIfChanged(sessionId, rec);
     // A password ask is announced and re-announced by the broker; the ring never holds its command line.
     if (type === 'hook:event' && asObject(payload).type === 'PasswordRequest') return seq;

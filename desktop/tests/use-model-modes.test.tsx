@@ -40,4 +40,18 @@ describe('useModelModes', () => {
     await Promise.resolve(); await Promise.resolve();
     expect(result.current).toMatchObject({ read: true, fast: true, effort: 'low' });
   });
+  it('asks for the OPEN chat\'s values, hides the old chat\'s while the new one is read, and shows nothing for a chat with none recorded', async () => {
+    const asked: Array<unknown> = [];
+    (window as any).claude = { modes: { get: async (o?: { sessionId?: string }) => { asked.push(o); return o?.sessionId === 'a' ? { fast: true, effort: 'high' } : o?.sessionId === 'b' ? { fast: false, effort: 'low' } : null; } } };
+    const { result, rerender } = renderHook(({ s }) => useModelModes(0, s), { initialProps: { s: 'a' } });
+    await waitFor(() => expect(result.current).toMatchObject({ read: true, fast: true, effort: 'high' }));
+    rerender({ s: 'b' });
+    expect(result.current.read).toBe(false);                       // never chat a's values under chat b
+    await waitFor(() => expect(result.current).toMatchObject({ read: true, fast: false, effort: 'low' }));
+    rerender({ s: 'watched-with-nothing' });
+    await waitFor(() => expect(asked.length).toBe(3));
+    await Promise.resolve(); await Promise.resolve();
+    expect(result.current.read).toBe(false);
+    expect(asked).toEqual([{ sessionId: 'a' }, { sessionId: 'b' }, { sessionId: 'watched-with-nothing' }]);
+  });
 });

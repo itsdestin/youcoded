@@ -35,7 +35,7 @@ export const peerActionChannels = [
       return { status: 'done' as const };
     },
   }),
-  // /fast and /effort: the running device types the command itself (the same guard as the mode step) and records the setting in ITS OWN modes file, which its own picker reads.
+  // /fast and /effort: the running device types the command itself (the same guard as the mode step) and records the setting for THAT CHAT in its own per-chat file (chat-modes.ts), which its own picker reads; the Mesh bridge then carries it to the other devices.
   defineChannel({
     name: IPC.MODE_SET, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
     handler: async ({ sessionId, setting, value }, ctx) => {
@@ -47,7 +47,7 @@ export const peerActionChannels = [
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
       if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;
       if (!ops.sessionManager.sendInput(sessionId, `/${setting} ${value}\r`)) return { status: 'refused' as const, reason: 'unreachable', message: 'The device running this chat could not take that.' };
-      await findChannel(IPC.MODES_SET)?.handler(setting === 'fast' ? { fast: value === 'on' } : { effort: value }, ctx);
+      await findChannel(IPC.MODES_SET)?.handler(setting === 'fast' ? { fast: value === 'on', sessionId } : { effort: value, sessionId }, ctx);
       return { status: 'done' as const };
     },
   }),
@@ -58,7 +58,7 @@ export const peerActionChannels = [
       const info = ops.sessionManager.getSession(sessionId);
       if (!info) return noModels();
       // WHY the lists come from host-models.ts: "Move to <device>" asks the same function, so the picker and a move can never disagree about what this device has.
-      if (info.provider !== 'native') return { ...claudeModels(), modes: (await findChannel(IPC.MODES_GET)?.handler(undefined, ctx)) as HostModes ?? undefined };
+      if (info.provider !== 'native') return { ...claudeModels(), modes: (await findChannel(IPC.MODES_GET)?.handler({ sessionId }, ctx)) as HostModes ?? undefined };
       const sessions = (await ctx.runtime?.nativeHost.listAsync()) ?? [];
       const row = (sessions as Array<{ sessionId?: string; binding?: { providerId?: string; modelId?: string } }>).find((x) => x?.sessionId === sessionId);
       const b = row?.binding;

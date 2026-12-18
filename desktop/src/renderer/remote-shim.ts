@@ -2819,7 +2819,7 @@ export function installShim(): void {
       takeRepairNotice: (): Promise<{ backupPath: string } | null> => invoke('settings:repair-notice').catch(() => null), // open to a phone since card #11 a (deck C-1); an older computer refuses it, which reads as no notice
     },
     modes: {
-      get: () => invoke('modes:get'),
+      get: (opts?: { sessionId?: string }) => invoke('modes:get', opts),
       set: (modes: Record<string, any>) => invoke('modes:set', modes),
     },
     sync: {

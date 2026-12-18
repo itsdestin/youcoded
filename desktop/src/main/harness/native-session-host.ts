@@ -2677,6 +2677,17 @@ export class NativeSessionHost extends EventEmitter {
     return mode;
   }
 
+  /**
+   * Before a chat that moved in from another device resumes here: set the mode it resumes in (saved like a chip choice), or, with null, forget any older mode this device held for it so the preset's own default applies.
+   * WHY (carried-start.ts): the saved mode is per device, so one left over from when the chat last lived here could be looser than the mode the chat has now.
+   */
+  async setStartMode(sessionId: string, mode: NativePermissionMode | null): Promise<void> {
+    if (!this.modeStore) return;
+    if (mode === null) { await this.modeStore.clear(sessionId); return; }
+    if (!(['ask', 'auto-edit', 'full-auto'] as string[]).includes(mode)) return;
+    await this.modeStore.set(sessionId, () => mode);
+  }
+
   /** Give a starting session its mode, then tell every window and the phone.
    *  An explicit setPermissionMode that landed first always wins.
    *  WHY the push: the renderer's chip used to only PULL the mode when

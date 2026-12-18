@@ -584,6 +584,8 @@ export class MeshDevicesUi {
   renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
   flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
   /** Settings and personal records (tags, projects, notes) as the Mesh holds them; see MeshService.setSetting. The app's records bridge (mesh-records-bridge.ts) is the only caller. */
+  /** The permission mode the chat had when it was taken over here, once (MeshService.carriedModeFor). */
+  carriedMode(chat: string): ReturnType<MeshService['carriedModeFor']> { return this.#svc.carriedModeFor(chat); }
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }

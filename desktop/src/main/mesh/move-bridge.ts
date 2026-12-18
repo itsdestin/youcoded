@@ -27,6 +27,8 @@ export interface MoveHostApp {
   anyReplyRunning?(): boolean;
   /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
   messageWaiting(chat: string): boolean;
+  /** The permission mode the chat's live session is in right now (the badge's name, or an assistant chat's), or null when unknown. The holder writes it with the seal (mesh/carried-mode.ts). */
+  modeOf?(chat: string): string | null;
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */
   providerOf(chat: string): string | null;
 }

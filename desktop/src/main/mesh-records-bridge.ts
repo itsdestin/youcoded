@@ -17,6 +17,7 @@ import { applyRemoteProject, readProjectsForImport } from './sync-spaces/project
 import { repoNameForSpace } from './sync-spaces/space-manager';
 import { projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
+import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
 
 /** The part of the running Mesh this file uses (MeshDevicesUi satisfies it; a test passes a double). */
@@ -37,6 +38,8 @@ export interface RecordsBridgeDeps {
   now?: () => number;
   /** Where local edits are announced from (default: the registries' own bus). A test runs two devices in one process and routes each one's edits to its own bridge. */
   localChanges?: (fn: (c: RecordChange) => void) => () => void;
+  /** Where a chat's own effort / Fast mode are kept on this device (default: chat-modes.ts). A test runs two devices in one process, so each gets its own. */
+  chatModes?: { of(id: string): Promise<ChatModes>; apply(id: string, patch: ChatModes): Promise<boolean> };
   /** Told after a file changed because of another device, so the screens that show it ask again. */
   refreshed?: (what: 'tags' | 'projects' | 'notes') => void;
 }
@@ -72,7 +75,15 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       const root = d.personalRoot(); const name = recordIdOf(key); if (!root || !name) return;
       const s = await mesh.settingsOf(key);
       if (await applyRemoteProject(root, name, repoNameForSpace({ id: `project:${name}`, kind: 'project', root: '' }), { displayName: asText(s.displayName), description: asText(s.description), stopped: asBool(s.stopped), removed: asBool(s.removed) }, now())) d.refreshed?.('projects');
-    } else if (scope === 'chat') await applyNote(key);
+    } else if (scope === 'chat') { await applyNote(key); await applyChatModesOf(key); }
+  }
+  // A chat's own effort level and Fast mode (chat-modes.ts). Written into this device's copy only; the device that RUNS the chat types them into Claude Code when it starts (ipc-handlers.ts), so nothing here touches a live session.
+  // A Claude Code chat only (an assistant chat has neither setting). A value that is not a known level is ignored (the Mesh reader already refuses it; this is the second lock).
+  async function applyChatModesOf(chat: string): Promise<void> {
+    const p = chatParts(chat); if (!p || p.provider !== 'claude') return;
+    const s = await mesh.settingsOf(chat);
+    const effort = typeof s.effort === 'string' && (EFFORT_VALUES as readonly string[]).includes(s.effort) ? s.effort : undefined;
+    await (d.chatModes?.apply ?? applyChatModes)(p.id, { effort, fast: asBool(s.fast) });
   }
   // WHY only a chat this device already has a record for: setNote on an id with no record would make one (a blank "phantom" the app prunes and the other devices would see, conversations/service.ts C1). The note is applied the next time the chat changes
   // (its first claim, a reply), which is when its record appears.
@@ -87,7 +98,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
 
   // ---- files -> Mesh: a local edit ----
   const toMesh = (c: RecordChange): Promise<void> => enqueue('tell the other devices about a tag or project change (it stays on this one)', async () => {
-    const key = c.kind === 'tag' ? tagKey(c.id) : projectKey(c.name);
+    const key = c.kind === 'tag' ? tagKey(c.id) : c.kind === 'chat' ? c.chat : projectKey(c.name);
     for (const [field, value] of Object.entries(c.fields)) if (value !== undefined) await mesh.setSetting(key, field, value as SettingValue);
   });
 
@@ -125,14 +136,26 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
     }
   }
+  // The values this device holds for chats the Mesh knows but has no value for yet (a chat set up before this existed): they go in once, so the other devices show them. Never over a value the Mesh already has.
+  async function importChatModes(): Promise<void> {
+    const store = d.store(); if (!store) return;
+    for (const rec of await store.list('claude')) {
+      const own = await (d.chatModes?.of ?? chatModesOf)(rec.id); if (own.effort === undefined && own.fast === undefined) continue;
+      const key = `claude-code:${rec.id}`;
+      if (!(await mesh.knowsChat(key))) continue;
+      const have = await mesh.settingsOf(key);
+      if (own.effort !== undefined && have.effort === undefined) await mesh.setSetting(key, 'effort', own.effort);
+      if (own.fast !== undefined && have.fast === undefined) await mesh.setSetting(key, 'fast', own.fast);
+    }
+  }
   async function applyAll(): Promise<void> {
     for (const r of await mesh.recordSettings()) await applyKey(r.key);
-    for (const c of await mesh.chatSettings()) await applyNote(c.key);
+    for (const c of await mesh.chatSettings()) { await applyNote(c.key); await applyChatModesOf(c.key); }
   }
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await applyAll(); });
+  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await applyAll(); });
   // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
   const pages = enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
