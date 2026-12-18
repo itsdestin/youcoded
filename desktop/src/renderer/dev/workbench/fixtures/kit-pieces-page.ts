@@ -168,10 +168,20 @@ const KIT_PIECES_HTML = `<!doctype html>
       // WHY asked again until the list holds it, and marked (2026-12-17, \`shoot --check\` failed now and then): the app may give
       // the focus before this handler runs, so no focus event follows; and \`:focus\` also depends on the browser tab having the
       // focus, so the screen's readiness check (screens/pages.ts) reads this mark instead. Workbench only; stops after 30 s.
-      var tries = 0;
+      // WHY it tells the app (2026-12-18, failed under load with the list open and the keyboard never arriving): the app's own hold
+      // (mock-shim.ts) used to stop at its first focus of the frame element, which can land before this sandboxed page has replaced the
+      // frame's first blank document, and is then lost. The app now keeps giving the focus until this message says it arrived, then
+      // answers, and only then does this stop. Until that answer a list that closed (the app's re-focus blurs the frame) opens again.
+      var tries = 0, settled = false;
+      window.addEventListener('message', function (e) { if (e.source === parent && e.data && e.data.type === 'yc-workbench-frame-keyboard-ok') settled = true; });
       (function toMenu() {
+        if (settled) return;
         if (document.activeElement !== demoSel) demoSel.focus();
-        demoSel.toggleAttribute('data-has-keyboard', document.activeElement === demoSel);
+        var has = document.activeElement === demoSel;
+        if (has && !document.querySelector('.yc-menu[role="listbox"]')) demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        has = has && !!document.querySelector('.yc-menu[role="listbox"]');
+        demoSel.toggleAttribute('data-has-keyboard', has);
+        if (has) { try { parent.postMessage({ type: 'yc-workbench-frame-keyboard' }, '*'); } catch (e) {} }
         if (++tries < 300) setTimeout(toMenu, 100);
       })();
     }, { once: true });

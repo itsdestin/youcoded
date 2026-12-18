@@ -4684,9 +4684,25 @@ function createPagesMock(scenario: string): PagesBridge {
           // WHY 30 s, not 8 (2026-10-22): this hold ends the moment focus lands, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
+          // WHY until the page SAYS it has the keyboard, not until the frame element is focused (2026-12-18, verify at load ~80: list
+          // open, keyboard on the page's body, frame not focused, for the full 30 s): on a busy machine the focus could land while the
+          // frame still held its first blank document, before the sandboxed page replaced it, and the page then never had it. Asked
+          // again every 250 ms (blur first: focusing an already-focused element does nothing) until kit-pieces-page.ts posts back.
+          // WHY the page's own frame: `title` is the page's name (PageHost.tsx); the first iframe on the screen need not be it.
+          let arrived = false;
+          const heard = (e: MessageEvent) => {
+            if ((e.data as { type?: unknown } | null)?.type !== 'yc-workbench-frame-keyboard') return;
+            arrived = true;
+            // The page keeps re-opening its list until this answer, so a list a late re-focus closed comes back.
+            try { (e.source as Window | null)?.postMessage({ type: 'yc-workbench-frame-keyboard-ok' }, '*'); } catch { /* benign: the frame went away */ }
+          };
+          window.addEventListener('message', heard);
+          let last = 0;
           const poll = () => {
-            document.querySelector('iframe')?.focus();
-            if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
+            const frame = document.querySelector<HTMLIFrameElement>(`iframe[title="${page?.name ?? ''}"]`) ?? document.querySelector('iframe');
+            if (!arrived && frame && performance.now() - last > 250) { last = performance.now(); if (document.activeElement === frame) frame.blur(); frame.focus(); }
+            if (!arrived && performance.now() < until) { setTimeout(poll, 50); return; }
+            window.removeEventListener('message', heard);
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };
           setTimeout(poll, 50);

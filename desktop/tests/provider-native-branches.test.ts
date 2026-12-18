@@ -51,10 +51,19 @@ export function countNativeComparisons(text: string, fileName: string): number {
   return n;
 }
 
+/**
+ * WHY a text check before the parse: parsing every one of ~1,800 source files took 3-4 s alone and over 100 s with the shared machine
+ * busy (a verify run timed out at 30 s). Only ~90 files contain the literal at all; a comparison with 'native' cannot exist without it.
+ * (A literal spelled with escapes, `'nat\\u0069ve'`, would be missed by both; nobody writes that.)
+ */
+const MAY_HOLD = /(['"`])native\1/;
+
 function census(): Record<string, number> {
   const found: Record<string, number> = {};
   for (const file of walkFiles(SRC)) {
-    const count = countNativeComparisons(fs.readFileSync(file, 'utf8'), file);
+    const text = fs.readFileSync(file, 'utf8');
+    if (!MAY_HOLD.test(text)) continue;
+    const count = countNativeComparisons(text, file);
     if (count > 0) found[path.relative(SRC, file).split(path.sep).join('/')] = count;
   }
   return found;
