@@ -22,6 +22,7 @@ import type { ChatGptAuth } from './chatgpt-auth';
 import { CHATGPT_CODEX_BASE_URL, CHATGPT_OFFICIAL_BASE_URL, CHATGPT_SIGN_IN_REQUIRED_MESSAGE } from './chatgpt-oauth';
 import { chatGptMiddleware } from './chatgpt-model';
 import { promptCacheMiddleware, type PromptCacheProvider } from './prompt-cache';
+import { anthropicBodyFixup } from '../harness/reasoning/wire';
 import { openRouterTurnFetch, type OpenRouterHealth } from './openrouter-health';
 
 const FILE = 'providers.json';
@@ -488,7 +489,14 @@ export class ProviderRegistry {
       case 'anthropic': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw new Error(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return cached('anthropic', createAnthropic({ apiKey })(binding.modelId));
+        // Sonnet 5.5's "off" is `thinking:{type:"between_tools"}`, which the SDK's option schema lacks: the SDK is asked
+        // for `disabled` and the body is corrected here (reasoning/wire.ts anthropicBodyFixup). Other models pass untouched.
+        return cached('anthropic', createAnthropic({
+          apiKey,
+          fetch: (async (input: any, init?: any) => (typeof init?.body === 'string'
+            ? fetch(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
+            : fetch(input, init))) as typeof fetch,
+        })(binding.modelId));
       }
       case 'openai': {
         const apiKey = await this.keyFor(p);

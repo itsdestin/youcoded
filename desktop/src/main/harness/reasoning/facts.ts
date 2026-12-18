@@ -1,0 +1,106 @@
+// Model facts about thinking, read from the three catalogs the app already downloads, plus the few
+// provider rules the catalogs do not carry.
+//
+// WHY (plan §1a): the catalogs used to be reduced to one "reasons: yes/no" flag that nothing read.
+// The level list, the default level and "can it be switched off" were thrown away at download time.
+// Ported from pi `thinkingLevelMap` / opencode's variant table (level lists) and Hermes
+// `anthropic_adapter.py` (which Claude families cannot be switched off).
+import type { ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
+import { isReasoningLevel } from '../../../shared/reasoning-types';
+import { normalizeLevels } from './effort';
+
+function isObj(x: unknown): x is Record<string, any> {
+  return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+// ---- Claude families (Hermes anthropic_adapter.py:100-110) ----------------------------------
+// Thinking is mandatory: `thinking:{type:"disabled"}` answers HTTP 400. A missing entry here 400s the
+// turn; a spurious one only leaves thinking on, so when in doubt a family belongs in this list.
+const MANDATORY_THINKING = ['claude-fable', 'claude-mythos', 'claude-opus-5-5', 'claude-opus-5.5'];
+// Their documented "off" is `thinking:{type:"between_tools"}` (short notes between tool calls);
+// plain `disabled` answers 400 there with a message pointing at it.
+const BETWEEN_TOOLS_OFF = ['claude-sonnet-5-5', 'claude-sonnet-5.5'];
+
+const has = (id: string, list: readonly string[]) => { const m = id.toLowerCase(); return list.some((v) => m.includes(v)); };
+const isMandatoryThinkingClaude = (modelId: string) => has(modelId, MANDATORY_THINKING);
+export const isBetweenToolsOffClaude = (modelId: string) => has(modelId, BETWEEN_TOOLS_OFF);
+
+// ---- OpenRouter (/models row `reasoning`) ----------------------------------------------------
+/** OpenRouter `reasoning: { mandatory, default_enabled?, supported_efforts?, default_effort? }`.
+ *  "none" in supported_efforts is the off switch, not a level. Claude through OpenRouter is never
+ *  offered "off": any `reasoning` field makes OpenRouter send `thinking:disabled`, which 400s on a
+ *  tool-continuation turn (Hermes, issue #42991), so the only safe "off" is not to ask. */
+export function factsFromOpenRouter(raw: unknown, modelId: string): ReasoningFacts | undefined {
+  if (!isObj(raw)) return undefined;
+  const efforts = Array.isArray(raw.supported_efforts) ? raw.supported_efforts : undefined;
+  const levels = normalizeLevels(efforts ?? []);
+  const claude = modelId.startsWith('anthropic/');
+  const hasNone = !!efforts?.includes('none');
+  const mandatory = raw.mandatory === true;
+  // A model that lists no efforts but says it can be on or off (`default_enabled` present) is a plain switch.
+  const switchOnly = !efforts && typeof raw.default_enabled === 'boolean';
+  const facts: ReasoningFacts = {
+    levels,
+    canTurnOff: !mandatory && !claude && (hasNone || switchOnly),
+    control: levels.length > 0 ? 'effort' : 'toggle',
+  };
+  if (mandatory) facts.mandatory = true;
+  if (isReasoningLevel(raw.default_effort)) facts.defaultLevel = raw.default_effort;
+  return facts;
+}
+
+// ---- models.dev (`reasoning`, `reasoning_options`) -------------------------------------------
+type ProviderKind = 'anthropic' | 'openai' | 'google' | 'openai-compatible';
+
+/** models.dev row → facts. Absent when the row does not say the model reasons. */
+export function factsFromModelsDev(row: unknown, kind: ProviderKind, modelId: string): ReasoningFacts | undefined {
+  if (!isObj(row) || row.reasoning !== true) return undefined;
+  const options = Array.isArray(row.reasoning_options) ? row.reasoning_options.filter(isObj) : [];
+  const effort = options.find((o) => o.type === 'effort');
+  const budget = options.find((o) => o.type === 'budget_tokens');
+  const toggle = options.some((o) => o.type === 'toggle');
+  const listed: unknown[] = Array.isArray(effort?.values) ? effort.values : [];
+  const hasNone = listed.includes('none');
+  let levels = normalizeLevels(listed);
+  const facts: ReasoningFacts = { levels, canTurnOff: false, control: levels.length > 0 ? 'effort' : 'toggle' };
+  if (levels.length === 0 && budget) {
+    // A model steered only by a token budget (older Claude, Gemini 2.5): the three classic levels map to budgets (wire.ts).
+    levels = ['low', 'medium', 'high'];
+    facts.levels = levels;
+    facts.control = 'budget';
+    facts.budget = { ...(typeof budget.min === 'number' ? { min: budget.min } : {}), ...(typeof budget.max === 'number' ? { max: budget.max } : {}) };
+  }
+  if (kind === 'anthropic') {
+    // Adaptive Claude thinks by default, so "off" only works if it is sent, and the families above refuse it.
+    // A budget-only (older) Claude is off unless a budget is sent, so "off" is simply not asking.
+    if (isMandatoryThinkingClaude(modelId)) facts.mandatory = true;
+    facts.canTurnOff = !isMandatoryThinkingClaude(modelId);
+  } else if (kind === 'google') {
+    // Gemini 2.5 Flash: a budget of 0 turns thinking off (models.dev lists it as a toggle or min 0). Gemini 3.x and 2.5 Pro cannot.
+    facts.canTurnOff = toggle || facts.budget?.min === 0;
+  } else {
+    facts.canTurnOff = hasNone || toggle;
+  }
+  return facts;
+}
+
+// ---- ChatGPT (/codex/models `supported_reasoning_levels`) ------------------------------------
+/** `[{effort:'low'}, …]` → facts. An empty or missing list is a model that does not reason.
+ *  Levels outside our ladder (the plan's "ultra") are dropped, never guessed onto a rung. */
+export function factsFromChatGpt(row: unknown): ReasoningFacts | undefined {
+  if (!isObj(row) || !Array.isArray(row.supported_reasoning_levels) || row.supported_reasoning_levels.length === 0) return undefined;
+  const names = row.supported_reasoning_levels.map((l: unknown) => (isObj(l) ? l.effort : l));
+  const facts: ReasoningFacts = { levels: normalizeLevels(names), canTurnOff: names.includes('none'), control: 'effort' };
+  if (isReasoningLevel(row.default_reasoning_level)) facts.defaultLevel = row.default_reasoning_level;
+  if (row.supports_reasoning_summary_parameter === false) facts.summaries = false;
+  return facts;
+}
+
+// ---- Local models ----------------------------------------------------------------------------
+// WHY a name list: llama-server's model list does not say whether a model thinks, so the only
+// honest source is the family name. A model that is not here keeps today's behaviour (nothing sent).
+const LOCAL_THINKING_FAMILY = /qwen3|qwq|deepseek-r1|gpt-oss|magistral|glm-4\.[5-9]|smollm3|phi-4-reasoning|nemotron/i;
+export function factsForLocalModel(modelId: string): ReasoningFacts | undefined {
+  if (!LOCAL_THINKING_FAMILY.test(modelId)) return undefined;
+  return { levels: ['minimal', 'low', 'medium', 'high'] as ReasoningLevel[], canTurnOff: true, control: 'budget' };
+}
