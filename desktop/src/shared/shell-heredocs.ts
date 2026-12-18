@@ -14,6 +14,11 @@ interface Asks {
 }
 
 const wordStart = (text: string, i: number) => i === 0 || /[\s;&|()<>`]/.test(text[i - 1]);
+/** Where a command starts: `[[` and `((` are a test or a sum only there. As an argument (`echo [[`) they are plain words. */
+const commandStart = (text: string, i: number): boolean => {
+  const before = text.slice(Math.max(0, i - 40), i).replace(/[ \t]+$/, '');
+  return before === '' || /[\n;&|(!{]$/.test(before) || /(?:^|[\s;&|(])(?:then|do|else|elif|if|while|until)$/.test(before);
+};
 
 /** Inside quotes or `${ }`: the index the scan goes on from. Nothing in there starts a here-document. */
 function quoted(text: string, i: number, open: string[]): number {
@@ -42,7 +47,7 @@ function unquoted(text: string, i: number, open: string[]): number {
   if (c === "'") { open.push(text[i - 1] === '$' ? "$'" : "'"); return i; }
   if (c === '$' && text[i + 1] === '{') { open.push('{'); return i + 1; }
   if (c === '$' && text[i + 1] === '(') { open.push(text[i + 2] === '(' ? 'sum' : '('); return i + (text[i + 2] === '(' ? 2 : 1); }
-  if (c === '(' && text[i + 1] === '(' && wordStart(text, i) && top !== 'sum') { open.push('sum'); return i + 1; }
+  if (c === '(' && text[i + 1] === '(' && commandStart(text, i) && top !== 'sum') { open.push('sum'); return i + 1; }
   if (c === '(') { open.push(top === 'sum' ? 'sum' : '('); return i; }
   if (c === ')') {
     if (top === 'sum' && text[i + 1] === ')' && open.at(-2) !== 'sum') { open.pop(); return i + 1; }
@@ -53,7 +58,8 @@ function unquoted(text: string, i: number, open: string[]): number {
   if (/[a-z]/.test(c) && wordStart(text, i) && !sum) return keyword(text, i, open);
   if (top === 'case' && c === ')') return i; // a pattern's end, not a `$( )`'s
   if (c === '<' && text.startsWith('<<<', i)) return i + 2; // a here-string
-  return c === '<' && text[i + 1] === '<' && !sum ? -1 : i;
+  // `<\⏎<` is `<<` too: bash drops a backslash and line break before it reads the line.
+  return c === '<' && /^<(?:\\\n)*</.test(text.slice(i, i + 12)) && !sum ? -1 : i;
 }
 
 /** `a[1<<2]=3`: inside a word, `[ … ]` is a sum until it closes or the word ends. `[[ … ]]` is a test. -1: no bracket here. */
@@ -62,7 +68,7 @@ function bracket(text: string, i: number, open: string[]): number {
   const top = open.at(-1);
   if (top === 'word[') { if (c === ']' || /[\s;&|]/.test(c)) open.pop(); return i; }
   if (c === '[' && !wordStart(text, i) && text[i + 1] !== '[') { open.push('word['); return i; }
-  if (c === '[' && text[i + 1] === '[' && wordStart(text, i)) { open.push('[['); return i + 1; }
+  if (c === '[' && text[i + 1] === '[' && commandStart(text, i)) { open.push('[['); return i + 1; }
   if (c === ']' && text[i + 1] === ']' && top === '[[') { open.pop(); return i + 1; }
   return -1;
 }
@@ -119,7 +125,7 @@ export function asBashCuts(text: string, asks: Asks): { text: string; script: st
     if (text[i] !== '\n') {
       const next = unquoted(text, i, open);
       if (next !== -1) { i = next; continue; }
-      const m = /^<<(-?)[ \t]*((?:[^\s;&|<>()'"\\]|\\.|'[^']*'|"[^"]*")+)/.exec(text.slice(i, i + 300));
+      const m = /^<(?:\\\n)*<(-?)[ \t]*((?:[^\s;&|<>()'"\\]|\\.|'[^']*'|"[^"]*")+)/.exec(text.slice(i, i + 300));
       if (!m) { i++; continue; }
       const lineEnd = text.indexOf('\n', i);
       waiting.push({

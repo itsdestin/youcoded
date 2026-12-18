@@ -385,6 +385,8 @@ export const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'ru
  *  script, which the caller decides from `feeder`. Works on raw lines, so a
  *  heredoc inside `$(…)` is removed before the tokenizer ever sees it. */
 export function splitHeredocs(text: string): { text: string; bodies: HeredocBody[] } {
+  // WHY first: most commands hold no `<<` at all, and then neither reader can cut anything (`<<<` holds text, no document).
+  if (!/<(?:\\\r?\n)*<(?!<)/.test(text)) return { text, bodies: [] };
   return once(`heredocs ${text}`, () => {
     // WHY two readings: where a here-document, a quote or a `$( )` ends decides which lines are commands, and a wrong guess left lines
     // bash runs unjudged. `cutHeredocs` errs toward "these are commands"; `asBashCuts` reads it the way bash does. When they differ,
@@ -649,9 +651,13 @@ function handsOnText(command: string | Token[], typedToo: boolean): boolean {
 
 /** The command's own name, as the shell finds it: `/usr/bin/sudo` → `sudo`. */
 export function baseName(value: string): string {
+  // WHY the last answer is kept: every check asks it for the same word many times, and a long word costs its length each time.
+  if (value === lastBase.value) return lastBase.name;
   const name = value.slice(Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\')) + 1).toLowerCase();
-  return name.endsWith('.exe') ? name.slice(0, -4) : name;
+  lastBase = { value, name: name.endsWith('.exe') ? name.slice(0, -4) : name };
+  return lastBase.name;
 }
+let lastBase = { value: '', name: '' };
 
 /**
  * The program this word runs. A wildcard that could spell one of `wanted`, or a program that runs another one, counts as it:

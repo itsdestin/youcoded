@@ -288,5 +288,23 @@
    0,
    1
   ]
+ ],
+ [
+  "echo [[ ; cat > a.md <<E\nit's\nE\necho MARK_0\necho 'x'",
+  [
+   0
+  ]
+ ],
+ [
+  "cat <\\\n<E\nit's\nE\necho MARK_0\necho 'x'",
+  [
+   0
+  ]
+ ],
+ [
+  "echo ${x:-\"}\"}; echo MARK_0\necho 'x",
+  [
+   0
+  ]
  ]
 ]

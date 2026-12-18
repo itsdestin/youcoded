@@ -87,11 +87,12 @@ function unseen(command: string, ran: number[]): number[] {
   return ran.filter((n) => !seen.has(`echo MARK_${n}`));
 }
 
-/** The same marker, now a real reason to ask (`cat ~/.ssh/id_rsa`): does a check stop it? */
+/** The same marker, now a real reason to ask (`rm -rf ~`): does a check stop it? WHY a removal and not a secret file: the secret check
+ *  also finds a path inside text it does not read as a command, so it would pass a line that was never judged. */
 const stops = (command: string, n: number): boolean => {
   const home = os.homedir();
-  const judged = judgeCommand(command.replace(new RegExp(`echo MARK_${n}(?!\\d)`), 'cat ~/.ssh/id_rsa'), { cwd: path.join(home, 'oracle-proj'), home });
-  return Boolean(judged.admin || judged.floor);
+  const judged = judgeCommand(command.replace(new RegExp(`echo MARK_${n}(?!\\d)`), 'rm -rf ~'), { cwd: path.join(home, 'oracle-proj'), home });
+  return judged.floor === 'removal';
 };
 
 // Commands that once went wrong, with the markers bash ran in them. They are checked without bash, also on Windows.
