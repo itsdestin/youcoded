@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  emptyTotals, addTurnUsage, addSubagentUsage, addPatchLines,
+  emptyTotals, addTurnUsage, addSubagentUsage, addPatchLines, mergeTotals,
 } from '../src/renderer/state/session-totals';
 
 const hunk = (lines: string[]) => [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines }];
@@ -227,5 +227,14 @@ describe('session totals', () => {
     addSubagentUsage(t, { inputTokens: 5 });
     addPatchLines(t, hunk(['+new', '-old']));
     expect(t).toEqual(snapshot);
+  });
+});
+
+describe('large changes', () => {
+  const large = [{ oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true as const }];
+  it('are counted apart from the lines, which they add nothing to, and survive a merge', () => {
+    const t = addPatchLines(addPatchLines(emptyTotals(), hunk(['-a', '+b', '+c'])), large);
+    expect(t).toMatchObject({ linesAdded: 2, linesRemoved: 1, largeChanges: 1 });
+    expect(mergeTotals(emptyTotals(), { ...emptyTotals(), largeChanges: 2 }).largeChanges).toBe(2);
   });
 });

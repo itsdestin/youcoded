@@ -20,6 +20,9 @@ export const AGY_NOTICE_TITLE = 'About Antigravity chats';
 export function agyNoticeWords(plugin: boolean | undefined): string[] {
   return [
     "Antigravity chats go to Google, under Google's terms. People working for Google may read them.",
+    // WHY (Destin, after-walkthrough Q-notice-line = "add"): Google's own advice in the same terms (read 2026-12-18): "Please don't submit
+    // confidential information or any data you wouldn't want a reviewer to see". Plain words, same meaning.
+    "Don't share anything confidential, or anything you wouldn't want a reviewer to see.",
     ...(plugin !== false ? ['YouCoded adds a small plugin to Antigravity that reports progress back to YouCoded.'] : []),
   ];
 }

@@ -46,6 +46,7 @@ import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-us
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import { endedTag } from '../utils/tool-outcome';
 import { mayReplaceFile, toolActionLabel } from '../utils/tool-group-summary';
+import { appToolDisplay } from '../utils/app-tool-words';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
@@ -210,6 +211,12 @@ export function friendlyToolDisplay(
   // call is "BrowserAct", a Claude Code one "mcp__youcoded-browser-<id>__BrowserAct".
   const browserTool = browserToolOf(toolName);
   if (browserTool) return browserToolDisplay(browserTool, input, active);
+  // WHY failed is its own state (Destin, after-walkthrough Q-shared-words): a refused step read "Created a file" with a small x. A card
+  // that failed says what did NOT happen; toolActionLabel's third argument does the same for the file tools below.
+  const failed = tool.status === 'failed';
+  // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
+  const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
+  if (own) return own;
 
   switch (toolName) {
     case 'Bash': {
@@ -296,7 +303,7 @@ export function friendlyToolDisplay(
       // Fix: a non-string file_path crashed basename().
       const fp = asString(input.file_path);
       return {
-        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active),
+        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active, failed),
         detail: fp ? `· ${basename(fp)}` : '',
       };
     }
@@ -311,7 +318,7 @@ export function friendlyToolDisplay(
         detail += ` ${truncate(oldStr.replace(/\n/g, '⏎'), 40)}`;
       }
       return {
-        label: toolActionLabel('Edit', active),
+        label: toolActionLabel('Edit', active, failed),
         detail,
       };
     }

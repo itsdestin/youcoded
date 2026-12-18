@@ -12,7 +12,7 @@ const setUpFrom = (s: AgyAccountStatus | null | undefined): boolean => s?.state 
  * who uses it. So: what is known now (with what was true last time, which starts nothing) at once; then one fresh check, because this
  * hook runs only while a Settings page that shows Antigravity is open (never at launch); then again whenever a sign-in or out is reported.
  */
-export function useAgySetUp(): boolean {
+export function useAgySetUp({ fresh = true }: { fresh?: boolean } = {}): boolean {
   const [setUp, setSetUp] = useState(false);
   useEffect(() => {
     let live = true;
@@ -23,10 +23,11 @@ export function useAgySetUp(): boolean {
       .then((s: AgyAccountStatus) => { if (live) setSetUp(setUpFrom(s)); })
       .catch(() => { /* benign: an unread status proves nothing, so what is shown stays as it is */ });
     // WHY chained: the fresh answer must land after the quick one, never be overwritten by it.
-    void read(false).then(() => read(true));
+    // `fresh: false` (Settings > About): only what is known, so opening About never starts Antigravity to ask.
+    void read(false).then(() => (fresh ? read(true) : undefined));
     const onAccount = () => { void read(false); };
     window.addEventListener(AGY_ACCOUNT_EVENT, onAccount);
     return () => { live = false; window.removeEventListener(AGY_ACCOUNT_EVENT, onAccount); };
-  }, []);
+  }, [fresh]);
   return setUp;
 }

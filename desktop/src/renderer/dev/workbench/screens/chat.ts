@@ -280,6 +280,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#outside-comments', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' } },
   { ...chat('chat#outside-comments-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-cc', latency: '150' } },
   { ...chat('chat#outside-comments-today-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-today-cc', latency: '150' } },
+  // WHY: YouCoded's own tools (comments, Pages) and a refused new file, as a Claude Code chat names them; the same words show in every chat type.
+  { ...chat('chat#own-tools-cc', 'view', 'conversation'), session: 'wb-1', params: { seed: 'bubbles-own-tools-cc' } },
   { ...chat('chat#outside-comments-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' }, viewport: { width: 390, height: 844 } },
   // WHY: the same recovered history remains readable at every readiness phase.
   ...['opening', 'connecting', 'failed', 'ready'].flatMap(phase => [
@@ -328,6 +330,9 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['degraded', 'empty'].map((a) => ({ ...chat(`chat/games#${a}`, 'pane', 'games'), params: { signedIn: '1', arcade: a } })),
   // The status bar per kind of session (scenarios built for it).
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
+  // The /usage card of a chat with one edit too large to count (the lines total says so).
+  { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, { do: 'key', key: 'Enter' }] },
   // A read that fails when the screen opens (?fail=<channel>).
   { ...chat('chat/skills#load-failed', 'drawer', 'error-state'), params: { fail: 'skills.list' } },
   { ...chat('chat/tags#load-failed', 'dialog', 'error-state'), params: { fail: 'tags.list' } },

@@ -138,7 +138,8 @@ export default function UsageCard({ snapshot: s }: Props) {
   // nothing. Mirrors the bar's "Cost: not listed" chip.
   const showUnpriced = !showCost && !!s.costIsPartial;
   const showTokens = s.inputTokens != null || s.outputTokens != null || cacheMeasured;
-  const showLines = !!(s.linesAdded || s.linesRemoved);
+  // A chat whose only edit was too large to count still shows the total, so the note beside it can say why it is zero.
+  const showLines = !!(s.linesAdded || s.linesRemoved || s.largeChangesLeftOut);
   const showSessionSection = showCost || showUnpriced || s.duration != null || showTokens || showLines;
   // Any window counts — a free ChatGPT plan has only a 30-day one (W-2 = a).
   // An Antigravity limit can come without a number: it has a reset field (maybe empty) and no utilization, and is drawn as Unknown.
@@ -316,6 +317,8 @@ export default function UsageCard({ snapshot: s }: Props) {
             {' / '}
             <span className="tabular-nums">−{s.linesRemoved ?? 0}</span>
             {' lines changed'}
+            {/* WHY (Destin, after-walkthrough Q-large = "note"): an edit too large to compare is not in the total; say so beside it. */}
+            {!!s.largeChangesLeftOut && ` · ${s.largeChangesLeftOut === 1 ? '1 large change' : `${s.largeChangesLeftOut} large changes`} not counted`}
           </div>
         )}
       </div>

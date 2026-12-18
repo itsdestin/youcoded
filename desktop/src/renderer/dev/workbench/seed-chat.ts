@@ -159,6 +159,11 @@ const STATUSBAR_TOTALS_OVERRIDE: Partial<Record<ScenarioId, { sessionId: string;
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: true, anyFree: false, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0 },
   },
+  // A chat with one edit too large to count: the /usage card's lines total then says so.
+  'usage-large-change': {
+    sessionId: 'wb-2',
+    totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: true, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0, largeChanges: 1 },
+  },
   'statusbar-delegated': {
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0.61, anyPriced: true, anyUnpriced: true, anyFree: true, linesAdded: 480, linesRemoved: 96, specialistRuns: 3, specialistCostUsd: 0.61 },

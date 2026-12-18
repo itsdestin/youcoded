@@ -1665,7 +1665,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         if (!added && !removed) return null;
         const title = ss?.linesAdded != null
           ? `Lines added: ${added ?? 0} | Lines removed: ${removed ?? 0}`
-          : `${SCOPE_NOTE} Counts edits made through the model's editing tools; edits made by shell commands are not counted.`;
+          : `${SCOPE_NOTE} Counts edits made through the model's editing tools; edits made by shell commands are not counted.${
+            // The same note as the /usage card's: an edit too large to compare is in neither number.
+            nativeTotals?.largeChanges ? ` ${nativeTotals.largeChanges === 1 ? '1 large change is' : `${nativeTotals.largeChanges} large changes are`} not counted either.` : ''}`;
         return (
           <Tooltip text={title}>
           <span

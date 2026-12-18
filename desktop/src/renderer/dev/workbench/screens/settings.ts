@@ -105,6 +105,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/local/model-settings', 'dialog'),
   settings('settings/assistant/cloud/claude-code/sign-out', 'dialog'),
   settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
+  { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog'), newIn: 'after' as const },
   settings('settings/assistant/cloud/openrouter/key', 'dialog'),
   settings('settings/assistant/permissions', 'dialog'),
   // A folder opened and pointed at: the card lights as one (the ST4-2 sweep).
@@ -207,6 +208,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // the pointer offset that once landed a hover one row off was fixed on 2026-10-06 (a394a871).
   { ...settings('settings/about#fold-hover', 'dialog', 'fold'), open: [{ do: 'hover', target: { role: 'button', label: 'Your account (optional)' } }], sameAs: { name: 'settings/about', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
   { ...settings('settings/about#stats-open', 'dialog', 'fold'), open: ['Anonymous usage stats'] },
+  // The Antigravity notice, to read again (shown where Antigravity is set up; the workbench's is signed in).
+  { ...settings('settings/about#antigravity-open', 'dialog', 'fold'), open: ['Antigravity chats'], newIn: 'after' as const },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Android-only rows (isAndroid() gates AndroidSettings vs. DesktopSettings).
   { ...settings('settings/android/tier', 'dialog'), params: { platform: 'android' } },

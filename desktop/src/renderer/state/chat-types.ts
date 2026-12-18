@@ -154,6 +154,8 @@ export interface UsageSnapshot {
   apiDuration: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
+  /** Edits too large to count, left out of the two numbers above; only when those are the app's own count. Absent = none. */
+  largeChangesLeftOut?: number;
   /** Utilization of the Claude SUBSCRIPTION, as a PERCENT (0-100) — the unit
    *  the cache file uses (~/.claude/.usage-cache.json → "utilization": 42) and
    *  the unit the status bar prints. NOT a 0-1 ratio. */

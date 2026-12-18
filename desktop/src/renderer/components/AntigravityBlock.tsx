@@ -9,7 +9,7 @@ import { useScreenOpen } from '../shoot-mode';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
 import { agyNoticeWords } from '../../shared/agy-notice';
 import { AgyTermsLink } from './AgyTermsLink';
-import { AgyPluginRow } from './AgyPluginRow';
+import { useAgyPlugin } from './AgyPluginRow';
 import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_PAGE } from '../utils/agy-error-copy';
 
@@ -20,6 +20,12 @@ const api = (): {
   status: (opts?: { refresh?: boolean }) => Promise<AgyAccountStatus>;
   signOut: () => Promise<boolean>;
 } | undefined => (window as any).claude?.antigravity;
+
+/** The plugin's button first, then the card's own (Sign out last, as on Claude Code's card). Null when there is neither. */
+function withPlugin(pluginButton: React.ReactNode, own: React.ReactNode): React.ReactNode {
+  if (!pluginButton) return own;
+  return own ? <>{pluginButton}{own}</> : pluginButton;
+}
 
 export function AntigravityBlock() {
   useScreenOpen('settings/assistant/cloud/antigravity', () => {}); // photo-only build: the card is on the Cloud page already
@@ -56,6 +62,9 @@ export function AntigravityBlock() {
     return () => window.removeEventListener('focus', again);
   }, [missing, refresh]);
 
+  // WHY not where YouCoded adds none (Windows): nothing to show or remove. Not heard yet: the hook asks the computer itself.
+  const plugin = useAgyPlugin(shown && canSignIn && pluginHere !== false && !!status && !missing);
+
   if (!shown) return null;
 
   const open = signIn.phase === 'checking' || signIn.phase === 'waiting';
@@ -74,6 +83,7 @@ export function AntigravityBlock() {
   } else if (status) line = "Signed-in state couldn't be read";
   if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };
   if (signIn.phase === 'failed') detail = { text: signIn.message };
+  if (plugin.error) detail = { text: plugin.error, tone: 'bad' };
   if (note) detail = { text: note, tone: 'bad' };
 
   const signOut = async () => {
@@ -96,6 +106,8 @@ export function AntigravityBlock() {
               <p>Antigravity is Google's AI agent. YouCoded runs it for your Antigravity chats, using your Google account's plan.</p>
               <p>You sign in on Google's page in your browser. Antigravity keeps the sign-in; YouCoded never sees it.</p>
               {agyNoticeWords(pluginHere).map((words) => <p key={words}>{words}</p>)}
+              {/* The plugin's explanation, moved here from the row it had (Destin, after-walkthrough). */}
+              {plugin.info.map((words) => <p key={words}>{words}</p>)}
               <p><AgyTermsLink /></p>
             </>
           ),
@@ -105,7 +117,7 @@ export function AntigravityBlock() {
         notice={signInNotice('antigravity', signIn.phase, false, canSignIn, '')}
         action={open ? (
           <Button variant="secondary" size="sm" onClick={() => cancelSignIn('antigravity')}>Cancel</Button>
-        ) : !canSignIn || (status?.testCopy && !missing) ? null : status?.state === 'signed-in' ? (
+        ) : withPlugin(plugin.button, !canSignIn || (status?.testCopy && !missing) ? null : status?.state === 'signed-in' ? (
           <Button variant="secondary" size="sm" disabled={signingOut} onClick={() => setSignOutOpen(true)}>Sign out</Button>
         ) : status?.state === 'signed-out' ? (
           <Button size="sm" onClick={() => void startSignIn('antigravity')}>Sign in with Google</Button>
@@ -113,11 +125,9 @@ export function AntigravityBlock() {
           <Button variant="secondary" size="sm" onClick={() => void window.claude.shell.openExternal(AGY_INSTALL_PAGE)}>Open install page</Button>
         ) : status ? (
           <Button variant="secondary" size="sm" onClick={() => void refresh()}>Check again</Button>
-        ) : null}
-      >
-        {/* WHY not where YouCoded adds none (Windows): nothing to show or remove. Not heard yet: the row asks the computer itself. */}
-        {canSignIn && pluginHere !== false && status && !missing && <AgyPluginRow />}
-      </ProviderRow>
+        ) : null)}
+      />
+      {plugin.dialog}
       {/* WHY asked first, unlike ChatGPT's Sign out: that one forgets a sign-in only YouCoded had. Antigravity keeps ONE sign-in for the
           computer, so this reaches outside the app (Google's docs: it clears the saved sign-in). Same small window as Claude Code's. */}
       <Dialog open={signOutOpen} onClose={() => setSignOutOpen(false)} title="Sign out of Antigravity" size="prompt" screen="settings/assistant/cloud/antigravity/sign-out">

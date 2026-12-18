@@ -264,6 +264,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
     apiDuration: stats?.apiDuration ?? null,
     linesAdded: stats?.linesAdded ?? fromTotalLines(totals?.linesAdded),
     linesRemoved: stats?.linesRemoved ?? fromTotalLines(totals?.linesRemoved),
+    // WHY only without Claude Code's own count: that one covers every edit; the app's count leaves out edits too large to compare.
+    ...(stats?.linesAdded == null && totals?.largeChanges ? { largeChangesLeftOut: totals.largeChanges } : {}),
     fiveHourUtilization: usage?.five_hour?.utilization ?? null,
     fiveHourResetsAt: usage?.five_hour?.resets_at ?? null,
     sevenDayUtilization: usage?.seven_day?.utilization ?? null,

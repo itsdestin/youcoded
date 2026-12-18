@@ -39,10 +39,10 @@ drives a chat its computer hosts. Version coupling, the drift check and the know
 ## First-use notice
 
 Before the first Antigravity chat on a computer: chats go to Google under Google's terms, where people working for Google may read
-them; and (not on Windows) YouCoded adds a small plugin. Words: `shared/agy-notice.ts` (check Google's terms before changing them).
+them; Google's advice not to share anything confidential; and (not on Windows) YouCoded adds a small plugin. Words: `shared/agy-notice.ts` (check Google's terms before changing them).
 Shown by `renderer/components/AgyNoticeDialog.tsx` via `renderer/state/agy-notice.ts` from every start path (new chat, setup page,
 Create a page / Build a theme / Ask Your Assistant forms, buddy, Resume). The answer rides on `session:create`; a phone may accept
-it. Remembered in `~/.youcoded/agy-reporter.json` (`accepted`). The same words stay in the chat's info and the Settings card.
+it. Remembered in `~/.youcoded/agy-reporter.json` (`accepted`). The same words stay in the chat's info, the Settings card's (i) and Settings > About ("Antigravity chats", where Antigravity is set up).
 Known: opening the model list (one probe, below) and signing in from Settings can start agy before the notice; neither sends chat text.
 
 ## Sign-in
@@ -93,7 +93,7 @@ ACP is silent about sub-agents' own steps and web search results. `reporter-plug
   Reports may be late, doubled or missing; they only add detail and never override what ACP drew.
 - **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30 (an older one has it switched off);
   never on Windows (`INSTALL_ON_WINDOWS`, unrun there); replaced when `REPORTER_VERSION` rises (raise it with any change to its
-  files); a copy the person removed or switched off is left alone. Settings card row: `renderer/components/AgyPluginRow.tsx`.
+  files); a copy the person removed or switched off is left alone. Settings card: one header button (Remove plugin / Add plugin / Switch plugin on), its explanation in the card's (i) and in Remove's question (`renderer/components/AgyPluginRow.tsx`).
 - **Without it** everything works; sub-agent cards say their steps are not shown, and search cards show ACP's text only.
 - The app's Claude Code hooks (`desktop/hook-scripts/`, the hook relay) take no part in Antigravity chats.
 

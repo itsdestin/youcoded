@@ -187,50 +187,78 @@ describe('the words afterwards', () => {
 });
 
 describe('the plugin on the Settings card', () => {
+  const press = async (name: string | RegExp, scope: HTMLElement = document.body) => { fireEvent.click(within(scope).getByRole('button', { name })); await tick(); };
   const show = async () => { noteAgyNotice({ needed: false, plugin: true }); const r = render(<AntigravityBlock />); await tick(); return r; };
+  /** The card's top-right row: the same place as Sign out. */
+  const headerButtons = () => screen.getByRole('button', { name: 'Sign out' }).parentElement as HTMLElement;
 
-  it('can be removed and added again, and says chats work without it', async () => {
+  it('no box: one header button beside Sign out, in the same style', async () => {
     const { container } = await show();
-    expect(container).toHaveTextContent('YouCoded plugin added');
-    expect(container).toHaveTextContent('Chats work without it.');
-    await press('Remove');
+    expect(container).not.toHaveTextContent('YouCoded plugin added');
+    const remove = within(headerButtons()).getByRole('button', { name: 'Remove plugin' });
+    expect(remove.className).toBe(screen.getByRole('button', { name: 'Sign out' }).className);
+  });
+
+  it('removing asks first and explains what the plugin does; adding back needs no question', async () => {
+    await show();
+    await press('Remove plugin', headerButtons());
+    const confirm = screen.getByRole('dialog', { name: 'Remove the YouCoded plugin' });
+    expect(confirm).toHaveTextContent('It shows what sub-agents are doing and what web searches found.');
+    expect(confirm).toHaveTextContent('Chats work without it.');
+    expect(removePlugin).not.toHaveBeenCalled();
+    await press('Remove', confirm);
     expect(removePlugin).toHaveBeenCalledOnce();
-    expect(container).toHaveTextContent('YouCoded plugin not added');
-    expect(container).toHaveTextContent('Chats work without it.');
-    await press('Add');
-    expect(container).toHaveTextContent('YouCoded plugin added');
-  });
-
-  it('before the notice was accepted it offers nothing to press', async () => {
-    plugin = { accepted: false, installed: false, enabled: false };
-    const { container } = await show();
-    expect(container).toHaveTextContent("It's added with your first Antigravity chat.");
-    expect(within(container).queryByRole('button', { name: /^(Add|Remove|Switch on)$/ })).toBeNull();
-  });
-
-  it('switched off inside Antigravity, and a state that could not be read, are said as they are', async () => {
-    plugin = { accepted: true, installed: true, enabled: false };
-    const off = await show();
-    await press('Switch on');
+    await press('Add plugin', headerButtons());
     expect(installPlugin).toHaveBeenCalledOnce();
-    off.unmount();
-    plugin = { accepted: true, installed: null, enabled: null };
-    expect((await show()).container).toHaveTextContent("Couldn't check the YouCoded plugin");
+    expect(within(headerButtons()).getByRole('button', { name: 'Remove plugin' })).toBeInTheDocument();
   });
 
-  it('a failure shows what was said, and the state stays true', async () => {
+  it('Cancel on the question removes nothing', async () => {
+    await show();
+    await press('Remove plugin', headerButtons());
+    await press('Cancel', screen.getByRole('dialog', { name: 'Remove the YouCoded plugin' }));
+    expect(removePlugin).not.toHaveBeenCalled();
+    expect(within(headerButtons()).getByRole('button', { name: 'Remove plugin' })).toBeInTheDocument();
+  });
+
+  it('the (i) says what the plugin does and whether it is there', async () => {
+    await show();
+    await press('About Antigravity');
+    expect(document.body).toHaveTextContent('It shows what sub-agents are doing and what web searches found.');
+    expect(document.body).toHaveTextContent('The YouCoded plugin is added.');
+  });
+
+  it('switched off in Antigravity: the button switches it on, and the (i) says it is off', async () => {
+    plugin = { accepted: true, installed: true, enabled: false };
+    await show();
+    await press('About Antigravity');
+    expect(document.body).toHaveTextContent('The YouCoded plugin is switched off in Antigravity.');
+    await press('Switch plugin on', headerButtons());
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
+  it('before the notice was accepted, no plugin button; the (i) says when it is added', async () => {
+    plugin = { accepted: false, installed: false, enabled: false };
+    await show();
+    expect(within(headerButtons()).queryByRole('button', { name: /plugin/i })).toBeNull();
+    await press('About Antigravity');
+    expect(document.body).toHaveTextContent("It's added with your first Antigravity chat.");
+  });
+
+  it('a failure is said on the card with what was said, and the button stays true', async () => {
     const { container } = await show();
     answer = { ok: false, reason: 'failed', detail: 'agy plugin uninstall: no room' };
-    await press('Remove');
+    await press('Remove plugin', headerButtons());
+    await press('Remove', screen.getByRole('dialog', { name: 'Remove the YouCoded plugin' }));
     expect(container).toHaveTextContent("The plugin couldn't be removed. agy plugin uninstall: no room");
-    expect(container).toHaveTextContent('YouCoded plugin added');
+    expect(within(headerButtons()).getByRole('button', { name: 'Remove plugin' })).toBeInTheDocument();
   });
 
   it('before the computer has said anything, the card asks it, and the words name the plugin', async () => {
-    const { container } = render(<AntigravityBlock />);
-    expect(container).not.toHaveTextContent('plugin added');
+    render(<AntigravityBlock />);
+    expect(screen.queryByRole('button', { name: 'Remove plugin' })).toBeNull();
     await tick();
-    expect(container).toHaveTextContent('YouCoded plugin added');
+    expect(screen.getByRole('button', { name: 'Remove plugin' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'About Antigravity' }));
     for (const words of agyNoticeWords(true)) expect(screen.getByText(words)).toBeInTheDocument();
   });
@@ -252,5 +280,11 @@ describe('the plugin on the Settings card', () => {
     windows.unmount();
     (window as any).claude.capabilities = REMOTE_SCREEN_CAPABILITIES;
     expect((await show()).container).not.toHaveTextContent('plugin');
+  });
+});
+
+describe('Google\'s advice about confidential information', () => {
+  it('in plain words, with or without the plugin', () => {
+    for (const plugin_ of [true, false]) expect(agyNoticeWords(plugin_)).toContain("Don't share anything confidential, or anything you wouldn't want a reviewer to see.");
   });
 });
