@@ -332,7 +332,7 @@ export const CHAT: readonly ScreenEntry[] = [
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
   // The /usage card of a chat with one edit too large to count (the lines total says so).
   { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,
-    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, { do: 'key', key: 'Enter' }] },
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, '/usage Show native Usage card'] },
   // A read that fails when the screen opens (?fail=<channel>).
   { ...chat('chat/skills#load-failed', 'drawer', 'error-state'), params: { fail: 'skills.list' } },
   { ...chat('chat/tags#load-failed', 'dialog', 'error-state'), params: { fail: 'tags.list' } },
