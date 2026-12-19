@@ -166,9 +166,10 @@ export function userLocalToolsBinDir(): string {
 // GitHub release (`gh api repos/git-for-windows/git/releases/latest`).
 // ---------------------------------------------------------------------------
 
+// WHY 2.56.1.2 (2026-12-19): 2.56.1 fixed seven security flaws. The fourth number is Git for Windows' own respin
+// (tag .windows.2); it is part of the download's file name. Keep `version` on the line right after the brace:
+// scripts/security-watch.mjs reads it there.
 const PORTABLE_GIT = {
-  // WHY (2026-12-19): 2.56.1 fixed seven security flaws. The fourth number is Git for Windows' own respin
-  // (tag .windows.2); it is part of the download's file name.
   version: '2.56.1.2',
   tag: 'v2.56.1.windows.2',
   sha256: {

@@ -33,7 +33,8 @@
 //                scenarios only — real-model ones keep their old capture) and
 //                the saved title inventory with the fresh ones
 // Exit 0 = fine; 1 = users may be affected (the app read a fresh screen wrong, or Claude Code's message box never
-// appeared); 2 = the check crashed; 3 = only some scenarios went untested (update their steps, app not implicated).
+// appeared); 2 = the check crashed; 3 = some scenarios went untested
+// (update their steps) while the app read every screen it was shown right.
 
 import fs from 'node:fs';
 import os from 'node:os';

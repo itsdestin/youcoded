@@ -171,7 +171,7 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: Install Linux build deps
-        # WHY a failed list refresh only warns (here and in every workflow that installs packages): GitHub's
+        # WHY a failed list refresh only warns (here and wherever our workflows refresh the list): GitHub's
         # machines also list Microsoft's download site, which we take nothing from, and its 403 on 2026-12-17
         # failed a whole run. A package we do need still fails the install itself.
         run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools zstd time squashfs-tools

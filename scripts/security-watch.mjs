@@ -255,7 +255,7 @@ function alpineIndexVersion(branch, name) {
   return block?.split('\n').find((l) => l.startsWith('V:'))?.slice(2);
 }
 
-async function readPins(root) {
+export async function readPins(root) {
   const pins = Object.fromEntries((await readFile(join(root, 'app/runtime/pins.env'), 'utf8'))
     .split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1).replace(/^"|"$/g, '')]; }));
   const prereq = await readFile(join(root, 'desktop/src/main/prerequisite-installer.ts'), 'utf8');

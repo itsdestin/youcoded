@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compareAlpine, checkAlpineShipped, checkAlpineNodeLag, checkMuslPatches, checkDesktopNode, checkElectron,
-  checkGitForWindows, osvFinding, planIssues,
+  checkGitForWindows, osvFinding, planIssues, readPins,
 } from './security-watch.mjs';
 
 test('phone musl: vendored Alpine patches older than the current package are a finding', () => {
@@ -10,6 +10,14 @@ test('phone musl: vendored Alpine patches older than the current package are a f
   assert.equal(checkMuslPatches({ vendored: '1.2.6-r3', alpineMusl: '1.2.7-r0', branch: 'v3.24' })[0].severity, 'high');
   assert.deepEqual(checkMuslPatches({ vendored: '1.2.6-r3', alpineMusl: '1.2.6-r3', branch: 'v3.24' }), []);
   assert.deepEqual(checkMuslPatches({ vendored: undefined, alpineMusl: '1.2.6-r3', branch: 'v3.24' }), []);
+});
+
+// WHY (2026-12-19): a comment added inside PORTABLE_GIT made its version unreadable, which would have silently
+// stopped the Git for Windows check.
+test('every pinned version the watch checks can be read from the real files', async () => {
+  const pins = await readPins(new URL('..', import.meta.url).pathname);
+  for (const [name, value] of Object.entries(pins)) assert.ok(value, `${name} could not be read`);
+  assert.match(pins.portableGit, /^\d+\.\d+\.\d+/);
 });
 
 const NOW = Date.parse('2026-11-05T00:00:00Z');
