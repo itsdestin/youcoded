@@ -591,6 +591,7 @@ export class MeshDevicesUi {
   settingsOf(key: string): ReturnType<MeshService['settingsOf']> { return this.#svc.settingsOf(key); }
   setSetting(key: string, field: string, value: string | boolean, at?: number, keepAt?: boolean): Promise<boolean> { return this.#svc.setSetting(key, field, value, at, keepAt); }
   settingTimesOf(key: string): ReturnType<MeshService['settingTimesOf']> { return this.#svc.settingTimesOf(key); }
+  flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#svc.flagsOf(chat); }
   recordSettings(): ReturnType<MeshService['recordSettings']> { return this.#svc.recordSettings(); }
   chatSettings(): ReturnType<MeshService['chatSettings']> { return this.#svc.chatSettings(); }
   onRecordChange(cb: (key: string) => void): () => void { return this.#svc.onRecordChange(cb); }

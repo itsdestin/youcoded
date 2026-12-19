@@ -2404,6 +2404,8 @@ export class MeshService {
   async settingsOf(key: string): Promise<Record<string, SettingValue>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }
   /** The signed time of the entry behind each folded setting (see ChatControl.settingsAt). */
   async settingTimesOf(key: string): Promise<Record<string, number>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }
+  /** The flags (complete, priority, `tag:<id>`) the log holds for one chat. Read only; a flag nobody ever set is absent. */
+  async flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#ctl ? { ...(await this.#ctl.row(chat)).flags } : {}; }
   async setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt = false): Promise<boolean> {
     const log = isRecordKey(key) ? this.#records : this.#ctl;
     if (!log) throw new Error('the control log is not running');

@@ -29,6 +29,9 @@ export interface RecordsMesh {
   chatSettings(): Promise<Array<{ key: string; settings: Record<string, SettingValue> }>>;
   onRecordChange(cb: (key: string) => void): () => void;
   knowsChat(chatId: string): Promise<boolean>;
+  /** The flags the log holds for a chat (`tag:<id>` among them). */
+  flagsOf(chat: string): Promise<Record<string, boolean>>;
+  flagChat(chatId: string, name: string, on: boolean): Promise<void>;
   /** Carry the personal Pages folder between devices (MeshService.syncPersonalPages). Absent in a test double that has no files. */
   syncPersonalPages?(folder: string): Promise<boolean>;
 }
@@ -137,6 +140,20 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
       await putField(key, await mesh.settingsOf(key), await mesh.settingTimesOf(key), { field: 'note', value: rec.note, at: Number.isNaN(at) ? 0 : at }, false);
     }
   }
+  // WHY the tags a chat already carries go in once too (2026-12-19, follow-up to the row-tags fix): a row for a chat hosted elsewhere shows the log's tags as soon as the log holds ANY tag for it, so a tag this device had put on the chat before
+  // the Mesh existed (or while offline) would vanish from that row. Only a tag the log has NEVER said anything about is written (as ON): once the log has a value for it, that value stands (a flag has no readable time to compare, so
+  // the log is taken as the newer; a live toggle is written the moment it is made, so only an edit made while this device could not reach the log is ever in doubt). A tag that is off here writes nothing (absent already reads as off).
+  async function importChatTags(): Promise<void> {
+    const store = d.store(); if (!store) return;
+    for (const provider of ['claude', 'native'] as const) for (const rec of await store.list(provider)) {
+      const on = Object.entries(rec.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v.value === true).map(([k]) => k);
+      if (on.length === 0) continue;
+      const key = `${provider === 'native' ? 'native' : 'claude-code'}:${rec.id}`;
+      if (!(await mesh.knowsChat(key))) continue;
+      const have = await mesh.flagsOf(key);
+      for (const name of on) if (!(name in have)) await mesh.flagChat(key, name, true);
+    }
+  }
   // The values this device holds for chats the Mesh knows but has no value for yet (a chat set up before this existed): they go in once, so the other devices show them. Never over a value the Mesh already has.
   async function importChatModes(): Promise<void> {
     const store = d.store(); if (!store) return;
@@ -156,7 +173,7 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
 
   const offLocal = (d.localChanges ?? onLocalRecordChange)((c) => { void toMesh(c); });
   const offMesh = mesh.onRecordChange((key) => { void enqueue('apply a tag, project or note change from another device (it applies at the next change)', () => applyKey(key)); });
-  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await applyAll(); });
+  const records = enqueue('copy tags, projects and notes between this device and the Mesh (it runs again at the next start)', async () => { await importLocal(); await importChatModes(); await importChatTags(); await applyAll(); });
   // WHY here too: the personal Pages folder is the same kind of thing (the person's own, kept in step across devices) and starts at the same moment. Its own step, so a failure of one never stops the other.
   const pages = enqueue('carry the personal Pages folder to the other devices (it stays on this one; the next start tries again)', async () => {
     const root = d.personalRoot(); if (root && mesh.syncPersonalPages) await mesh.syncPersonalPages(path.join(root, PAGES_DIR));
