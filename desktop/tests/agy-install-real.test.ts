@@ -90,6 +90,10 @@ describe.runIf(process.env.AGY_REAL_FAILURE === '1')("Google's real installer wh
     if (WIN) { const local = path.join(sandbox, 'AppData', 'Local'); fs.mkdirSync(local, { recursive: true }); process.env.LOCALAPPDATA = local; }
     const result = await runAgyInstaller();
     note('installer with the server blocked', result);
+    // The installer's raw words too, so the sentence YouCoded picks can be checked against them (and pinned as a recorded fixture).
+    const command = agyInstallerCommand(process.platform)!;
+    const raw = await run(command.file, command.args, { timeout: 5 * 60_000 });
+    note('installer with the server blocked, raw', { code: raw.code, stdout: raw.stdout.slice(0, 3000), stderr: raw.stderr.slice(0, 3000) });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/^(Fatal|Error):/);
     expect(result.error).not.toMatch(/FullyQualifiedErrorId|At line:|^\+/);

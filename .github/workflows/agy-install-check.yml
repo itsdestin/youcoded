@@ -40,6 +40,9 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
+      # WHY: Electron 44 fetches its program on first use, not at install; the hook check runs it as the app's own runtime.
+      - name: Fetch Electron's program
+        run: node -e "console.log(require('electron'))"
       - name: Fake-installer tests (the same code, on this system)
         run: npx vitest run tests/agy-install.test.ts tests/agy-reporter-plugin.test.ts
       # WHY: a failure must read as a sentence (docs/agy-dependencies.md check 2). Google's installer script still downloads; only its
