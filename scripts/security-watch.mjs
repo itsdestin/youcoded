@@ -87,7 +87,7 @@ export function checkAlpineShipped({ release, shipped, secdb, branch }) {
     title: `Phone app needs a rebuild: Alpine fixed ${total} known flaw(s) in its bundled programs`,
     body: [
       `The phone app's last release (${release}) bundles Alpine ${branch} programs. Alpine has since published fixed versions.`,
-      `**What to do:** rebuild and release the Android app. The build picks up Alpine's newest versions automatically; no code change is needed unless a test fails.`,
+      `**What to do:** the build uses the exact versions in \`app/runtime/alpine-lock.json\`. Run the "Phone programs refresh" workflow (it also runs every Monday), test the pull request it opens on a real phone, merge it, then release the Android app.`,
       '',
       ...unique.map(({ pkg, cves }) => `- **${pkg.name}** ${pkg.version} → ${cves.length} fix(es): ${cves.slice(0, 12).join(', ')}${cves.length > 12 ? ', …' : ''}`),
       '',
