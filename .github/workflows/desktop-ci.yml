@@ -109,7 +109,7 @@ jobs:
       - name: Ensure transport and filesystem proof tools
         # WHY: AppImage's extraction runtime discards directory modes; prove the
         # stored filesystem with a mode-preserving extractor and a real fixture.
-        run: (command -v zstd && command -v unsquashfs && command -v mksquashfs) || (sudo apt-get update && sudo apt-get install -y zstd squashfs-tools)
+        run: (command -v zstd && command -v unsquashfs && command -v mksquashfs) || ((sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y zstd squashfs-tools)
       - name: Test CI policy and evidence
         run: node --test ../scripts/ci-policy.test.mjs ../scripts/ci-android-policy.test.mjs ../scripts/ci-gradle-outcomes.test.mjs ../scripts/ci-evidence.test.mjs ../scripts/ci-linux.test.mjs ../scripts/ci-inputs.test.mjs
       - run: npm ci
@@ -171,7 +171,10 @@ jobs:
       - run: npm ci
         working-directory: desktop
       - name: Install Linux build deps
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools zstd time squashfs-tools
+        # WHY a failed list refresh only warns (here and in every workflow that installs packages): GitHub's
+        # machines also list Microsoft's download site, which we take nothing from, and its 403 on 2026-12-17
+        # failed a whole run. A package we do need still fails the install itself.
+        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools zstd time squashfs-tools
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
         with:
           name: prepared-app

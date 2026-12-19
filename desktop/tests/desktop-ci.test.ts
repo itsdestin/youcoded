@@ -123,7 +123,7 @@ describe('Desktop CI selected coverage', () => {
     expect(apk.env.ELECTRON_SKIP_BINARY_DOWNLOAD).toBe('1');
     expect(apk.env.CI_ANDROID_SCOPE).toBe('${{ matrix.scope }}');
     expect(step(apk, 'Configure run-local native cache').run).toBe('echo "YOUCODED_COMMON_NATIVE_CACHE=$RUNNER_TEMP/ci-native-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${CI_ANDROID_SCOPE}" >> "$GITHUB_ENV"');
-    expect(step(apk, 'Install runtime build tools').run).toBe('sudo apt-get update -q && sudo apt-get install -y -q clang lld');
+    expect(step(apk, 'Install runtime build tools').run).toBe('(sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld');
     expect(step(apk, 'Configure APK version comparator').run).toContain('docker pull alpine:3.24');
     expect(step(apk, 'Cache runtime downloads').with).toEqual({ path: 'app/build/runtime-cache', key: "android-runtime-${{ hashFiles('app/runtime/pins.env') }}" });
     ordered(apk, ['Record current Android input identity', 'Configure run-local native cache', 'Build scoped APK', 'Verify current scoped Android inputs and outputs', 'Upload scoped Android input evidence']);
@@ -210,7 +210,7 @@ describe('Desktop CI selected coverage', () => {
     expect(step(build, 'Set up JDK 17').with).toEqual({ 'java-version': '17', distribution: 'temurin' });
     expect(step(build, 'Set up Node.js').with['node-version']).toBe(22);
     expect(step(build, 'Setup Gradle').uses).toMatch(PINNED_GRADLE);
-    expect(step(build, 'Install runtime build tools').run).toBe('sudo apt-get update -q && sudo apt-get install -y -q clang lld');
+    expect(step(build, 'Install runtime build tools').run).toBe('(sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld');
     expect(step(build, 'Test runtime redistribution fixtures').run).toBe("python3 -m unittest discover -s app/runtime -p 'test_*.py' -v");
     expect(step(build, 'Configure APK version comparator').run).toContain('docker pull alpine:3.24');
     expect(step(build, 'Cache runtime downloads').with.path).toBe('app/build/runtime-cache');
