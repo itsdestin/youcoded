@@ -15,6 +15,12 @@ function agentIdOf(name: string): string {
 /** Most bytes one helper-transcript read takes at once. */
 const SUBAGENT_READ_CAP_BYTES = 1024 * 1024;
 
+/** How much newer than start() a file must look to count as created after it.
+ *  WHY 50 ms (was 2; 2026-12-19): the app's clock and the disk's timestamps can disagree by a Windows clock tick
+ *  (about 16 ms), so a helper written just before start() could look new and be replayed (Windows CI, 2026-12-17).
+ *  Erring this way is safe: a helper really made within 50 ms of start() reaches the chat through the page reader. */
+const NEW_FILE_MARGIN_MS = 50;
+
 interface PerFileState {
   agentId: string;
   jsonlPath: string;
@@ -370,11 +376,11 @@ export class SubagentWatcher {
     // to "now" as possible and a file watch can never read from 0 in the gap.
     // A file CREATED after start() is a new helper, not history: it is read from its first byte even if this
     // (async) scan only reaches it a moment later. Only files that were already there get the end-of-file start.
-    // The 2 ms margin keeps a file made in the same instant as start() on the end-of-file side (its lines also
+    // NEW_FILE_MARGIN_MS keeps a file made in the same instant as start() on the end-of-file side (its lines also
     // reach the chat through the page reader), so the clock's rounding can never make an old file look new.
     const sizesP = startAtEnd
       ? Promise.all(fresh.map((id) => fs.promises.stat(path.join(this.subagentsDir, `agent-${id}.jsonl`)).then(
-          (st) => ((st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs) >= this.startedAtMs + 2 ? 0 : st.size), () => 0)))
+          (st) => ((st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs) >= this.startedAtMs + NEW_FILE_MARGIN_MS ? 0 : st.size), () => 0)))
       : null;
     const metas = await Promise.all(fresh.map((id) => this.readMeta(id)));
     const sizes = sizesP ? await sizesP : null;
