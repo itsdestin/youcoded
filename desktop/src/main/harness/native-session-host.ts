@@ -476,6 +476,7 @@ export class NativeSessionHost extends EventEmitter {
   // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
   private contextModeFor = new Map<string, ContextMode>();
   private contextSizes?: ContextSizeStore;
+  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; destroy waits for them
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -5227,7 +5228,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!mode) return;
     this.contextModeFor.set(sessionId, mode);
     if (mode === saved) return;
-    this.contextSizes?.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode).catch((err) => {
+    if (!this.contextSizes) return;
+    trackWrite(this.contextSizeWrites, this.contextSizes.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode)).catch((err) => {
       log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
     });
   }
@@ -5720,6 +5722,9 @@ export class NativeSessionHost extends EventEmitter {
       entry.handoffPersistenceFailed = true;
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
     }
+    // WHY: the size is saved in the background. Closing a chat and reopening it at once could read
+    // the file before that save landed, and the chat silently moved to the default size.
+    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
     this.live.delete(sessionId);
     // Card #342 (review F5): the size is on disk; a reopen reads it from there.
     this.contextModeFor.delete(sessionId);

@@ -85,6 +85,22 @@ describe('saved cloud budgets in native session lifecycle', () => {
     expect(await windowAfterTurn('old')).toBe(500000);
   });
 
+  it('a chat closed while its size is still being saved reopens at its own size, not the default', async () => {
+    // Slow only the size save, so the close always arrives first (seen by chance on CI, 2026-12-19).
+    const mutate = NativeHome.prototype.mutateJson;
+    const slow = vi.spyOn(NativeHome.prototype, 'mutateJson').mockImplementation(async function (this: NativeHome, ...args: any[]) {
+      if (args[0] === 'context-sizes.json') await new Promise((resolve) => setTimeout(resolve, 200));
+      return (mutate as any).apply(this, args);
+    });
+    try {
+      await host.create({ sessionId: 'quick', cwd: root, binding });
+      await host.destroy('quick');
+      preferences = { ...preferences, chatgpt: 'long' };
+      expect(await host.resume('quick', root)).toBe(true);
+      expect(await windowAfterTurn('quick')).toBe(272000);
+    } finally { slow.mockRestore(); }
+  });
+
   it('switching model keeps the chat\'s size, whatever the default is now', async () => {
     await host.create({ sessionId: 'switch', cwd: root, binding });
     expect(await windowAfterTurn('switch')).toBe(272000);
