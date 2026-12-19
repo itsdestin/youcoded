@@ -2899,7 +2899,9 @@ export default function SessionStrip({
             // back to the list (as Back does).
             <div
               className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
-              style={{ maxHeight: 'var(--session-menu-available-height)' }}
+              // WHY paddingBottom: while the phone's tab bar is raised it covers the form's foot; --tab-raise (set by PhoneTabBar)
+              // pads the scroll end by that much so Create session can still be scrolled clear of the bar.
+              style={{ maxHeight: 'var(--session-menu-available-height)', ...(phone ? { paddingBottom: 'calc(0.75rem + var(--tab-raise, 0px))' } : {}) }}
             >
               {phone && (
                 <div className="flex items-center justify-between gap-2 -mt-1 -mr-1">

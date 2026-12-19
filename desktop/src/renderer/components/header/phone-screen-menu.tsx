@@ -288,7 +288,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
   // y: where the bar is now (0 = down, -h = up). parts: the page it rises over, read at the start of each move.
-  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, h: 0, raf: 0, target: 0 as number | null });
+  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, h: 0, raf: 0, target: 0 as number | null, guard: 0 });
   // Writes one frame: the bar's offset, and the page's fade just above the bar's new top edge.
   // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
   const paint = useCallback((y: number) => {
@@ -342,13 +342,24 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     startMove();
     p.target = to;
     const from = p.y;
+    // WHY: the screen's room above the bar. The raised bar covers the page's foot, so a scrolling page (the New session
+    // form: its Create button sat under the bar) reads this to pad its end by the same amount and stay reachable.
+    // Set straight to the END state so it never waits on animation frames.
+    lift.current?.closest<HTMLElement>('.session-menu, .screen-view, [data-tab-scope]')?.style.setProperty('--tab-raise', `${-to}px`);
     const ms = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
     if (!ms || from === to) { paint(to); p.target = null; return; }
+    // WHY a timer beside the frames (iPhone sweep, Minimalist layout): WebKit under heavy blur can starve
+    // requestAnimationFrame, so the handle flipped but the bar never rose. If the animation has not finished shortly
+    // after it should have, jump to the end state; when frames do run this never fires.
+    window.clearTimeout(p.guard);
+    p.guard = window.setTimeout(() => {
+      if (p.target === to) { if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(to); p.target = null; }
+    }, ms + 150);
     const t0 = performance.now();
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / ms);
       paint(from + (to - from) * pageEase(k));
-      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; }
+      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; window.clearTimeout(p.guard); }
     };
     p.raf = requestAnimationFrame(step);
   }, [paint, startMove]);
@@ -362,7 +373,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     return () => ro.disconnect();
   }, [settle]);
   // Leaving (a tab switch, the screen closing) puts the page back where it was.
-  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(0); }, [paint]);
+  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; window.clearTimeout(p.guard); paint(0); }, [paint]);
   const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; y: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
