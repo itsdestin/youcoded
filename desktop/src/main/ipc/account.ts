@@ -15,8 +15,8 @@
 // "signed out" (the same fallback remote-server had when no store was injected).
 import fs from 'fs';
 import path from 'path';
-import { app, dialog, shell } from 'electron';
-import { safeOpenExternal } from '../safe-open';
+import { app, dialog } from 'electron';
+import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import type { ApiResult } from '../../shared/account-types';
 import type { MarketplaceAuthStore } from '../marketplace-auth-store';
@@ -268,7 +268,7 @@ export async function saveExport(data: unknown): Promise<{ path: string } | { ca
   if (hostOs() === 'ios') {
     const file = path.join(app.getPath('temp'), name);
     await fs.promises.writeFile(file, body, 'utf8');
-    const err = await shell.openPath(file);
+    const err = await openPathSafely(file);
     return err ? { ok: false as const, status: 0, error: err } : { path: '' };
   }
   const { canceled, filePath } = await dialog.showSaveDialog({
