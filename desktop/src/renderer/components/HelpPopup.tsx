@@ -9,6 +9,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { useGuideReset } from './guide/guide-events';
 import { guideOffHere } from './guide/guide-state';
 import { openUrl } from '../open-url';
+import { getCapabilities } from '../platform';
 
 interface Props {
   open: boolean;
@@ -140,7 +141,9 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
             />
           </div>
         </section>
-        <section>
+        {/* WHY hidden without programs: Contribute downloads YouCoded's code with git, which an iPhone cannot run, so
+            it ended in "The download didn't finish" (2026-12 iPhone sweep). */}
+        {getCapabilities().programs && <section>
           <SectionLabel className="mb-2">Help build YouCoded</SectionLabel>
           <div className="space-y-2">
             <SettingRow
@@ -150,7 +153,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               onClick={() => { onOpenContribute(); onClose(); }}
             />
           </div>
-        </section>
+        </section>}
         {/* #183: the two update switches get their own group (auto-updates-review#Q-group,
             "own-group"): automatic updates are not about helping build YouCoded, and
             "Updates" is the name the update popup already gives the same two rows. */}
