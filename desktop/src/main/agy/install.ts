@@ -135,9 +135,18 @@ const FAILURE = /(Fatal:|Security Halt:|Write Error:|Extraction Error:|Error:|\[
  */
 function installerWords(text: string): string {
   // eslint-disable-next-line no-control-regex
-  const lines = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.replace(/^[\s⠀-⣿✓]+/, '').trim()).filter((l) => l && !NOISE.test(l));
-  const failure = lines.find((l) => FAILURE.test(l));
-  const said = failure ? failure.slice(failure.search(FAILURE)) : lines[lines.length - 1] ?? '';
+  const all = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.replace(/^[\s⠀-⣿✓]+/, '').trim());
+  const lines = all.filter((l) => l && !NOISE.test(l));
+  const at = all.findIndex((l) => l && !NOISE.test(l) && FAILURE.test(l));
+  if (at < 0) return (lines[lines.length - 1] ?? '').slice(0, 500);
+  // WHY the following lines too: PowerShell wraps an error record at the console width, so Google's one sentence arrives cut over
+  // several lines (seen on GitHub's Windows runner: "…manifest from" / "https://…json. Network or DNS" / "issue?"). They run until
+  // the record's "At line:" furniture, a blank line, or the next failure sentence.
+  let said = all[at].slice(all[at].search(FAILURE));
+  for (const next of all.slice(at + 1)) {
+    if (!next || NOISE.test(next) || FAILURE.test(next)) break;
+    said = `${said} ${next}`;
+  }
   return said.slice(0, 500);
 }
 

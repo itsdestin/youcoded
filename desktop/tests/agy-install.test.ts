@@ -168,6 +168,15 @@ describe('runAgyInstaller', () => {
       success: false, error: 'Fatal: Failed to download release manifest from https://example/manifests/windows_amd64.json. Network or DNS issue?',
     });
   });
+  it("joins PowerShell's wrapped lines back into Google's whole sentence (recorded on GitHub's Windows runner, download server blocked)", async () => {
+    // Recorded, not invented: the stderr of Google's install.ps1 on windows-latest with its download server pointed at nowhere
+    // (agy-install-check workflow, tests/agy-install-real.test.ts). PowerShell wraps an error record at the console width.
+    const stderr = fs.readFileSync(path.join(__dirname, 'fixtures', 'agy', 'install-ps1-server-blocked.stderr.txt'), 'utf8');
+    expect(await runAgyInstaller({ platform: 'win32', run: failing({ code: 1, stderr }) })).toEqual({
+      success: false,
+      error: 'Fatal: Failed to download release manifest from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json. Network or DNS issue?',
+    });
+  });
   it('refuses a system Google does not support, saying so', async () => {
     expect(await runAgyInstaller({ platform: 'freebsd', run: async () => ({ stdout: '', stderr: '' }) })).toEqual({ success: false, error: "Google's Antigravity installer doesn't support this system (freebsd)." });
   });

@@ -1,0 +1,24 @@
+Invoke-Install : Fatal: Failed to download release manifest from 
+https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json. Network or DNS 
+issue?
+At line:156 char:5
++     Invoke-Install $args
++     ~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [Write-Error], WriteErrorException
+    + FullyQualifiedErrorId : Microsoft.PowerShell.Commands.WriteErrorException,Invoke-Install
+ 
+Invoke-Install : Error details: The remote name could not be resolved: 
+'antigravity-cli-auto-updater-974169037036.us-central1.run.app'
+At line:156 char:5
++     Invoke-Install $args
++     ~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:) [Write-Error], WriteErrorException
+    + FullyQualifiedErrorId : Microsoft.PowerShell.Commands.WriteErrorException,Invoke-Install
+ 
+Fatal: Failed to download manifest.
+At line:72 char:27
++ ... if ($isSourced) { throw "Fatal: Failed to download manifest." } else  ...
++                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Fatal: Failed to download manifest.:String) [], RuntimeException
+    + FullyQualifiedErrorId : Fatal: Failed to download manifest.
+ 

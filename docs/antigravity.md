@@ -66,9 +66,10 @@ owner's real one in or out. `scripts/run-dev.sh --with antigravity` (workspace) 
 `install.ts`. **Found** on the app's PATH, else in Google's install folder (`~/.local/bin/agy`; Windows `%LOCALAPPDATA%\agy\bin\agy.exe`),
 so an install made while the app is open, or a Windows install whose PATH change only a restart would bring, is found at once
 (`manager.resolveAgy`, used by chats, sign-in, limits, skills and the plugin alike). Never another name: Google's editor installs an
-`antigravity` launcher that is not the CLI. **Installed, Linux only** (`inAppInstallHere`; macOS and Windows link Google's install page
-until a real test there, `agy-dependencies.md`): Google's own `install.sh`, downloaded whole over HTTPS, then run by bash; no admin rights;
-its own `agy install` adds the folder to shell profiles. Offered as Install Antigravity on the welcome screen (then the sign-in follows),
+`antigravity` launcher that is not the CLI. **Installed on Linux, macOS and Windows** (`inAppInstallHere`; each proved on a real GitHub runner,
+`agy-dependencies.md` → the real-runner check): Google's own `install.sh`, downloaded whole over HTTPS, then run by bash (Windows:
+`install.ps1` through PowerShell); no admin rights; its own `agy install` adds the folder to shell profiles / the user PATH. Offered as
+"Log in with Google Antigravity" on the welcome screen (it installs, then the sign-in follows), as Install Antigravity on
 the Settings card and a chat that could not start (`hooks/useAgyInstall.ts`, IPC `antigravity:install`, desktop only;
 `AgyAccountStatus.installHere` says where). **The first-use notice comes first** wherever install starts (`installWithAgyNotice`; main
 refuses with `notice: 'required'` until it is accepted, and remembers the answer). A failure shows the installer's own failure sentence.

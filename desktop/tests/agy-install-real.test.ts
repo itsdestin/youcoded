@@ -2,7 +2,7 @@
 //
 // WHY it exists: the in-app install had only ever run against fake installers (agy-install.test.ts). This file is what the
 // `agy-install-check` workflow runs on GitHub's Windows, macOS (Apple silicon) and Linux runners, so "it works on macOS/Windows" rests
-// on a real run (docs/agy-dependencies.md → "Before offering the in-app install on macOS or Windows").
+// on a real run (docs/agy-dependencies.md → "The in-app install on every system: the real-runner check").
 // WHY skipped unless AGY_REAL_INSTALL=1: it downloads and installs a real program. On a developer's computer it never runs by accident.
 //
 // What it never does: sign in, open a browser, read or log anything in ~/.gemini. HOME (and on Windows USERPROFILE and LOCALAPPDATA)
@@ -97,6 +97,7 @@ describe.runIf(process.env.AGY_REAL_FAILURE === '1')("Google's real installer wh
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/^(Fatal|Error):/);
     expect(result.error).not.toMatch(/FullyQualifiedErrorId|At line:|^\+/);
+    expect(result.error).toMatch(/[.?]$/); // a whole sentence, not one cut where PowerShell wrapped it
     expect(await findAgyProgram()).toBe('agy');
   }, 6 * 60_000);
 });
