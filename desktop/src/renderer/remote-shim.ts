@@ -481,6 +481,10 @@ const MAX_QUEUE = 256;
 /** How long a request waits for an answer, and therefore how long a queued message can
  *  still have somebody waiting on it. The two must be the same number. */
 const REQUEST_TIMEOUT_MS = 30_000;
+/** WHY (iPhone sweep): a skill or theme install downloads and unpacks files and can take over 30 s on a phone, so the
+ *  page gave up with a raw "Request skills:install timed out" while the install kept running. Installs wait this long. */
+export const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
 /**
  * Queued while the socket is down, with the time each was queued.
  *
@@ -2476,7 +2480,7 @@ export function installShim(): void {
       listMarketplace: (filters?: any) => invoke('skills:list-marketplace', filters),
       getDetail: (id: string) => invoke('skills:get-detail', { id }),
       search: (query: string) => invoke('skills:search', { query }),
-      install: (id: string) => invoke('skills:install', { id }),
+      install: (id: string) => invoke('skills:install', { id }, INSTALL),
       uninstall: (id: string) => invoke('skills:uninstall', { id }),
       getFavorites: () => invoke('skills:get-favorites'),
       setFavorite: (id: string, favorited: boolean) => invoke('skills:set-favorite', { id, favorited }),
@@ -2494,9 +2498,9 @@ export function installShim(): void {
       // Decomposition v3 §9.9: shim parity for integration badges
       getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
       // Decomposition v3 §9.10: shim parity for onboarding helpers
-      installMany: (ids: string[]) => invoke('skills:install-many', { ids }),
+      installMany: (ids: string[]) => invoke('skills:install-many', { ids }, INSTALL),
       // Phase 3b: update a plugin (re-installs at the same path)
-      update: (id: string) => invoke('skills:update', { id }),
+      update: (id: string) => invoke('skills:update', { id }, INSTALL),
     },
     commands: {
       list: () => invoke('commands:list'),
@@ -2588,7 +2592,7 @@ export function installShim(): void {
     // Marketplace write endpoints — same shape as preload.ts.
     marketplaceApi: {
       install: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:install', { pluginId }),
+        invoke('marketplace:install', { pluginId }, INSTALL),
       // WHY: pass input flat so Android handler reaches payload.plugin_id directly,
       // not payload.input.plugin_id — consistent with all other shim call sites.
       rate: (input: { plugin_id: string; stars: 1 | 2 | 3 | 4 | 5; review_text?: string }): Promise<ApiResult<unknown>> =>
@@ -2632,9 +2636,9 @@ export function installShim(): void {
       marketplace: {
         list: (filters?: any) => invoke('theme-marketplace:list', filters),
         detail: (slug: string) => invoke('theme-marketplace:detail', { slug }),
-        install: (slug: string) => invoke('theme-marketplace:install', { slug }),
+        install: (slug: string) => invoke('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => invoke('theme-marketplace:uninstall', { slug }),
-        update: (slug: string) => invoke('theme-marketplace:update', { slug }),
+        update: (slug: string) => invoke('theme-marketplace:update', { slug }, INSTALL),
         publish: (slug: string) => invoke('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string) => invoke('theme-marketplace:generate-preview', { slug }),
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
