@@ -27,21 +27,23 @@ export const isBetweenToolsOffClaude = (modelId: string) => has(modelId, BETWEEN
 
 // ---- OpenRouter (/models row `reasoning`) ----------------------------------------------------
 /** OpenRouter `reasoning: { mandatory, default_enabled?, supported_efforts?, default_effort? }`.
- *  "none" in supported_efforts is the off switch, not a level. Claude through OpenRouter is never
- *  offered "off": any `reasoning` field makes OpenRouter send `thinking:disabled`, which 400s on a
- *  tool-continuation turn (Hermes, issue #42991), so the only safe "off" is not to ask. */
-export function factsFromOpenRouter(raw: unknown, modelId: string): ReasoningFacts | undefined {
+ *  "none" in supported_efforts is the off switch, not a level. Claude follows the same rule as every
+ *  other model: off is offered when the row lists "none" and is not mandatory (today Haiku 5.5; Sonnet
+ *  and Opus 5.5 are mandatory). WHY no Claude exception any more: Hermes (issue #42991) reported that a
+ *  `reasoning` field on Claude 400s on tool-continuation turns, but on 2026-12-19 Haiku 5.5 with
+ *  `reasoning:{effort:"none"}` answered 8 of 8 tool-continuation requests (thinking replayed or not,
+ *  switching off and back on mid-task) with zero thinking tokens when off. */
+export function factsFromOpenRouter(raw: unknown, _modelId: string): ReasoningFacts | undefined {
   if (!isObj(raw)) return undefined;
   const efforts = Array.isArray(raw.supported_efforts) ? raw.supported_efforts : undefined;
   const levels = normalizeLevels(efforts ?? []);
-  const claude = modelId.startsWith('anthropic/');
   const hasNone = !!efforts?.includes('none');
   const mandatory = raw.mandatory === true;
   // A model that lists no efforts but says it can be on or off (`default_enabled` present) is a plain switch.
   const switchOnly = !efforts && typeof raw.default_enabled === 'boolean';
   const facts: ReasoningFacts = {
     levels,
-    canTurnOff: !mandatory && !claude && (hasNone || switchOnly),
+    canTurnOff: !mandatory && (hasNone || switchOnly),
     control: levels.length > 0 ? 'effort' : 'toggle',
   };
   if (mandatory) facts.mandatory = true;

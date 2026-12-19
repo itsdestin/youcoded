@@ -122,12 +122,15 @@ export function makeMockFetch(cfg: MockConfig): typeof fetch {
         }
       }
       case 'effort-claude': {
-        // The wire contract: Claude through OpenRouter takes its effort as top-level `verbosity`, and a `reasoning` field is refused.
-        if (body.reasoning !== undefined && model.startsWith('anthropic/')) return refuse(400, 'mock: a reasoning field on Claude was refused');
+        // The wire contract, as measured on the real OpenRouter (2026-12-19): Claude takes its effort as top-level
+        // `verbosity` (`reasoning.effort` is ignored), and returns its thinking TEXT only when `reasoning.enabled` is true;
+        // without it the thinking happens and is billed but arrives empty.
         const effort = body.verbosity;
         if (effort !== 'low' && effort !== 'high') return refuse(400, `mock: expected verbosity low or high, got ${JSON.stringify(effort)}`);
+        if (body.reasoning !== undefined && body.reasoning?.enabled !== true) return refuse(400, `mock: unexpected reasoning field ${JSON.stringify(body.reasoning)}`);
         const reasoningTokens = effort === 'low' ? 120 : 900;
-        return done({ reasoning: 'thinking '.repeat(reasoningTokens / 2), content: 'It arrives at 6:45pm.', finish: 'stop', completionTokens: reasoningTokens + 20, reasoningTokens });
+        const text = body.reasoning?.enabled === true ? 'thinking '.repeat(reasoningTokens / 2) : undefined;
+        return done({ reasoning: text, content: 'It arrives at 6:45pm.', finish: 'stop', completionTokens: reasoningTokens + 20, reasoningTokens });
       }
       case 'afford-402': {
         const afford = cfg.affordableTokens ?? 40_960;

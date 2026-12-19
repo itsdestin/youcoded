@@ -92,12 +92,12 @@ describe('thinking options reach the real OpenRouter request body through the pl
   };
   const facts = (over: any = {}) => ({ levels: ['low', 'medium', 'high'], canTurnOff: false, control: 'effort', ...over });
 
-  it('Claude: the level is sent as top-level `verbosity`, with no reasoning field and no unknown key', async () => {
+  it('Claude: the level is sent as top-level `verbosity` with reasoning.enabled, and no unknown key', async () => {
     const options = resolveRequestReasoning({ facts: facts() as any, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' });
     const body = await run('anthropic/claude-opus-4.8', options);
     expect(body.verbosity).toBe('high');
     expect(body.textVerbosity).toBeUndefined();
-    expect(body.reasoning).toBeUndefined();
+    expect(body.reasoning).toEqual({ enabled: true });
   });
   it('other models: reasoning:{effort} and the "off" form reach the body', async () => {
     const level = await run('deepseek/deepseek-v4', resolveRequestReasoning({ facts: facts() as any, provider: 'openrouter', modelId: 'deepseek/deepseek-v4', effort: 'medium' }));

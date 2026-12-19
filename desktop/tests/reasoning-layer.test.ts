@@ -53,8 +53,10 @@ describe('model facts from the catalogs', () => {
     const mandatory = factsFromOpenRouter({ mandatory: true, supported_efforts: ['high', 'medium'] }, 'openai/gpt-5.5-pro')!;
     expect(mandatory.canTurnOff).toBe(false);
     expect(mandatory.mandatory).toBe(true);
-    // Claude through OpenRouter is never offered off, even when not mandatory
+    // Claude follows the catalog like every model: off only when it lists "none" and is not mandatory
     expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low'] }, 'anthropic/claude-opus-4.8')!.canTurnOff).toBe(false);
+    expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low', 'none'] }, 'anthropic/claude-haiku-5.5')!.canTurnOff).toBe(true);
+    expect(factsFromOpenRouter({ mandatory: true, supported_efforts: ['high', 'low'] }, 'anthropic/claude-sonnet-5.5')!.canTurnOff).toBe(false);
     // a plain switch model (no levels listed, but it says it can be on or off)
     expect(factsFromOpenRouter({ mandatory: false, default_enabled: true }, 'poolside/laguna')).toMatchObject({ levels: [], canTurnOff: true, control: 'toggle' });
     expect(factsFromOpenRouter(undefined, 'x/y')).toBeUndefined();
@@ -131,14 +133,19 @@ describe('what each provider is sent', () => {
       .toEqual({ google: { thinkingConfig: { includeThoughts: true, thinkingBudget: 8192 } } });
     expect(send({ facts: budget, provider: 'google', modelId: 'gemini-2.5-flash', effort: 'off' })).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } });
   });
-  it('OpenRouter: reasoning.effort; off is none; Claude gets no reasoning field, its level goes in verbosity', () => {
+  it('OpenRouter: reasoning.effort; off is none; Claude asks for its thinking text and takes its level in verbosity', () => {
     const f = facts({ levels: ['low', 'medium', 'high'], canTurnOff: true });
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'medium' })).toEqual({ openrouter: { reasoning: { effort: 'medium' } } });
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'off' })).toEqual({ openrouter: { reasoning: { effort: 'none' } } });
     const claude = facts({ levels: ['low', 'high'], canTurnOff: false });
-    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { verbosity: 'high' } });
-    // "off" on OpenRouter Claude falls to the lowest level, never a reasoning field
-    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'off' })).toEqual({ openrouter: { verbosity: 'low' } });
+    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { verbosity: 'high', reasoning: { enabled: true } } });
+    // Auto still asks for the thinking text, with no level (OpenRouter returns it empty otherwise)
+    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'auto' })).toEqual({ openrouter: { reasoning: { enabled: true } } });
+    // "off" on a Claude that cannot turn off falls to the lowest level
+    expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'off' })).toEqual({ openrouter: { verbosity: 'low', reasoning: { enabled: true } } });
+    // a Claude the catalog lets turn off (Haiku 5.5) is sent effort none, and no switch
+    const haiku = facts({ levels: ['low', 'high'], canTurnOff: true });
+    expect(send({ facts: haiku, provider: 'openrouter', modelId: 'anthropic/claude-haiku-5.5', effort: 'off' })).toEqual({ openrouter: { reasoning: { effort: 'none' } } });
   });
   it('DeepSeek and custom endpoints: reasoning_effort; DeepSeek/Kimi also get the thinking toggle', () => {
     const f = facts({ levels: ['low', 'high', 'max'], canTurnOff: true });

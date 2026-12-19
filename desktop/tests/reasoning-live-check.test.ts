@@ -100,7 +100,8 @@ describe('runLiveRun in this process (mock OpenRouter)', () => {
     expect(globalThis.fetch).toBe(before);   // the meter is always uninstalled
     expect(r.verdict).toBe('pass');
     expect(r.requests[0]).toMatchObject({ status: 200, verbosityParam: 'high', maxTokens: 8000 });
-    expect(r.requests[0].reasoningParam).toBeNull();   // Claude via OpenRouter never gets a `reasoning` field (it 400s on tool turns)
+    expect(r.requests[0].reasoningParam).toEqual({ enabled: true });   // asks for Claude's thinking text
+    expect(r.requests[0].reasoningChars).toBeGreaterThan(0);
   });
 });
 

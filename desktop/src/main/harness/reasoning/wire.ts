@@ -147,17 +147,28 @@ function google(facts: ReasoningFacts, plan: Plan, max: number | undefined): Rea
 
 // ---- OpenRouter ------------------------------------------------------------------------------
 // `reasoning:{effort}`; "off" = effort "none" (facts.canTurnOff already limits it to models that list it).
-// Claude through OpenRouter gets NO `reasoning` field at all: any such field makes OpenRouter emit
-// `thinking:disabled`, a 400 on tool-continuation turns (Hermes https://github.com/NousResearch/hermes-agent/blob/main/plugins/model-providers/openrouter/__init__.py:183, #42991).
-// Its effort travels as the top-level `verbosity`, which OpenRouter maps to Anthropic's output_config.effort (#43432).
+// Claude through OpenRouter: its effort travels as the top-level `verbosity`, which OpenRouter maps to Anthropic's
+// output_config.effort (`reasoning.effort` is ignored for adaptive Claude; Hermes #43432), plus `reasoning:{enabled:true}`
+// and nothing else in `reasoning`.
+// WHY the switch (Destin, 2026-12-19: "show thinking summaries for ChatGPT and Claude"): without it OpenRouter returns
+// Claude's thinking blocks with EMPTY text on some models (Haiku 5.5: 0 characters), so the thinking bubble stayed blank.
+// WHY it is safe, measured 2026-12-19 rather than taken from Hermes (#42991, which says any `reasoning` field makes
+// OpenRouter send `thinking:disabled` and 400 on tool-continuation turns): Haiku 5.5, Sonnet 5.5 and Opus 5.5, turn 1 ending
+// in a tool call, turn 2 sent with the earlier thinking replayed, NOT replayed, or replayed as plain text, switch on and
+// off: 30 of 30 answered 200, and with the switch on the thinking text arrived whenever the model thought.
+// "Off" is `reasoning:{effort:"none"}` with no switch, offered only where the catalog lists "none" (Haiku 5.5 today; facts.ts):
+// measured 2026-12-19, 8 of 8 tool-continuation requests answered with zero thinking tokens.
 // WHY `verbosity` and not `textVerbosity` (review F4): OpenRouter goes through @openrouter/ai-sdk-provider, which spreads
 // providerOptions.openrouter into the request body VERBATIM (its doGenerate/doStream), so the key must be the wire name.
 // The old openai-compatible client renamed `textVerbosity`; this plug-in does not, and would have sent an unknown key.
+const CLAUDE_THINKING_TEXT = { reasoning: { enabled: true } } as const;
 function openrouter(plan: Plan, modelId: string): ReasoningProviderOptions {
-  if (plan.kind === 'auto') return {};
   if (modelId.startsWith('anthropic/')) {
-    return plan.kind === 'level' ? { openrouter: { verbosity: plan.level === 'minimal' ? 'low' : plan.level } } : {};
+    if (plan.kind === 'auto') return { openrouter: { ...CLAUDE_THINKING_TEXT } };
+    if (plan.kind === 'off') return { openrouter: { reasoning: { effort: 'none' } } };
+    return { openrouter: { verbosity: plan.level === 'minimal' ? 'low' : plan.level, ...CLAUDE_THINKING_TEXT } };
   }
+  if (plan.kind === 'auto') return {};
   if (plan.kind === 'off') return { openrouter: { reasoning: { effort: 'none' } } };
   return { openrouter: { reasoning: { effort: plan.level } } };
 }

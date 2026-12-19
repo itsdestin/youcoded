@@ -280,7 +280,10 @@ function judge(spec: RunSpec, r: Omit<RunResult, 'verdict' | 'notes'>): { verdic
     case 'effort-claude': {
       const accepted = reqs.length > 0 && reqs.every((q) => q.status === 200);
       if (!accepted) return { verdict: 'fail', notes: [`a request was refused: ${reqs.find((q) => q.status !== 200)?.errorText ?? 'no request was sent'}`] };
-      notes.push(`sent verbosity=${JSON.stringify(reqs[0].verbosityParam)} reasoning=${JSON.stringify(reqs[0].reasoningParam)}; reasoning tokens ${r.reasoningTokens}`);
+      notes.push(`sent verbosity=${JSON.stringify(reqs[0].verbosityParam)} reasoning=${JSON.stringify(reqs[0].reasoningParam)}; reasoning tokens ${r.reasoningTokens}; thinking text ${reqs[0].reasoningChars} characters`);
+      // WHY thinking text is part of the verdict (Destin, 2026-12-19: "show thinking summaries for ChatGPT and Claude"):
+      // the first paid run passed with 77 reasoning tokens and 0 characters of text, so the thinking bubble was blank.
+      if (r.reasoningTokens > 0 && reqs.every((q) => q.reasoningChars === 0)) return { verdict: 'fail', notes: [...notes, 'Claude thought but no thinking text arrived: the thinking bubble would be empty'] };
       return { verdict: 'pass', notes };
     }
     case 'afford-402': {
