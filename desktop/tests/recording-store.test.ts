@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { saveRecording, deleteRecording, MAX_RECORDING_BYTES } from '../src/main/media/recording-store';
+import { saveRecording, deleteRecording, deleteChatRecordings, recordingsRoot, MAX_RECORDING_BYTES } from '../src/main/media/recording-store';
 import { slicesToWav } from '../src/renderer/recording/wav';
 
 let root: string; let home: string; let proj: string;
@@ -16,47 +16,57 @@ afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
 const wav = (seconds = 2) => Buffer.from(slicesToWav([new Int16Array(16000 * seconds).fill(500).buffer as ArrayBuffer])).toString('base64');
 const when = new Date(2026, 11, 13, 14, 5, 9);
 
+const KEY = 'chat-1111';
+const dirOf = async (key = KEY) => path.join(await fs.realpath(home), '.youcoded', 'recordings', key);
+const save = (over: Record<string, unknown> = {}) => saveRecording({ chatKey: KEY, homeDir: home, wavBase64: wav(2), now: () => when, ...over } as any);
+
+// Owner, 2026-12-19: recordings live in the app's own folder, hidden from the project, deleted with the chat.
 describe('saveRecording', () => {
-  it('writes the file into a Recordings folder inside the project and says its name and length', async () => {
-    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(2), now: () => when });
+  it('writes the file into the chat\'s own folder under the app\'s data (not the project) and says its name and length', async () => {
+    const r = await save();
     expect(r).toMatchObject({ ok: true, name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 });
     if (!r.ok) throw new Error();
-    expect(r.path).toBe(path.join(await fs.realpath(proj), 'Recordings', 'Recording 2026-12-13 14.05.09.wav'));
+    expect(r.path).toBe(path.join(await dirOf(), 'Recording 2026-12-13 14.05.09.wav'));
     expect((await fs.readFile(r.path)).length).toBe(44 + 64000);
+    await expect(fs.stat(path.join(proj, 'Recordings'))).rejects.toThrow();
+    await expect(fs.stat(path.join(home, 'Music'))).rejects.toThrow();
   });
-  it('a chat with no project (folder is the home folder) keeps recordings in Music/YouCoded, never loose in the home folder', async () => {
-    const r = await saveRecording({ cwd: home, homeDir: home, wavBase64: wav(), now: () => when });
-    if (!r.ok) throw new Error(r.error);
-    expect(r.path).toBe(path.join(await fs.realpath(home), 'Music', 'YouCoded', 'Recording 2026-12-13 14.05.09.wav'));
+  it('two chats never share a folder', async () => {
+    const a = await save(); const b = await save({ chatKey: 'chat-2222' });
+    if (!a.ok || !b.ok) throw new Error();
+    expect(path.dirname(a.path)).not.toBe(path.dirname(b.path));
   });
   it('never overwrites: a second recording in the same second gets a number', async () => {
-    const a = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
-    const b = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
+    const a = await save(); const b = await save();
     if (!a.ok || !b.ok) throw new Error();
     expect(b.name).toBe('Recording 2026-12-13 14.05.09 (2).wav'); expect(b.path).not.toBe(a.path);
   });
   it('refuses what is not a 16 kHz mono 16-bit WAV, nothing is written', async () => {
-    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: Buffer.from('not a wav at all, just text '.repeat(5)).toString('base64'), now: () => when });
+    const r = await save({ wavBase64: Buffer.from('not a wav at all, just text '.repeat(5)).toString('base64') });
     expect(r).toEqual({ ok: false, error: 'That is not a recording the app made.' });
-    await expect(fs.stat(path.join(proj, 'Recordings'))).rejects.toThrow();
+    await expect(fs.stat(recordingsRoot(home))).rejects.toThrow();
   });
   it('refuses one over the size cap and one that is empty', async () => {
     const big = Buffer.alloc(MAX_RECORDING_BYTES + 2); Buffer.from(slicesToWav([])).copy(big);
-    expect(await saveRecording({ cwd: proj, homeDir: home, wavBase64: big.toString('base64'), now: () => when })).toMatchObject({ ok: false });
-    expect(await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(0), now: () => when })).toMatchObject({ ok: false });
+    expect(await save({ wavBase64: big.toString('base64') })).toMatchObject({ ok: false });
+    expect(await save({ wavBase64: wav(0) })).toMatchObject({ ok: false });
   });
-  it('says so when the chat has no folder', async () => {
-    expect(await saveRecording({ cwd: undefined, homeDir: home, wavBase64: wav(), now: () => when })).toEqual({ ok: false, error: 'This chat is not open on this computer.' });
+  it('says so when the chat is not known', async () => {
+    expect(await save({ chatKey: undefined })).toEqual({ ok: false, error: 'This chat is not open on this computer.' });
+  });
+  it('refuses a chat key that could point outside the folder', async () => {
+    for (const k of ['..', '.', 'a/b', 'a\\b', '../x', '']) expect((await save({ chatKey: k })).ok).toBe(false);
+    expect(await fs.readdir(home)).toEqual([]);
   });
 });
 
-// Review 2026-12-13, item 9: a Recordings folder that is a link to somewhere else must not become a way to write outside the project.
-describe('the Recordings folder', () => {
+// Review 2026-12-13, item 9: a folder that is a link to somewhere else must not become a way to write outside the app's folder.
+describe('the chat\'s recordings folder', () => {
   it('is refused when it is a link', async () => {
     const elsewhere = path.join(root, 'elsewhere'); await fs.mkdir(elsewhere);
-    await fs.symlink(elsewhere, path.join(proj, 'Recordings'));
-    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
-    expect(r.ok).toBe(false);
+    await fs.mkdir(recordingsRoot(home), { recursive: true });
+    await fs.symlink(elsewhere, path.join(recordingsRoot(home), KEY));
+    expect((await save()).ok).toBe(false);
     expect(await fs.readdir(elsewhere)).toEqual([]);
   });
 });
@@ -64,21 +74,55 @@ describe('the Recordings folder', () => {
 // Item 14: a recording taken out of the message box before sending is removed again, but only a file the recorder itself named, in this chat's folder.
 describe('deleteRecording', () => {
   it('removes a recording the app made in this chat\'s folder', async () => {
-    const r = await saveRecording({ cwd: proj, homeDir: home, wavBase64: wav(), now: () => when });
+    const r = await save();
     if (!r.ok) throw new Error();
-    expect(await deleteRecording({ cwd: proj, homeDir: home, filePath: r.path })).toEqual({ ok: true });
+    expect(await deleteRecording({ chatKey: KEY, homeDir: home, filePath: r.path })).toEqual({ ok: true });
     await expect(fs.stat(r.path)).rejects.toThrow();
   });
+  it('refuses another chat\'s recording', async () => {
+    const r = await save({ chatKey: 'chat-2222' });
+    if (!r.ok) throw new Error();
+    expect((await deleteRecording({ chatKey: KEY, homeDir: home, filePath: r.path })).ok).toBe(false);
+    expect((await fs.stat(r.path)).isFile()).toBe(true);
+  });
   it('refuses anything else: another file, another folder, a link, a name the recorder never makes', async () => {
-    await fs.mkdir(path.join(proj, 'Recordings'));
-    const mine = path.join(proj, 'Recordings', 'notes.wav'); await fs.writeFile(mine, 'x');
-    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: mine })).ok).toBe(false);
+    const d = await dirOf(); await fs.mkdir(d, { recursive: true });
+    const mine = path.join(d, 'notes.wav'); await fs.writeFile(mine, 'x');
+    expect((await deleteRecording({ chatKey: KEY, homeDir: home, filePath: mine })).ok).toBe(false);
     const outside = path.join(root, 'Recording 2026-12-13 14.05.09.wav'); await fs.writeFile(outside, 'x');
-    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: outside })).ok).toBe(false);
+    expect((await deleteRecording({ chatKey: KEY, homeDir: home, filePath: outside })).ok).toBe(false);
     const target = path.join(root, 'precious.txt'); await fs.writeFile(target, 'x');
-    const link = path.join(proj, 'Recordings', 'Recording 2026-12-13 14.05.09.wav'); await fs.symlink(target, link);
-    expect((await deleteRecording({ cwd: proj, homeDir: home, filePath: link })).ok).toBe(false);
+    const link = path.join(d, 'Recording 2026-12-13 14.05.09.wav'); await fs.symlink(target, link);
+    expect((await deleteRecording({ chatKey: KEY, homeDir: home, filePath: link })).ok).toBe(false);
     expect(await fs.readFile(target, 'utf8')).toBe('x');
-    expect((await deleteRecording({ cwd: undefined, homeDir: home, filePath: link })).ok).toBe(false);
+    expect((await deleteRecording({ chatKey: undefined, homeDir: home, filePath: link })).ok).toBe(false);
+  });
+  it('leaves a recording an older version saved in a project\'s Recordings folder alone', async () => {
+    await fs.mkdir(path.join(proj, 'Recordings'));
+    const old = path.join(proj, 'Recordings', 'Recording 2026-12-13 14.05.09.wav'); await fs.writeFile(old, 'x');
+    expect((await deleteRecording({ chatKey: KEY, homeDir: home, filePath: old })).ok).toBe(false);
+    expect((await fs.stat(old)).isFile()).toBe(true);
+  });
+});
+
+// "Deleted with the chat": the one call a chat-delete makes. Only that chat's own folder goes.
+describe('deleteChatRecordings', () => {
+  it('removes that chat\'s folder and nothing else', async () => {
+    const a = await save(); const b = await save({ chatKey: 'chat-2222' });
+    if (!a.ok || !b.ok) throw new Error();
+    await fs.mkdir(path.join(proj, 'Recordings')); await fs.writeFile(path.join(proj, 'Recordings', 'keep.wav'), 'x');
+    expect(await deleteChatRecordings({ chatKey: KEY, homeDir: home })).toEqual({ ok: true });
+    await expect(fs.stat(path.dirname(a.path))).rejects.toThrow();
+    expect((await fs.stat(b.path)).isFile()).toBe(true);
+    expect((await fs.stat(path.join(proj, 'Recordings', 'keep.wav'))).isFile()).toBe(true);
+  });
+  it('is fine when the chat never recorded anything, and refuses a key that is not a plain name or a link', async () => {
+    expect(await deleteChatRecordings({ chatKey: KEY, homeDir: home })).toEqual({ ok: true });
+    expect((await deleteChatRecordings({ chatKey: '..', homeDir: home })).ok).toBe(false);
+    const elsewhere = path.join(root, 'elsewhere'); await fs.mkdir(elsewhere); await fs.writeFile(path.join(elsewhere, 'x'), 'x');
+    await fs.mkdir(recordingsRoot(home), { recursive: true });
+    await fs.symlink(elsewhere, path.join(recordingsRoot(home), KEY));
+    expect((await deleteChatRecordings({ chatKey: KEY, homeDir: home })).ok).toBe(false);
+    expect(await fs.readFile(path.join(elsewhere, 'x'), 'utf8')).toBe('x');
   });
 });

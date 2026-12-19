@@ -10,6 +10,10 @@ describe('isRecordingPath', () => {
     expect(isRecordingPath('/home/me/proj/Recordings/Recording 2026-12-13 14.05.09.wav')).toBe(true);
     expect(isRecordingPath('C:\\Users\\me\\proj\\Recordings\\Recording 2026-12-13 14.05.09 (2).wav')).toBe(true);
     expect(isRecordingPath('/home/me/Music/YouCoded/Recording 2026-12-13 14.05.09.wav')).toBe(true);
+    // the app's own per-chat folder (2026-12-19)
+    expect(isRecordingPath('/home/me/.youcoded/recordings/abc-123/Recording 2026-12-13 14.05.09.wav')).toBe(true);
+    expect(isRecordingPath('C:\\Users\\me\\.youcoded\\recordings\\abc-123\\Recording 2026-12-13 14.05.09.wav')).toBe(true);
+    expect(isRecordingPath('/home/me/.youcoded/other/abc-123/Recording 2026-12-13 14.05.09.wav')).toBe(false);
     expect(isRecordingPath('/home/me/proj/Recordings/notes.wav')).toBe(false);
     expect(isRecordingPath('/home/me/proj/Recording 2026-12-13 14.05.09.wav')).toBe(false);
     expect(isRecordingPath('/home/me/proj/Recordings/Recording 2026-12-13 14.05.09.mp3')).toBe(false);
@@ -22,6 +26,8 @@ describe('splitRecordingRuns', () => {
     expect(splitRecordingRuns(`${p} Please tidy it`)).toEqual([{ type: 'recording', path: p }, { type: 'text', value: ' Please tidy it' }]);
     expect(splitRecordingRuns(`before\n${p}`)).toEqual([{ type: 'text', value: 'before\n' }, { type: 'recording', path: p }]);
     expect(splitRecordingRuns('look at /home/me/notes.wav please')).toEqual([{ type: 'text', value: 'look at /home/me/notes.wav please' }]);
+    const own = '/home/me/.youcoded/recordings/abc-123/Recording 2026-12-13 14.05.09.wav';
+    expect(splitRecordingRuns(`${own} Please tidy it`)).toEqual([{ type: 'recording', path: own }, { type: 'text', value: ' Please tidy it' }]);
     expect(splitRecordingRuns('')).toEqual([{ type: 'text', value: '' }]);
   });
 });

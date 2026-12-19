@@ -11,6 +11,16 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('media is not ready'); return s; };
 
+/** The chat a recording belongs to. WHY the session must exist (its folder lookup is the check the page cannot fake) and why the ledger's chat key: it is the id that
+ *  outlives a restart and a /clear (a native chat's own id; a Claude Code chat's first conversation id), which is what a chat delete removes. A Claude Code chat that has
+ *  not reported its conversation yet uses its session id for now. */
+function recordingChatKey(sessionId: unknown, ctx: { desktop?: any; remote?: any }): string | undefined {
+  if (typeof sessionId !== 'string') return undefined;
+  const exists = !!(ctx.desktop?.sessionManager.getSession(sessionId)?.cwd ?? ctx.remote?.sessionCwd(sessionId));
+  if (!exists) return undefined;
+  return getMediaSupport()?.chatKeys.keyOf(sessionId) ?? sessionId;
+}
+
 export const mediaChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MEDIA_ANSWER, kind: 'handle', handler: (p) => support().answer(p) }),
   defineChannel({ name: IPC.MEDIA_INFO, kind: 'handle', handler: (p) => support().info(p?.sessionId, p?.mediaId) }),
@@ -27,18 +37,12 @@ export const mediaChannels: MainChannelDef[] = [
   // never sent by the page. Not in tests/fixtures/phone-open-channels.json on purpose.
   defineChannel({
     name: IPC.RECORDING_SAVE, kind: 'handle', remoteAllowed: false,
-    handler: (p, ctx) => saveRecording({
-      cwd: typeof p?.sessionId === 'string' ? (ctx.desktop?.sessionManager.getSession(p.sessionId)?.cwd ?? ctx.remote?.sessionCwd(p.sessionId)) : undefined,
-      homeDir: os.homedir(), wavBase64: p?.wavBase64,
-    }),
+    handler: (p, ctx) => saveRecording({ chatKey: recordingChatKey(p?.sessionId, ctx), homeDir: os.homedir(), wavBase64: p?.wavBase64 }),
   }),
   // A recording taken out of the message box before sending is removed again (review 2026-12-13). Same policy as save; main only deletes a file the recorder named in this chat's folder.
   defineChannel({
     name: IPC.RECORDING_DELETE, kind: 'handle', remoteAllowed: false,
-    handler: (p, ctx) => deleteRecording({
-      cwd: typeof p?.sessionId === 'string' ? (ctx.desktop?.sessionManager.getSession(p.sessionId)?.cwd ?? ctx.remote?.sessionCwd(p.sessionId)) : undefined,
-      homeDir: os.homedir(), filePath: p?.path,
-    }),
+    handler: (p, ctx) => deleteRecording({ chatKey: recordingChatKey(p?.sessionId, ctx), homeDir: os.homedir(), filePath: p?.path }),
   }),
   // Read aloud's voice setting (design §11): computer and the Android app only. A paired phone is refused: it cannot change the computer's settings.
   defineChannel({ name: IPC.MEDIA_PREFS_GET, kind: 'handle', remoteAllowed: false, handler: async () => ({ readAloud: (await support().prefs.get()).readAloud }) }),

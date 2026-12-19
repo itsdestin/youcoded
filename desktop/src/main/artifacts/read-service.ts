@@ -27,7 +27,8 @@ import { mapLimit } from '../map-limit';
 import { discoveredFileRecord } from './project-file-discovery';
 import { listProjects } from './central-index';
 import { countArtifacts, projectAllFiles, isGatedRoot } from './projects-index';
-import { evaluateBinaryRead } from './read-binary-access';
+import { evaluateBinaryRead, isSensitivePath } from './read-binary-access';
+import { isOwnRecordingFile } from '../media/recording-store';
 import { authorizeArtifactRead, isAbsoluteRecorded, judgeRelativeRecord } from './write-authorization';
 import { trackedArtifacts } from './visible-artifacts';
 import { invalidateSidecarIdCache } from './project-watcher';
@@ -652,6 +653,10 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
   // Saved folders and indexed projects only — never a folder known just because
   // a session runs there. A phone can start a session in any folder, and a
   // by-path read there handed out every file in it (T7 re-review, finding 1).
+  // WHY (card 267 task 10, owner 2026-12-19): recordings now live in the app's own per-chat folder, which is in no project, so the sent recording card could not read its own
+  // sound back. Exactly the recorder's own files (its name, one level inside a chat folder of ~/.youcoded/recordings, resolved through links) are allowed;
+  // nothing else in the app's folder is. A phone reads them under its usual size ceiling.
+  if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, await fs.promises.realpath(os.homedir()).catch(() => os.homedir()))) return { ok: true, realPath };
   const roots = await knownRoots();
   let verdict = evaluateBinaryRead(canon, roots, new Set());
   if (verdict === 'outside-roots') {
