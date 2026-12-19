@@ -272,7 +272,8 @@ function CopyButton({ text }: { text: string }) {
       // Floating overlay control in the code block's corner, so opacity-0 at rest
       // is correct and stays (spec decision 74). focus-visible:opacity-100 is new:
       // at opacity-0 the button was invisible to keyboard users who tabbed to it.
-      className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+      // touch-reveal: hover never happens on a touch screen, so Copy was invisible (and unfindable) on the phone.
+      className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal"
     >
       {copied ? 'Copied!' : 'Copy'}
     </Button>
