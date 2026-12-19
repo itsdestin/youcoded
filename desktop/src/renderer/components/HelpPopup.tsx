@@ -8,6 +8,7 @@ import { AutoInstallRow, BetaChannelRow } from './BetaChannelToggle';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useGuideReset } from './guide/guide-events';
 import { guideOffHere } from './guide/guide-state';
+import { openUrl } from '../open-url';
 
 interface Props {
   open: boolean;
@@ -113,7 +114,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               title="Community on Reddit"
               description="Questions, ideas, other users"
               // Stays open behind the browser, like Known issues (Destin, review deck Q-1: all three the same).
-              onClick={() => { window.open(COMMUNITY_URL, '_blank'); }}
+              onClick={() => { openUrl(COMMUNITY_URL); }}
             />
             <SettingRow
               icon={<BugIcon />}
@@ -127,7 +128,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               description="Browse open issues on GitHub"
               // WHY no onClose (card #142, Destin overnight deck C-9, 2026-11-13: "keep Help open behind"): the page opens in the browser,
               // and a Help window that vanished made the click look like it did nothing when the browser opened out of sight.
-              onClick={() => { window.open(KNOWN_ISSUES_URL, '_blank'); }}
+              onClick={() => { openUrl(KNOWN_ISSUES_URL); }}
             />
             {/* WHY noopener: a public page, opened the way Development opened it. */}
             <SettingRow
@@ -135,7 +136,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               title="Roadmap"
               description="See what's planned on GitHub"
               // Stays open behind the browser, like Known issues (Destin, review deck Q-1).
-              onClick={() => { window.open(ROADMAP_URL, '_blank', 'noopener,noreferrer'); }}
+              onClick={() => { openUrl(ROADMAP_URL); }}
             />
           </div>
         </section>

@@ -2669,8 +2669,9 @@ export function installShim(): void {
       // handler. On Android, WebViewHost.shouldOverrideUrlLoading intercepts
       // the non-file:// URL and launches an Intent.ACTION_VIEW — same net
       // effect as Electron's shell.openExternal.
+      // WHY the bridge: window.open is dropped by the iPhone shell (only <a> links open there), so this was a dead button.
       openChangelog: async () => {
-        window.open('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md', '_blank');
+        await (window as any).claude.shell.openExternal('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md');
       },
       // On the ANDROID host, go through the bridge: React runs under file://
       // there, and window.open from a promise callback is a no-op (a trap the

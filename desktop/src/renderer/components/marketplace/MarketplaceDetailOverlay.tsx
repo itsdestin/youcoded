@@ -34,6 +34,7 @@ import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSe
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { openUrl } from '../../open-url';
 
 export type DetailTarget =
   | { kind: "skill"; id: string }
@@ -296,7 +297,7 @@ function SkillDetail({
         <Button
           variant="secondary"
           size="lg"
-          onClick={() => entry.repoUrl && window.open(entry.repoUrl, '_blank', 'noopener')}
+          onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}
           disabled={!entry.repoUrl}
           title={entry.repoUrl ? undefined : 'This listing does not say where its source lives.'}
         >
@@ -513,7 +514,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
           // A long address has no spaces to wrap at, so let it break anywhere rather than
           // run under the Open button (seen in the side column, round 2).
           descriptionClassName="text-fg-muted break-all"
-          control={<Button variant="secondary" size="sm" onClick={() => window.open(entry.repoUrl, '_blank', 'noopener')}>Open</Button>}
+          control={<Button variant="secondary" size="sm" onClick={() => openUrl(entry.repoUrl)}>Open</Button>}
         />
       )}
       {catalog && <SettingRow variant="item" title="Licence" value={catalog.license ?? "Not stated"} />}
