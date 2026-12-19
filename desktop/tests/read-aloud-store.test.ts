@@ -179,10 +179,31 @@ describe('the read-aloud store', () => {
     expect(onPhone.device.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.'], from: 0, voice: null }));
   });
 
-  it('a saved "built-in" on a device that cannot run it (the Android app) reads with the device voice instead of failing', async () => {
+  it('a saved "built-in" on a device that cannot run it (the Android app) says so and never switches to the device voice behind the user\'s back', async () => {
     const t = setup(status({ builtin: null }), undefined, { prefs: { mode: 'builtin' } });
     await t.store.start('m1', 'One.');
-    expect(t.device.speak).toHaveBeenCalled();
+    expect(t.store.get().phase).toBe('failed');
+    expect(t.store.get().error).toContain("built-in voice isn't available on this device");
+    expect(t.store.get().error).toContain('Settings');
+    expect(t.device.speak).not.toHaveBeenCalled();
+    expect(t.bridge.speak).not.toHaveBeenCalled();
+  });
+
+  it('a saved "device" choice on a device that now has no voices shows the reason and points to the voice setting, and does not fall to another voice', async () => {
+    const none: DeviceVoiceStatus = { available: false, reason: 'This device has no voices installed.', voices: [] };
+    const t = setup(status(), undefined, { prefs: { mode: 'device' }, device: none });
+    await t.store.start('m1', 'One.');
+    expect(t.store.get().phase).toBe('failed');
+    expect(t.store.get().error).toContain('This device has no voices installed.');
+    expect(t.store.get().error).toContain('Settings');
+    expect(t.bridge.speak).not.toHaveBeenCalled();
+  });
+
+  it('a saved "built-in" whose voice cannot run here shows its reason and never switches', async () => {
+    const t = setup(status({ builtin: { state: 'unavailable', reason: 'The speech engine is missing.' } }), undefined, { prefs: { mode: 'builtin' } });
+    await t.store.start('m1', 'One.');
+    expect(t.store.get().error).toContain('The speech engine is missing.');
+    expect(t.device.speak).not.toHaveBeenCalled();
   });
 
   describe('this device\'s own voice', () => {
@@ -230,7 +251,7 @@ describe('the read-aloud store', () => {
       const t = setup(status(), undefined, { prefs: { mode: 'device' }, device: { available: false, reason: 'This device has no voices installed.', voices: [] } });
       await t.store.start('m1', 'One.');
       expect(t.store.get().phase).toBe('failed');
-      expect(t.store.get().error).toBe('This device has no voices installed.');
+      expect(t.store.get().error).toBe('This device has no voices installed. You can choose another voice in Settings.');
       expect(t.device.speak).not.toHaveBeenCalled();
     });
     it('is primed at the click (before anything is awaited) so a phone browser lets it speak', async () => {

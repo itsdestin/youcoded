@@ -58,9 +58,14 @@ export default function ReadAloudVoice() {
   };
   useEffect(load, []);
 
+  // WHY null (still asking) counts as not usable: the tab waits for the engine's answer instead of saving on a list that has not arrived.
+  const deviceUsable = !!device?.available;
   // WHY optimistic: the choice is painted first and the write follows, as Session naming does; a failed write puts the old choice back.
   const save = (patch: Partial<ReadAloudSettings>) => {
     const before = settings; if (!before) return;
+    // WHY refuse here as well as greying the tab: a choice must never be saved on a stale or empty voice list (owner: no warning or block when there is no voice to use).
+    if (patch.mode === 'device' && !deviceUsable) return;
+    if (patch.mode === 'builtin' && status?.builtin?.state === 'unavailable') return;
     setSettings({ ...before, ...patch });
     readAloudPrefs.set(patch).then((r) => { if (mounted.current) setSettings(r); })
       .catch(() => { if (mounted.current) { setSettings(before); setError('That choice could not be saved.'); } });
@@ -75,7 +80,14 @@ export default function ReadAloudVoice() {
   const makers = (status?.makers ?? []).filter((m) => m.hasAccount);
   const maker = makers.find((m) => m.id === settings.makerId) ?? makers.find((m) => m.id === 'gemini-voice') ?? makers[0] ?? null;
   const voice = maker ? (maker.voices.includes(settings.voice ?? '') ? settings.voice! : maker.defaultVoice) : null;
-  const tabs: Array<{ id: string; label: string }> = [{ id: 'device', label: 'This device' }, ...(builtinPossible ? [{ id: 'builtin', label: 'Built-in' }] : []), { id: 'cloud', label: 'Cloud' }];
+  const builtinReason = status?.builtin?.state === 'unavailable' ? status.builtin.reason : null;
+  const deviceReason = device && !device.available ? (device.reason ?? 'This device has no voice the app can use.') : null;
+  // WHY greyed, not hidden: the tab tells people the voice exists; the app's own disabled-tab style (SegmentedTabs) marks one that cannot be chosen, and its reason is on the card.
+  const tabs: Array<{ id: string; label: string; disabled?: boolean; title?: string }> = [
+    { id: 'device', label: 'This device', disabled: !deviceUsable, title: deviceReason ?? undefined },
+    ...(builtinPossible ? [{ id: 'builtin', label: 'Built-in', disabled: !!builtinReason, title: builtinReason ?? undefined }] : []),
+    { id: 'cloud', label: 'Cloud' },
+  ];
   const modeText = tier === 'cloud' ? (owner ? MODE_TEXT.cloud : MODE_TEXT.cloudBorrowed) : MODE_TEXT[tier];
   const sampleActive = reading.key === SAMPLE_KEY && reading.phase === 'reading';
   const sampleFailed = reading.key === SAMPLE_KEY && reading.phase === 'failed' ? reading.error : null;
@@ -120,6 +132,9 @@ export default function ReadAloudVoice() {
         <SegmentedTabs aria-label="Read-aloud voice" variant="nested" value={tier} tabs={tabs} onChange={(m) => save({ mode: m as ReadAloudTier })} />
         <p className="text-xs text-fg-2 leading-relaxed">{modeText}</p>
         {status && !builtinPossible && <p className="text-2xs text-fg-muted">{owner ? NO_BUILTIN.phoneApp : NO_BUILTIN.browser}</p>}
+        {/* WHY shown when the greyed tab is not the active one: the active tier's own block below already says it. */}
+        {tier !== 'device' && deviceReason && <p className="text-2xs text-fg-muted">{deviceReason}</p>}
+        {tier !== 'builtin' && builtinReason && <p className="text-2xs text-fg-muted">{builtinReason}</p>}
         {error && <ErrorState message={error} onRetry={load} />}
 
         {tier === 'device' && (!device ? null : device.available ? (

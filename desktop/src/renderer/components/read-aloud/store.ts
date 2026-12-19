@@ -30,13 +30,19 @@ export interface ReadAloudState {
 }
 const IDLE: ReadAloudState = { phase: 'idle', key: null, sessionId: null, playing: false, percent: 0, error: null, downloadFailed: false, frozen: false };
 
-/** The tier a reading uses. WHY the fallbacks: a device that never chose reads with the free built-in voice if it can run it (a computer), else with its own voice;
- *  a saved "built-in" on a device that cannot run it (the Android app, a phone browser) also reads with its own voice instead of failing. Never defaults to cloud (paid). */
+/** The tier a reading uses. A device that never chose (null) reads with the free built-in voice if it can run it (a computer), else with its own voice; never cloud (paid).
+ *  WHY an explicit "builtin" is NOT rewritten any more (owner, 2026-12-19: "fine with no auto fallback"): a saved choice that cannot be used says why instead of quietly
+ *  reading with a different voice than the one the person picked. `builtinPossible` only matters for the null default. */
 export function effectiveTier(mode: ReadAloudTier | null, builtinPossible: boolean): ReadAloudTier {
   if (mode === 'cloud') return 'cloud';
   if (mode === 'device') return 'device';
+  if (mode === 'builtin') return 'builtin';
   return builtinPossible ? 'builtin' : 'device';
 }
+
+// WHY a pointer to Settings in these notices: with no fallback, the person's next step is to pick a voice that works.
+const CHOOSE_ANOTHER = 'You can choose another voice in Settings.';
+const NO_BUILTIN_HERE = `The built-in voice isn't available on this device. ${CHOOSE_ANOTHER}`;
 
 export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAloudPlayer; device: DeviceVoice; prefs: { get(): Promise<ReadAloudSettings> } }) {
   const { bridge, player, device } = deps;
@@ -157,10 +163,13 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       lastTier = route;
       if (route === 'device') {
         const ds = await device.status();
-        if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: ds.reason ?? 'This device has no voice the app can use.' }); return; }
+        if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}` }); return; }
       } else if (route === 'cloud') {
         if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
-      } else if (st!.builtin) {
+      } else if (!st!.builtin) {
+        // WHY a notice and not the device voice: this device cannot run the built-in voice (the Android app, a phone browser) and the saved choice is Built-in.
+        set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BUILTIN_HERE }); return;
+      } else {
         if (st!.builtin.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.builtin.reason }); return; }
         if (st!.builtin.state !== 'ready') { pending = { key, sessionId, sentences: list }; sentences = list; set({ ...IDLE, phase: 'offer', key, sessionId }); return; }
       }

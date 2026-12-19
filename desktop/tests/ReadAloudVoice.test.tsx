@@ -63,7 +63,8 @@ describe('the Read-aloud voice card: three tiers', () => {
   it('choosing "This device" saves it and shows this device\'s own voices, with the engine\'s default first', async () => {
     const set = install();
     render(<ReadAloudVoice />);
-    fireEvent.click(await screen.findByRole('tab', { name: 'This device' }));
+    await waitFor(() => expect((screen.getByRole('tab', { name: 'This device' }) as HTMLButtonElement).disabled).toBe(false)); // waits for the voice list
+    fireEvent.click(screen.getByRole('tab', { name: 'This device' }));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'device' }));
     await screen.findByText('Uses the voice that came with this device, however it sounds. Free, and nothing is sent anywhere.');
     fireEvent.click(await screen.findByLabelText('Device voice'));
@@ -85,6 +86,36 @@ describe('the Read-aloud voice card: three tiers', () => {
     await screen.findByText('This device has no voices installed.');
     expect(screen.queryByLabelText('Device voice')).toBeNull();
     expect(screen.queryByRole('button', { name: /Play a sample/ })).toBeNull();
+  });
+  it('with no voices on this device, the This device tab stays but cannot be chosen, and its reason is shown on the card', async () => {
+    engine.status = { available: false, reason: 'This device has no voices installed.', voices: [] };
+    const set = install({ mode: 'builtin' });
+    render(<ReadAloudVoice />);
+    await screen.findByText('This device has no voices installed.');
+    const tab = screen.getByRole('tab', { name: 'This device' }) as HTMLButtonElement;
+    expect(tab.disabled).toBe(true);
+    fireEvent.click(tab);
+    expect(set).not.toHaveBeenCalledWith({ mode: 'device' });
+    expect(screen.getByRole('tab', { name: 'Built-in' }).getAttribute('aria-selected')).toBe('true');
+  });
+  it('while the device voice list is still loading, the This device tab cannot be chosen yet (no save on a stale empty list)', async () => {
+    engine.status = new Promise(() => {}) as any;
+    const set = install({ mode: 'builtin' });
+    render(<ReadAloudVoice />);
+    await screen.findByLabelText('Built-in voice speaker');
+    const tab = screen.getByRole('tab', { name: 'This device' }) as HTMLButtonElement;
+    expect(tab.disabled).toBe(true);
+    fireEvent.click(tab);
+    expect(set).not.toHaveBeenCalled();
+  });
+  it('a Built-in voice that cannot run here shows its reason on the card and cannot be chosen', async () => {
+    const set = install({ mode: 'device', builtin: { state: 'unavailable', reason: 'The speech engine is missing.' } });
+    render(<ReadAloudVoice />);
+    await screen.findByText('The speech engine is missing.');
+    const tab = screen.getByRole('tab', { name: 'Built-in' }) as HTMLButtonElement;
+    expect(tab.disabled).toBe(true);
+    fireEvent.click(tab);
+    expect(set).not.toHaveBeenCalledWith({ mode: 'builtin' });
   });
   it('Play a sample on the device tier reads a sample through the same path as a real reading', async () => {
     install({ mode: 'device' });
