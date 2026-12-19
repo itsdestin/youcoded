@@ -133,17 +133,17 @@ const FAILURE = /(Fatal:|Security Halt:|Write Error:|Extraction Error:|Error:|\[
  * What the installer said: its first failure sentence when it wrote one (cut from where it starts, so PowerShell's "Invoke-Install : " or
  * "Write-Error: " prefix goes), else its last line that says something. No colour codes, spinner glyphs or blank lines.
  */
-function installerWords(text: string): string {
+function installerWords(text: string, joinWrapped = false): string {
   // eslint-disable-next-line no-control-regex
   const all = text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.replace(/^[\s⠀-⣿✓]+/, '').trim());
   const lines = all.filter((l) => l && !NOISE.test(l));
   const at = all.findIndex((l) => l && !NOISE.test(l) && FAILURE.test(l));
   if (at < 0) return (lines[lines.length - 1] ?? '').slice(0, 500);
-  // WHY the following lines too: PowerShell wraps an error record at the console width, so Google's one sentence arrives cut over
+  // WHY the following lines too, on Windows only (joinWrapped): PowerShell wraps an error record at the console width, so Google's one sentence arrives cut over
   // several lines (seen on GitHub's Windows runner: "…manifest from" / "https://…json. Network or DNS" / "issue?"). They run until
-  // the record's "At line:" furniture, a blank line, or the next failure sentence.
+  // the record's "At line:" furniture, a blank line, or the next failure sentence. On macOS/Linux each line is one the script wrote.
   let said = all[at].slice(all[at].search(FAILURE));
-  for (const next of all.slice(at + 1)) {
+  for (const next of joinWrapped ? all.slice(at + 1) : []) {
     if (!next || NOISE.test(next) || FAILURE.test(next)) break;
     said = `${said} ${next}`;
   }
@@ -169,7 +169,7 @@ export async function runAgyInstaller(opts: { platform?: NodeJS.Platform; run?: 
     }
     if (opts.stop?.aborted) return { success: false, error: 'YouCoded closed before the installer finished.' };
     if (e.killed) return { success: false, error: "Antigravity's installer didn't finish within 5 minutes." };
-    const said = installerWords(e.stderr ?? '') || installerWords(e.stdout ?? '');
+    const said = installerWords(e.stderr ?? '', platform === 'win32') || installerWords(e.stdout ?? '', platform === 'win32');
     if (said) return { success: false, error: said };
     return { success: false, error: `Antigravity's installer stopped${typeof e.code === 'number' ? ` (exit code ${e.code})` : ''}.` };
   }

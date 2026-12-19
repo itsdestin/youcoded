@@ -26,8 +26,8 @@ const OLDEST_AGY = AGY_PLUGIN_OLDEST;
 /**
  * SWITCH: false = never installed on Windows. WHY: there the hook cannot return at once, as POSIX_COMMAND does. Measured on GitHub's
  * Windows runner (agy-install-check workflow, tests/agy-install-real.test.ts): WINDOWS_COMMAND works (answers {}, the report arrives)
- * but holds each tool call about 80-120 ms while the runtime starts, against 2-12 ms on macOS and Linux. Starting the runtime beside it
- * (`start "" /b`) ends cmd in ~30 ms, yet the runtime inherits cmd's copy of agy's output pipe, which stays open until it finishes, and
+ * but holds each tool call about 60-120 ms while the runtime starts (two runs), against 2-12 ms on macOS and Linux. Starting the runtime beside it
+ * (`start "" /b`) ends cmd in 21-44 ms, yet the runtime inherits cmd's copy of agy's output pipe, which stays open until it finishes, and
  * agy (a Go program) waits for that pipe as well as the process. Whether ~0.1 s per tool call is acceptable is a product call.
  * Antigravity's own shell for hooks on Windows was never observed (no hook runs without a signed-in chat).
  */

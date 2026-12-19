@@ -8,7 +8,7 @@ import { installWithAgyNotice } from '../state/agy-notice';
 /** The words for an install that failed: ours first, then exactly what the installer said (docs/error-message-standards.md). */
 export const AGY_INSTALL_FAILED = "Antigravity couldn't be installed.";
 
-/** Google's own install instructions, where YouCoded does not install it itself (macOS and Windows for now; AgyAccountStatus.installHere). */
+/** Google's own install instructions, where YouCoded does not install it itself (a system Google ships no installer for; AgyAccountStatus.installHere). */
 export const AGY_INSTALL_PAGE = 'https://antigravity.google/docs/getting-started#setup';
 
 /** Google's page on Antigravity's own updater (its self-updater section, and the AGY_CLI_DISABLE_AUTO_UPDATE switch): for an agy that is

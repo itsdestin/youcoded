@@ -177,6 +177,10 @@ describe('runAgyInstaller', () => {
       error: 'Fatal: Failed to download release manifest from https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json. Network or DNS issue?',
     });
   });
+  it('joins lines only for Windows output: on macOS/Linux each line the installer wrote is its own (same recorded text, linux)', async () => {
+    const stderr = fs.readFileSync(path.join(__dirname, 'fixtures', 'agy', 'install-ps1-server-blocked.stderr.txt'), 'utf8');
+    expect(await runAgyInstaller({ platform: 'linux', run: failing({ code: 1, stderr }) })).toEqual({ success: false, error: 'Fatal: Failed to download release manifest from' });
+  });
   it('refuses a system Google does not support, saying so', async () => {
     expect(await runAgyInstaller({ platform: 'freebsd', run: async () => ({ stdout: '', stderr: '' }) })).toEqual({ success: false, error: "Google's Antigravity installer doesn't support this system (freebsd)." });
   });

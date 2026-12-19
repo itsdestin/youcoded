@@ -61,7 +61,7 @@ install files and by hand (`workflow_dispatch`). Re-run it when Google changes i
 2. A failure is a sentence: with the download server blocked in the hosts file, macOS/Linux give "Fatal: Could not connect to the release
    server…"; Windows gives "Fatal: Failed to download release manifest from <url>. Network or DNS issue?" (PowerShell wraps it over
    lines; `installerWords` joins them, pinned with the recorded output `tests/fixtures/agy/install-ps1-server-blocked.stderr.txt`).
-3. The time limit ends every process the installer started (3-5 processes seen at the cut, none left), and a full install works after.
+3. The time limit ends every process the installer started (2-5 processes seen at the cut, none left), and a full install works after.
 4. `agy install` appends `# Added by Antigravity CLI installer` + `export PATH="$HOME/.local/bin:$PATH"` to `.bashrc`, `.profile` and
    `.zshrc` (macOS/Linux), and "alias purging" removes an `alias agy=…` line, leaving other aliases. Windows: puts
    `%LOCALAPPDATA%\agy\bin` first on the user PATH (HKCU\Environment).
