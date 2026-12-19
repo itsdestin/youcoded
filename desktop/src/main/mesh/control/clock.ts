@@ -3,9 +3,9 @@
 // So a far-future `at` is ignored by the writer's lift (device-local, relative to this device's clock) and by the fold's tie-break (the same on every device, so every device still agrees).
 
 /** How far past this device's clock an entry's time may be and still count for the writer's lift: a day covers any honest clock error between a person's devices. */
-export const MAX_FUTURE_MS = 24 * 3600_000;
+const MAX_FUTURE_MS = 24 * 3600_000;
 /** The latest time the fold's tie-break will look at (1 January 2100). A fixed number, never "now": every device must pick the same winner, and devices' clocks differ. */
-export const FOLD_MAX_AT = Date.UTC(2100, 0, 1);
+const FOLD_MAX_AT = Date.UTC(2100, 0, 1);
 
 /** Does this `at` count for the writer's lift on a device whose clock says `nowMs`? */
 export const plausibleAt = (at: number, nowMs: number): boolean => at <= nowMs + MAX_FUTURE_MS;
