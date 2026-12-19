@@ -476,7 +476,7 @@ export class NativeSessionHost extends EventEmitter {
   // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
   private contextModeFor = new Map<string, ContextMode>();
   private contextSizes?: ContextSizeStore;
-  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; destroy waits for them
+  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -4241,6 +4241,11 @@ export class NativeSessionHost extends EventEmitter {
     // Card #342: a reopened chat runs at its OWN saved size, whatever the default is now.
     // A chat from before sizes were saved has none: it takes today's default once and
     // keeps it (walkthrough choice "Chats started before this update…").
+    // WHY wait: the size is saved in the background, so a chat closed and reopened at once could read
+    // the file before its save landed and silently move to the default. Waited for here, not in
+    // destroy(): a save stuck behind another process's lock must never use up the app's quit time.
+    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
+    this.assertStartup(start);
     const savedMode = this.contextSizes?.get(sessionId) ?? null;
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
     this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
@@ -5722,9 +5727,6 @@ export class NativeSessionHost extends EventEmitter {
       entry.handoffPersistenceFailed = true;
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
     }
-    // WHY: the size is saved in the background. Closing a chat and reopening it at once could read
-    // the file before that save landed, and the chat silently moved to the default size.
-    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
     this.live.delete(sessionId);
     // Card #342 (review F5): the size is on disk; a reopen reads it from there.
     this.contextModeFor.delete(sessionId);
