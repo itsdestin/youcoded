@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import {
   compareAlpine, checkAlpineShipped, checkAlpineNodeLag, checkMuslPatches, checkDesktopNode, checkElectron,
   checkGitForWindows, osvFinding, planIssues, readPins,
@@ -15,7 +16,7 @@ test('phone musl: vendored Alpine patches older than the current package are a f
 // WHY (2026-12-19): a comment added inside PORTABLE_GIT made its version unreadable, which would have silently
 // stopped the Git for Windows check.
 test('every pinned version the watch checks can be read from the real files', async () => {
-  const pins = await readPins(new URL('..', import.meta.url).pathname);
+  const pins = await readPins(fileURLToPath(new URL('..', import.meta.url)));
   for (const [name, value] of Object.entries(pins)) assert.ok(value, `${name} could not be read`);
   assert.match(pins.portableGit, /^\d+\.\d+\.\d+/);
 });
