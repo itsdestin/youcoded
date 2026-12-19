@@ -33,9 +33,12 @@ describe('findAgyProgram', () => {
   });
   it("finds Google's install folder when it is not on the app's PATH (installed while the app was open, or PATH never updated)", async () => {
     const home = freshHome();
-    expect(await findAgyProgram({ resolveCommand: (c) => c, platform: 'linux', env: {}, home })).toBe('agy');
-    const file = putProgram(path.join(home, '.local', 'bin', 'agy'));
-    expect(await findAgyProgram({ resolveCommand: (c) => c, platform: 'linux', env: {}, home })).toBe(file);
+    // WHY this system's own layout: a Linux layout under a Windows home mixes separators (seen on GitHub's Windows runner).
+    const platform = process.platform === 'win32' ? 'win32' : 'linux';
+    const env = { LOCALAPPDATA: path.join(home, 'AppData', 'Local') };
+    expect(await findAgyProgram({ resolveCommand: (c) => c, platform, env, home })).toBe('agy');
+    const file = putProgram(agyInstallPaths(platform, env, home)[0]);
+    expect(await findAgyProgram({ resolveCommand: (c) => c, platform, env, home })).toBe(file);
   });
 });
 
@@ -112,7 +115,8 @@ describe.skipIf(process.platform === 'win32')('an installer that runs out of tim
     it(`answers after a ${how} even when a child escaped the kill and still holds its output`, async () => {
       const pidFile = path.join(tmp, `child-${n++}.pid`);
       const script = path.join(tmp, `escape-${n++}.sh`);
-      fs.writeFileSync(script, `#!/bin/bash\nsetsid sleep 600 &\necho $! > "${pidFile}"\nwait\n`);
+      // WHY perl where there is no setsid command: macOS has none (seen on GitHub's macOS runner: the script then exited 0 at once).
+      fs.writeFileSync(script, `#!/bin/bash\nif command -v setsid >/dev/null 2>&1; then setsid sleep 600 & else perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 600 & fi\necho $! > "${pidFile}"\nwait\n`);
       const stop = new AbortController();
       const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: how === 'time-out' ? 1500 : 600_000, stop: stop.signal });
       await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy());

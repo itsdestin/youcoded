@@ -43,6 +43,8 @@ jobs:
       - name: Fake-installer tests (the same code, on this system)
         run: npx vitest run tests/agy-install.test.ts tests/agy-reporter-plugin.test.ts
       - name: Real install with Google's installer, and the reporter hook
+        # WHY even when the fake-installer step failed: each says something the other cannot.
+        if: success() || failure()
         env:
           AGY_REAL_INSTALL: '1'
         run: npx vitest run tests/agy-install-real.test.ts --reporter=verbose --testTimeout=720000
