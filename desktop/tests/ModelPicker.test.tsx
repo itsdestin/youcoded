@@ -62,6 +62,20 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
   });
 
+  // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
+  it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
   it('Retry loads again, and a real empty result may then say none are set up', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('not readable')).mockResolvedValue([]);
     bridge(list, vi.fn().mockResolvedValue([]));
