@@ -70,7 +70,7 @@ import { useSendReconcile } from './hooks/useSendReconcile';
 import { useStaleSends } from './hooks/useStaleSends';
 import { REMOTE_REFRESH_EVENT } from './remote-events';
 import { useSessionDefaults } from './hooks/useSessionDefaults';
-import { showFirstRunWelcome } from './first-run-screen';
+import { showFirstRunWelcome, phoneShowsNewChatScreen } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
 import { dispatchSlashCommand, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
@@ -3549,7 +3549,20 @@ function AppInner() {
   const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
   const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
   // The phone apps' first session opens in the Sessions tab's look (components/header/phone-first-session.tsx).
-  const phoneFirstSession = firstTimeWelcome && inPhoneApp();
+  // WHY also when past chats exist or the question failed (phone sweep 2026-12-17, sessions fixer): the desktop's "No active
+  // session" screen and its Starting / Couldn't-start strips must never show on a phone. Whenever a phone has no chat and
+  // is not about to open one, this screen is the page — after Create, after a failed start, after closing the last chat,
+  // and when the past-chats lookup failed — instead of only when the lookup said "none".
+  const phoneNoChat = phoneShowsNewChatScreen({ inPhoneApp: inPhoneApp(), sessionCount: sessions.length, sessionListLoaded, pastChatOpen: !!pastTab, catchingUp: remoteCatchingUp, openingLastChat: phoneOpeningLastChat });
+  const phoneFirstSession = inPhoneApp() && (firstTimeWelcome || phoneNoChat);
+  // A phone waiting on the past-chats lookup shows blank; past 1.5 s that reads as frozen (the lookup can take 30 s), so say what it is doing.
+  const [phoneWaitSlow, setPhoneWaitSlow] = useState(false);
+  const phoneWaiting = inPhoneApp() && sessions.length === 0 && !pastTab && !remoteCatchingUp && !phoneNoChat;
+  useEffect(() => {
+    if (!phoneWaiting) { setPhoneWaitSlow(false); return; }
+    const t = setTimeout(() => setPhoneWaitSlow(true), 1500);
+    return () => clearTimeout(t);
+  }, [phoneWaiting]);
   useEffect(() => { setPhoneNoChatYet(phoneFirstSession); }, [phoneFirstSession]);
 
   // One opener for the welcome form, shared by the New session button, the
@@ -3663,8 +3676,8 @@ function AppInner() {
     // Not while a phone is still catching up: the screen it would open over is about to fill
     // with real conversations, and this effect only ever fires once.
     if (remoteCatchingUp) return;
-    if (firstTimeWelcome && !autoOpenedWelcome.current) { autoOpenedWelcome.current = true; openWelcomeForm(); }
-  }, [firstTimeWelcome, openWelcomeForm, remoteCatchingUp]);
+    if ((firstTimeWelcome || phoneFirstSession) && !autoOpenedWelcome.current) { autoOpenedWelcome.current = true; openWelcomeForm(); }
+  }, [firstTimeWelcome, phoneFirstSession, openWelcomeForm, remoteCatchingUp]);
 
   // What each tour stop's screen means in THIS app. The tour names screens
   // (guide-stops.ts); only App knows the state that opens them, so the mapping
@@ -4232,6 +4245,8 @@ function AppInner() {
                 has not received its first copy yet must not invite a new session. */}
             {remoteCatchingUp ? (
               <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+            ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
+              <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
             ) : startingSession ? (
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
@@ -4246,7 +4261,7 @@ function AppInner() {
                   if (args) void (createSession as any)(...args);
                 }}
               />
-            ) : phoneFirstSession ? null /* the phone draws its own first-session screen over this one (PhoneFirstSessionFrame); nothing animates under it */ : firstTimeWelcome ? (
+            ) : firstTimeWelcome ? (
               // Welcome deck WL-1 (Destin picked D1, the roomy form, with "the mascot to the
               // left of the start your first session text"). The tour's first stop still rings
               // the buddy here.
@@ -4278,13 +4293,28 @@ function AppInner() {
               </div>
             )}
             {/* Welcome screen: New session (expandable) + Resume session */}
-            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || startingSession || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
-              {welcomeFormOpen ? (
+            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
+              {welcomeFormOpen || phoneFirstSession ? (
                 /* Expanded new-session form with toggles.
                    data-guide-anchor: the tour's "sessions" stop rings the form.
                    phoneFirstSession: the same fields inside the Sessions tab's look (PhoneFirstSession). */
-                <PhoneFirstSessionFrame on={phoneFirstSession} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>
-                <div className={phoneFirstSession ? 'contents' : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
+                <PhoneFirstSessionFrame on={phoneFirstSession} firstEver={hasResumable === false} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>
+                {/* The phone's own starting / failed states, inside its card (the desktop strips above are skipped on a phone). */}
+                {phoneFirstSession && startingSession && (
+                  <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
+                )}
+                {phoneFirstSession && !startingSession && startFailed !== null && (
+                  <ErrorState
+                    variant="inline"
+                    message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+                    onRetry={() => {
+                      const args = startArgsRef.current;
+                      setStartFailed(null);
+                      if (args) void (createSession as any)(...args);
+                    }}
+                  />
+                )}
+                <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
                   <div>
                     {/* WHY: field caption drops the spaced-caps eyebrow + sentence
@@ -4403,7 +4433,8 @@ function AppInner() {
                           welcomeRuntime === 'native' ? (welcomeNb.effectiveBinding ?? undefined) : undefined,
                           welcomeRuntime === 'native' ? welcomePreset : undefined,
                         );
-                        setWelcomeFormOpen(false);
+                        // WHY stays open on a phone: its first-chat screen is the form; closing it fell back to the desktop's New session / Resume buttons if the start failed.
+                        if (!phoneFirstSession) setWelcomeFormOpen(false);
                         // Reset to the remembered default, NOT the literal 'claude' --
                         // otherwise a ChatGPT-only install's default would last one
                         // session (review R2-3). The saved default then goes back on

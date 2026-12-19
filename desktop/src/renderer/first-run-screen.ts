@@ -24,3 +24,28 @@ export function showFirstRunWelcome(state: {
   if (state.sessionCount > 0) return false;
   return state.hasResumable === false;
 }
+
+/**
+ * Whether a PHONE with no open chat draws its own new-chat screen (the Sessions tab's look) rather than the desktop's
+ * "No active session" page, its Starting strip or its Couldn't-start strip.
+ *
+ * WHY (iPhone sweep, 2026-12-17): the phone screen used to need `hasResumable === false`, so every other way of having
+ * no chat — after Create, after a failed start, a past-chats lookup that failed or was slow, closing the last chat
+ * (the closed chat is itself a past chat), every launch's first moments — fell through to the desktop page. On a phone
+ * the answer is: no chat, nothing about to open, and the list of open chats has arrived => the phone's own screen.
+ */
+export function phoneShowsNewChatScreen(state: {
+  /** The phone app (not a narrow desktop window). */
+  inPhoneApp: boolean;
+  sessionCount: number;
+  sessionListLoaded: boolean;
+  /** A past chat is already open in a tab. */
+  pastChatOpen: boolean;
+  /** The phone is still catching up with its computer's copy. */
+  catchingUp: boolean;
+  /** The phone is asking for / about to open its last chat. */
+  openingLastChat: boolean;
+}): boolean {
+  return state.inPhoneApp && state.sessionCount === 0 && state.sessionListLoaded
+    && !state.pastChatOpen && !state.catchingUp && !state.openingLastChat;
+}
