@@ -157,12 +157,13 @@ describe('the welcome screen', () => {
     expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
     expect(antigravity.status).toHaveBeenCalledWith({ refresh: true }); // what the launch check used may be old
   });
-  it('not installed on Linux: "Install Antigravity" installs it here, says so meanwhile, then signs in, with no web page to visit', async () => {
+  it('not installed: one "Log in with Google Antigravity" button installs it here, says so meanwhile, then signs in, with no web page to visit', async () => {
     let finish!: (r: { success: boolean }) => void;
     const { firstRun, openExternal, antigravity } = open({ state: 'not-installed', installHere: true }, {}, () => new Promise((r) => { finish = r; }));
     await plans();
-    expect(await screen.findByText('YouCoded installs it from Google first, then you log in.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Install Antigravity'));
+    fireEvent.click(await screen.findByText('Log in with Google Antigravity'));
+    expect(screen.queryByText('YouCoded installs it from Google first, then you log in.')).toBeNull();
+    expect(screen.queryByText('Install Antigravity')).toBeNull();
     expect(await screen.findByText('Installing Antigravity…')).toBeTruthy();
     expect(openExternal).not.toHaveBeenCalled();
     expect(firstRun.startAuth).not.toHaveBeenCalled();
@@ -173,11 +174,11 @@ describe('the welcome screen', () => {
   it("an install that failed keeps the choices, with the installer's own words", async () => {
     const { firstRun } = open({ state: 'not-installed', installHere: true }, {}, async () => ({ success: false, error: 'Fatal: Could not connect to the release server.' }));
     await plans();
-    fireEvent.click(await screen.findByText('Install Antigravity'));
+    fireEvent.click(await screen.findByText('Log in with Google Antigravity'));
     expect(await screen.findByText("Antigravity couldn't be installed. Fatal: Could not connect to the release server.")).toBeTruthy();
     expect(firstRun.startAuth).not.toHaveBeenCalled();
   });
-  it("on macOS and Windows it opens Google's install page instead (the in-app install has not run there)", async () => {
+  it("where Google has no installer YouCoded can run, it opens Google's install page instead", async () => {
     const { firstRun, openExternal, antigravity } = open({ state: 'not-installed' });
     await plans();
     expect(await screen.findByText("Antigravity isn't installed, or can't be run. Install it from Google, then log in here.")).toBeTruthy();

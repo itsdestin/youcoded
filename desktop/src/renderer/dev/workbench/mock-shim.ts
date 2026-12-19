@@ -1478,7 +1478,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
   const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
-  // `?agyInstallHere=0` = a Mac or Windows computer, where YouCoded links Google's install page instead of installing it.
+  // `?agyInstallHere=0` = a system Google ships no installer for, where YouCoded links Google's install page instead of installing it.
   const agyInstallHere = typeof location === 'undefined' || new URLSearchParams(location.search).get('agyInstallHere') !== '0';
   let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in', ...(agyInstallHere ? { installHere: true as const } : {}) };
   let agyTimer: ReturnType<typeof setTimeout> | null = null;

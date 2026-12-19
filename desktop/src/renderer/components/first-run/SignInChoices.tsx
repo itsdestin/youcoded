@@ -33,8 +33,10 @@ interface Group {
 /** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
 function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean): Group['ways'][number] {
   if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
-  // WHY two notes: YouCoded installs it itself only where that has been run (Linux for now); elsewhere the button opens Google's page.
-  if (state === 'not-installed') return { id: 'antigravity', label: 'Install Antigravity', note: installHere ? 'YouCoded installs it from Google first, then you log in.' : "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
+  // WHY the same "Log in with" words when it is missing (Destin, walkthrough 2026-12-19: "claude does the same thing and we install after a
+  // user clicks 'log in with'"): the press installs it first, then signs in, as "Log in with Claude" does for a missing Claude Code.
+  // Only where Google has no installer YouCoded can run (installHere false) does the button send the person to Google's page.
+  if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
   return { id: 'antigravity', label: 'Log in with Antigravity' };
 }
 

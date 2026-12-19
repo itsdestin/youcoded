@@ -174,8 +174,8 @@ function AuthScreen({
     else if (w === 'antigravity') {
       // WHY before the sign-in: what Antigravity does with a chat belongs before handing it a Google account. Cancel leaves these choices as they
       // are. The answer rides on the first chat's start (agy-notice.ts), so it is not asked again there.
-      // Missing: on Linux YouCoded installs it first (useAgyInstall asks the same notice before, as installing accepts Google's terms), then
-      // the sign-in follows; elsewhere Google's install page opens and the choices look again when the window comes back.
+      // Missing: YouCoded installs it first (useAgyInstall asks the same notice before, as installing accepts Google's terms), then
+      // the sign-in follows; where Google has no installer YouCoded runs, Google's install page opens and the choices look again when the window comes back.
       if (antigravity === 'not-installed' && !offer.installHere) void window.claude.shell.openExternal(AGY_INSTALL_PAGE);
       else if (antigravity === 'not-installed') void agyInstall.install().then((ok) => { if (ok) { offer.look(); gateAgyNotice(onAntigravity); } });
       else gateAgyNotice(onAntigravity);
