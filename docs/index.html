@@ -555,8 +555,6 @@ footer{padding:0 0 46px}
   box-shadow:0 20px 44px -20px rgba(var(--accent-rgb),.6)}
 .acct:hover .acct-link,.acct:focus-visible .acct-link{text-decoration:underline}
 .acct-link{display:inline-block;margin-top:12px;font-size:.83rem;font-weight:700;color:var(--accent)}
-.acct-alt{display:block;margin-top:5px;font-size:.83rem;font-weight:600;color:var(--accent);opacity:.75;text-decoration:none}
-.acct-alt:hover{opacity:1;text-decoration:underline}
 /* ===========================================================================
    HERO FADE (2026-08-31, Destin) — the bottom of the live demo dissolves into
    the page, and the download chips move down to float over the dissolve as one
@@ -3890,12 +3888,6 @@ if (embed) {
   }
 }
 
-// --- Account cards that are divs (the two-link one) open their link like the <a> cards do.
-document.querySelectorAll('.acct[data-href]').forEach(function(card){
-  function go(){ window.open(card.dataset.href, '_blank', 'noopener'); }
-  card.addEventListener('click', function(e){ if (!e.target.closest('a')) go(); });
-  card.addEventListener('keydown', function(e){ if (e.key === 'Enter') go(); });
-});
 // Delegated on the document: the mascot variants drop the #swatches container
 // entirely, and binding to it threw before applyTheme() ever ran.
 document.addEventListener('click', function(e){
