@@ -32,7 +32,8 @@
 //     [--save]   after a reviewed update: replace the saved captures (free
 //                scenarios only — real-model ones keep their old capture) and
 //                the saved title inventory with the fresh ones
-// Exit 1 = something the app depends on changed (or a capture failed); 2 = the check crashed.
+// Exit 0 = fine; 1 = users may be affected (the app read a fresh screen wrong, or Claude Code's message box never
+// appeared); 2 = the check crashed; 3 = only some scenarios went untested (update their steps, app not implicated).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -89,6 +90,17 @@ export function dialogTitles(file) {
     if (/[A-Za-z]{3,}/.test(t) && /\s|\?/.test(t)) out.add(t);
   }
   return [...out].sort();
+}
+
+/**
+ * The exit code. WHY 3 is apart from 1 (2026-12-19): Claude Code changed how a plan is submitted, six scenarios
+ * stopped reaching their pop-up, and Destin's phone said sends "may be refused or lost" for two days although the
+ * app read every screen correctly. A missing message box stays 1: the app finds that box the same way.
+ */
+export function exitCodeFor({ failed, total, appWrong }) {
+  if (appWrong || (total > 0 && failed.length === total)) return 1;
+  if (failed.some((r) => /message box never appeared/.test(r.error))) return 1;
+  return failed.length ? 3 : 0;
 }
 
 async function capture(scenarios, { claudeBin, ccVersion, outDir, jobs }) {
@@ -203,7 +215,7 @@ async function main() {
   await removeTempTree(outDir);
   await removeTempTree(scoreDir);
   if (tempInstall) await removeTempTree(tempInstall.dir);
-  process.exit(bad ? 1 : 0);
+  process.exit(exitCodeFor({ failed, total: results.length, appWrong }));
 }
 
 // WHY exit 2 on a crash (2026-11-19, Destin: alerts must tell a broken CHECK apart from a broken Claude Code): an

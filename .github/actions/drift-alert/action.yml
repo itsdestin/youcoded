@@ -93,8 +93,8 @@ runs:
             ;;
           broken|check-failed)
             if [ "$VERDICT" = broken ]; then title="$BROKEN_TITLE"; body="$BROKEN_BODY"
-            else title="YouCoded: the $CHECK check itself failed"
-                 body="Not a Claude Code change: the daily $CHECK check broke before it could decide (a crash, a time limit or a GitHub problem)."
+            else title="YouCoded: the $CHECK check needs attention"
+                 body="This does not mean users are affected: the daily $CHECK check could not finish (its steps need updating, or a crash, a time limit or a GitHub problem)."
             fi
             if [ "$EVENT" = schedule ] && [ "${streak:-0}" -gt 0 ]; then
               day=$((streak + 1))
