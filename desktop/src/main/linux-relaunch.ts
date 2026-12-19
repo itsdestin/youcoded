@@ -29,7 +29,7 @@ import { log } from './logger';
 const WAIT_THEN_START = [
   'for f in /proc/$$/fd/*; do n="${f##*/}"; if [ "$n" -gt 2 ]; then eval "exec $n>&-"; fi; done',
   'pid="$1"; unpacked="$2"; shift 2',
-  'running() { kill -0 "$pid" 2>/dev/null && [[ "$(cat "/proc/$pid/stat" 2>/dev/null)" != *") Z "* ]]; }',
+  String.raw`running() { kill -0 "$pid" 2>/dev/null && [[ "$(cat "/proc/$pid/status" 2>/dev/null)" != *$'\nState:\tZ'* ]]; }`,
   'while running; do read -r -t 2 _; if [ $? -le 128 ]; then sleep 0.1; fi; done',
   'if [ -n "$unpacked" ]; then for ((i = 0; i < 50; i++)); do [ -e "$unpacked" ] || break; sleep 0.1; done; fi',
   'exec "$@" </dev/null',

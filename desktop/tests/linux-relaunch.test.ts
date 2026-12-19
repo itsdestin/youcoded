@@ -126,6 +126,31 @@ describe.runIf(process.platform === 'linux')('the real helper', () => {
       await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true)); // the pipe is still open here
     } finally { parent.kill('SIGKILL'); helper?.kill('SIGKILL'); }
   });
+
+  it('opens when something else still holds the pipe after the old copy ends, once its unpacked folder is gone', async () => {
+    const out = path.join(dir, 'started');
+    const unpacked = path.join(dir, 'appimage_extracted_test'); fs.mkdirSync(unpacked);
+    const image = path.join(dir, 'App.AppImage'); fs.writeFileSync(image, `#!/bin/sh\nprintf %s "$APPIMAGE_EXTRACT_AND_RUN" > "${out}.tmp" && mv "${out}.tmp" "${out}"\n`, { mode: 0o755 });
+    const old = spawn('sleep', ['600'], { stdio: 'ignore' });
+    let helper: any;
+    try {
+      relaunchApp({
+        platform: 'linux', electron: true, pid: old.pid!, execPath: `${unpacked}/youcoded`, argv: ['x'], env: { ...process.env, APPIMAGE: image, APPDIR: unpacked },
+        spawn: ((...a: Parameters<typeof spawn>) => (helper = (spawn as any)(...a))) as any, builtin: () => { throw new Error('built-in used'); },
+      });
+      // The helper must already be waiting on the pipe, or this would not test that wait: its files closed, then settle.
+      await vi.waitFor(() => expect(fs.readdirSync(`/proc/${helper.pid}/fd`).length).toBe(3));
+      await new Promise((r) => setTimeout(r, 300)); // settle
+      const ended = new Promise((r) => old.once('exit', r));
+      old.kill('SIGKILL'); await ended;
+      // helper.stdin is never closed here. 2.5 s is past the 2 s pause and short of the 5 s limit on waiting for the folder.
+      await new Promise((r) => setTimeout(r, 2500)); // settle: proves the negative (the folder is still there)
+      expect(fs.existsSync(out)).toBe(false);
+      fs.rmdirSync(unpacked);
+      await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true));
+      expect(fs.readFileSync(out, 'utf8')).toBe('1');
+    } finally { old.kill('SIGKILL'); helper?.kill('SIGKILL'); }
+  });
 });
 
 it('every restart in the app goes through relaunchApp, never Electron\'s own', () => {
