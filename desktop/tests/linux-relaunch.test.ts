@@ -33,7 +33,7 @@ describe('which restart is used', () => {
     expect(builtin).not.toHaveBeenCalled();
     const [cmd, args, opts] = spawnFn.mock.calls[0];
     expect(cmd).toBe('bash');
-    expect(args.slice(3)).toEqual(['bash', '77', '/opt/YouCoded/youcoded', '--flag', 'a b']);
+    expect(args.slice(3)).toEqual(['bash', '77', '', '/opt/YouCoded/youcoded', '--flag', 'a b']);
     expect(opts.detached).toBe(true);
   });
 
@@ -70,6 +70,14 @@ describe('what is started', () => {
     expect(r.env.HOME).toBe('/home/me');
   });
 
+  it('an AppImage that runs unpacked restarts unpacked, and waits for the old folder to go', () => {
+    const dirU = '/tmp/appimage_extracted_8c42';
+    const r = linuxRestartCommand(`${dirU}/youcoded`, ['x'], { ...env, APPDIR: dirU });
+    expect(r.env.APPIMAGE_EXTRACT_AND_RUN).toBe('1');
+    expect(r.unpacked).toBe(dirU);
+    expect(linuxRestartCommand(`${mount}/youcoded`, ['x'], env).env).not.toHaveProperty('APPIMAGE_EXTRACT_AND_RUN');
+  });
+
   it('another program\'s AppImage settings never make an installed YouCoded restart as that program', () => {
     const r = linuxRestartCommand('/opt/YouCoded/youcoded', ['x'], env);
     expect(r.command).toBe('/opt/YouCoded/youcoded');
@@ -102,6 +110,22 @@ describe.runIf(process.platform === 'linux')('the real helper', () => {
       expect(fs.readFileSync(out, 'utf8')).toBe("a b|it's; $HOME|");
     } finally { fs.closeSync(leaked); old.kill('SIGKILL'); helper?.kill('SIGKILL'); }
   });
+
+  it('opens even if the old copy is never cleaned up by whatever started it, or something else holds the pipe', async () => {
+    const out = path.join(dir, 'started');
+    // exec replaces the shell that started `sleep 0`, so nobody collects it: it stays a finished-but-listed process.
+    const parent = spawn('bash', ['-c', 'sleep 0 & echo $!; exec sleep 600'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let helper: any;
+    try {
+      const pid = await new Promise<number>((r) => parent.stdout!.once('data', (d) => r(Number(String(d).trim()))));
+      await vi.waitFor(() => expect(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')).toContain(') Z '));
+      relaunchApp({
+        platform: 'linux', electron: true, pid, execPath: '/bin/sh', argv: ['x', '-c', ': > "$0"', out], env: process.env,
+        spawn: ((...a: Parameters<typeof spawn>) => (helper = (spawn as any)(...a))) as any, builtin: () => { throw new Error('built-in used'); },
+      });
+      await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true)); // the pipe is still open here
+    } finally { parent.kill('SIGKILL'); helper?.kill('SIGKILL'); }
+  });
 });
 
 it('every restart in the app goes through relaunchApp, never Electron\'s own', () => {
@@ -110,4 +134,8 @@ it('every restart in the app goes through relaunchApp, never Electron\'s own', (
     .filter((f) => fs.readFileSync(path.join(root, f), 'utf8').split('\n').some((l) => /\bapp\.relaunch\s*\(/.test(l.replace(/\/\/.*$/, '').replace(/^\s*\/?\*.*$/, ''))))
     .map((f) => f.split(path.sep).join('/'));
   expect(hits).toEqual(['linux-relaunch.ts']);
+  // …and the three places that restart really call it: the update installer, the quit watchdog and the quit itself.
+  for (const [file, use] of [['update-service.ts', 'appRelaunch: () => relaunchApp()'], ['app-restart.ts', 'relaunch: () => relaunchApp()'], ['main.ts', 'onWillQuit(() => relaunchApp())']]) {
+    expect(fs.readFileSync(path.join(root, file), 'utf8')).toContain(use);
+  }
 });
