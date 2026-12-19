@@ -97,7 +97,10 @@ export function chooseModels(rows: any[], overrides: Partial<Record<keyof ModelC
 
 /** The request from the investigation, word for word (including the typo). */
 export const SOUTH_PARK_REQUEST = 'i want you to make me a 1v1 street fightter style game. avatars should be donald trump and joe biden in south-park trump style';
-const ONE_LINE_EFFORT_PROMPT = 'A train leaves at 3:15pm and travels 245 km at 70 km/h: what time does it arrive? Think it through, then answer in one line.';
+// WHY a puzzle with real work in it (2026-12-19): on the one-line train question Haiku 5.5 thought 155 tokens at low and
+// 101 at high, so a single run could not tell the levels apart. On this one, three runs each gave low 747-997 and high
+// 1,317-1,730: the levels no longer overlap.
+const ONE_LINE_EFFORT_PROMPT = 'A farmer has 17 sheep in 3 pens. Pen A has twice pen B, pen C has 3 fewer than pen A plus pen B. Find each pen, then list every other way to split 17 sheep into 3 non-empty pens where A > B > C and A is even. Show your checking.';
 const AFFORD_PROMPT = 'Reply with exactly the word OK.';
 const MEMORY_PROMPT = [
   'Please do two things in this folder.',
