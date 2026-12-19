@@ -27,6 +27,7 @@ import { log } from './logger';
  * bash (the AppImage's own start script needs it); without it we fall back to the built-in restart.
  */
 const WAIT_THEN_START = [
+  // eslint-disable-next-line no-template-curly-in-string -- bash fills this in, not JavaScript
   'for f in /proc/$$/fd/*; do n="${f##*/}"; if [ "$n" -gt 2 ]; then eval "exec $n>&-"; fi; done',
   'pid="$1"; unpacked="$2"; shift 2',
   String.raw`running() { kill -0 "$pid" 2>/dev/null && [[ "$(cat "/proc/$pid/status" 2>/dev/null)" != *$'\nState:\tZ'* ]]; }`,
