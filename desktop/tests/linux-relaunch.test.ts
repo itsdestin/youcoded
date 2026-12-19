@@ -48,7 +48,7 @@ describe('which restart is used', () => {
   });
 
   it('falls back to the built-in restart when the helper cannot start', () => {
-    for (const bad of [() => { const c = fakeChild(); c.pid = undefined; return c; }, () => { throw new Error('EAGAIN'); }]) {
+    for (const bad of [() => { return Object.assign(fakeChild(), { pid: undefined }); }, () => { throw new Error('EAGAIN'); }]) {
       resetLinuxRelaunchForTests();
       const builtin = vi.fn();
       relaunchApp({ ...base, platform: 'linux', builtin, spawn: bad as any });
