@@ -84,6 +84,19 @@ async function watchTree<T>(during: () => Promise<T>): Promise<{ result: T; seen
   return { result, seen, largest };
 }
 
+// WHY a separate switch: the workflow first points Google's download server at nowhere (the hosts file), runs only this, then puts it back.
+describe.runIf(process.env.AGY_REAL_FAILURE === '1')("Google's real installer when its download server can't be reached", () => {
+  it("fails with the installer's own readable sentence (never PowerShell's error-record lines), and leaves no agy behind", async () => {
+    if (WIN) { const local = path.join(sandbox, 'AppData', 'Local'); fs.mkdirSync(local, { recursive: true }); process.env.LOCALAPPDATA = local; }
+    const result = await runAgyInstaller();
+    note('installer with the server blocked', result);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/^(Fatal|Error):/);
+    expect(result.error).not.toMatch(/FullyQualifiedErrorId|At line:|^\+/);
+    expect(await findAgyProgram()).toBe('agy');
+  }, 6 * 60_000);
+});
+
 describe.runIf(REAL)("Google's real Antigravity installer, run by YouCoded's own code", () => {
   const localAppData = path.join(sandbox, 'AppData', 'Local');
   let installSeconds = 0;
@@ -100,12 +113,29 @@ describe.runIf(REAL)("Google's real Antigravity installer, run by YouCoded's own
     expect(await manager().findAgy()).toBeNull();
   });
 
+  /** The person's shell profiles (sandbox HOME) and, on Windows, the user PATH: what `agy install` may change. Never ~/.gemini. */
+  const PROFILES = ['.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv', path.join('.config', 'fish', 'config.fish')];
+  async function shellSetup(): Promise<Record<string, string>> {
+    const seen: Record<string, string> = {};
+    for (const name of PROFILES) { const file = path.join(sandbox, name); if (fs.existsSync(file)) seen[name] = fs.readFileSync(file, 'utf8'); }
+    if (WIN) seen['HKCU\\Environment Path'] = (await run('reg', ['query', 'HKCU\\Environment', '/v', 'Path'])).stdout.trim();
+    return seen;
+  }
+
   it("installs with Google's installer, and YouCoded finds agy at once, with no restart and no PATH change", async () => {
+    // WHY seeded: shows what `agy install`'s "alias purging" removes. One alias of agy's own name, one unrelated alias.
+    for (const name of ['.bashrc', '.zshrc', '.profile']) fs.writeFileSync(path.join(sandbox, name), "alias ll='ls -l'\nalias agy='echo an old agy'\n");
+    const before = await shellSetup();
     const m = manager();
     const started = Date.now();
     const result = await m.install({ noticeAccepted: true });
     installSeconds = (Date.now() - started) / 1000;
     note('install result', { result, seconds: installSeconds });
+    const after = await shellSetup();
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (before[key] !== after[key]) note(`agy install changed ${key}`, { before: before[key] ?? '(absent)', after: after[key] ?? '(absent)' });
+    }
+    note('home folder after install (top level names)', fs.readdirSync(sandbox).filter((f) => f !== '.gemini'));
     expect(result).toEqual({ success: true });
     const found = await m.findAgy();
     note('found', found);
@@ -193,7 +223,9 @@ describe.runIf(REAL)("Google's real Antigravity installer, run by YouCoded's own
 describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity runs it", () => {
   // WHY this way: Antigravity runs a hook only inside a signed-in chat, which these runs never have. Measured on agy 1.5.32 (Linux): a
   // plugin's hook commands run through `sh -c` in the plugin's folder with our variables set. On Windows the shell is NOT observed; this
-  // runs it through `cmd.exe /d /s /c`, the usual Windows command shell (what Go's and Node's shell runs use).
+  // runs it through `cmd.exe /d /s /c`, the usual Windows command shell.
+  // WHY both `exit` and `close` are measured: Antigravity is a Go program, and Go's Wait returns only when the process has exited AND its
+  // output pipe has closed. A hook whose shell exits at once while a child it started still holds that pipe has not "returned" for agy.
   const payload = (() => {
     const line = fs.readFileSync(path.join(__dirname, 'fixtures', 'agy', 'hook-sub.jsonl'), 'utf8').split('\n')
       .map((l) => (l.trim() ? JSON.parse(l) as Record<string, unknown> : null))
@@ -201,21 +233,23 @@ describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity run
     const { at: _at, ...rest } = line;
     return JSON.stringify(rest);
   })();
+  /** The app's own program, as the real hook gets it (REPORT_RUNTIME_ENV = process.execPath of YouCoded), from this checkout's Electron. */
+  const electron = path.join(__dirname, '..', 'node_modules', 'electron', 'dist',
+    WIN ? 'electron.exe' : process.platform === 'darwin' ? path.join('Electron.app', 'Contents', 'MacOS', 'Electron') : 'electron');
 
-  async function runHook(command: string, files: Record<string, string>): Promise<{ exitMs: number; closeMs: number; stdout: string; report: string | null; reportMs: number | null }> {
+  async function runHook(command: string, files: Record<string, string>, runtime: string): Promise<{ exitMs: number; closeMs: number; stdout: string; report: string | null; reportMs: number | null }> {
     const dir = fs.mkdtempSync(path.join(sandbox, 'plugin-'));
     for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
     const socket = WIN ? `\\\\.\\pipe\\yc-agy-real-${process.pid}-${Date.now()}` : path.join(fs.mkdtempSync(path.join(os.tmpdir(), 's-')), 'r.sock');
-    const token = 'test-token-not-secret';
     let report: string | null = null;
     let reportMs: number | null = null;
-    const started = Date.now();
     let gotReport: () => void = () => {};
     const reported = new Promise<void>((r) => { gotReport = r; });
     const server = net.createServer((c) => { let buf = ''; c.on('data', (d) => { buf += d.toString('utf8'); }); c.on('end', () => { report = buf; reportMs = Date.now() - started; gotReport(); }); });
     await new Promise<void>((r) => server.listen(socket, r));
-    const env = { ...process.env, [REPORT_SOCKET_ENV]: socket, [REPORT_TOKEN_ENV]: token, [REPORT_RUNTIME_ENV]: process.execPath };
+    const env = { ...process.env, [REPORT_SOCKET_ENV]: socket, [REPORT_TOKEN_ENV]: 'test-token-not-secret', [REPORT_RUNTIME_ENV]: runtime };
     const shell = WIN ? { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${command}"`] } : { file: '/bin/sh', args: ['-c', command] };
+    const started = Date.now();
     const child = spawn(shell.file, shell.args, { cwd: dir, env, windowsHide: true, windowsVerbatimArguments: WIN, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
@@ -230,28 +264,32 @@ describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity run
     return { exitMs, closeMs, stdout: stdout.trim(), report, reportMs };
   }
 
-  it("returns {} at once and still sends its report (this system's command)", async () => {
-    const files = reporterFiles(process.platform);
-    const hooks = JSON.parse(files['hooks.json']) as { youcoded: { PostToolUse: Array<{ hooks: Array<{ command: string }> }> } };
-    const command = hooks.youcoded.PostToolUse[0].hooks[0].command;
-    // Warm the runtime once (the first start after boot reads it from disk), then measure.
-    await runHook(command, files);
-    const r = await runHook(command, files);
-    note('hook', { platform: process.platform, command, ...r, report: r.report && JSON.parse(r.report).event });
-    expect(r.stdout).toBe('{}');
-    expect(r.report).not.toBeNull();
-    const sent = JSON.parse(r.report!) as { token: string; event: string; call: { name: string } };
-    expect(sent).toMatchObject({ token: 'test-token-not-secret', event: 'PostToolUse', call: { name: 'read_file' } });
-    // "At once": the hook's own shell has ended (and its output closed) before the report went out.
-    expect(r.closeMs).toBeLessThanOrEqual(r.reportMs!);
-  }, 60_000);
+  const commandOf = (files: Record<string, string>) => (JSON.parse(files['hooks.json']) as { youcoded: { PostToolUse: Array<{ hooks: Array<{ command: string }> }> } }).youcoded.PostToolUse[0].hooks[0].command;
 
-  it.runIf(WIN)('for comparison: the earlier Windows command, which waited for the runtime', async () => {
-    const old = { ...reporterFiles('win32') };
-    old['report.cmd'] = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" 2>nul || echo {}`, 'exit /b 0', ''].join('\r\n');
-    const command = `if defined ${REPORT_SOCKET_ENV} (.\\report.cmd) else (echo {})`;
-    await runHook(command, old);
-    const r = await runHook(command, old);
-    note('hook (earlier Windows command)', { ...r, report: r.report && JSON.parse(r.report).event });
-  }, 60_000);
+  for (const [runtimeName, runtime] of [['node', process.execPath], ['electron', electron]] as const) {
+    it(`answers {} and sends its report (this system's command, ${runtimeName} as the runtime)`, async () => {
+      expect(fs.existsSync(runtime)).toBe(true);
+      const files = reporterFiles(process.platform);
+      const times: unknown[] = [];
+      let last: Awaited<ReturnType<typeof runHook>> | null = null;
+      // The first start after boot reads the runtime from disk; five runs show the usual cost.
+      for (let i = 0; i < 5; i++) { last = await runHook(commandOf(files), files, runtime); times.push({ exitMs: last.exitMs, closeMs: last.closeMs, reportMs: last.reportMs }); }
+      note(`hook (${runtimeName})`, { platform: process.platform, command: commandOf(files), times });
+      expect(last!.stdout).toBe('{}');
+      const sent = JSON.parse(last!.report!) as { token: string; event: string; call: { name: string } };
+      expect(sent).toMatchObject({ token: 'test-token-not-secret', event: 'PostToolUse', call: { name: 'read_file' } });
+      // macOS/Linux: the hook has ended, output closed, before the runtime even sent the report (it runs beside the hook).
+      if (!WIN) expect(last!.closeMs).toBeLessThan(last!.reportMs!);
+    }, 120_000);
+
+    it.runIf(WIN)(`for comparison: the runtime started beside the hook with start /b (${runtimeName})`, async () => {
+      // WHY measured, not shipped: the background runtime inherits cmd's copy of agy's output pipe, so `close` may still wait for it.
+      const files = { ...reporterFiles('win32') };
+      files['report.cmd'] = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `start "" /b "%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" >nul 2>nul`, 'echo {}', 'exit /b 0', ''].join('\r\n');
+      const times: unknown[] = [];
+      let last: Awaited<ReturnType<typeof runHook>> | null = null;
+      for (let i = 0; i < 5; i++) { last = await runHook(commandOf(files), files, runtime); times.push({ exitMs: last.exitMs, closeMs: last.closeMs, reportMs: last.reportMs }); }
+      note(`hook start /b (${runtimeName})`, { times, stdout: last!.stdout, report: last!.report !== null });
+    }, 120_000);
+  }
 });

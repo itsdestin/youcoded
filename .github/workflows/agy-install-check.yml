@@ -42,6 +42,24 @@ jobs:
       - run: npm ci
       - name: Fake-installer tests (the same code, on this system)
         run: npx vitest run tests/agy-install.test.ts tests/agy-reporter-plugin.test.ts
+      # WHY: a failure must read as a sentence (docs/agy-dependencies.md check 2). Google's installer script still downloads; only its
+      # download server (named in install.sh / install.ps1) is pointed at nowhere, then put back.
+      - name: Real installer with its download server blocked
+        if: success() || failure()
+        shell: bash
+        env:
+          AGY_REAL_FAILURE: '1'
+        run: |
+          host=antigravity-cli-auto-updater-974169037036.us-central1.run.app
+          if [ "$RUNNER_OS" = Windows ]; then hosts=/c/Windows/System32/drivers/etc/hosts; else hosts=/etc/hosts; fi
+          cp "$hosts" "$RUNNER_TEMP/hosts.bak"
+          if [ "$RUNNER_OS" = Windows ]; then printf '\r\n0.0.0.0 %s\r\n' "$host" >> "$hosts"; ipconfig //flushdns >/dev/null; else echo "0.0.0.0 $host" | sudo tee -a "$hosts" >/dev/null; fi
+          if [ "$RUNNER_OS" = macOS ]; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true; fi
+          status=0
+          npx vitest run tests/agy-install-real.test.ts --reporter=verbose --testTimeout=720000 || status=$?
+          if [ "$RUNNER_OS" = Windows ]; then cp "$RUNNER_TEMP/hosts.bak" "$hosts"; ipconfig //flushdns >/dev/null; else sudo cp "$RUNNER_TEMP/hosts.bak" "$hosts"; fi
+          if [ "$RUNNER_OS" = macOS ]; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true; fi
+          exit $status
       - name: Real install with Google's installer, and the reporter hook
         # WHY even when the fake-installer step failed: each says something the other cannot.
         if: success() || failure()
