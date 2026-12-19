@@ -514,7 +514,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
           // A long address has no spaces to wrap at, so let it break anywhere rather than
           // run under the Open button (seen in the side column, round 2).
           descriptionClassName="text-fg-muted break-all"
-          control={<Button variant="secondary" size="sm" onClick={() => openUrl(entry.repoUrl)}>Open</Button>}
+          control={<Button variant="secondary" size="sm" onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}>Open</Button>}
         />
       )}
       {catalog && <SettingRow variant="item" title="Licence" value={catalog.license ?? "Not stated"} />}
