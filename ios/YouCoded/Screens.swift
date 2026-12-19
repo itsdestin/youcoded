@@ -47,7 +47,7 @@ final class BrandLoadingView: UIView {
 /// Shown when the assistant cannot run. Says what happened in plain words and what to do; the technical log is
 /// one tap away for a bug report, never in the person's face.
 ///
-/// WHY there is no "Try again" button (Android has one): on Android the assistant is a separate program the app can
+/// WHY a start-up failure has no "Try again" button (Android has one; only the "paused too long" cover passes `retry`): on Android the assistant is a separate program the app can
 /// start again. On an iPhone it runs inside the app and can be started once per launch, so the honest instruction
 /// is to close and reopen the app.
 final class FailedView: UIView {
@@ -55,7 +55,7 @@ final class FailedView: UIView {
     private let detailsText = UITextView()
     private var detailsButton: UIButton!
 
-    init(message: String, details: @escaping () -> String) {
+    init(message: String, retry: (() -> Void)? = nil, details: @escaping () -> String) {
         self.details = details
         super.init(frame: .zero)
         backgroundColor = .systemBackground
@@ -93,7 +93,14 @@ final class FailedView: UIView {
         detailsText.layer.cornerRadius = 8
         detailsText.heightAnchor.constraint(equalToConstant: 220).isActive = true
 
-        let buttons = UIStackView(arrangedSubviews: [detailsButton, copy])
+        // Only for a failure that can pass (the assistant was paused); a start-up failure still asks for a close and reopen (see above).
+        var buttonViews: [UIView] = [detailsButton, copy]
+        if let retry {
+            var retryConfig = UIButton.Configuration.filled()
+            retryConfig.title = "Try again"
+            buttonViews.insert(UIButton(configuration: retryConfig, primaryAction: UIAction { _ in retry() }), at: 0)
+        }
+        let buttons = UIStackView(arrangedSubviews: buttonViews)
         buttons.axis = .horizontal
         buttons.spacing = 12
 
