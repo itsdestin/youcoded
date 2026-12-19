@@ -60,6 +60,7 @@ import type { Platform } from '../platform';
 import { hasHost, hostNotify, hostOs, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
 import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
+import { startKeepAwakeWhileWorking } from '../keep-awake-while-working';
 import { reviveSignInListeners } from '../providers/loopback-listener';
 
 export interface HeadlessOptions {
@@ -123,6 +124,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
 
   let nativeRuntime: NativeRuntime | null = null;
+  let keepAwakeStop: (() => void) | null = null;
   const platform = headlessPlatform();
   const remoteServer = new RemoteServer(sessionManager, hookRelay, remoteConfig, skillProvider, {
     getNativeRuntime: () => nativeRuntime,
@@ -246,7 +248,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     route: process.env.YOUCODED_CHATGPT_ROUTE === 'official' ? 'official' : 'codex',
   });
   nativeRuntime = createRuntime({ userDataDir: userData, appVersion: app.getVersion(), platform, chatgptAuth, sessionManager });
-  const { ipcMain } = await import('electron');
+  const { ipcMain, powerSaveBlocker } = await import('electron');
   const ipcWiring = registerIpcHandlers(ipcMain as any, sessionManager, NO_WINDOW as any, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester, deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
     nativeRuntime, welcomeBackStore);
@@ -261,6 +263,9 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       watched: (id) => windowRegistry.getSocketWatchers(id).length > 0,
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
+    // WHY iPhone only (2026-12-19): Android's foreground service keeps a reply running with the screen off, and the phone's
+    // screen must not be held on there or on a computer. Released on reply end, error, interrupt, chat close, and quit (stop below).
+    if (hostOs() === 'ios') keepAwakeStop = startKeepAwakeWhileWorking({ records: nativeRuntime.records, blocker: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => powerSaveBlocker.stop(id) } }).stop;
     const reopenFailed = (e: unknown) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) });
     onHostEvent((event, params) => {
       if (event !== 'foreground') return;
@@ -375,6 +380,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   return {
     stop: async () => {
+      keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
       remoteServer.stop();
       void ipcWiring.cleanup?.();
       await nativeRuntime?.cleanup();
