@@ -292,6 +292,7 @@ const IPC = {
   PERFORMANCE_DRAWING: 'performance:drawing',
   PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
+  APP_PASSWORD_BLOCKED: 'app:password-blocked',
   BROWSER_STATE: 'browser:state',
   BROWSER_INFO: 'browser:info',
   BROWSER_WATCH: 'browser:watch',
@@ -2139,6 +2140,7 @@ contextBridge.exposeInMainWorld('claude', {
   // restart-required setting can reuse this single generic channel.
   app: {
     restart: (): Promise<void> => ipcRenderer.invoke(IPC.APP_RESTART),
+    takePasswordBlocked: (): Promise<boolean> => ipcRenderer.invoke(IPC.APP_PASSWORD_BLOCKED),
   },
   // Native first-party harness: enabled by default; YOUCODED_NATIVE=0 is the kill switch.
   native: {

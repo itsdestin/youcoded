@@ -78,6 +78,7 @@ export interface AppChannelTypes {
   'system:notify-stack-state': { request: void; response: Nothing };
   'terminal:get-screen-text': { request: { sessionId: string; tailRows?: number }; response: string };
   'app:restart': { request: void; response: Nothing };
+  'app:password-blocked': { request: void; response: boolean };
   'performance:get-config': { request: void; response: PerformanceConfigSnapshot };
   'performance:set-config': { request: { preferPowerSaving: boolean }; response: { ok: true } };
   'performance:drawing': { request: { claim?: boolean }; response: { withoutGpu: boolean; claimed?: boolean } };

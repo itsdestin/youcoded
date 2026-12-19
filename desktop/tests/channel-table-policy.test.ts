@@ -52,11 +52,11 @@ beforeEach(() => { windows.length = 0; });
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
     // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
-    // terminal + app:restart + 3 performance (performance:drawing, card #351) + 3 attention + 5 shell (the fifth is the picture right-click, card #143 a) + 3 dialog + clipboard + 10 window (minimize maximize close
+    // terminal + app:restart + app:password-blocked (card #370) + 3 performance (performance:drawing, card #351) + 3 attention + 5 shell (the fifth is the picture right-click, card #143 a) + 3 dialog + clipboard + 10 window (minimize maximize close
     // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
     // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
     // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
-    expect(entries.length).toBe(131);
+    expect(entries.length).toBe(132);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {

@@ -3472,6 +3472,7 @@ export function installShim(): void {
     // restart-required setting can reuse this single generic channel.
     app: {
       restart: () => invoke('app:restart'),
+      takePasswordBlocked: async () => false, // about the computer's own window; 'app:password-blocked' refuses a phone
     },
     // Native capability comes from the host handshake, including Android's own backend.
     native: {
