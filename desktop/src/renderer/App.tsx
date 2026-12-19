@@ -1840,9 +1840,11 @@ function AppInner() {
   // The phone's connection band above the message box (ConnectionStrip.tsx), for the conversation on screen. Undefined on the
   // computer's own window, which has no copy to describe. Memoised so the input bar sees a new value only when one changes.
   const activeFilling = sessionId ? remoteWatch.isFilling(sessionId) : false;
+  // WHY the second branch (iPhone lifecycle fix): the phone's OWN backend can drop too (the phone slept). The shim now tells us so with
+  // 'reconnecting' only, and the strip shows its "Reconnecting…" band (wording without "your computer"). Every other phase stays off here.
   const phoneConnection = useMemo(() => (isRemoteMode() ? {
     conversationStatus, waitingForComputer: computerSlow, filling: activeFilling, onRefresh: handleRefreshConversation, onUsePhoneOnly: handleUsePhoneOnly,
-  } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
+  } : conversationStatus === 'reconnecting' ? { conversationStatus, ownBackend: true } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
 
   // Fill every conversation this screen holds AGAIN (one-core R5-2). After a reconnect it sends where it got to, and the computer answers with
   // exactly the events it missed — or a fresh page when the record changed or the gap is older than it keeps; Refresh always takes a fresh
