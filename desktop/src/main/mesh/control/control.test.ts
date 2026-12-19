@@ -196,22 +196,54 @@ describe('a device with a wrong clock', () => {
     expect((await a.log.row(CHAT)).title).toBe('ahead, unseen');
     expect((await b.log.row(CHAT)).title).toBe('ahead, unseen');
   });
-  it('a clock far BEHIND still makes a rename that wins over every entry it had seen (the written time is lifted past them)', async () => {
+  it('a clock far BEHIND still makes a rename that wins over every entry it had seen (it wins by what it saw, not by its time)', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
-    const first = await a.log.rename(CHAT, 'normal first'); await w.pump();
+    await a.log.rename(CHAT, 'normal first'); await w.pump();
     b.clock -= 10 * YEAR;
     const e = await b.log.rename(CHAT, 'behind but later');
-    expect(e.at).toBe(first.at + 1);                                  // lifted to just past what it saw, never ten years back
+    expect(e.at, 'its own (old) time: an entry from far past this clock is not counted, so nothing lifts it').toBe(b.clock);
     await w.pump();
     expect((await a.log.row(CHAT)).title).toBe('behind but later');
     expect((await b.log.row(CHAT)).title).toBe('behind but later');
   });
-  it('the written time is always at least 1 more than every entry the writer had seen', async () => {
+  it('the written time is at least 1 more than every entry the writer had seen, when the clocks are within the limit (a day)', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
-    a.clock += 5 * YEAR;
+    a.clock += 3 * 3600_000;                                          // three hours ahead: an honest clock error
     const first = await a.log.rename(CHAT, 'one'); await w.pump();
     const second = await b.log.flag(CHAT, 'complete', true);
     expect(second.at).toBe(first.at + 1);
+  });
+  // review: `at` is any whole number a member picks; the lift used to follow it, so one absurd value stopped every later write of the chat
+  it('a clock YEARS ahead no longer drags later writes up: they keep this device\'s own time, and the chat can still be written', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    a.clock += 5 * YEAR;
+    const first = await a.log.rename(CHAT, 'from far ahead'); await w.pump();
+    const second = await b.log.flag(CHAT, 'complete', true);
+    expect(second.at, 'not lifted past the far-future entry').toBe(b.clock);
+    expect(first.at).toBeGreaterThan(second.at);
+    await w.pump();
+    expect((await a.log.row(CHAT)).flags).toEqual({ complete: true }); expect((await b.log.row(CHAT)).title).toBe('from far ahead');
+  });
+  it('a hostile member\'s entry with at = 2^53-1 poisons nothing: every later write (rename, flag, seal-like) still works, and every device agrees', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B'); const h = await w.add('H');
+    const hostile = makeEntry(h.id, CHAT, { kind: 'renamed', title: 'hostile' }, [], Number.MAX_SAFE_INTEGER);
+    for (const d of [a, b]) await d.log.onFrame({ group: d.groupSeen({ body: null }), header: { kind: 'ctl.entries', from: h.id.deviceId }, body: decode(encode({ entries: [encodeEntry(hostile)] })) });
+    const e1 = await a.log.rename(CHAT, 'honest rename');                   // saw the hostile entry
+    const e2 = await b.log.flag(CHAT, 'priority', true); const e3 = await a.log.rename(CHAT, 'and again');
+    for (const e of [e1, e2, e3]) expect(e.at, 'each written time is a normal time near the clock').toBeLessThan(a.clock + 2 * 24 * 3600_000);
+    await w.pump(); await w.sync();
+    // the honest rename saw the hostile one, so it wins by what it saw, whatever either time says
+    expect((await a.log.row(CHAT)).title).toBe('and again'); expect((await b.log.row(CHAT)).title).toBe('and again');
+    expect(await a.log.row(CHAT)).toEqual(await b.log.row(CHAT));
+  });
+  it('a rename race neither side saw: a hostile far-future time never wins it, a far-but-possible clock still can, and every arrival order picks the same winner', () => {
+    const pe = (e: ReturnType<typeof makeEntry>): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: [], body: readStored(encodeEntry(e)).body });
+    const ids = [generateIdentity(), generateIdentity(), generateIdentity()];
+    const hostile = pe(makeEntry(ids[0], CHAT, { kind: 'renamed', title: 'hostile' }, [], Number.MAX_SAFE_INTEGER));
+    const honest = pe(makeEntry(ids[1], CHAT, { kind: 'renamed', title: 'honest' }, [], 1_700_000_000_000));
+    const ahead = pe(makeEntry(ids[2], CHAT, { kind: 'renamed', title: 'ten years ahead' }, [], 1_700_000_000_000 + 10 * YEAR));
+    for (const order of [[hostile, honest], [honest, hostile]]) expect(fold(CHAT, order).title).toBe('honest');
+    for (const order of [[hostile, honest, ahead], [ahead, honest, hostile], [honest, ahead, hostile]]) expect(fold(CHAT, order).title, 'a clock ten years ahead (before 2100) still wins as it always did').toBe('ten years ahead');
   });
 });
 
@@ -261,10 +293,16 @@ describe('settings (note, tag and project fields)', () => {
 });
 
 describe('an imported setting keeps its original time', () => {
+  // review: a time given to a write (the import reads file dates) is held to the same day past the clock as everything else
+  it('a time handed to a write is held to a day past this device\'s clock', async () => {
+    const w = new World(); const a = await w.add('A');
+    const e = await a.log.setting('rec:tag-def:tag_1', 'label', 'x', Number.MAX_SAFE_INTEGER, true);
+    expect(e.at).toBe(a.clock + 24 * 3600_000);
+  });
   it('is not raised above entries the writer has seen (a normal edit is), so an old value cannot out-rank a newer concurrent one', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
     const KEY = 'rec:tag-def:tag_1';
-    const seen = await a.log.setting(KEY, 'label', 'recent', 1_800_000_000_000); await w.pump();
+    const seen = await a.log.setting(KEY, 'label', 'recent', 1_700_000_000_000 + 3_600_000); await w.pump();   // an hour past the clock: inside the limit, so it is counted
     const imported = await b.log.setting(KEY, 'color', 'tag-red', 1_000, true);
     expect(imported.at).toBe(1_000);                                  // kept exactly, although B had seen an entry far later
     const edited = await b.log.setting(KEY, 'color', 'tag-blue', 1_000);
