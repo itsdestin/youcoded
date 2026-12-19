@@ -26,6 +26,7 @@ import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
 import { KEYBOARD_OFFSET_EVENT } from '../hooks/keyboard-live-lift';   // its own home: the scroll-listener check reads the name there
+import { useTapOutsideClosesKeyboard } from '../hooks/use-tap-outside-closes-keyboard';
 import { keyboardContentLift } from '../state/keyboard-lift';
 import { SessionContextBanner } from './SessionContextBanner';
 import SessionContextPopup from './SessionContextPopup';
@@ -234,6 +235,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   }, [cwd, sessionId, artifactDispatch]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // iPhone only: a tap on the conversation puts the keyboard away (there is no Done bar; see the hook).
+  useTapOutsideClosesKeyboard(scrollContainerRef);
   // Keeps the Jump-to-bottom button mounted for its fade-out after atBottom flips
   // true (it unmounts instantly otherwise, which reads as a pop). WHY "mounted"
   // rather than an "exiting" flag set on the flip: that flag only lands in the

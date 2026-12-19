@@ -544,7 +544,12 @@ extension RootViewController: UIDocumentPickerDelegate, PHPickerViewControllerDe
         var picked: [(Int, URL)] = []
         for (index, result) in results.enumerated() {
             let provider = result.itemProvider
-            let type = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? UTType.movie.identifier : UTType.image.identifier
+            // WHY JPEG for a HEIC photo: asking for plain "image" hands over the original, which on an iPhone is usually
+            // HEIC, and the assistant cannot read HEIC. iOS converts on request when JPEG is asked for by name. Videos,
+            // PNGs, GIFs and every other image stay exactly as they are.
+            let isHeic = provider.registeredTypeIdentifiers.contains { $0 == "public.heic" || $0 == "public.heif" }
+            let type = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? UTType.movie.identifier
+                : (isHeic ? UTType.jpeg.identifier : UTType.image.identifier)
             group.enter()
             provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
                 defer { group.leave() }
