@@ -35,6 +35,7 @@ const PHONE_GLYPH_GAP = 7;
 // the 12-07 spacing too far.
 const PHONE_DOTS_DROP = -4;
 import { ProjectsIcon } from './screen-icons';
+import ErrorBoundary from './ErrorBoundary';
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
 
@@ -431,8 +432,9 @@ export default React.memo(function HeaderBar({
   };
 
   // The strip, drawn bare or (lights bar) inside the name stack below.
+  // WHY a boundary (iPhone lifecycle fix, webkit-code W2): the session menu crashed the whole app before (SessionStrip.tsx comments).
   const sessionStrip = (
-    <SessionStrip
+    <ErrorBoundary name="Sessions"><SessionStrip
       sessions={sessions}
       activeSessionId={activeSessionId}
       onSelectSession={onSelectSession}
@@ -449,7 +451,7 @@ export default React.memo(function HeaderBar({
       myWindowId={myWindowId}
       menuApiRef={stripApi}
       drawerFooter={narrow ? <ScreenMenuFooter {...overflowProps} current="sessions" /> : undefined}
-    />
+    /></ErrorBoundary>
   );
 
   // Native harness sessions have no PTY — the chat/terminal toggle would show

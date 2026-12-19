@@ -7,6 +7,12 @@ interface Props {
   /** Label shown in the fallback UI so users know which panel failed */
   name: string;
   children: React.ReactNode;
+  /** A whole screen (Settings, Marketplace…): the notice covers the app's area and offers Close, so a crash never strands the person. */
+  overlay?: boolean;
+  /** Overlay only: how to leave the screen that crashed (the screen's own close). */
+  onClose?: () => void;
+  /** When this changes the crash is forgotten, so a screen that is closed and opened again gets a fresh try. */
+  resetOn?: unknown;
 }
 
 interface State {
@@ -22,6 +28,10 @@ export default class ErrorBoundary extends React.Component<Props, State> {
     return { error };
   }
 
+  componentDidUpdate(prev: Props) {
+    if (this.state.error && prev.resetOn !== this.props.resetOn) this.setState({ error: null });
+  }
+
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error(`[ErrorBoundary:${this.props.name}]`, error, info.componentStack);
   }
@@ -35,7 +45,9 @@ export default class ErrorBoundary extends React.Component<Props, State> {
       // Diagnose (both hand the real message to the bug report) beside Try again, and keeps
       // JavaScript's own words under a Details fold — they were the sentence.
       return (
-        <div className="flex items-center justify-center h-full p-4">
+        // WHY fixed for a screen: a screen that crashed while open must not leave a box in the page's flow once closed, and must sit
+        // where the screen itself did (iPhone lifecycle fix, webkit-code W2).
+        <div className={this.props.overlay ? 'fixed inset-0 z-[100] flex items-center justify-center p-4 bg-canvas' : 'flex items-center justify-center h-full p-4'}>
           <div className="w-full max-w-md space-y-2">
             <ErrorState
               title={`${this.props.name} stopped working`}
@@ -43,6 +55,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
               onRetry={() => this.setState({ error: null })}
               onReportBug={() => this.setState({ report: { surface: this.props.name, error: raw } })}
               onDiagnose={() => this.setState({ report: { surface: this.props.name, error: raw, diagnose: true } })}
+              moreActions={this.props.overlay && this.props.onClose ? [{ label: 'Close', onClick: () => { this.props.onClose?.(); this.setState({ error: null }); } }] : undefined}
               details={raw} // popup-cards-8#Q-1: Details sits inside the error box, everywhere
             />
           </div>

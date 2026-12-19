@@ -53,6 +53,7 @@ import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
 import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
+import ErrorBoundary from './ErrorBoundary';
 
 /** How long the prepend anchor keeps correcting for late-laying-out content
  *  (code blocks, images) before it lets go. Long enough for markdown to settle,
@@ -1468,13 +1469,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-              <SessionDrawer
-                sessionId={sessionId}
-                cwd={cwd ?? ''}
-                projectRoot={activeProject?.path ?? ''}
-                projectId={activeProject?.id ?? ''}
-                projectName={activeProject?.name ?? 'project'}
-              />
+              {/* WHY its own boundary (iPhone lifecycle fix, webkit-code W2): a crash in the files drawer used to take the whole chat (or app) down with it. */}
+              <ErrorBoundary name="Files">
+                <SessionDrawer
+                  sessionId={sessionId}
+                  cwd={cwd ?? ''}
+                  projectRoot={activeProject?.path ?? ''}
+                  projectId={activeProject?.id ?? ''}
+                  projectName={activeProject?.name ?? 'project'}
+                />
+              </ErrorBoundary>
             </div>
           </>
         ))}
