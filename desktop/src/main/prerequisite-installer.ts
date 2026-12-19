@@ -93,20 +93,20 @@ export interface DetectionResult {
 
 // WHY 22 (2026-10-03): Node 20 stopped getting security fixes in April 2026. 22 is supported to
 // April 2027 and still runs on macOS 11+ — Node 24 needs macOS 13.5, which would strand older Macs.
-// WHY 22.23.4 (2026-10-30): security release of the 22 line (Brotli decoder fix); hashes re-copied from its SHASUMS256.txt.
-const NODE_VERSION = 'v22.23.4';
+// WHY 22.24.0 (2026-12-19): newest security release of the 22 line; hashes re-copied from its SHASUMS256.txt.
+const NODE_VERSION = 'v22.24.0';
 // From https://nodejs.org/dist/<NODE_VERSION>/SHASUMS256.txt — bump together.
 const NODE_WIN_SHA256 = {
-  x64: 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20',
-  arm64: 'a8b8cd79cbbb3062435f449591d98dd63730bbbf30ce2d7cc3a6376c236cb111',
+  x64: '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366',
+  arm64: '05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61',
 } as const;
 // WHY checked on macOS/Linux too: the tarball used to be unpacked without any check, so a
 // corrupted or tampered download became the Node every Claude Code session runs.
 const NODE_TARBALL_SHA256: Record<string, string> = {
-  'darwin-arm64': 'c9e1dbc748b33ed2d14f42445191ecaf14c56259c7a9a26d0042c49ec2b66428',
-  'darwin-x64': 'efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819',
-  'linux-arm64': 'f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9',
-  'linux-x64': 'b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406',
+  'darwin-arm64': '3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b',
+  'darwin-x64': 'c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741',
+  'linux-arm64': 'c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85',
+  'linux-x64': '041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463',
 };
 // Pinned, NOT "latest": the download URL interpolates the version into the
 // asset filename (gh_<ver>_macOS_arm64.zip), so there is no /latest/ URL that
@@ -166,12 +166,15 @@ export function userLocalToolsBinDir(): string {
 // GitHub release (`gh api repos/git-for-windows/git/releases/latest`).
 // ---------------------------------------------------------------------------
 
+// WHY 2.56.1.2 (2026-12-19): 2.56.1 fixed seven security flaws. The fourth number is Git for Windows' own respin
+// (tag .windows.2); it is part of the download's file name. Keep `version` on the line right after the brace:
+// scripts/security-watch.mjs reads it there.
 const PORTABLE_GIT = {
-  version: '2.56.0',
-  tag: 'v2.56.0.windows.1',
+  version: '2.56.1.2',
+  tag: 'v2.56.1.windows.2',
   sha256: {
-    x64: 'eceb5e061aa90df2f69ddd3e90f0030e1b8037a7829934bc40e4be1caa1accc1',
-    arm64: 'edd9bd32aefa5d2bd4b938c38c18ceca306a7f6b29a6951cd6a4bb16d9d28d8f',
+    x64: '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391',
+    arm64: '6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e',
   },
 } as const;
 

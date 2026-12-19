@@ -174,7 +174,7 @@ jobs:
         # `apt-get update` prefix: the cached package index on ubuntu-latest
         # often points to .deb versions that have rolled off the mirror, so
         # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
+        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools
         working-directory: .
 
       # Keep these three Windows-signing steps and the Build/verify pair in sync with
