@@ -23,7 +23,7 @@ export function AgyStartError({ copy, onRetry, onSignedIn = onRetry, variant = '
   const [reporting, setReporting] = useState(false);
   const agyInstall = useAgyInstall();
   const notInstalled = copy.code === 'not-installed' && getCapabilities().openExternal;
-  // WHY asked: only the computer knows whether YouCoded installs Antigravity itself there (Linux for now). Until it says, Google's page.
+  // WHY asked: only the computer knows whether YouCoded installs Antigravity itself there (Linux, macOS, Windows). Until it says, Google's page.
   const [installHere, setInstallHere] = useState(false);
   useEffect(() => {
     if (!notInstalled) return;

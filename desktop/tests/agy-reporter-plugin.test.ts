@@ -373,7 +373,13 @@ describe('the plugin\'s files', () => {
   it('a changed file needs a new version, or installed copies stay old', () => {
     // When this fails: raise REPORTER_VERSION, then put the new version and hash here.
     const hash = createHash('sha256').update(JSON.stringify([reporterFiles('linux'), reporterFiles('win32')])).digest('hex').slice(0, 16);
-    expect({ version: REPORTER_VERSION, hash }).toEqual({ version: '1.0.1', hash: '46ed12eae4242e17' });
+    expect({ version: REPORTER_VERSION, hash }).toEqual({ version: '1.0.2', hash: '6b55e586f7da82fd' });
+  });
+
+  it('on Windows, starts the runtime beside the hook and answers {} at once, as on macOS and Linux', () => {
+    const cmd = reporterFiles('win32')['report.cmd'].split('\r\n');
+    expect(cmd.some((l) => /^start "" \/b "%YC_AGY_REPORT_RUNTIME%" "%~dp0report\.cjs" >nul 2>nul$/.test(l))).toBe(true);
+    expect(cmd.indexOf('echo {}')).toBeGreaterThan(cmd.findIndex((l) => l.startsWith('start ')));
   });
 
   it.each(['linux', 'darwin', 'win32'] as const)('%s: runs nothing before a tool, so it can never refuse or delay one', (platform) => {

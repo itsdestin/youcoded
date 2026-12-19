@@ -63,10 +63,11 @@ describe("Google's installer command", () => {
 });
 
 describe('where the in-app install is offered', () => {
-  it('is Linux only for now (never run on macOS or Windows)', () => {
+  it('is every system Google ships an installer for (each proved on a real runner: agy-install-real.test.ts)', () => {
     expect(inAppInstallHere('linux')).toBe(true);
-    expect(inAppInstallHere('darwin')).toBe(false);
-    expect(inAppInstallHere('win32')).toBe(false);
+    expect(inAppInstallHere('darwin')).toBe(true);
+    expect(inAppInstallHere('win32')).toBe(true);
+    expect(inAppInstallHere('freebsd')).toBe(false);
   });
 });
 
@@ -250,18 +251,23 @@ describe.skipIf(process.platform === 'win32')('AgyManager.install, with a fake i
     expect(fake.runs()).toBe(1);
   });
 
-  it('is not offered, and refuses, on macOS and Windows', async () => {
-    for (const platform of ['darwin', 'win32'] as const) {
+  it('is offered, and runs, on Linux, macOS and Windows; refused where Google has no installer', async () => {
+    for (const platform of ['linux', 'darwin', 'win32'] as const) {
       const home = freshHome();
       const fake = fakeInstaller(home);
       const m = manager(home, fake.installer, false, platform);
-      expect((await m.install()).success).toBe(false);
-      expect(fake.runs()).toBe(0);
-      expect((await m.account.status()).installHere).toBeUndefined();
+      await m.findAgy(); // nothing there: observed "not installed"
+      expect((await m.account.status()).installHere).toBe(true);
+      expect(await m.install()).toEqual({ success: true });
+      expect(fake.runs()).toBe(1);
     }
-    const linux = manager(freshHome(), async () => ({ success: true }));
-    await linux.findAgy(); // nothing there: observed "not installed"
-    expect((await linux.account.status()).installHere).toBe(true);
+    const home = freshHome();
+    const fake = fakeInstaller(home);
+    const bsd = manager(home, fake.installer, false, 'freebsd');
+    expect((await bsd.install()).success).toBe(false);
+    expect(fake.runs()).toBe(0);
+    await bsd.findAgy();
+    expect((await bsd.account.status()).installHere).toBeUndefined();
   });
 
   it('a test copy of the app never installs (it would install on the real computer)', async () => {

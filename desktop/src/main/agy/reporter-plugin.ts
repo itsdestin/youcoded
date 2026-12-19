@@ -16,7 +16,7 @@ import { createStage, removeStage } from './skills-staging';
 
 export const REPORTER_PLUGIN = 'youcoded-reporter';
 /** Raise this with ANY change to the files below: an installed copy is replaced only by a newer version (agy-reporter-plugin.test.ts pins it). */
-export const REPORTER_VERSION = '1.0.1';
+export const REPORTER_VERSION = '1.0.2';
 export const REPORTER_STATE_FILE = 'agy-reporter.json';
 /**
  * The oldest Antigravity the plugin is used with. From its own change list: before 1.5.30 a hook's plain `{}` could count as a refusal,
@@ -95,7 +95,10 @@ else {
 const POSIX_COMMAND = `if [ -n "$${REPORT_SOCKET_ENV}" ]; then exec 3<&0; ELECTRON_RUN_AS_NODE=1 "$${REPORT_RUNTIME_ENV}" ./report.cjs <&3 >/dev/null 2>&1 & fi; echo '{}'`;
 // WHY a .cmd file: the quoted program path then never passes through agy's own command line, where cmd.exe can misread quotes.
 const WINDOWS_COMMAND = `if defined ${REPORT_SOCKET_ENV} (.\\report.cmd) else (echo {})`;
-const REPORT_CMD = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `"%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" 2>nul || echo {}`, 'exit /b 0', ''].join('\r\n');
+// WHY `start "" /b` (Windows' "&"): as on macOS and Linux, the runtime is started beside the hook and the hook answers {} at once, so a
+// report never slows the tool call it describes. The runtime keeps the hook's input (agy's JSON) and its own output goes to nul, so agy
+// is not left waiting on it. Proved on a real Windows runner (tests/agy-install-real.test.ts, the agy-install-check workflow).
+const REPORT_CMD = ['@echo off', 'set ELECTRON_RUN_AS_NODE=1', `start "" /b "%${REPORT_RUNTIME_ENV}%" "%~dp0report.cjs" >nul 2>nul`, 'echo {}', 'exit /b 0', ''].join('\r\n');
 
 /** Every file of the plugin for one operating system. */
 export function reporterFiles(platform: NodeJS.Platform): Record<string, string> {

@@ -1,0 +1,48 @@
+name: Antigravity install check
+
+# WHY: YouCoded installs Antigravity (Google's `agy` CLI) itself on Windows, macOS and Linux. This runs YouCoded's REAL install code
+# (desktop/src/main/agy/install.ts, AgyManager) against Google's REAL installer on a real computer of each kind, and the reporter
+# plugin's hook command as Antigravity runs it. No sign-in and no credentials: Google's installer needs neither, and the test points
+# HOME (and on Windows USERPROFILE / LOCALAPPDATA) at its own sandbox. desktop/tests/agy-install-real.test.ts says what is checked.
+on:
+  push:
+    branches: [agy-ci/r4-install, session/agy-provider-mapping]
+    paths:
+      - 'desktop/src/main/agy/install.ts'
+      - 'desktop/src/main/agy/kill-tree.ts'
+      - 'desktop/src/main/agy/manager.ts'
+      - 'desktop/src/main/agy/reporter-plugin.ts'
+      - 'desktop/tests/agy-install-real.test.ts'
+      - 'desktop/tests/agy-install.test.ts'
+      - '.github/workflows/agy-install-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Fake-installer tests (the same code, on this system)
+        run: npx vitest run tests/agy-install.test.ts tests/agy-reporter-plugin.test.ts
+      - name: Real install with Google's installer, and the reporter hook
+        env:
+          AGY_REAL_INSTALL: '1'
+        run: npx vitest run tests/agy-install-real.test.ts --reporter=verbose --testTimeout=720000

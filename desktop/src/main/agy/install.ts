@@ -5,8 +5,8 @@
 // alters Google's program (Terms §6 allow running the unmodified CLI behind another interface; nothing there limits a scripted install).
 // Its SHA-512 check comes from the same server as the program, so it guards against a broken download only; that the program is Google's
 // rests on HTTPS, as for Claude Code's install. The script is downloaded whole (HTTPS only) and then run, so a cut connection runs nothing.
-// WHY Linux only (inAppInstallHere): it has never run on macOS or Windows; those keep Google's install page until a real test there
-// (docs/agy-dependencies.md says what that test must check). The Windows command and its error words are ready for that day.
+// WHY every system Google ships an installer for (inAppInstallHere): each was run for real, unchanged, through this file on GitHub's
+// Windows, macOS (Apple silicon) and Linux runners (tests/agy-install-real.test.ts, workflow agy-install-check; docs/agy-dependencies.md).
 //
 // Where it puts the program (Google's getting-started and troubleshooting pages, and the install scripts themselves, read 2026-12-18):
 //   macOS / Linux: ~/.local/bin/agy           Windows: %LOCALAPPDATA%\agy\bin\agy.exe
@@ -27,8 +27,8 @@ const INSTALL_TIMEOUT_MS = 5 * 60_000;
 
 export type { AgyInstallResult };
 
-/** Where YouCoded offers to install Antigravity itself. Elsewhere it links Google's install page. */
-export function inAppInstallHere(platform: NodeJS.Platform): boolean { return platform === 'linux'; }
+/** Where YouCoded installs Antigravity itself: wherever Google's installer runs. Elsewhere it links Google's install page. */
+export function inAppInstallHere(platform: NodeJS.Platform): boolean { return platform === 'linux' || platform === 'darwin' || platform === 'win32'; }
 
 /** The program's full path in the folder Google's installer uses by default (only the default: `--dir` installs are found on PATH). */
 export function agyInstallPaths(platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string): string[] {

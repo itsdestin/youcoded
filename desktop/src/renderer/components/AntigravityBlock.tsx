@@ -80,7 +80,7 @@ export function AntigravityBlock() {
   } else if (missing) {
     // WHY both halves: the app looks for the program and checks it can run; either failing lands here.
     line = agyInstall.installing ? <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Installing Antigravity…</span> : "Antigravity isn't installed, or can't be run";
-    // WHY two ways: YouCoded installs it itself only where that has been run (Linux for now, status.installHere); elsewhere Google's page.
+    // WHY two ways: YouCoded installs it itself only where that has been run (status.installHere: Linux, macOS, Windows); elsewhere Google's page.
     detail = { text: status?.installHere ? "Installs with Google's own installer. Then sign in here." : 'Install it from Google, then sign in here.' };
   } else if (status) line = "Signed-in state couldn't be read";
   if (status?.testCopy && canSignIn) detail = { text: "This is a test copy of YouCoded, so it can't sign Antigravity in or out. That would change the sign-in for this whole computer." };

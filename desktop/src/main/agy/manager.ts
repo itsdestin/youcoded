@@ -298,8 +298,8 @@ export class AgyManager {
    * WHY refused in a test copy: the program goes into the computer's own folders, exactly what a dev window must not change (account.ts).
    */
   async install(opts: { noticeAccepted?: boolean } = {}): Promise<AgyInstallResult> {
-    // WHY refused outside Linux: it has never run on macOS or Windows (install.ts); their screens link Google's page instead.
-    if (!inAppInstallHere(this.deps.platform ?? process.platform)) return { success: false, error: "YouCoded can't install Antigravity on this system yet. Install it from Google's page." };
+    // WHY refused where Google has no installer (install.ts inAppInstallHere); those screens link Google's page instead.
+    if (!inAppInstallHere(this.deps.platform ?? process.platform)) return { success: false, error: "YouCoded can't install Antigravity on this system. Install it from Google's page." };
     if (this.deps.accountLocked !== false) return { success: false, error: AGY_INSTALL_TEST_COPY_MESSAGE };
     // WHY the notice first, as before a first chat: installing accepts Google's terms (their preamble), which the notice links. Accepted here
     // = remembered for the computer, so it is not asked again before the first chat.
