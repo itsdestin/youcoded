@@ -5,6 +5,8 @@ import { chooseStartMode, type Carried } from './mesh/carried-mode';
 export interface CarriedStartDeps {
   /** Has this device turned on Skip permissions as a standing choice (the Settings default)? Only then may a chat arrive in bypass. */
   bypassAllowed(): Promise<boolean>;
+  /** An assistant chat only: has the person chosen Full auto on this device at least once? */
+  fullAutoAllowed(): boolean;
   /** The mode a new Claude Code chat starts in here (the badge's name), for this folder. */
   claudeDefault(cwd: string | undefined): string;
   /** An assistant chat's remembered mode lives in a per-device file read at resume: set it (a mode) or forget the old one (null). */
@@ -20,7 +22,7 @@ export interface StartOpts { provider?: string; resumeSessionId?: string; cwd?: 
 export async function applyCarriedMode<T extends StartOpts>(opts: T, carried: Carried | null, d: CarriedStartDeps): Promise<T> {
   if (opts.provider === 'shell' || opts.skipPermissions) return opts;
   const native = opts.provider === 'native';
-  const choice = chooseStartMode({ kind: native ? 'native' : 'claude', carried, bypassAllowed: native ? false : await d.bypassAllowed(), deviceDefault: native ? null : d.claudeDefault(opts.cwd) });
+  const choice = chooseStartMode({ kind: native ? 'native' : 'claude', carried, bypassAllowed: native ? false : await d.bypassAllowed(), fullAutoAllowed: native ? d.fullAutoAllowed() : false, deviceDefault: native ? null : d.claudeDefault(opts.cwd) });
   d.log('carried-mode', { kind: native ? 'native' : 'claude', mode: choice.mode, why: choice.why, sealed: carried?.sealed ?? null });
   if (native) {
     // WHY forgotten (not left) when nothing is carried: an assistant chat that lived on this device before has an OLD remembered mode here, which could be looser than the chat's mode now. A chat that has just moved in starts from the mode it came with, or from the preset's own default.

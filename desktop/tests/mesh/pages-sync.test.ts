@@ -156,4 +156,25 @@ describe('pages that live inside a project', () => {
     const store = new PagesStore({ personalRoot: () => null, listProjects: async () => [{ name: 'p1', path: rb }], deviceId: () => 'dev-B', localFallbackDir: () => rb });
     expect((await store.list()).map((p) => p.id)).toContain('project:p1:in-project');
   }, 300_000);
+
+  it('while the older sync still manages Personal, the Pages folder waits (no failure); once it is push-only the folder is carried', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const personal = path.join(tmp('pages-old-'), 'Personal'); const pages = path.join(personal, 'Pages'); fs.mkdirSync(pages, { recursive: true });
+    let twoWay = true;
+    const A = await W.boot('A', { oldSyncTwoWay: async () => twoWay, syncSpacesRoots: async () => [personal] } as never);
+    await A.svc.createSet();
+    await expect(A.svc.syncPersonalPages(pages)).resolves.toBe(false);       // waits: it does not throw at every start
+    twoWay = false;
+    await expect(A.svc.syncPersonalPages(pages)).resolves.toBe(true);
+  }, 120_000);
+
+  it('a .gitignore the person already has gets the pins line added, once, and nothing else of theirs changes', async () => {
+    W = serviceWorld(['A'], { files: true });
+    const a = side('A'); fs.writeFileSync(path.join(a.pages, '.gitignore'), 'notes.tmp');
+    const A = await W.boot('A'); await A.svc.createSet();
+    await A.svc.syncPersonalPages(a.pages); await A.svc.syncPersonalPages(a.pages);
+    const text = fs.readFileSync(path.join(a.pages, '.gitignore'), 'utf8');
+    expect(text.startsWith('notes.tmp\n')).toBe(true);
+    expect(text.split('\n').filter((l) => l === '.pins/').length).toBe(1);
+  }, 120_000);
 });

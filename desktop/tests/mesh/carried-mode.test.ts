@@ -6,14 +6,22 @@ import { claudeStartMode } from '../../src/main/claude-start-mode';
 import { readSettingValue } from '../../src/main/mesh/control/settings';
 
 describe('picking the value to carry', () => {
-  it('uses the sealed mode only for the head the chat was taken over at', () => {
-    const s = { sealedMode: '120:plan', permissionMode: 'auto' };
-    expect(pickCarried(s, 120)).toEqual({ mode: 'plan', sealed: true });
-    // an older seal (another head) never applies; the latest recorded mode is used instead, as an unsealed one
-    expect(pickCarried(s, 90)).toEqual({ mode: 'auto', sealed: false });
+  const LA = '0123456789abcdef0123'; const LB = 'fedcba9876543210ffff';
+  it('uses the sealed mode only for the very seal that was taken over (same lease and same head)', () => {
+    const s = { sealedMode: '0123456789abcdef:120:plan', permissionMode: 'auto' };
+    expect(pickCarried(s, { lease: LA, lines: 120 })).toEqual({ mode: 'plan', sealed: true });
+    // another head, or another lease at the same head, never applies; the latest recorded mode is used instead, as an unsealed one
+    expect(pickCarried(s, { lease: LA, lines: 90 })).toEqual({ mode: 'auto', sealed: false });
+    expect(pickCarried(s, { lease: LB, lines: 120 })).toEqual({ mode: 'auto', sealed: false });
     expect(pickCarried(s, null)).toEqual({ mode: 'auto', sealed: false });
   });
-  it('is nothing when nothing was recorded', () => { expect(pickCarried({}, 5)).toBeNull(); expect(pickCarried({ sealedMode: '5:plan' }, 6)).toBeNull(); });
+  it('a seal that says "none" carries no mode at all, so an older seal at the same head cannot be read (A to B to C)', () => {
+    // A sealed N in bypass; B took the chat without knowing its mode and sealed the same head N with `none`
+    expect(pickCarried({ sealedMode: 'fedcba9876543210:50:none' }, { lease: LB, lines: 50 })).toBeNull();
+    // had B written nothing, A's value would be there, but its lease is not B's: it is refused too
+    expect(pickCarried({ sealedMode: '0123456789abcdef:50:bypass' }, { lease: LB, lines: 50 })).toBeNull();
+  });
+  it('is nothing when nothing was recorded', () => { expect(pickCarried({}, { lease: LA, lines: 5 })).toBeNull(); expect(pickCarried({ sealedMode: '0123456789abcdef:5:plan' }, { lease: LA, lines: 6 })).toBeNull(); });
 });
 
 describe('the caps on a carried mode (Claude Code chats)', () => {
@@ -43,8 +51,12 @@ describe('the caps on a carried mode (Claude Code chats)', () => {
 
 describe('the caps on a carried mode (assistant chats)', () => {
   const base = { kind: 'native' as const, bypassAllowed: false, deviceDefault: null };
+  it('Full auto is never switched on by a chat arriving on a device where the person never chose it, and is carried where they did', () => {
+    expect(chooseStartMode({ ...base, carried: { mode: 'full-auto', sealed: true } })).toEqual({ mode: null, why: 'needs-opt-in' });
+    expect(chooseStartMode({ ...base, fullAutoAllowed: true, carried: { mode: 'full-auto', sealed: true } }).mode).toBe('full-auto');
+    expect(chooseStartMode({ ...base, carried: { mode: 'auto-edit', sealed: true } }).mode).toBe('auto-edit');
+  });
   it('a sealed mode is carried; an unsealed one only when it is the strictest (which is never looser than any default)', () => {
-    expect(chooseStartMode({ ...base, carried: { mode: 'full-auto', sealed: true } }).mode).toBe('full-auto');
     expect(chooseStartMode({ ...base, carried: { mode: 'auto-edit', sealed: false } })).toEqual({ mode: null, why: 'looser-than-default' });
     expect(chooseStartMode({ ...base, carried: { mode: 'ask', sealed: false } }).mode).toBe('ask');
   });
@@ -52,7 +64,7 @@ describe('the caps on a carried mode (assistant chats)', () => {
 
 describe('applying it to the start', () => {
   const deps = (o: Partial<CarriedStartDeps> & { stored?: Array<[string, string | null]> } = {}): CarriedStartDeps => ({
-    bypassAllowed: async () => false, claudeDefault: () => 'auto', setNativeMode: async (id, m) => { o.stored?.push([id, m]); }, log: () => undefined, ...o,
+    bypassAllowed: async () => false, fullAutoAllowed: () => false, claudeDefault: () => 'auto', setNativeMode: async (id, m) => { o.stored?.push([id, m]); }, log: () => undefined, ...o,
   });
   const claude: { provider: string; resumeSessionId: string; cwd: string; skipPermissions: boolean; startMode?: string } = { provider: 'claude', resumeSessionId: 'c1', cwd: '/p', skipPermissions: false };
   it('names the carried mode to Claude Code, and the badge shows it from the first moment', async () => {
@@ -90,7 +102,8 @@ describe('the settings that carry it are read strictly', () => {
     expect(() => readSettingValue('fast', 'on')).toThrow();
     expect(readSettingValue('permissionMode', 'plan')).toBe('plan');
     expect(() => readSettingValue('permissionMode', 'god')).toThrow();
-    expect(readSettingValue('sealedMode', '12:bypass')).toBe('12:bypass');
-    for (const bad of ['bypass', '12:god', ':plan', '12:plan:x', 'x:plan']) expect(() => readSettingValue('sealedMode', bad)).toThrow();
+    expect(readSettingValue('sealedMode', '0123456789abcdef:12:bypass')).toBe('0123456789abcdef:12:bypass');
+    expect(readSettingValue('sealedMode', '0123456789abcdef:12:none')).toBe('0123456789abcdef:12:none');
+    for (const bad of ['bypass', '12:bypass', '0123456789abcdef:12:god', ':plan', '0123456789abcdef:12:plan:x', 'zz:plan']) expect(() => readSettingValue('sealedMode', bad)).toThrow();
   });
 });

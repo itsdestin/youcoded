@@ -668,9 +668,11 @@ export function registerIpcHandlers(
     // WHY (Destin, 2026-12-18: "keep its permission settings"): a chat that was just taken over from another device starts in the mode it had, within the caps in mesh/carried-mode.ts (never switching on Skip permissions by itself, never looser than a new chat here when nothing was sealed).
     if (opts.resumeSessionId && opts.provider !== 'shell') {
       try {
-        const carried = await activeMeshUi()?.carriedMode(`${opts.provider === 'native' ? 'native' : 'claude-code'}:${opts.resumeSessionId}`) ?? null;
+        // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
+        const ui = activeMeshUi(); const carried = ui ? await ui.carriedMode(ui.chatKeyFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId)) : null;
         if (carried) opts = await applyCarriedMode(opts, carried, {
           bypassAllowed: async () => (await readDefaults()).skipPermissions === true,
+          fullAutoAllowed: () => nativeHost.hasChosenFullAuto(),
           claudeDefault: (cwd) => claudeStartMode(false, projectDefaultMode(cwd) ?? userDefaultMode()).badge,
           setNativeMode: (id, mode) => nativeHost.setStartMode(id, mode as NativePermissionMode | null),
           log: (what, f) => log('INFO', 'IPC', what, f),
@@ -699,7 +701,7 @@ export function registerIpcHandlers(
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
     if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
     // WHY (Destin, 2026-12-18, effort and Fast mode are per chat): a chat that starts again gets its own back once Claude Code has started (see the SessionStart handler below)
-    if (info.provider === 'claude' && opts.resumeSessionId) restoreModesFor.set(info.id, opts.resumeSessionId);
+    if (info.provider === 'claude' && opts.resumeSessionId) restoreModesFor.set(info.id, (activeMeshUi()?.chatKeyFor('claude-code', opts.resumeSessionId) ?? `claude-code:${opts.resumeSessionId}`).slice('claude-code:'.length));   // WHY the chat's id, not the placed file's (see chatKeysFor)
     if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.

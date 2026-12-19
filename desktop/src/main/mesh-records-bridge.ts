@@ -15,7 +15,7 @@ import { onLocalRecordChange, type RecordChange } from './conversations/record-c
 import { applyRemoteTag, readTagsForImport } from './conversations/tag-registry';
 import { applyRemoteProject, readProjectsForImport } from './sync-spaces/project-registry';
 import { repoNameForSpace } from './sync-spaces/space-manager';
-import { projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
+import { cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
 import type { ConversationStore } from './conversations/conversation-store';
@@ -91,7 +91,8 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     const p = chatParts(chat); const store = d.store(); if (!p || !store) return;
     const note = (await mesh.settingsOf(chat)).note; if (typeof note !== 'string') return;
     const rec = await store.get(p.provider, p.id);
-    if (!rec || rec.note === note) return;
+    // WHY also the cleaned form (2026-12-19): the Mesh may hold the person's note in its stored form (line breaks normalised); that is the same note, so the file is left alone
+    if (!rec || rec.note === note || cleanedSetting('note', rec.note) === note) return;
     await store.setNote(p.provider, p.id, note);
     d.refreshed?.('notes');
   }

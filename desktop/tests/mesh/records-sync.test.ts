@@ -245,3 +245,33 @@ describe('effort and Fast mode of a chat', () => {
     expect(sides.A.modes[SESSION]).toEqual({ effort: 'max', fast: false });
   }, 180_000);
 });
+
+describe('the person\'s own text comes out of the Mesh exactly as it went in', () => {
+  // joiner emoji, Arabic and Hebrew with direction marks, and runs of spaces: each is what a person really writes
+  const TEXTS = ['👩\u200D💻 plans', 'مرحبا\u200F بالعالم 123', 'שלום\u200E עולם', 'a   b    c  d', 'line one\n\n  indented\tline'];
+  const filesOf = (n: string): Record<string, string> => { const d = path.join(sides[n].personal, 'Tags'); return Object.fromEntries(fs.readdirSync(d).filter((f) => f.endsWith('.json')).map((f) => [f, fs.readFileSync(path.join(d, f), 'utf8')])); };
+  it('tags and notes arrive unchanged on the other device, nothing is rewritten, and the next start adds no entry', async () => {
+    await twoDevices();
+    const labels = TEXTS.slice(0, 4);
+    for (const l of labels) await as('A', () => sides.A.tags.create(l, 'tag-gray'));
+    await W.until(async () => (await tagLabels('B')).length === labels.length, 'the tags reach B', 30_000);
+    expect((await sides.B.tags.list()).map((t) => t.label).sort()).toEqual([...labels].sort());
+    // a note with every kind of text
+    const d = path.join(W.devs.A.claudeDir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, `${SESSION}.jsonl`), Buffer.concat([cc.user('plan', { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION })]));
+    await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => await W.devs.B.svc.knowsChat(CHAT), 'B knows the chat', 20_000);
+    for (const n of ['A', 'B']) await sides[n].store.upsert({ id: SESSION, provider: 'claude', projectName: 'p', originalPath: '/p', title: 'plan', lastActive: new Date().toISOString() });
+    const note = TEXTS.join('\n');
+    await as('A', async () => { await sides.A.store.setNote('claude', SESSION, note); await W.devs.A.svc.setSetting(CHAT, 'note', note); });
+    await W.until(async () => (await sides.B.store.get('claude', SESSION))?.note === note, 'the note reaches B', 30_000);
+    expect((await sides.B.store.get('claude', SESSION))?.note).toBe(note);
+    // both devices start again: no file is rewritten and no entry is added
+    const before = { A: filesOf('A'), B: filesOf('B') }; 
+    await W.stop('A'); await reboot('A'); await W.stop('B'); await reboot('B');
+    await W.elapse?.(20_000);
+    expect(filesOf('A')).toEqual(before.A); expect(filesOf('B')).toEqual(before.B);
+    expect(sides.A.wrote).toBe(0); expect(sides.B.wrote).toBe(0);   // (each start makes a fresh side that counts what the import writes: nothing)
+    expect((await sides.A.store.get('claude', SESSION))?.note).toBe(note);
+  }, 300_000);
+});

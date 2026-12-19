@@ -43,6 +43,11 @@ export class PermissionModeStore {
     return VALID.includes(mode) ? mode : null;
   }
 
+  /** Has the person ever put a chat on this device into Full auto? WHY (2026-12-19, review): Full auto has a first-time warning that is remembered by the window (not readable here), so this is the main-process evidence that the person chose it here at least once; a chat arriving from another device may not turn it on by itself (carried-mode.ts). */
+  hasFullAuto(): boolean {
+    try { return Object.values(modesOf(this.home.readJson(FILE))).includes('full-auto'); } catch { return false; /* benign: nothing readable = no evidence = the cap applies */ }
+  }
+
   /** Forget the saved mode for this conversation (a chat that moved in from another device starts from the preset's default, not from an older mode this device once held for it). */
   async clear(sessionId: string): Promise<void> {
     await this.home.mutateJson(FILE, (current) => {

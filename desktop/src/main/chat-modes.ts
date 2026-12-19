@@ -100,15 +100,20 @@ export interface RestoreDeps {
   wait(ms: number): Promise<void>;
 }
 /**
- * Re-apply a chat's own effort and Fast mode after it started again. Waits while the terminal is held by a question (up to about 15 seconds), never types over one.
- * Returns what happened, for the log: 'nothing' (the chat has no value that differs), 'sent', or 'gave-up' (the terminal stayed busy; the chat keeps Claude Code's own values and the chip, which shows the recorded ones, is then not true until the next change: said in the log, never guessed).
+ * Re-apply a chat's own effort and Fast mode after it started again.
+ * WHY each command waits for the message box on its own (2026-12-19, review): `blocked()` is true unless the computer POSITIVELY reads the message box as the focus (session-screens.ts queueInputBlock), so a resume menu, a trust
+ * prompt, a question or a half-typed message all hold it, and the Enter of a command can never answer one. It is asked again before EVERY command (the first one can itself change what is on screen), and the wait is long (about two
+ * minutes in all, a trust prompt waits for a person) because the SessionStart report arrives before Claude Code draws its first prompt.
+ * Returns what happened, for the log: 'nothing' (no value that differs), 'sent', or 'gave-up' (the terminal never became free; the chat keeps Claude Code's own values until the next change: said in the log, never guessed).
  */
-export async function restoreChatModes(d: RestoreDeps): Promise<'nothing' | 'sent' | 'gave-up'> {
+export async function restoreChatModes(d: RestoreDeps, tries = 120, stepMs = 1000): Promise<'nothing' | 'sent' | 'gave-up'> {
   const cmds = commandsAtStart(await chatModesOf(d.conversationId), await deviceModes());
   if (cmds.length === 0) return 'nothing';
-  for (let i = 0; i < 10; i++) {
-    if (!d.blocked()) { for (const c of cmds) if (!d.send(c)) return 'gave-up'; return 'sent'; }
-    await d.wait(1500);
+  let left = tries;
+  for (const c of cmds) {
+    while (d.blocked()) { if (--left <= 0) return 'gave-up'; await d.wait(stepMs); }
+    if (!d.send(c)) return 'gave-up';
+    await d.wait(300);   // let the screen show the command's own result before the next one is judged
   }
-  return 'gave-up';
+  return 'sent';
 }

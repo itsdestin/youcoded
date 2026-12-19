@@ -2677,6 +2677,8 @@ export class NativeSessionHost extends EventEmitter {
     return mode;
   }
 
+  /** Has the person ever chosen Full auto on this device (see PermissionModeStore.hasFullAuto)? */
+  hasChosenFullAuto(): boolean { return this.modeStore?.hasFullAuto() === true; }
   /**
    * Before a chat that moved in from another device resumes here: set the mode it resumes in (saved like a chip choice), or, with null, forget any older mode this device held for it so the preset's own default applies.
    * WHY (carried-start.ts): the saved mode is per device, so one left over from when the chat last lived here could be looser than the mode the chat has now.

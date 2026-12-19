@@ -84,10 +84,17 @@ describe('what a chat that starts again is given', () => {
     await applyChatModes('c1', { effort: 'low', fast: true });
     const sent: string[] = []; let busy = 3; const waited: number[] = [];
     const r = await restoreChatModes({ conversationId: 'c1', blocked: () => busy-- > 0, send: (t) => { sent.push(t); return true; }, wait: async (ms) => { waited.push(ms); } });
-    expect(r).toBe('sent'); expect(sent).toEqual(['/effort low\r', '/fast on\r']); expect(waited.length).toBe(3);
+    expect(r).toBe('sent'); expect(sent).toEqual(['/effort low\r', '/fast on\r']); expect(waited.filter((w) => w === 1000).length).toBe(3);
     const none: string[] = [];
-    expect(await restoreChatModes({ conversationId: 'c1', blocked: () => true, send: (t) => { none.push(t); return true; }, wait: async () => undefined })).toBe('gave-up');
+    expect(await restoreChatModes({ conversationId: 'c1', blocked: () => true, send: (t) => { none.push(t); return true; }, wait: async () => undefined }, 5)).toBe('gave-up');
     expect(none).toEqual([]);
     expect(await restoreChatModes({ conversationId: 'unknown', blocked: () => false, send: () => true, wait: async () => undefined })).toBe('nothing');
+  });
+  it('asks again before EACH command: a screen that appears after the first one holds the second', async () => {
+    await applyChatModes('c1', { effort: 'low', fast: true });
+    const sent: string[] = []; let screen = false;
+    const r = await restoreChatModes({ conversationId: 'c1', blocked: () => screen, send: (t) => { sent.push(t); screen = true; return true; }, wait: async () => undefined }, 3);
+    expect(sent).toEqual(['/effort low\r']);            // the second never went in over the screen the first one left
+    expect(r).toBe('gave-up');
   });
 });

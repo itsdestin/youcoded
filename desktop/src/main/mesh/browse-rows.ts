@@ -34,7 +34,14 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null,
   const tagsOf = (f: MeshChatFact): string[] => Object.entries(f.flags ?? {}).filter(([k, v]) => k.startsWith('tag:') && v).map(([k]) => k.slice(4));
   const withFlags = (s: PastSession, f: MeshChatFact): PastSession['flags'] => (!f.isThisDevice && f.flags ? { ...s.flags, ...reserved(f) } : s.flags);
   // a chat that runs on another device is tagged THERE: its tags replace this device's own record of them, exactly as its pin/complete do
-  const withTags = (s: PastSession, f: MeshChatFact): { tags?: string[] } => (!f.isThisDevice && f.flags ? { tags: tagsOf(f) } : s.tags ? { tags: s.tags } : {});
+  // WHY the log's tag keys are used only when the log has one, never in place of this device's tags when it has none (2026-12-19, review): `flags` is always an object for a Mesh chat, so replacing tags whenever it existed wiped every tag the person had put on a chat hosted elsewhere before
+  // the Mesh knew them. Once the log holds at least one tag key for the chat (the one-time import writes the tags a device already had into it) the log's tags are the truth; a chat with no tag key keeps what this device had.
+  const withTags = (s: PastSession, f: MeshChatFact): { tags?: string[] } => {
+    if (f.isThisDevice || !f.flags) return s.tags ? { tags: s.tags } : {};
+    const keys = Object.entries(f.flags).filter(([k]) => k.startsWith('tag:'));
+    if (keys.length === 0) return s.tags ? { tags: s.tags } : {};
+    return { tags: keys.filter(([, v]) => v).map(([k]) => k.slice(4)) };
+  };
   const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); const f = byId.get(s.sessionId) ?? localFact(s); const flags = withFlags(s, f); 
     // WHY the time is the message's own time (review S4), never when the lines reached this device: a freshly paired device would list every chat as just used. Size is the held bytes scaled by the lines still to come (an estimate: other devices announce lines, not bytes).
     // WHY the figures come from the facts when the chat runs on ANOTHER device (live run 13): this device's own file for it is a leftover (an older, shorter or longer copy), and the row would show different numbers here than on the device that runs it. The row says what Resume
