@@ -13,6 +13,8 @@ import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-c
 import { getCapabilities, isAndroid } from '../platform';
 import FolderSwitcher from './FolderSwitcher';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
+import { NO_FOLDER_CWD } from '../../shared/no-folder';
+import { inPhoneApp } from '../device';
 import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './RuntimeBinding';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import { packSessions, PILL_GAP, type SessionMeasurement, type PackResult } from './header/pack-sessions';
@@ -515,7 +517,9 @@ export default function SessionStrip({
   }, []);
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {
-    setNewCwd(defaultProjectFolder || '');
+    // WHY "No folder" on a phone (iPhone sweep F-7): the phone's first session opens on "No folder" (App.tsx openWelcomeForm); this form
+    // opened on "Select folder…", an unexplained empty choice with Create still enabled.
+    setNewCwd(defaultProjectFolder || (inPhoneApp() ? NO_FOLDER_CWD : ''));
     setDangerous(defaultSkipPermissions || false);
     setNewModel(defaultModel || 'sonnet');
     // The saved default, whatever provider it names — through the
