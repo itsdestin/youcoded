@@ -511,7 +511,7 @@ function PresetSelector({ selectedId, onSelect, customName }: {
 }
 
 /** A single sound category section within the popout */
-function SoundCategorySection({ category, label, description, dotColor }: {
+export function SoundCategorySection({ category, label, description, dotColor }: {
   category: SoundCategory;
   label: string;
   description: string;
@@ -585,8 +585,9 @@ function SoundCategorySection({ category, label, description, dotColor }: {
             onSelect={handleSelect}
             customName={customName}
           />
-          {/* Custom sound controls */}
-          <div className="flex items-center gap-2 mt-2">
+          {/* Custom sound controls. WHY gated on openInOs: the picker is the computer's own dialog; the phone has none
+              (the button answered nothing). Same cell as the device table's file-pickers row. */}
+          {getCapabilities().openInOs && <div className="flex items-center gap-2 mt-2">
             <Button variant="secondary" size="sm" onClick={handlePickCustom}>
               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -606,7 +607,7 @@ function SoundCategorySection({ category, label, description, dotColor }: {
                 Remove
               </Button>
             )}
-          </div>
+          </div>}
         </>
       )}
     </section>
