@@ -584,12 +584,6 @@ export const NOTICE_CATALOGUE: PracticeNotice[] = [
   "untilClosed": true
  },
  {
-  "id": "password-blocked",
-  "text": "Your assistant can't do things that need your computer's password right now. Try quitting YouCoded and opening it again.",
-  "button": null,
-  "untilClosed": true
- },
- {
   "id": "tailscale-only",
   "text": "YouCoded only connects to your computer over Tailscale, and this address isn’t one. Turn on Tailscale on both devices and add the computer again using its Tailscale address.",
   "button": null,

@@ -1,5 +1,4 @@
-// linux-relaunch.ts — how the app starts itself again after a restart (card #370), and the one-time heads-up for a
-// copy that an OLDER version restarted the broken way.
+// linux-relaunch.ts — how the app starts itself again after a restart (card #370).
 //
 // WHY not plain app.relaunch() on Linux: Electron starts the new copy through a helper process, and Chromium marks that
 // helper "no new privileges". The mark is permanent and inherited, so the restarted app and everything it runs (chats,
@@ -8,7 +7,6 @@
 // Windows and Mac have no such mark and keep app.relaunch().
 import { app } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
-import fs from 'fs';
 import path from 'path';
 import { log } from './logger';
 
@@ -99,31 +97,5 @@ export function relaunchApp(overrides: Partial<RelaunchDeps> = {}): void {
   }
 }
 
-// ─── The one-time heads-up ──────────────────────────────────────────────────
-
-/** Does /proc/<pid>/status say this process may never gain privileges (so no password prompt can work)? */
-export function hasNoNewPrivs(status: string): boolean {
-  return /^NoNewPrivs:\s*1\s*$/m.test(status);
-}
-
-let noticeAsked = false;
-
-/**
- * True once ever per install, and only when this copy cannot ask for the password. It exists for the update that
- * BRINGS this fix: that restart is still done by the old version, so its copy is marked one last time.
- * WHY once ever: someone who runs the app inside a locked-down sandbox carries the mark on purpose, and reopening will
- * not clear it; they must not be told on every start.
- */
-export async function takePasswordBlockedNotice(o: { platform?: NodeJS.Platform; statusPath?: string; markerPath?: string } = {}): Promise<boolean> {
-  if ((o.platform ?? process.platform) !== 'linux' || noticeAsked) return false;
-  noticeAsked = true; // a second window or a reload does not repeat it
-  try {
-    if (!hasNoNewPrivs(await fs.promises.readFile(o.statusPath ?? '/proc/self/status', 'utf8'))) return false;
-    // 'wx' = create only: it fails if the marker is already there, which means "already told".
-    await fs.promises.writeFile(o.markerPath ?? path.join(app.getPath('userData'), 'password-blocked-notice-shown'), '', { flag: 'wx' });
-    return true;
-  } catch { return false; }
-}
-
 /** Tests only. */
-export function resetLinuxRelaunchForTests(): void { waiting = null; noticeAsked = false; }
+export function resetLinuxRelaunchForTests(): void { waiting = null; }

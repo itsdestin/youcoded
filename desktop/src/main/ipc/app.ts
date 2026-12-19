@@ -8,7 +8,6 @@ import { app } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import type { AttentionReport, AttentionSummary } from '../../shared/types';
 import { requestRestart } from '../app-restart';
-import { takePasswordBlockedNotice } from '../linux-relaunch';
 import { loadConfigSync, writeConfig, getAppliedAtLaunch, getCachedGpu } from '../performance-config';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { claimDrawingOffer, drawingWithoutGpu } from '../drawing-status';
@@ -32,8 +31,6 @@ export const appChannels: MainChannelDef[] = [
   // WHY quit, not exit (Office fix round 6, I-B): exit() skipped before-quit, so open Office documents were never saved
   // or asked about. See app-restart.ts.
   defineChannel({ name: IPC.APP_RESTART, kind: 'handle', desktopOnly: true, handler: () => { requestRestart(() => app.quit()); } }),
-  // Linux, once ever: this copy cannot ask for the computer's password (linux-relaunch.ts, card #370).
-  defineChannel({ name: IPC.APP_PASSWORD_BLOCKED, kind: 'handle', desktopOnly: true, handler: () => takePasswordBlockedNotice() }),
 
   // Settings → Performance reads/writes ~/.claude/youcoded-performance.json. The Chromium force-{high,low}-power-gpu
   // switch is applied at module load in main.ts (it cannot change at runtime), so set-config only persists the value —

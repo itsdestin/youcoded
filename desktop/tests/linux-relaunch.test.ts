@@ -7,8 +7,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-vi.mock('electron', () => ({ app: { relaunch: vi.fn(), getPath: () => os.tmpdir() } }));
-import { hasNoNewPrivs, linuxRestartCommand, relaunchApp, resetLinuxRelaunchForTests, takePasswordBlockedNotice } from '../src/main/linux-relaunch';
+vi.mock('electron', () => ({ app: { relaunch: vi.fn() } }));
+import { linuxRestartCommand, relaunchApp, resetLinuxRelaunchForTests } from '../src/main/linux-relaunch';
 
 let dir: string;
 beforeEach(() => { resetLinuxRelaunchForTests(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'linux-relaunch-')); });
@@ -101,30 +101,6 @@ describe.runIf(process.platform === 'linux')('the real helper', () => {
       await vi.waitFor(() => expect(fs.existsSync(out)).toBe(true));
       expect(fs.readFileSync(out, 'utf8')).toBe("a b|it's; $HOME|");
     } finally { fs.closeSync(leaked); old.kill('SIGKILL'); helper?.kill('SIGKILL'); }
-  });
-});
-
-describe('the one-time heads-up', () => {
-  const opts = (mark: 0 | 1) => {
-    const statusPath = path.join(dir, 'status');
-    fs.writeFileSync(statusPath, `Name:\tyoucoded\nNoNewPrivs:\t${mark}\nSeccomp:\t0\n`);
-    return { platform: 'linux' as const, statusPath, markerPath: path.join(dir, 'marker') };
-  };
-  it('shows once ever for a blocked copy, not again in a second window or on the next start', async () => {
-    expect(await takePasswordBlockedNotice(opts(1))).toBe(true);
-    expect(await takePasswordBlockedNotice(opts(1))).toBe(false);
-    resetLinuxRelaunchForTests(); // the next start
-    expect(await takePasswordBlockedNotice(opts(1))).toBe(false);
-  });
-  it('never shows for a copy that can ask, nor off Linux, and leaves nothing behind', async () => {
-    expect(await takePasswordBlockedNotice(opts(0))).toBe(false);
-    resetLinuxRelaunchForTests();
-    expect(await takePasswordBlockedNotice({ ...opts(1), platform: 'win32' })).toBe(false);
-    expect(fs.existsSync(path.join(dir, 'marker'))).toBe(false);
-  });
-  it('reads only the exact mark', () => {
-    expect(hasNoNewPrivs('NoNewPrivs:\t1\n')).toBe(true);
-    expect(hasNoNewPrivs('NoNewPrivs:\t0\nCapEff:\t1\n')).toBe(false);
   });
 });
 

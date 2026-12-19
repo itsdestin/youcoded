@@ -474,7 +474,6 @@ export const IPC = {
   PERFORMANCE_DRAWING: 'performance:drawing',
   PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
-  APP_PASSWORD_BLOCKED: 'app:password-blocked',
   // The Browser (2026-10-13; spec docs/archive/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
   // every handle/on entry is desktopOnly and refused on a phone. Pushes: BROWSER_STATE_CHANGED (one conversation's
   // state, to every window), BROWSER_FRAME (a live picture, ONLY to the window watching that conversation),
@@ -1443,8 +1442,6 @@ interface ClaudeApi {
   // can reuse the same generic restart channel.
   app: {
     restart: () => Promise<void>;
-    /** Linux, once ever: true when this copy cannot ask for the computer's password (card #370). */
-    takePasswordBlocked: () => Promise<boolean>;
   };
   // Native capability is a plain handshake/preload flag; Electron defaults on unless YOUCODED_NATIVE=0.
   native: {
