@@ -89,7 +89,7 @@ export class LiveMeter {
     await this.settle();
     const bodyText = typeof init?.body === 'string' ? init.body : '';
     let body: any = {};
-    try { body = JSON.parse(bodyText); } catch { /* an unparseable body is still metered by its length */ }
+    try { body = JSON.parse(bodyText); } catch { /* benign: an unparseable body is still metered by its length */ }
     const { prices } = this.o;
     const maxTokens = [body.max_tokens, body.max_completion_tokens].find((n) => typeof n === 'number' && n > 0) ?? this.o.modelOutputMax;
     const inEstimate = Math.ceil(bodyText.length / CHARS_PER_TOKEN_PESSIMISTIC);
@@ -169,7 +169,7 @@ export class LiveMeter {
       const payload = line.slice(5).trim();
       if (!payload || payload === '[DONE]') return;
       let j: any;
-      try { j = JSON.parse(payload); } catch { return; }
+      try { j = JSON.parse(payload); } catch { return; } // benign: a stream line that is not JSON carries no usage or error to record
       if (j?.error) rec.errorText = redact(JSON.stringify(j.error).slice(0, 2_000), this.o.secrets);
       if (typeof j?.provider === 'string') rec.servedBy = j.provider;
       const u = j?.usage;
@@ -205,7 +205,7 @@ export class LiveMeter {
           const outEstimate = Math.ceil((rec.contentChars + rec.reasoningChars + rec.toolCallChars) / CHARS_PER_TOKEN_PESSIMISTIC);
           if (this.spent + inputUsd + outEstimate * prices.outPerToken > this.o.maxUsd) {
             finalize();
-            reader.cancel().catch(() => {});
+            reader.cancel().catch(() => {}); // benign: the stream is being cut off at the spending cap; a failed cancel leaves nothing to bill
             this.stopped ??= `cut off mid-answer at the cap: about $${(inputUsd + outEstimate * prices.outPerToken).toFixed(4)} streamed by this request`;
             this.o.onStop?.(this.stopped);
             controller.error(new BudgetStop(this.stopped));
@@ -214,7 +214,7 @@ export class LiveMeter {
         }
         controller.enqueue(value);
       },
-      cancel: async (reason) => { finalize(); await reader.cancel(reason).catch(() => {}); },
+      cancel: async (reason) => { finalize(); await reader.cancel(reason).catch(() => {}); }, // benign: the reader asked to stop; an upstream already closed needs no cancelling
     });
     return new Response(body2, { status: res.status, statusText: res.statusText, headers: res.headers });
   }

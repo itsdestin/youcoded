@@ -342,7 +342,7 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
   const meter = new LiveMeter({
     realFetch, prices: info.prices, maxUsd: cfg.maxUsd, modelOutputMax: info.maxOutputTokens ?? 32_000, maxRequests: spec.maxRequests,
     inflightGuard: spec.inflightGuard, secrets: [env.apiKey],
-    onStop: () => { try { session?.interrupt(); } catch { /* the session may already be over */ } },
+    onStop: () => { try { session?.interrupt(); } catch { /* benign: the session may already be over; stopping it twice changes nothing */ } },
   });
   const originalFetch = globalThis.fetch;
   globalThis.fetch = meter.fetch;   // WHY global: the registry's OpenRouter branch reads `fetch` when it builds the model, so this is how production code is metered unchanged.
@@ -431,8 +431,8 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
     return { ...base, verdict, notes };
   } finally {
     globalThis.fetch = originalFetch;
-    try { session?.destroy(); } catch { /* already gone */ }
-    try { probeControl?.kill(); } catch { /* already gone */ }
+    try { session?.destroy(); } catch { /* benign: cleanup after the run; a session already gone needs no destroying */ }
+    try { probeControl?.kill(); } catch { /* benign: cleanup after the run; the probe may have exited already */ }
     if (needleFile) fs.rmSync(needleFile, { force: true });
     fs.rmSync(cwd, { recursive: true, force: true });
   }
