@@ -26,7 +26,7 @@ import { notifySignedOut } from '../social-handlers';
 import { clearArcadeCache } from '../arcade-handlers';
 import { reconcileInstalls, type InstalledSkillSource } from '../install-reconcile';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { returnToApp } from '../headless/host-bridge';
+import { returnToApp, hostOs } from '../headless/host-bridge';
 import { startSigninListener, type SigninListener } from '../signin-loopback';
 import { backendDeviceNoun } from '../device-noun';
 
@@ -263,7 +263,9 @@ export async function saveExport(data: unknown): Promise<{ path: string } | { ca
   const stamp = new Date().toISOString().slice(0, 10);
   const name = `youcoded-account-export-${stamp}.json`;
   const body = JSON.stringify(data, null, 2);
-  if (process.env.YOUCODED_HEADLESS_PORT) {
+  // WHY iOS only: Android's host (BackendService.kt) has no 'openPath', so this path would only error there; it keeps
+  // the save-dialog route exactly as before.
+  if (hostOs() === 'ios') {
     const file = path.join(app.getPath('temp'), name);
     await fs.promises.writeFile(file, body, 'utf8');
     const err = await shell.openPath(file);
