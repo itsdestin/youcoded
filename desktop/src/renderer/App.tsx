@@ -3672,6 +3672,9 @@ function AppInner() {
   }, []);
 
   const autoOpenedWelcome = useRef(false);
+  // WHY reopened at once on a phone: its first-chat screen IS the form, so closing it after Create (above) must not leave the
+  // phone on the desktop's New session / Resume buttons if the start then fails. The form's own hooks key off welcomeFormOpen.
+  useEffect(() => { if (phoneFirstSession && !welcomeFormOpen) setWelcomeFormOpen(true); }, [phoneFirstSession, welcomeFormOpen]);
   useEffect(() => {
     // Not while a phone is still catching up: the screen it would open over is about to fill
     // with real conversations, and this effect only ever fires once.
@@ -4433,8 +4436,7 @@ function AppInner() {
                           welcomeRuntime === 'native' ? (welcomeNb.effectiveBinding ?? undefined) : undefined,
                           welcomeRuntime === 'native' ? welcomePreset : undefined,
                         );
-                        // WHY stays open on a phone: its first-chat screen is the form; closing it fell back to the desktop's New session / Resume buttons if the start failed.
-                        if (!phoneFirstSession) setWelcomeFormOpen(false);
+                        setWelcomeFormOpen(false);
                         // Reset to the remembered default, NOT the literal 'claude' --
                         // otherwise a ChatGPT-only install's default would last one
                         // session (review R2-3). The saved default then goes back on
