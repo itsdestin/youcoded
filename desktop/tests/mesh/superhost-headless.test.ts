@@ -1,6 +1,8 @@
 // The headless side of a super-host: the start-at-login unit (temp folders ONLY, systemctl is never called), the secret-store gate, the platform word,
 // the command line, and pairing a box with no screen (real services over the stand-in relay; the matching number is checked on the screen device).
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hostOs } from '../../src/main/headless/host-os';
@@ -173,6 +175,28 @@ describe('pairing a box with no screen', () => {
     await expect(startControlSocket(box, f)).rejects.toThrow('control-path-not-a-socket');
     expect(fs.readFileSync(f, 'utf8')).toBe('precious');
   });
+
+  it('a control socket that something still answers on is not taken over, a left-over one is, and a socket that never answers times out', async () => {
+    const box = await mk('Pi', true);
+    const d = tmp('sock3-'); const f = path.join(d, 'control.sock');
+    const first = await startControlSocket(box, f);
+    await expect(startControlSocket(box, f)).rejects.toThrow('control-socket-in-use');
+    expect(await socketTarget(f).status()).toMatchObject({ keeper: true });          // the first one is untouched
+    await first.close();
+    // a socket file nobody listens on (a killed run): replaced
+    const killed = spawn(process.execPath, ['-e', `require('net').createServer().listen(process.argv[1], () => console.log('up'))`, f], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise<void>((r) => killed.stdout.once('data', () => r()));
+    killed.kill('SIGKILL'); await new Promise<void>((r) => killed.once('exit', () => r()));
+    expect(fs.lstatSync(f).isSocket()).toBe(true);                                   // the file is still there, nobody answers on it
+    const again = await startControlSocket(box, f);
+    await again.close();
+    // something that accepts and says nothing: the call gives up instead of hanging
+    const mute = net.createServer(() => undefined); const g = path.join(d, 'mute.sock'); await new Promise<void>((r) => mute.listen(g, r));
+    const t0 = Date.now();
+    await expect(socketTarget(g).status()).rejects.toThrow('superhost-not-responding');
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    mute.close();
+  }, 30_000);
 
   describe('setup, the one command', () => {
     const mkBox = async (): Promise<MeshService> => {

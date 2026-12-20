@@ -41,13 +41,21 @@ export function serviceTarget(svc: MeshService, onQuit: () => void = () => undef
   };
 }
 
+const CALL_MS = 30_000;
+const STATUS_MS = 3_000;
+
 export async function startControlSocket(svc: MeshService, sockPath: string, onQuit?: () => void): Promise<{ close(): Promise<void> }> {
   const dir = path.dirname(sockPath);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.promises.chmod(dir, 0o700);
   // a socket left by a killed run is removed; anything else at that path is NOT ours to delete
   const st = await fs.promises.lstat(sockPath).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; /* nothing there: the normal first start */ throw e; });
-  if (st) { if (!st.isSocket()) throw new Error('control-path-not-a-socket'); await fs.promises.unlink(sockPath); }
+  if (st) {
+    if (!st.isSocket()) throw new Error('control-path-not-a-socket');
+    // WHY asked first (review): unlinking a socket that another running super-host still answers on would silently take its control line away. Only a socket nobody answers on is left over from a killed run.
+    if (await somethingAnswers(sockPath)) throw new Error('control-socket-in-use');
+    await fs.promises.unlink(sockPath);
+  }
   const target = serviceTarget(svc, onQuit);
   const server = net.createServer((c) => {
     let buf = '';
@@ -68,6 +76,17 @@ export async function startControlSocket(svc: MeshService, sockPath: string, onQ
   return { close: () => new Promise<void>((r) => server.close(() => { fs.promises.unlink(sockPath).catch(() => undefined /* benign: already gone */).finally(r); })) };
 }
 
+/** Does a program accept a connection at this socket path right now? A refusal, a missing file or a silence of 2 seconds all count as "no" for a stale file, EXCEPT that a socket which accepts is yes. */
+function somethingAnswers(sockPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const c = net.connect(sockPath);
+    const done = (yes: boolean): void => { clearTimeout(t); c.destroy(); resolve(yes); };
+    const t = setTimeout(() => done(false), 2_000);
+    c.once('connect', () => done(true));
+    c.once('error', () => done(false)); // benign: refused or gone means nobody is listening
+  });
+}
+
 async function answer(t: PairTarget, line: string): Promise<Record<string, unknown>> {
   let q: { cmd?: unknown; code?: unknown };
   try { q = JSON.parse(line) as typeof q; } catch { return { ok: false, error: 'bad-request' }; }
@@ -81,15 +100,18 @@ async function answer(t: PairTarget, line: string): Promise<Record<string, unkno
 
 /** The same three calls, over the socket (what `youcoded-superhost pair` uses against a running backend). */
 export function socketTarget(sockPath: string): PairTarget {
-  const call = (req: object): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
+  // WHY a time limit on every call (review): a socket that accepts and never answers must not hang setup or status; a status look is quick, the others get longer
+  const call = (req: object, ms = CALL_MS): Promise<Record<string, unknown>> => new Promise((resolve, reject) => {
     const c = net.connect(sockPath);
+    const timer = setTimeout(() => { c.destroy(); reject(new Error('superhost-not-responding')); }, ms); timer.unref?.();
+    c.on('close', () => clearTimeout(timer));
     let buf = '';
     c.on('connect', () => c.write(JSON.stringify(req) + '\n'));
     c.on('data', (d) => { buf += d.toString('utf8'); const i = buf.indexOf('\n'); if (i >= 0) { c.end(); try { resolve(JSON.parse(buf.slice(0, i)) as Record<string, unknown>); } catch (e) { reject(e); } } });
     c.on('error', () => reject(new Error('superhost-not-running')));
   });
   return {
-    status: async () => (await call({ cmd: 'status' })) as unknown as Awaited<ReturnType<PairTarget['status']>>,
+    status: async () => (await call({ cmd: 'status' }, STATUS_MS)) as unknown as Awaited<ReturnType<PairTarget['status']>>,
     join: async (code) => (await call({ cmd: 'join', code })) as unknown as Awaited<ReturnType<PairTarget['join']>>,
     joinStatus: async () => (await call({ cmd: 'join-status' })) as unknown as Awaited<ReturnType<PairTarget['joinStatus']>>,
     makeSuperHost: async () => (await call({ cmd: 'make-super-host' })) as unknown as Awaited<ReturnType<PairTarget['makeSuperHost']>>,
