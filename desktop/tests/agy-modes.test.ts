@@ -57,7 +57,7 @@ function rig(scripts: string[], store = new AgyStore(fs.mkdtempSync(path.join(tm
   managers.push(manager);
   const configs = () => sides.flatMap((s) => (s.kind === 'config' ? [s as unknown as AgyConfigState] : []));
   const rigged = {
-    beforeUse: undefined as ((client: AgyAcpClient) => void) | undefined, manager, store, clients, configs, hooks, sent: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), shown: () => configs().at(-1)?.mode,
+    beforeUse: undefined as ((client: AgyAcpClient) => void) | undefined, manager, store, clients, configs, hooks, sides, sent: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), shown: () => configs().at(-1)?.mode,
     asked: (i = 0) => fs.readFileSync(logs[i], 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.params?.configId === 'mode').map((m) => m.params.value),
   };
   return rigged;
@@ -286,6 +286,23 @@ describe('a mode beside what else the chat can be doing', () => {
     expect(answer()).toBeUndefined();
     expect(r.manager.respondPermission(r.hooks[0].payload._requestId as string, { decision: { behavior: method === 'elicitation/create' ? 'deny' : 'allow' } })).toBe(true);
     await vi.waitFor(() => expect(answer()).toEqual(reply));
+  });
+
+  // WHY only Auto: the note "<mode> starts with your next message" must be true. Measured on agy 1.6.0, Auto chosen during a reply waits for the
+  // next message (v160-auto-midturn) while Accept edits counts from the next step (mode-midturn). Plan and Default were never measured mid-reply,
+  // so no note is promised for them (grader G4).
+  it('during a reply, only Auto is noted as starting with the next message; Accept edits, Plan and Default are not', async () => {
+    const r = rig([steps(...fresh, out('session/prompt', 3))]);
+    await r.manager.create('yc-1', { cwd: tmp });
+    void r.manager.send('yc-1', 'go');
+    await vi.waitFor(() => expect(r.sent().some((m) => m.method === 'session/prompt')).toBe(true));
+    const notes = () => r.sides.filter((s) => s.kind === 'mode-later').map((s) => (s as { mode: string | null }).mode);
+    for (const mode of ['accept-edits', 'plan', 'default']) expect(await r.manager.setMode('yc-1', mode)).toEqual({ status: 'switched' });
+    expect(notes()).toEqual([]);
+    expect(await r.manager.setMode('yc-1', 'auto')).toEqual({ status: 'switched' });
+    expect(notes()).toEqual(['auto']);
+    expect(await r.manager.setMode('yc-1', 'accept-edits')).toEqual({ status: 'switched' });
+    expect(notes()).toEqual(['auto', null]); // the Auto note no longer names the chat's mode
   });
 });
 

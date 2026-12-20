@@ -128,6 +128,9 @@ function arrivingStepOf(event: TranscriptEvent): string | null {
   return data.partId.replace(/^thought:/, '');
 }
 
+/** Modes agy applies only from the next message when chosen during a reply (measured: Auto, v160-auto-midturn). See setMode. */
+const MODES_FROM_NEXT_MESSAGE = new Set(['auto']);
+
 export class AgyHost {
   private inFlight = 0;
   private acts = 0;
@@ -175,7 +178,7 @@ export class AgyHost {
   private heldSteers: Array<TranscriptEvent & { uuid: string }> = [];
   /** The step of the reply text or thinking now arriving (its message id); null once anything else was passed on. */
   private arrivingStep: string | null = null;
-  /** A mode the person chose while this reply ran: agy applies it from the next message, and the chip says so until the reply ends. */
+  /** A mode chosen while this reply ran that agy applies only from the next message (Auto); the chip says so until the reply ends. */
   private modeLater: string | null = null;
 
   constructor(private readonly options: AgyHostOptions) {
@@ -454,9 +457,13 @@ export class AgyHost {
     if (!result.ok && this.stale && this.state === 'idle') return { ...result, notRunning: true };
     // WHY: agy can answer without an error and still name another mode. That is not what the person asked for, so it is not called a success.
     if (result.ok && this.config?.mode !== modeId) return { ok: false, reason: `Antigravity answered, but the mode is ${this.config?.mode ?? 'unknown'}.` };
-    // WHY told during a reply only: agy applies the new mode from the next message (v160-auto-midturn), so for the rest of this reply it may
-    // still ask; the chip says so instead of looking as if it were already in force. setState ends the note with the reply.
-    if (result.ok && this.state === 'running') { this.modeLater = modeId; this.options.onSideUpdate?.({ kind: 'mode-later', mode: modeId }); }
+    // WHY told during a reply only, and only for a mode measured to wait: agy 1.6.0 applies Auto from the next message (v160-auto-midturn), so
+    // for the rest of this reply it may still ask; the chip says so instead of looking as if it were already in force. Accept edits counts from
+    // the next step (mode-midturn), so the note would be untrue for it; Plan and Default were never measured mid-reply, so nothing is promised
+    // (grader G4). setState ends the note with the reply.
+    if (result.ok && this.state === 'running' && MODES_FROM_NEXT_MESSAGE.has(modeId)) { this.modeLater = modeId; this.options.onSideUpdate?.({ kind: 'mode-later', mode: modeId }); }
+    // WHY cleared: Auto then another mode in the same reply; the earlier note no longer names the mode the chat is in.
+    else if (result.ok && this.modeLater !== null) { this.modeLater = null; this.options.onSideUpdate?.({ kind: 'mode-later', mode: null }); }
     return result;
   }
 
