@@ -254,4 +254,36 @@ describe('TtsService: an engine that is stuck', () => {
     expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
     expect(t.workers[0].killed).toBe(false);
   });
+  // Real-engine check 2026-12-19: on a slow machine the reading is slow but alive; the limit is about silence while the page is waiting, not the length of the reading.
+  const chunk = (n: number) => ({ type: 'chunk', readId: 'r1', seq: n, sentence: 0, sampleRate: 22050, samples: new Float32Array([0.1]) });
+  it('counts a minute from the last sign of life, so a slow reading is not cut mid-way but one that goes quiet for a minute ends', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    for (let n = 0; n < 4; n++) { vi.advanceTimersByTime(50 * MIN); t.workers[0].emit(chunk(n)); t.svc.ack(1, 'r1', n); }
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
+    vi.advanceTimersByTime(61 * MIN);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The built-in voice stopped responding. Try again.' }]]);
+    expect(t.workers[0].killed).toBe(true);
+  });
+  it('does not count while the page has no room for more sound (the voice is waiting for it, not stuck)', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    for (let n = 0; n < 3; n++) t.workers[0].emit(chunk(n)); // three sounds ahead, none played yet
+    vi.advanceTimersByTime(300 * MIN);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
+    t.svc.ack(1, 'r1', 0); // the page played one: the voice owes a sound again, and the minute starts
+    vi.advanceTimersByTime(61 * MIN);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toHaveLength(1);
+  });
+  it('a new reading does not treat a voice that is only waiting for the page as stuck', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    for (let n = 0; n < 3; n++) t.workers[0].emit(chunk(n));
+    vi.advanceTimersByTime(60 * MIN);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    expect(t.workers).toHaveLength(1);
+  });
 });

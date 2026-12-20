@@ -56,3 +56,6 @@ export function ttsFileSet(userData: string): VoiceFileSet {
     archive: { url: ARCHIVE_URL, digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: ARCHIVE_SHA256 }, bytes: TTS_MODEL_BYTES, unpackedBytes: TTS_UNPACKED_BYTES, requiredRelPaths: TTS_REQUIRED },
   };
 }
+
+/** How many pieces of sound the voice may make beyond the last one the page finished playing (the worker's bound; the service mirrors it to know when the voice is waiting on the page). */
+export const TTS_AHEAD = 3;

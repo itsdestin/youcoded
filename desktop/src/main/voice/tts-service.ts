@@ -5,16 +5,18 @@ import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
 import type { TtsBuiltinState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import type { VoiceAssetProgress, VoiceFileSet } from './voice-assets';
 import type { TtsWorkerIn, TtsWorkerOut } from './tts-worker';
-import { TTS_MODEL_MB } from './tts-pin';
+import { TTS_AHEAD, TTS_MODEL_MB } from './tts-pin';
 
 /** One loaded voice is a few hundred MB of memory; ten idle minutes and it goes (same as voice typing's engine). */
 export const TTS_IDLE_UNLOAD_MS = 10 * 60 * 1000;
 
 /** WHY: a synchronous engine call cannot be interrupted, so a process that has made nothing (no sound, no finish) for this long is treated as stuck and replaced. */
 const TTS_STUCK_MS = 8_000;
-/** The longest wait for the FIRST sound of a reading before it ends with a notice (owner report 2026-12-19: nothing ever arrived and nothing ever said so). */
-const TTS_FIRST_SOUND_MS = 60_000;
+/** The longest silence, while the page is waiting for sound, before a reading ends with a notice (owner report 2026-12-19: nothing ever arrived and nothing ever said so).
+ *  WHY counted from the last sign of life (the speak, the last sound, the page finishing one) and not from the start: a slow machine reading a long reply is slow, not stuck. */
+const TTS_SILENCE_MS = 60_000;
 const TTS_SLOW_START = 'The built-in voice took too long to start. Try again.';
+const TTS_WENT_QUIET = 'The built-in voice stopped responding. Try again.';
 
 export interface TtsWorkerHandle {
   send(m: TtsWorkerIn): void;
@@ -36,14 +38,15 @@ export interface TtsServiceDeps {
 export class TtsService {
   private worker: TtsWorkerHandle | null = null;
   private idle: ReturnType<typeof setTimeout> | null = null;
-  private reading: { readId: string; windowId: number } | null = null;
+  /** `made` = sounds sent to the window, `played` = how many it has said it finished. */
+  private reading: { readId: string; windowId: number; made: number; played: number } | null = null;
   private dl: { state: 'downloading'; percent: number } | { state: 'unpacking' } | null = null;
   private downloading: Promise<{ ok: boolean; error?: string }> | null = null;
   private waiting = new Set<number>();
   // How many speaks the process has been given and not yet "settled", and when it last showed life (took a speak while idle, made a sound, settled one).
   private outstanding = 0;
   private lifeAt = 0;
-  private firstSound: ReturnType<typeof setTimeout> | null = null;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
   constructor(private readonly d: TtsServiceDeps) {}
 
   builtinState(): TtsBuiltinState {
@@ -81,10 +84,10 @@ export class TtsService {
     // WHY the old window is told: one reading at a time on this computer, and the window that was reading must stop showing "Reading".
     const old = this.reading;
     if (old && old.readId !== req.readId && old.windowId !== windowId) this.d.deliver(old.windowId, { type: 'done', readId: old.readId });
-    this.reading = { readId: req.readId, windowId };
+    this.reading = { readId: req.readId, windowId, made: 0, played: 0 };
     if (this.outstanding === 0) this.lifeAt = Date.now();
     this.outstanding++;
-    this.armFirstSound(req.readId, windowId);
+    this.rearmWatchdog();
     this.armIdle();
     // WHY the range check: the page sends the speaker; only the model's eleven are real, and anything else would make the engine fail mid-reading.
     const sid = Number.isInteger(req.builtinVoice) && req.builtinVoice! >= 0 && req.builtinVoice! < BUILTIN_VOICES.length ? req.builtinVoice! : BUILTIN_DEFAULT_VOICE;
@@ -94,13 +97,18 @@ export class TtsService {
 
   ack(windowId: number, readId: string, seq: number): void {
     // WHY only the reader: another window must not be able to pace (or starve) somebody else's reading.
-    if (this.reading?.readId === readId && this.reading.windowId === windowId) this.worker?.send({ type: 'ack', readId, seq });
+    if (this.reading?.readId === readId && this.reading.windowId === windowId) {
+      this.reading.played = Math.max(this.reading.played, seq + 1);
+      this.lifeAt = Date.now(); // the page made room: the voice owes a sound again, and its minute starts now
+      this.rearmWatchdog();
+      this.worker?.send({ type: 'ack', readId, seq });
+    }
   }
 
   async stop(windowId: number, readId: string): Promise<void> {
     if (this.reading?.readId !== readId || this.reading.windowId !== windowId) return;
     this.reading = null;
-    this.clearFirstSound();
+    this.clearWatchdog();
     this.worker?.send({ type: 'stop', readId });
     // WHY: Stop cannot interrupt a sound being made; if the process is stuck in one it is let go so the next reading starts clean.
     this.replaceIfStuck();
@@ -125,7 +133,7 @@ export class TtsService {
     w.onMessage((m) => this.fromWorker(w, m));
     w.onExit((code) => {
       if (this.worker !== w) return; // a process we let go of ourselves: nobody is told it "stopped unexpectedly"
-      this.worker = null; this.outstanding = 0; this.clearFirstSound();
+      this.worker = null; this.outstanding = 0; this.clearWatchdog();
       if (this.idle) clearTimeout(this.idle);
       const r = this.reading; this.reading = null;
       if (r) this.d.deliver(r.windowId, { type: 'error', readId: r.readId, message: `The built-in voice stopped unexpectedly (exit code ${code ?? 'unknown'}).` });
@@ -142,13 +150,14 @@ export class TtsService {
     const r = this.reading;
     if (!r || r.readId !== m.readId) return;
     if (!this.d.isWindowAlive(r.windowId)) { this.reading = null; w.send({ type: 'stop', readId: r.readId }); this.armIdle(); return; }
-    this.clearFirstSound(); // the first sound (or the end) arrived
     if (m.type === 'chunk') {
+      r.made++;
+      this.rearmWatchdog();
       // WHY a copy into its own buffer: the view may sit inside a larger one, and only the sound itself should cross to the window.
       const samples = m.samples.buffer.slice(m.samples.byteOffset, m.samples.byteOffset + m.samples.byteLength) as ArrayBuffer;
       this.d.deliver(r.windowId, { type: 'chunk', readId: m.readId, seq: m.seq, sentence: m.sentence, sampleRate: m.sampleRate, samples });
     } else {
-      this.reading = null;
+      this.reading = null; this.clearWatchdog();
       this.d.deliver(r.windowId, m.type === 'done' ? { type: 'done', readId: m.readId } : { type: 'error', readId: m.readId, message: m.message });
       this.armIdle();
     }
@@ -156,23 +165,30 @@ export class TtsService {
 
   /** Let go of the process when it has done nothing for TTS_STUCK_MS while owed work. */
   private replaceIfStuck(): void {
-    if (!this.worker || this.outstanding === 0 || Date.now() - this.lifeAt <= TTS_STUCK_MS) return;
+    // WHY not while the page has no room: the voice is then waiting for the page, not stuck.
+    if (!this.worker || this.outstanding === 0 || !this.owes() || Date.now() - this.lifeAt <= TTS_STUCK_MS) return;
     const w = this.worker; this.worker = null; this.outstanding = 0;
     try { w.kill(); } catch { /* already gone */ }
   }
-  /** WHY a timer per reading, cleared at its first sound (performance rule 2: nothing runs while nothing is read). */
-  private armFirstSound(readId: string, windowId: number): void {
-    this.clearFirstSound();
-    this.firstSound = setTimeout(() => {
-      this.firstSound = null;
+  /** Does the voice owe the page a sound? Not while the page already holds as many as the voice may run ahead (it is waiting for the page then). */
+  private owes(): boolean { const r = this.reading; return !r || r.made - r.played < TTS_AHEAD; }
+  /** WHY one timer per reading, re-armed at each sign of life and only while the voice owes a sound (performance rule 2: nothing runs while nothing is read). */
+  private rearmWatchdog(): void {
+    this.clearWatchdog();
+    const r = this.reading;
+    if (!r || !this.owes()) return;
+    const { readId, windowId } = r;
+    this.watchdog = setTimeout(() => {
+      this.watchdog = null;
       if (this.reading?.readId !== readId) return;
+      const first = this.reading.made === 0;
       this.reading = null;
-      this.d.deliver(windowId, { type: 'error', readId, message: TTS_SLOW_START });
+      this.d.deliver(windowId, { type: 'error', readId, message: first ? TTS_SLOW_START : TTS_WENT_QUIET });
       this.letGo(); // whatever it is doing is not coming back; the next reading starts a fresh process
-    }, TTS_FIRST_SOUND_MS);
-    (this.firstSound as { unref?: () => void }).unref?.();
+    }, TTS_SILENCE_MS);
+    (this.watchdog as { unref?: () => void }).unref?.();
   }
-  private clearFirstSound(): void { if (this.firstSound) clearTimeout(this.firstSound); this.firstSound = null; }
+  private clearWatchdog(): void { if (this.watchdog) clearTimeout(this.watchdog); this.watchdog = null; }
 
   /** WHY one timer, only while a process exists (performance rule 2). */
   private armIdle(): void {
@@ -185,7 +201,7 @@ export class TtsService {
   private letGo(): void {
     if (this.idle) clearTimeout(this.idle);
     this.idle = null;
-    const w = this.worker; this.worker = null; this.reading = null; this.outstanding = 0; this.clearFirstSound();
+    const w = this.worker; this.worker = null; this.reading = null; this.outstanding = 0; this.clearWatchdog();
     try { w?.kill(); } catch { /* already gone */ }
   }
 }

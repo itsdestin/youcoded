@@ -10,16 +10,15 @@
 import * as path from 'path';
 import { createRequire } from 'module';
 import { addonPath, wrapperEntryPath } from './voice-pin';
-import { TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, TTS_VOICES_FILE, ttsModelDir } from './tts-pin';
+import { TTS_AHEAD, TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, TTS_VOICES_FILE, ttsModelDir } from './tts-pin';
 import { BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
-import { splitForSpeech } from '../../shared/split-speech';
+import { splitForEngine } from '../../shared/split-speech';
 
 /** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
- *  and could not be interrupted. Each call now gets at most this many characters, cut at spaces (owner report 2026-12-19). */
-const TTS_MAX_PART_CHARS = 220;
+ *  and could not be interrupted. Each call now gets at most this many characters (the very first of a reading fewer, so sound starts fast), cut at commas, then spaces (owner report 2026-12-19). */
+const TTS_FIRST_PART_CHARS = 80, TTS_MAX_PART_CHARS = 150;
 
-/** How many sentences of sound may be made beyond the last one the page finished playing. */
-export const TTS_AHEAD = 3;
+export { TTS_AHEAD };
 
 export type TtsWorkerIn =
   | { type: 'speak'; readId: string; sentences: string[]; from: number; /** the speaker (Kokoro sid); absent = the default */ sid?: number }
@@ -79,7 +78,7 @@ export class TtsWorkerCore {
     let seq = 0;
     for (let i = Math.max(0, m.from); i < m.sentences.length; i++) {
       // WHY parts of one sentence share its number: the page highlights by sentence, and Pause resumes from a sentence.
-      for (const part of splitForSpeech(m.sentences[i], TTS_MAX_PART_CHARS)) {
+      for (const part of splitForEngine(m.sentences[i], seq === 0 ? TTS_FIRST_PART_CHARS : TTS_MAX_PART_CHARS, TTS_MAX_PART_CHARS)) {
         // WHY wait here, per part: the bound. Woken by an ack (room to make more) or by stop / a new speak.
         while (this.current === readId && seq - (this.acked + 1) >= TTS_AHEAD) await new Promise<void>((r) => { this.wake = r; });
         this.wake = null;

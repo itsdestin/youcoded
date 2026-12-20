@@ -36,6 +36,23 @@ describe('TtsWorkerCore: long text and bookkeeping', () => {
     expect(cs.map((c) => c.seq)).toEqual(cs.map((_, i) => i));
     expect(sent.filter((m) => m.type === 'done')).toHaveLength(1);
   });
+  // Real-engine check 2026-12-19 under load: a 220-character part took ~30 s to make, so the first sound must come from a short part.
+  it('starts a reading with a short part (80 characters at most, cut at commas first) and keeps later parts to 150', async () => {
+    const { core, sent, made } = setup();
+    const clause = 'and then the next thing happens here'; // 36 chars
+    const line = Array.from({ length: 12 }, (_, i) => `${clause} ${i}`).join(', ') + '.';
+    core.handle({ type: 'speak', readId: 'r1', sentences: [line, line], from: 0 });
+    for (let n = 0, acked = -1; n < 800 && !sent.some((m) => m.type === 'done'); n++) {
+      const got = chunks(sent).length - 1; if (got > acked) { acked = got; core.handle({ type: 'ack', readId: 'r1', seq: got }); }
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+    await core.settled();
+    expect(made[0].length).toBeLessThanOrEqual(80);
+    expect(made[0]).toMatch(/[,;]$|\d$/); // ends at a clause, not mid-word
+    for (const t of made.slice(1)) expect(t.length).toBeLessThanOrEqual(150);
+    expect(made.slice(1).some((t) => t.length > 80)).toBe(true); // later parts are the bigger size
+    expect(made.join(' ').split('happens').length - 1).toBe(24); // nothing lost
+  });
   it('says "settled" exactly once for every speak, however it ended (done, stopped before it began, replaced)', async () => {
     const { core, sent } = setup();
     core.handle({ type: 'speak', readId: 'r1', sentences: ['A.'], from: 0 });
