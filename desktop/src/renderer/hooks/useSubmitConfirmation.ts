@@ -3,6 +3,7 @@ import { isClaudeCode } from '../../shared/session-capabilities';
 import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { canRetrySubmit, screenInputBlock } from '../state/pty-input-gate';
+import { isPastTabId } from '../state/past-chat-reader';
 
 // First-attempt retry threshold. After this long with the optimistic bubble
 // still in pending state, if the session is observably idle, we send a
@@ -201,6 +202,12 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
         // low residual risk, not a correctness bug.
         // A shell session is skipped for the opposite reason: it HAS a PTY, and
         // the retry's bare `\r` would press Enter in the user's own shell.
+        // WHY skip past-chat tabs (2026-12-19): a past chat is read in a renderer-only tab ('past:<id>') with NO
+        // terminal behind it. Its first message is drawn there as a pending bubble while it waits (e.g. on "another
+        // computer has this chat — take over?"). That tab is in no session list, so the provider below came back
+        // undefined, read as Claude, and 8 s later a bare Enter went out addressed to 'past:<id>' — a write to a
+        // terminal that does not exist. The held message is sent by the reopened chat itself (past-chat-reader.ts).
+        if (isPastTabId(sessionId)) continue;
         const trackProvider = argsRef.current.providerForSession?.(sessionId);
         // WHY isClaudeCode (was: not native, not shell): the retry writes a bare Enter to a Claude PTY — no other provider has one.
         if (!isClaudeCode(trackProvider)) continue;
