@@ -48,6 +48,12 @@ async function mount() {
 }
 const family = (box: { side: (e: any) => void }, name: string) => act(() => box.side({ sessionId: AGY_ID, update: { kind: 'config', family: { id: name, name }, levels: [] } }));
 const chip = (label: string) => screen.queryByText(label)?.closest('button')?.textContent ?? null;
+// WHY typed, not the chip: the chip opens Cloud providers now (Destin, 19 Dec; tests/agy-usage-account-card.test.tsx); /usage still posts the card.
+const typeUsage = () => {
+  const input = screen.getByPlaceholderText('Message your assistant...');
+  fireEvent.change(input, { target: { value: '/usage' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+};
 
 describe('the status bar chips', () => {
   it('follow the chat\'s model from one group to the other, and never show Claude\'s numbers', async () => {
@@ -63,19 +69,19 @@ describe('the status bar chips', () => {
     expect(chip('5h:')).toBeNull();
   });
 
-  it('a limit agy gave no reset time for shows no made-up time', async () => {
+  it('a limit agy gave no reset time for shows no made-up time on the chip or the card', async () => {
     const box = await mount();
     family(box, 'Claude Opus 5.5');
     expect(chip('7d:')).toBe('7d:78%');
-    fireEvent.click(screen.getByText('7d:').closest('button')!);
+    typeUsage();
     await screen.findByText('Session usage');
     expect(document.body.textContent).not.toMatch(/NaN|Invalid Date/);
   });
 
-  it('open the usage card in the chat, which names the plan and asks for newer numbers', async () => {
+  it('/usage posts the usage card, which names the plan and asks for newer numbers', async () => {
     const box = await mount();
     family(box, 'Gemini 4 Neon');
-    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    typeUsage();
     expect(await screen.findByText(/Measured across your whole Antigravity plan for this group of models/)).toBeInTheDocument();
     expect(screen.queryByText(/including specialists/)).toBeNull();
     expect(box.refresh).toHaveBeenCalledTimes(1);
@@ -85,10 +91,10 @@ describe('the status bar chips', () => {
     const box = await mount();
     family(box, 'Gemini 4 Neon');
     const bars = () => screen.getAllByText(/^5-hour limit/).map((e) => e.parentElement!.textContent!.match(/(\d+)%/)![1]);
-    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    typeUsage();
     await waitFor(() => expect(bars()).toEqual(['12']));
     box.refresh.mockResolvedValueOnce([{ ...agyUsage[0], five_hour: win(47) }]);
-    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    typeUsage();
     await waitFor(() => expect(bars()).toEqual(['12', '47']));
   });
 
@@ -108,7 +114,7 @@ describe('the status bar chips', () => {
     family(box, 'Gemini 4 Neon');
     act(() => box.status({ usage: claudeUsage, chatgptUsage: null, agyUsage: [{ ...agyUsage[0], five_hour: { utilization: null, resets_at: '' } }] }));
     expect(chip('5h:')).toBe('5h:Unknown');
-    fireEvent.click(screen.getByText('5h:').closest('button')!);
+    typeUsage();
     const row = (await screen.findByText(/^5-hour limit/)).parentElement!;
     expect(row.textContent).toBe('5-hour limitUnknown');
     expect(screen.queryByRole('progressbar', { name: '5-hour limit' })).toBeNull();

@@ -19,6 +19,7 @@ const PHONE = { width: 390, height: 844 };
 // WHY from the Provider box: it is in view at any window size. The rest of the form is below the fold until the page is scrolled,
 // and each provider card added above pushes it further down (the Antigravity card hid "Name", where this scroll used to start).
 const DOWN_TO_FORM = { do: 'scroll' as const, target: { role: 'combobox', label: 'Provider' }, dir: 'down' as const, times: 2 };
+const TO_ADD_FORM = { do: 'scroll' as const, dir: 'down' as const, times: 4 };
 const SMALL = { width: 640, height: 480 };
 const ticket = (state: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ ...settings(`${TICKET}#${state}`, 'dialog', 'ticket'), ...extra });
 const TICKET_STATES: readonly ScreenEntry[] = [
@@ -79,6 +80,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
+  // WHY a scroll first on the two that are marked by the whole page: shoot scrolls to the page's mark, not the form, and the Antigravity
+  // card's plan bars pushed the Add provider form below the first screenful.
   // Custom providers (2026-10-20): Add provider — empty, searching, a service picked,
   // a typed address, then the rows it closes onto (checked OK, and a refused key).
   { ...settings('settings/assistant/cloud/add-provider', 'dialog'), newIn: 'after' },
@@ -87,8 +90,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Round 2: the picked service's Models fold opened (review-1#R-3: models as cards).
   { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
   { ...settings('settings/assistant/cloud/add-provider#other', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'other' }, { do: 'key', key: 'Enter' }] },
-  { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), newIn: 'after', mark: 'settings/assistant/cloud', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
-  { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), newIn: 'after', mark: 'settings/assistant/cloud', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), newIn: 'after', mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), newIn: 'after', mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
   settings('settings/assistant/local', 'dialog'),
   // Card #134 batch 2: the installed-models read refused — the list says so instead of dropping the group.
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
