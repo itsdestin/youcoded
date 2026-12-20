@@ -65,7 +65,9 @@ describe.skipIf(!installed)('the built-in command line, as built', () => {
     // The compressors with native parts, SQLite's WebAssembly and the TypeScript compiler are left out of the bundle.
     const worker = fs.readFileSync(path.join(built, 'dist/ios-shell/worker.js'), 'utf8');
     for (const name of ['@mongodb-js/zstd', 'node-liblzma', 'sql.js', 'typescript', 'guarded-fetch']) {
-      expect(worker, name).toMatch(new RegExp(`(require2?|import)\\(["']${name.replace(/[.]/g, '\\.')}["']\\)`));
+      // WHY every special character is escaped (not only "."): a package name is matched literally, and the code
+      // scanner flags a partial escape (CodeQL "incomplete string escaping", PR #861).
+      expect(worker, name).toMatch(new RegExp(`(require2?|import)\\(["']${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}["']\\)`));
     }
     expect(worker).not.toContain('vendor/cpython-emscripten/python.cjs');
   });
