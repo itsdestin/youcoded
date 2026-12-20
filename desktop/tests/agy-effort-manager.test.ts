@@ -76,6 +76,19 @@ describe('AgyManager family and effort persistence', () => {
     expect(b.sent().filter((m) => m.method?.startsWith('session/set')).map((m) => [m.params.configId, m.params.value])).toEqual([['thought_level', 'medium']]);
   });
 
+  // Review fix (task 40): a family and level chosen on the unopened chat's chip arrive as resume options; applied in order, and
+  // saved like a live choice so the next reopen keeps them.
+  it('a resume given a family and level applies both and saves them to the header', async () => {
+    const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
+    const a = rig('session/new', store);
+    await a.manager.create('yc-1', { cwd: tmp });
+    await a.manager.destroy('yc-1');
+    const b = rig('session/resume', store);
+    await b.manager.resume('yc-1', { modelId: 'gemini-4-carbon', effort: 'low' });
+    expect(b.sent().filter((m) => m.method?.startsWith('session/set')).map((m) => [m.params.configId, m.params.value])).toEqual([['model', 'gemini-4-carbon'], ['thought_level', 'low']]);
+    expect(await store.locate('yc-1')).toMatchObject({ model: 'gemini-4-carbon', effort: 'low' });
+  });
+
   it('a refused level comes back with agy\'s own words and the header is untouched', async () => {
     const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
     const r = rig('session/new', store);

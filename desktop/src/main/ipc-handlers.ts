@@ -731,7 +731,8 @@ export function registerIpcHandlers(
       try {
         // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
         if (opts.resumeSessionId) {
-          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}) });
+          // WHY opts.effort (review fix): a level chosen on the unopened chat's chip is applied as the chat reopens, as its family is.
+          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
           info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
         } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
         noteSessionStarted(info.id, info.cwd, 'antigravity');

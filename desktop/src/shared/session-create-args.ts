@@ -55,6 +55,8 @@ export interface SessionCreateRequest {
    *  already carries it (session-manager.ts → SessionInfo.initialInput →
    *  InputBar); this is the typed builder catching up (Pages design review F5). */
   initialInput?: string;
+  /** Antigravity only: agy's own thinking level (from its list). Dropped for the other engines. */
+  effort?: string;
 }
 
 /** The exact object `window.claude.session.create` expects. */
@@ -68,6 +70,7 @@ export interface SessionCreateArgs {
   preset?: string;
   resumeSessionId?: string;
   initialInput?: string;
+  effort?: string;
 }
 
 // WHY generic: callers that pass a literal runtime keep that literal in `provider`, so the claude/native-only handoff types still accept the
@@ -92,5 +95,7 @@ export function buildSessionCreateArgs<R extends SessionRuntime>(req: SessionCre
     preset: native ? req.preset : undefined,
     resumeSessionId: req.resumeSessionId,
     ...(req.initialInput !== undefined ? { initialInput: req.initialInput } : {}),
+    // WHY agy only (review fix): the level picked on an unopened Antigravity chat rides to its resume; a level means nothing to the others.
+    ...(agy && req.effort ? { effort: req.effort } : {}),
   };
 }

@@ -362,6 +362,12 @@ function AppInner() {
   const pastOnScreen = !!pastTab && sessionId === pastTab.tabId && !pastTab.resuming;
   const pastPickRef = useRef(pastPick);
   pastPickRef.current = pastPick;
+  // The Effort level picked on an unopened Antigravity chat's chip. WHY (review fix; was: sent to the placeholder tab,
+  // which has no running chat, so it failed with an error): held here like the model pick above, shown on the control,
+  // and applied when the chat is continued (pastResumeModel -> AgyManager.resume, which also saves it).
+  const [pastAgyEffort, setPastAgyEffort] = useState<{ tabId: string; level: string } | null>(null);
+  const pastAgyEffortRef = useRef(pastAgyEffort);
+  pastAgyEffortRef.current = pastAgyEffort;
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
   const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);
@@ -2957,6 +2963,7 @@ function AppInner() {
     // (handleResumeSession), so this returns at once; master added continuing on the model picked on the chip, else
     // the chat's own last model (pastResumeModel). A built-in chat with no usable model still gets its picker there.
     const picked = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    const agyEffort = pastAgyEffortRef.current?.tabId === t.tabId ? pastAgyEffortRef.current.level : undefined;
     void (async () => {
       // The model to continue on: the one picked on the chip, else the chat's own last model. A built-in chat needs
       // that model set up on THIS device (resolveNativeBinding); only when it is not does the app still ask.
@@ -2967,7 +2974,7 @@ function AppInner() {
         const [providers, catalog] = await Promise.resolve().then(() => Promise.all([window.claude.providers.list(), window.claude.providers.catalog()])).catch(() => [[], []] as [any[], any[]]);
         resolved = resolveNativeBinding(c.lastUsedModel, providers as any[], catalog as any[]);
       }
-      const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved);
+      const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved, agyEffort);
       // Whatever happens next is handled where every reopening ends (handleResumeSession).
       await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
     })().catch(() => {
@@ -3148,7 +3155,7 @@ function AppInner() {
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
-  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false, askedAt?: ScreenPlace): Promise<boolean> => {
+  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding & { effort?: string }, savedName?: string, recovering = false, askedAt?: ScreenPlace): Promise<boolean> => {
     const cwd = projectPath;
 
     // Native-harness resume. Task 6 / Destin's ruling: NEVER auto-launch a
@@ -3315,8 +3322,9 @@ function AppInner() {
         resumeSessionId: claudeSessionId,
         // WHY (review fix): a family picked on the unopened chat's chip arrives as an 'antigravity' binding (pastResumeModel)
         // and goes to main as the chat's model (AgyManager.resume uses it over the saved one). Never `resumeModel`: the
-        // Resume list fills that with a Claude alias even for an Antigravity row.
+        // Resume list fills that with a Claude alias even for an Antigravity row. The level picked there rides the same way.
         ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.modelId ? { model: nativeBinding.modelId } : {}),
+        ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.effort ? { effort: nativeBinding.effort } : {}),
       }));
       if (!agySession) return false;
       if (launchInNewWindow && !agySession.reused) {
@@ -5107,6 +5115,11 @@ function AppInner() {
           setPastPick({ tabId: t.tabId, choice: c });
           if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(t.tabId, alias)); }
         } : undefined}
+        // Effort on an unopened Antigravity chat: kept for when it is continued, like the model pick (pastAgyEffort).
+        onPickEffortForLater={pastOnScreen && pastTab?.chat.provider === 'antigravity' ? (level) => {
+          const t = pastTabRef.current; if (t) setPastAgyEffort({ tabId: t.tabId, level });
+        } : undefined}
+        agyEffortForLater={pastOnScreen && pastAgyEffort?.tabId === pastTab?.tabId ? pastAgyEffort?.level : undefined}
         provider={currentSession?.provider}
         // Native model picker — the live bound modelId + a refresh callback so
         // the header reflects a mid-session swap (SessionInfo.model is the pill's

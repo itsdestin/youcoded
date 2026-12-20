@@ -47,6 +47,18 @@ describe('an inactive Antigravity chat', () => {
   });
 });
 
+describe('the Effort level picked on an inactive Antigravity chat', () => {
+  it('rides alone (keeping the saved family) or with a picked family', () => {
+    expect(pastResumeModel('antigravity', null, null, 'low')).toEqual({ binding: { providerId: 'antigravity', modelId: '', effort: 'low' }, ask: false });
+    expect(pastResumeModel('antigravity', { runtime: 'antigravity', modelId: 'gemini-3-pro' }, null, 'xhigh'))
+      .toEqual({ binding: { providerId: 'antigravity', modelId: 'gemini-3-pro', effort: 'xhigh' }, ask: false });
+  });
+  it('never reaches a Claude Code or built-in chat', () => {
+    expect(pastResumeModel('claude', null, null, 'low')).toEqual({ resumeModel: undefined, ask: false });
+    expect(pastResumeModel('native', null, here, 'low')).toEqual({ binding: here, ask: false });
+  });
+});
+
 describe('which chip picks an inactive chat keeps (three engines)', () => {
   const claude = { runtime: 'claude', alias: 'sonnet' } as const;
   const native = { runtime: 'native', providerId: 'p1', modelId: 'gpt-5' } as const;

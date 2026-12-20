@@ -431,6 +431,10 @@ export class AgyManager {
       if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was opening.');
       this.lastAcpId.set(sessionId, host.agySessionId);
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
+      // WHY saved here (review fix): a family or level chosen on the unopened chat's chip arrives as these options. Like a live
+      // choice (setModel/setEffort) it must survive the next reopen, so the header follows; the level written is the one agy
+      // really has (chosenEffort), never a level the family lacks. An ordinary resume passes neither and writes nothing.
+      if (opts.modelId || opts.effort) await this.saveChoice(sessionId, host, opts.modelId ? { model: opts.modelId } : {});
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
       // WHY namedBy too: it was set before the attempt (a title agy sends while the chat opens must not rename it); a failed open keeps nothing.

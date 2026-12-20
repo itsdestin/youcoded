@@ -70,9 +70,13 @@ interface Props {
   /** Set while the chat on screen is not running (an inactive chat, before it is continued): a pick is handed here
    *  to be kept for when it is continued, instead of switching a running assistant. */
   onPickForLater?: (c: ModelChoice) => void;
+  /** An unopened Antigravity chat: an Effort level is kept for when the chat is continued, not sent (nothing is running). */
+  onPickEffortForLater?: (level: string) => void;
+  /** The level kept that way, shown on the Effort control until the chat is continued. */
+  agyEffortForLater?: string;
 }
 
-function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand, onPickForLater }: Props) {
+function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand, onPickForLater, onPickEffortForLater, agyEffortForLater }: Props) {
   useEscClose(open, onClose);
   // WHY here, before any early return: hook order must not depend on `open`. Antigravity's live facts (agy:side-update): see agySide below.
   const agySide = useAgySide(provider === 'antigravity' ? sessionId : null);
@@ -408,11 +412,14 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // The Effort control's levels: agy's own report; before it arrives, the catalog's levels for the family the chat is on (and agy's default level).
   const agyRow = catalog.find((m) => m.providerId === 'antigravity' && m.id === agyModelId);
   const agyLevels = agySide.config?.levels ?? agyRow?.agy?.levels ?? [];
-  const agyLevel = agySide.config ? agySide.config.level?.value : agyRow?.agy?.current ? agyRow.agy.defaultLevel : undefined;
+  // WHY the kept level first (review fix): on an unopened chat nothing reports a level yet, so the one picked for later is what the control shows.
+  const agyLevel = agyEffortForLater ?? (agySide.config ? agySide.config.level?.value : agyRow?.agy?.current ? agyRow.agy.defaultLevel : undefined);
 
   /** Set agy's thinking level through the same channel as the family (binding.effort; main routes it to thought_level). Allowed mid-turn. */
   const applyAgyEffort = async (level: string) => {
     if (!sessionId || level === agyLevel) return;
+    // WHY (review fix): an unopened chat has nothing running to tell (switchModel on its placeholder id failed with an error); keep it instead.
+    if (onPickEffortForLater) { onPickEffortForLater(level); return; }
     setNativeError(null);
     const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: '', effort: level }, false)
       .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));

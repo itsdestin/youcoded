@@ -118,6 +118,18 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(sendPtyCommand).not.toHaveBeenCalled(); // never a /effort typed into a PTY
   });
+  // Review fix (task 40): on an unopened past chat nothing is running, so the level is kept for when it is continued.
+  it('on an unopened chat, a level is kept for later (no switch, no error) and the kept level is the one shown', async () => {
+    const switchModel = vi.fn();
+    const onPickEffortForLater = vi.fn();
+    mount(switchModel, { sessionId: 'past:agy-1', onPickEffortForLater, agyEffortForLater: 'low' });
+    const group = await screen.findByLabelText('Effort');
+    expect(within(group).getByRole('tab', { name: 'Low' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(group).getByRole('tab', { name: 'Extra' }));
+    expect(onPickEffortForLater).toHaveBeenCalledWith('xhigh');
+    expect(switchModel).not.toHaveBeenCalled();
+    expect(screen.queryByText(/could not change the effort/)).toBeNull();
+  });
   it("a refused level shows agy's own words", async () => {
     const switchModel = vi.fn().mockResolvedValue({ status: 'failed', reason: 'error', detail: 'ACP -32602: invalid value "xhigh" for config option thought_level' });
     applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'high', 'xhigh'], 'high') });

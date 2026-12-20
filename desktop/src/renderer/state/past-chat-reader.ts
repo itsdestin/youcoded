@@ -154,8 +154,8 @@ export function pastPickFits(provider: string | undefined, pick: PastModelPick):
  * still asks. A pick for the other engine is ignored: a chat cannot move between Claude Code and the built-in engine.
  */
 export function pastResumeModel(
-  provider: string | undefined, pick: PastModelPick | null, resolved: { providerId: string; modelId: string } | null,
-): { resumeModel?: string; binding?: { providerId: string; modelId: string }; ask: boolean } {
+  provider: string | undefined, pick: PastModelPick | null, resolved: { providerId: string; modelId: string } | null, agyEffort?: string,
+): { resumeModel?: string; binding?: { providerId: string; modelId: string; effort?: string }; ask: boolean } {
   if (provider === 'native') {
     const binding = pick?.runtime === 'native' ? { providerId: pick.providerId, modelId: pick.modelId } : resolved ?? undefined;
     return { binding, ask: !binding };
@@ -163,7 +163,11 @@ export function pastResumeModel(
   // WHY a binding with providerId 'antigravity' (review fix, was: no model at all, so a chip pick was silently dropped):
   // the resume's Claude-alias slot also carries the Resume list's Claude model for Antigravity rows, so the family
   // rides in the binding slot, which no other caller fills for Antigravity. No pick (or agy's "default" row, which
-  // has no id) means none: main then reopens the chat on its saved family.
-  if (provider === 'antigravity') return { ...(pick?.runtime === 'antigravity' && pick.modelId ? { binding: { providerId: 'antigravity', modelId: pick.modelId } } : {}), ask: false };
+  // has no id) means none: main then reopens the chat on its saved family. The Effort level picked on the same chip
+  // rides with it (`effort`; modelId '' = keep the saved family), as the live chip sends both on one channel.
+  if (provider === 'antigravity') {
+    const modelId = pick?.runtime === 'antigravity' && pick.modelId ? pick.modelId : '';
+    return { ...(modelId || agyEffort ? { binding: { providerId: 'antigravity', modelId, ...(agyEffort ? { effort: agyEffort } : {}) } } : {}), ask: false };
+  }
   return { resumeModel: pick?.runtime === 'claude' ? pick.alias : undefined, ask: false };
 }
