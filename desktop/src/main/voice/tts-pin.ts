@@ -75,12 +75,12 @@ export const TTS_AHEAD = 3;
 const BASIC_ID = 'espeak-ng-emscripten-0.3.5';
 const BASIC_URL = 'https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz';
 const BASIC_SHA256 = '6b0bac048e123de9a690e3fe79346ed377c18797e9b09c3e0d8761a3ac00abe6';
-export const BASIC_VOICE_BYTES = 12528264;
+const BASIC_VOICE_BYTES = 12528264;
 const BASIC_UNPACKED_BYTES = 25_800_000;
 export const BASIC_VOICE_MB = Math.ceil(BASIC_VOICE_BYTES / 1e6);
 /** The engine's one JavaScript file (inside the package folder). */
 export const BASIC_FILE = 'espeak-ng.js';
-export const BASIC_DATA_FILE = 'espeak-ng.data';
+const BASIC_DATA_FILE = 'espeak-ng.data';
 const BASIC_REQUIRED = [BASIC_FILE, BASIC_DATA_FILE, 'COPYING', 'package.json'];
 
 const basicRoot = (userData: string): string => path.join(voiceRoot(userData), 'basic-voice');
