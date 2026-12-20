@@ -1611,6 +1611,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return p;
     }),
+    // What main answers with no Antigravity chat open (agy/manager.ts refreshUsage): nothing new; the card keeps status:data's numbers.
+    // WHY written out: the catch-all would answer [] — an empty reading that wiped the bars.
+    refreshAgyUsage: async () => null,
     // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
     catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {

@@ -110,13 +110,13 @@ describe('the Antigravity account card', () => {
     expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
   });
 
-  it('a refresh that brings nothing keeps the numbers already shown', async () => {
+  it.each([['null', null], ['an empty list', []]] as const)('a refresh that brings %s keeps the numbers already shown', async (_label, nothing) => {
     let answer!: (u: AgyUsage | null) => void;
     refreshAgyUsage.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
     const { container } = render(<AntigravityBlock />);
     await tick();
     act(() => statusFeed?.({ agyUsage: recorded }));
-    await act(async () => { answer(null); });
+    await act(async () => { answer(nothing as AgyUsage | null); });
     expect(container.textContent).toContain('Gemini Models');
   });
 

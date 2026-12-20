@@ -41,7 +41,7 @@ function useAgyPlanUsage(active: boolean): AgyUsage | null {
     if (!active) return;
     const off = window.claude.on?.statusData?.((data: any) => setUsage(data?.agyUsage ?? null));
     let live = true;
-    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { if (live && newer) setUsage(newer); })
+    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { if (live && Array.isArray(newer) && newer.length) setUsage(newer); }) // WHY not just truthy: an empty list is no reading either
       .catch(() => { /* benign: the card keeps the numbers it has; they also refresh after every Antigravity turn */ });
     return () => { live = false; off?.(); };
   }, [active]);
